@@ -27,9 +27,9 @@ class Settings(BaseSettings):
     # Teleport proxy at startup so kubeconfig is already populated when the UI opens.
     # Leave empty to use a host-bound kubeconfig (in-cluster config, or env KUBECONFIG).
     teleport_proxy: str = ""           # e.g. "proxy.example.com:443"
-    teleport_user: str = ""            # e.g. "alice"
+    teleport_user: str = ""            # your Teleport username
     teleport_auth: str = "local"       # local | password | oidc | ...
-    teleport_cluster: str = ""         # e.g. "cluster-a"
+    teleport_cluster: str = ""         # e.g. "cluster-name"
     teleport_insecure: bool = False
     tsh_binary: str = "tsh"
 
