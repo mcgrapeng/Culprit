@@ -104,6 +104,10 @@ export default {
     nowRunning: 'Running now',
     nowRunningEmpty: 'No pods in this scope',
     nowRunningAll: 'See all {count} in the pod list',
+    // Zero clusters is 'cannot read', not 'nothing here' — and never a blank
+    // page or an endless spinner.
+    noCluster: 'No clusters available in this session',
+    noClusterHint: 'Ask an admin to grant at least one cluster in kubeconfig or Teleport, then sign in again',
   },
   // ponytail: verdict vocabulary lives here only — one fact, one wording.
   // See zh-CN.ts. These are the interface's own judgements, not K8s field
@@ -762,6 +766,9 @@ export default {
     empty: 'No matching namespaces',
     all: 'All namespaces',
     lockedOnDetail: 'A pod detail page takes its namespace from the URL, so this cannot change it',
+    // Why the control is greyed out (no permission / load failed). No retry:
+    // retrying does not grant permission.
+    unavailable: 'Cannot read the namespace list (no permission or the load failed)',
   },
   toast: {
     providerDeleted: 'Deleted provider “{name}”',

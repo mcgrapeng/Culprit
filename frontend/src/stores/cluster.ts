@@ -11,6 +11,11 @@ const SELECTION_KEY = STORAGE_KEYS.appClusterSelection
 export const useClusterStore = defineStore('cluster', () => {
   const clusters = ref<ClusterOut[]>([])
   const namespaces = ref<NamespaceOut[]>([])
+  /**
+   * 命名空间列表**读不到**（无权限 / 加载失败）—— 与「集群没有命名空间」
+   * 是两件事。控件拿它把静默禁用说成一句话，而不是装死（05-P2-2）。
+   */
+  const namespacesUnavailable = ref(false)
   const activeCluster = ref<string | null>(null)
   const activeNamespace = ref<string>('_all')
 
@@ -150,8 +155,17 @@ export const useClusterStore = defineStore('cluster', () => {
     nsFetch.rekey(`namespaces:${activeCluster.value}`)
     try {
       const v = await nsFetch.loadOrHydrate()
-      if (Array.isArray(v)) namespaces.value = v
-    } catch { /* silent */ }
+      if (Array.isArray(v)) {
+        namespaces.value = v
+        namespacesUnavailable.value = false
+      } else {
+        // 读不到 ≠ 没有：把成因留下来给控件说，不能让控件静默变死
+        // （05-P2-2）。
+        namespacesUnavailable.value = true
+      }
+    } catch {
+      namespacesUnavailable.value = true
+    }
   }
 
   async function setCluster(name: string) {
@@ -196,7 +210,7 @@ export const useClusterStore = defineStore('cluster', () => {
   }
 
   return {
-    clusters, namespaces, activeCluster, activeNamespace, currentCluster,
+    clusters, namespaces, namespacesUnavailable, activeCluster, activeNamespace, currentCluster,
     loadClusters, refreshClusters, recoverFromUnknownContext,
     clearCachedSnapshots, loadNamespaces, setCluster, setNamespace,
     restore, reset,

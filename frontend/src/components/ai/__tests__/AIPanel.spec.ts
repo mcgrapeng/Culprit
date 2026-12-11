@@ -493,4 +493,27 @@ describe('AIPanel retry', () => {
     expect(retryButtons().length).toBe(0)
     expect(document.body.textContent).toContain('ai.use')
   })
+
+  it('网络层失败说「连不上后端」，不亮浏览器引擎原文', async () => {
+    // fetch 的网络层失败 reject TypeError，message 是 "Failed to fetch" ——
+    // 中文界面里那既不像错误也不告诉读者查哪一层（08-P2-2）。
+    //
+    // 不用 askAndFail：它排队的「重试成功」实现若被前一个用例剩下，会排到
+    // 本次的 reject 前面（once 队列是全局的）。自己 mockReset + 单发提交。
+    const store = useAiStore()
+    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mockReset()
+    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    mountPanel()
+    store.openAsk()
+    await flushPromises()
+    const input = document.querySelector('#ai-question') as HTMLTextAreaElement
+    input.value = '哪个 Pod 在反复重启？'
+    input.dispatchEvent(new Event('input'))
+    await flushPromises()
+    askButton().click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('连不上后端')
+    expect(document.body.textContent).not.toContain('Failed to fetch')
+  })
 })

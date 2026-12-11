@@ -402,3 +402,19 @@ describe('DashboardView 健康态的信息密度', () => {
     expect(text.indexOf('zz-broken')).toBeLessThan(text.indexOf('healthy-a'))
   })
 })
+
+describe('DashboardView 零集群', () => {
+  it('说「没有可访问的集群」，给下一步 —— 不是空白，也不是永远转圈', async () => {
+    // 04-P2-3：token 登录 / Teleport 零可达集群时，这一块以前是整页空白。
+    // `__cluster` 是 mock 的导出，真实 store 类型里没有它。
+    const { __cluster } = (await import('@/stores/cluster')) as any
+    __cluster.activeCluster = null as any
+    const wrapper = mountDashboard()
+    await flushPromises()
+    expect(wrapper.text()).toContain('当前会话没有可访问的集群')
+    expect(wrapper.text()).toContain('Teleport')
+    // 不能还在「加载中」。
+    expect(wrapper.text()).not.toContain('加载')
+    __cluster.activeCluster = 'demo-cluster'
+  })
+})
