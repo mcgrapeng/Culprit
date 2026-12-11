@@ -10,6 +10,8 @@ import { useRelativeTime } from '@/composables/useRelativeTime'
 import { usePodLogs } from '@/composables/usePodLogs'
 import { composeEventsContext } from '@/lib/eventsForAI'
 import { useResource } from '@/composables/useResource'
+import { readJson, readItem, writeItem } from '@/lib/safeStorage'
+import { STORAGE_KEYS } from '@/storage-keys'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
@@ -254,7 +256,16 @@ function openAIAnalyzer() {
 // Shared auto-follow ref: usePodLogs reads it to decide whether new SSE
 // lines are prepended or held back; LogViewer reads/writes it for the pill
 // toggle and scroll-to-top detection. A single ref is the source of truth.
-const logAutoFollow = ref(true)
+//
+// **初值看有没有阅读记忆**（03-P2-9）：阅读位置（sessionLogScroll）以前只
+// 服务「页内 tab 切换」—— 返回 Pod 列表再进来，这里总是 ref(true) →
+// jumpToBottom，读者读到一半的东西被扔回尾部。有记忆 = 这次是「回来继续
+// 读」，自动跟随关着进来；没有记忆则 follower 语义不变。
+const logSessionKey = STORAGE_KEYS.sessionLogScroll(
+  cluster.activeCluster ?? '', namespace.value, name.value,
+)
+const hadLogMemory = readJson<unknown>('session', logSessionKey, null) !== null
+const logAutoFollow = ref(!hadLogMemory)
 
 /**
  * 日志面板的 ref —— AI 答案里的引用角标要跳到它里面。
@@ -283,11 +294,24 @@ watch(() => ai.citeSeq, (n) => {
   })
 })
 
+/**
+ * 这个 Pod 的日志窗口是否拉宽过（loadEarlier → 5000 行）。**声明在
+ * usePodLogs 之前** —— tailLines 的初值读它（同文件的 TDZ 坑：
+ * 「声明必须在 pod 之后」的注释记的是同一类事故）。
+ *
+ * 拉宽过这件事本身要记着（sessionStorage，同阅读记忆的寿命）：重进页面
+ * 窗口若归回 500 行，记忆里那组不在缓冲里，恢复必然落空。
+ */
+const logWidenedKey = STORAGE_KEYS.sessionLogWidened(
+  cluster.activeCluster ?? '', namespace.value, name.value,
+)
+const logWidened = ref(readItem('session', logWidenedKey) === '1')
+
 const { lines: logLines, unreadCount, error: logError, errorPermission: logErrorPermission, start: logStart, loadEarlier: logLoadEarlier } = usePodLogs({
   cluster, namespace, name, enabled: logsTabActive,
   streaming: logStreaming,
   autoFollow: logAutoFollow,
-  tailLines: LOG_TAIL,
+  tailLines: logWidened.value ? LOG_TAIL_WIDE : LOG_TAIL,
   since: logSince,
 })
 
@@ -296,9 +320,9 @@ const { lines: logLines, unreadCount, error: logError, errorPermission: logError
  *
  * 只给一次 —— 再点没有更多可拿，把按钮藏掉比留一个没用的按钮诚实。
  */
-const logWidened = ref(false)
 function loadEarlierLogs() {
   logWidened.value = true
+  writeItem('session', logWidenedKey, '1')
   void logLoadEarlier()
 }
 

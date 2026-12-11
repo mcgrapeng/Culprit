@@ -84,6 +84,17 @@ export const STORAGE_KEYS = {
     `culprit:log-scroll:${cluster}:${namespace}:${pod}`,
 
   /**
+   * 这个 Pod 的日志窗口是否拉宽过（loadEarlier → 5000 行）。
+   *
+   * 阅读位置的记忆只在**窗口还在**时才落得回去：读者读的是加宽后的深处，
+   * 重进页面若窗口归回 500 行，记忆里那组根本不在缓冲里，恢复必然落空。
+   * 和 `sessionLogScroll` 同寿命（sessionStorage）、同三个维度、同一个
+   * 理由：「这一轮排错」的上下文。
+   */
+  sessionLogWidened: (cluster: string, namespace: string, pod: string) =>
+    `culprit:log-widened:${cluster}:${namespace}:${pod}`,
+
+  /**
    * LogViewer 的**筛选**（级别档位 / 未识别 / 容器 / 搜索词）。
    *
    * 同一个键结构、同样三个维度。
