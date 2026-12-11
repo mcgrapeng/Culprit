@@ -50,6 +50,11 @@ const props = withDefaults(defineProps<{
    */
   what?: string
   next?: string
+  /**
+   * 无障碍名整体覆盖，给「这个词属于谁 + 是多少次」这种要带上**数量**的
+   * 场合（如「频繁重启：已重启 284 次」）。不给就用默认三段式。
+   */
+  ariaLabelHint?: string
   class?: string
 }>(), {
   tone: 'neutral',
@@ -106,7 +111,8 @@ const explainLabel = computed(() =>
 )
 // 名实要对得上：只给了显式解释时，入口短语也说「看这个词」。
 const ariaLabel = computed(() =>
-  [props.context, props.term, explainLabel.value].filter(Boolean).join('：'),
+  props.ariaLabelHint
+  ?? [props.context, props.term, explainLabel.value].filter(Boolean).join('：'),
 )
 /**
  * 这枚芯片的 class。按钮**就是**芯片本身——不套一层 StatusChip。

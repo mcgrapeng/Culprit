@@ -285,17 +285,28 @@ function nodeShown(p: PodOut) {
  * 有 pod 级 reason 时那句话已经由 ReasonChip 说了（CrashLoopBackOff），
  * 这里只补还没有话可说的那些。重启轴用 ReasonChip（可点开看解释，和详情
  * 页同一个入口），容器轴用「需要人看一眼」。
+ *
+ * 造词的解释必须自带 what/next：「频繁重启」不在 lib/k8sTerms 的 K8s 词典
+ * 里，不给解释的话 ReasonChip 会退化成纯文本 `<span>` —— 一个长得和可点
+ * 芯片一模一样却点不动的东西（2026-12-12 八维度审查 05-P1-1：注释声称
+ * 「可点开看解释」，调用点却没传，点它穿透到行的导航）。
  */
-function verdictWord(p: PodOut): { term: string; explain: boolean } | null {
+function verdictWord(p: PodOut): { term: string; explain: boolean; what?: string; next?: string; label?: string } | null {
   if (!podNeedsAttention(p) || p.reason) return null
   return podVerdictKind(p) === 'restarts'
-    ? { term: t('verdict.frequentRestarts'), explain: true }
+    ? {
+        term: t('verdict.frequentRestarts'),
+        explain: true,
+        what: t('verdict.frequentRestartsWhat'),
+        next: t('verdict.frequentRestartsNext'),
+        label: t('verdict.frequentRestartsLabel', { count: p.restart_count }),
+      }
     : { term: t('pods.filterWatch'), explain: false }
 }
 
 // ponytail: 和 rowClassMap 同一个模式 —— 模板里每行调三次就是 300 次/渲染。
 const verdictWordMap = computed(() => {
-  const m = new Map<string, { term: string; explain: boolean } | null>()
+  const m = new Map<string, { term: string; explain: boolean; what?: string; next?: string; label?: string } | null>()
   for (const p of data.value.items) m.set(`${p.namespace}/${p.name}`, verdictWord(p))
   return m
 })
@@ -1079,6 +1090,9 @@ const emptyDescription = computed(() => {
                     v-if="wordOf(row)?.explain"
                     :term="wordOf(row)!.term"
                     :context="row.name"
+                    :what="wordOf(row)!.what"
+                    :next="wordOf(row)!.next"
+                    :aria-label-hint="wordOf(row)!.label"
                     tone="warning"
                     size="sm"
                   />
@@ -1171,19 +1185,31 @@ const emptyDescription = computed(() => {
       <!-- 平板 / 手机: 卡片列表 (Audit §14.1) -->
       <!-- Was `!loading && ...`: every filter change hid the entire card list
            on mobile while the refetch was in flight. Same flash as the table. -->
+      <!--
+        卡片是 div + 名字一个真按钮，不是整卡一个大按钮。
+
+        ReasonChip 是 <button>（弹层触发器），按钮套按钮是非法嵌套（axe
+        nested-interactive serious）—— 2026-12-12 八维度审查 05-P1-3 的
+        结构约束。和桌面表格同一套分工：容器管点按（整卡可点），名字是
+        唯一键盘入口，芯片 @click.stop 自己消费自己的点击。名字从
+        `<button>` 里的装饰文本变成按钮本身，行内可复制、可聚焦。
+      -->
       <div v-if="data.items.length > 0" class="md:hidden divide-y divide-border" :class="loading && 'stale-dim'">
-        <button
+        <div
           v-for="row in pagedPods"
           :key="`${row.namespace}/${row.name}`"
-          type="button"
-          class="w-full text-left p-3 active:bg-muted/60 transition-colors ease-app dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:ring-offset-0"
+          class="p-3 cursor-pointer active:bg-muted/60 transition-colors ease-app dur-fast"
           :class="clsOf(row)"
-          :aria-label="t('pods.viewDetail', { name: row.name })"
           @click="open(row)"
         >
           <div class="flex items-start justify-between gap-2 mb-1">
             <div class="min-w-0 flex-1">
-              <div class="font-mono text-sm text-foreground truncate">{{ row.name }}</div>
+              <button
+                type="button"
+                class="block w-full text-left font-mono text-sm text-foreground truncate rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                :aria-label="t('pods.viewDetail', { name: row.name })"
+                @click.stop="open(row)"
+              >{{ row.name }}</button>
               <div v-if="row.owner_kind" class="text-xs text-muted-foreground font-mono truncate">
                 {{ row.owner_kind }}/{{ row.owner_name }}
               </div>
@@ -1197,11 +1223,24 @@ const emptyDescription = computed(() => {
               <!-- 健康行的「无事」标记，和桌面表格同一句话。 -->
               <span class="text-muted-foreground/60 tabular-nums" aria-hidden="true">—</span>
             </template>
+            <!-- pod 级 reason：桌面表格有，手机卡片原来没有 —— 坏掉的行
+                 在 390px 上只剩颜色，拿去敲 kubectl 的那个串无处可寻
+                 （05-P1-2）。两个互斥：有 reason 时 verdictWord 为 null。 -->
+            <ReasonChip
+              v-if="row.reason"
+              :term="row.reason"
+              :context="row.name"
+              tone="error"
+              size="xs"
+            />
             <!-- 判定的那句话，和桌面表格同一句。 -->
             <ReasonChip
-              v-if="wordOf(row)?.explain"
+              v-else-if="wordOf(row)?.explain"
               :term="wordOf(row)!.term"
               :context="row.name"
+              :what="wordOf(row)!.what"
+              :next="wordOf(row)!.next"
+              :aria-label-hint="wordOf(row)!.label"
               tone="warning"
               size="xs"
             />
@@ -1233,9 +1272,9 @@ const emptyDescription = computed(() => {
             <!--
               role="img" 不是装饰：没有 role 的元素上写 aria-label 会被
               读屏丢掉（generic 不允许命名）。而这一组点恰恰是手机上唯一
-              的故障信号 —— 卡片外层是 <button aria-label="查看 X 详情">，
-              按钮名覆盖了内容名，容器信息只以 generic 的身份残留。
-              给它 role="img"，它就成为一块有名有姓的图形。
+              的故障信号。给它 role="img"，它就成为一块有名有姓的图形，
+              不再依赖外层元素的名字覆盖（旧版外层是整卡一个 <button>，
+              按钮名覆盖了内容名）。
             -->
             <span
               role="img"
@@ -1251,7 +1290,7 @@ const emptyDescription = computed(() => {
               />
             </span>
           </div>
-        </button>
+        </div>
       </div>
 
       <!-- Pagination footer -->
