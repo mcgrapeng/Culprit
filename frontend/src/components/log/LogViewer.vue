@@ -144,8 +144,8 @@ const search = ref('')
  * 自相矛盾的行。合成一个，两者永远一致。
  *
  * 输入框仍然绑 `search`（逐字符立即回显，没有输入延迟），只是重活跟
- * 120ms 后的这个词走。120ms 是 SSE flush 的合批周期（usePodLogs），两个
- * 合批周期对齐。
+ * 120ms 后的这个词走。120ms 比 usePodLogs 的 SSE 合批周期（100ms）略长 ——
+ * 一个合批窗内至多触发一轮重过滤，不会边筛边看到结果叠加地跳。
  */
 const appliedSearch = ref('')
 // 查询模式开关：正则 / 区分大小写 —— 是**模式**不是筛选（不进
@@ -156,7 +156,8 @@ const regexInvalid = computed(() =>
   hasInvalidRegex(appliedSearch.value, { caseSensitive: caseSensitive.value, regex: regexMode.value }),
 )
 /**
- * 120ms 是 SSE flush 的合批周期（usePodLogs），两个合批周期对齐。
+ * 120ms 比 SSE flush 的合批周期（100ms，usePodLogs 的 `setTimeout(flush, 100)`）
+ * 略长 —— 一个合批窗内至多一轮重过滤。
  *
  * maxWait：读者持续输入（拼音逐字、边想边打、按住退格）时每次按键都会重置
  * trailing 窗口，纯 debounce 会让结果**永远不更新** —— 输入框里是新词，屏幕上
@@ -2210,9 +2211,10 @@ function groupFlashes(group: Group): boolean {
 /**
  * 到达闪光：动画，或减少动态效果下的静态色块。
  *
- * 全局的 `animation-duration: 0.01ms`（prefers-reduced-motion）把 400ms 的
- * 闪光压成看不见 ——「新错误行到达」的反馈整个消失。减少动态效果去掉的
- * 是运动，不是状态：同一扇窗口里换成静态色块，窗口结束同样消失。
+ * 旧注释说「全局 0.01ms 把闪光压成看不见」—— 那个方案已废（它把状态反馈
+ * 一起砍没了，见 DESIGN.md 的 Reduced-Motion Rule）。现在的 CSS 是白名单
+ * 方案，**不**全局压 animation-duration，所以这里由 JS 检测偏好：减少动态
+ * 效果去掉的是运动，不是状态 —— 换成静态色块，窗口结束同样消失。
  */
 function arrivalFlashClass(group: Group): string {
   if (!groupFlashes(group)) return ''
@@ -4064,8 +4066,10 @@ const helpRows = computed(() => [
 
   键盘（`:focus-visible`）不加延迟：Tab 过来是一个已经完成的动作。
 
-  减少动态效果下 `animation-duration` 被压到 0.01ms，但 `animation-delay` 不在
-  那条媒体查询里 —— 延迟照旧，backwards 照旧隐藏。行为不变。
+  减少动态效果下这条 reveal 不受影响也不需要被影响：它只有 1ms 的过渡
+  本质是「延迟 250ms 后显形」（display 切换才是真正的显隐），任何偏好下
+  都没有可感知的运动。reduced-motion 的白名单方案不碰 animation-duration
+  （全局压时长会把状态反馈一起砍掉）。
 */
 .fold-tip {
   display: none;

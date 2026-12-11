@@ -294,15 +294,16 @@ components:
 
 ## Motion & Interaction
 
-**一句话：动效只在状态变化时发生。** 这个产品是每天用八小时的工具，不是落地页 —— 入场编排、瀑布错峰、常驻循环都是噪音。全站只有一条曲线和三个时长。
+**一句话：动效只在状态变化时发生。** 这个产品是每天用八小时的工具，不是落地页 —— 入场编排、瀑布错峰、常驻循环都是噪音。全站只有一条曲线和三个基准时长（另有两个登记在案的例外，见下）。
 
 ### Tokens
 
 - **`--ease`** = `cubic-bezier(0.16, 1, 0.3, 1)`（expo-out）：**全站唯一的进场曲线**。悬停、按下、浮层入场都走它。
-- **`--ease-exit`** = `cubic-bezier(0.4, 0, 1, 1)`：退场专用。进场是「到位」，退场是「撤掉」，同一条曲线会让关闭显得拖。
+- **`--ease-exit`** = `cubic-bezier(0.32, 0.72, 0, 1)`：退场专用。进场是「到位」，退场是「撤掉」，同一条曲线会让关闭显得拖。**曾经是 `cubic-bezier(0.4, 0, 1, 1)`** —— 那条曲线 y1=0 起始斜率为 0，是 ease-in 的形状（起步慢、越走越快），与「撤掉要干脆」正好相反；而「退场比进场快」靠的是**时长**（150ms vs 200ms），不是曲线（`main.css` 的实现注释记着这次纠正）。
 - **`--dur-fast`** 120ms：颜色 / 背景 / 边框。
 - **`--dur-base`** 200ms：浮层、面板、值变化。
-- **`--dur-press`** 60ms：按下反馈（`active:scale-[0.98]`）专用。触屏上 `active` 只在手指按着的期间成立，一次点击只有 60–100ms —— 走 120ms 的话收缩常常在手指已抬起时才跑完一半。
+- **按下反馈：即时生效，不过渡。** `active:scale-[0.98]` 不配 transition —— 触屏上 `active` 只在手指按着的期间成立，一次点击只有 60–100ms，任何过渡（包括曾经登记过的 60ms）都只跑得完一半，读者看到的是「按下去之后才慢慢缩回去」。按下要的就是那一下即时的缩。
+- **两个登记的字面值例外**：浮层**退场** 150ms（比进场 200ms 快 —— 「撤掉要干脆」的那半句；`DialogContent` / `SheetContent` 的 `data-[state=closed]:duration-150`）与 tooltip 进场 125ms（`main.css` 的 `tooltip-in`）。它们不进 token 档位：退场时长是 exit 曲线的一部分，tooltip 是一条自己的小动画 —— 但它们被点名在这里，不再是游离值。
 
 浮层的入场 / 退场由 `tailwindcss-animate` 的 `animate-in` / `animate-out` 提供时长，而曲线被 `main.css` 的 `[class*="animate-in"]` / `[class*="animate-out"]` 接到上面两个 token 上（用属性包含匹配，因为 DOM 上的类名其实是 `data-[state=open]:animate-in` 这样的变体形式）。
 
@@ -327,7 +328,7 @@ components:
 
 **The No-Entrance-Choreography Rule.** 列表、卡片、页面都不做入场动画。日志面板的折叠行展开**没有动画**，而这是实测的结果：那里原来有一套 `.fade-fast-*`（opacity + max-height + transform），而它包的那个元素是 `class="contents"`，而 `display: contents` 不生成盒子 —— 三个声明全部无效（`max-height: 0` 下包装器高度不变、`transform` 解析成 `none`、`opacity: 0` 下子行照旧画出）。它从来没生效过，所以连同 `<Transition>` 一起删了，而不是留一套不生效的声明。
 
-**The Reduced-Motion Rule.** `prefers-reduced-motion: reduce` 下全局压 `animation-duration` / `transition-duration` 到 0.01ms **并把 `animation-iteration-count` 压到 1** —— 只压时长不压迭代次数的话，无限动画会变成 0.01ms 一圈的空转：画面不动，CPU 照转。JS 侧也有对应判断：日志滚动与 ERROR 行闪烁在 reduced motion 下改走瞬时 / 静态底色。
+**The Reduced-Motion Rule.** `prefers-reduced-motion: reduce` 下做**三件事**（`main.css` 的实现）：① 过渡白名单只保留颜色与透明度（位移 / 缩放 / 变形一律去掉）；② 浮层的 `enter` / `exit` 与 `value-in` 在这个媒体查询里重定义为 opacity-only（状态反馈不消失，只去掉动的部分）；③ `animation-iteration-count` 压到 1 —— 只压时长不压迭代次数的话，无限动画会变成一圈的空转：画面不动，CPU 照转。**曾经的方案是全局压到 0.01ms**，它把新 ERROR 行的到达闪光这类状态反馈一起砍没了（回归过一次）；「更少、更温和、不是零」才是这条规则要的。JS 侧也有对应判断：日志滚动与 ERROR 行闪烁在 reduced motion 下改走瞬时 / 静态底色。
 
 ## Shapes
 
@@ -375,7 +376,7 @@ components:
 
 - **Shape:** 圆角 `md`（8px）。高度三档：`xs` 28px / `sm` 36px / `default` 40px / `icon` 40×40 / `icon-sm` 36×36 / `icon-xs` 28×28。
 - **Primary:** 反色填充（暗色下 `bg-primary` = 浅色文字底）。用于每屏至多一个主操作。
-- **Hover / Focus:** 悬停变主色 90% 透明度；焦点是 2px `--ring` 环 + 2px 偏移。过渡只走颜色、背景、边框、transform 四项（`transition-[color,background-color,border-color,transform]`），120ms。
+- **Hover / Focus:** 悬停变主色 90% 透明度；焦点是 2px `--ring` 环 + 2px 偏移。过渡只走颜色、背景、边框**三项**（`transition-[color,background-color,border-color]`），120ms。按下反馈不走过渡 —— 它是独立的 `scale` 属性、即时生效（见 Motion 的 Tokens）。
 - **按下:** `active:scale-[0.98)`——触觉反馈，但不位移。
 - **Secondary / Ghost / Outline:** outline 是描边按钮（工具栏、卡片里），ghost 无描边（图标按钮），secondary 是次级填充。
 
