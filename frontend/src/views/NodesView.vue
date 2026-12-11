@@ -2,14 +2,16 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { RefreshCw, Server, Search, X } from '@lucide/vue'
+import { RefreshCw, Server, Search, X, Box, Cpu, MemoryStick } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import StatCard from '@/components/common/StatCard.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { cn, parseCPU, parseMemory, formatMillicores, formatMiB } from '@/lib/utils'
 import { nodesApi } from '@/api/endpoints'
@@ -278,22 +280,18 @@ function podOverCount(n: NodeOut): number {
       vanish on every cluster / namespace refetch and pop back. Same flash as
       the pods table and the log panel.
 
-      总量降级成一行小字，不再是三张 30px 数字的卡。
-
-      DESIGN.md 的设计论文拒绝的正是「侧边栏 + 卡片画廊 + 空卡片里一个大
-      数字」，这一页原来三样全占。数字还在，只是不再是全页最重的形状 ——
-      这一页该回答的是「哪个节点要人看一眼」，不是「集群有几个节点」。
-
-      这三个数仍然是**集群**的事实，不受筛选影响（筛选只决定下面显示哪几
-      行）。未就绪为 0 时不出声：无事可报就别报，和状态胶囊同一条规则。
+      三张统计卡回来了：之前降级成一行小字是把「一眼扫到总量」的能力丢了，
+      而数字卡本来就是这一页形态的一部分。未就绪为 0 时的 hint 不出声（无事
+      可报就别报），三个数仍然是集群的事实，不受筛选影响。
     -->
-    <div v-if="nodes.length" class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-      <span>{{ t('nodes.statTotal') }} <span class="font-medium text-foreground tabular-nums">{{ nodes.length }}</span></span>
-      <span aria-hidden="true" class="opacity-30">·</span>
-      <span>{{ t('nodes.statReady') }} <span class="font-medium text-foreground tabular-nums">{{ ready }}</span></span>
-      <span v-if="notReady" class="text-warning">{{ t('nodes.statReadyHint', { count: notReady }) }}</span>
-      <span aria-hidden="true" class="opacity-30">·</span>
-      <span>{{ t('nodes.statPods') }} <span class="font-medium text-foreground tabular-nums">{{ totalPods }}</span></span>
+    <div v-if="nodes.length" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <StatCard :label="t('nodes.statTotal')" :value="nodes.length" />
+      <StatCard
+        :label="t('nodes.statReady')"
+        :value="ready"
+        :hint="notReady ? t('nodes.statReadyHint', { count: notReady }) : undefined"
+      />
+      <StatCard :label="t('nodes.statPods')" :value="totalPods" />
     </div>
 
     <!--
@@ -342,7 +340,7 @@ function podOverCount(n: NodeOut): number {
           @update:model-value="(v) => (searchQuery = String(v))"
           :placeholder="t('nodes.searchPlaceholder')"
           :aria-label="t('nodes.searchLabel')"
-          class="pl-8 pr-8 h-8 text-xs"
+          class="pl-8 pr-8 h-8 text-xs coarse:h-9"
         />
         <!-- 24×24 的真实盒子（WCAG 2.5.8），不是裸图标。 -->
         <button
@@ -380,79 +378,80 @@ function podOverCount(n: NodeOut): number {
     <ErrorState v-else-if="error && !nodes.length" :message="error" @retry="load" />
 
     <!--
-      节点是**判定行**，不是卡片画廊。
+      节点卡片画廊。
 
-      这一页原来穿的正是设计论文拒绝的戏服：四卡画廊 + 空卡片里一个大数字。
-      而且两张卡的名字都截断成 `izuf61fgelb6a8mse0avp…` —— 谁是谁分不出来，
-      而真实名字只差最后一个字符。
-
-      和 Pod 列表同一套排布：一枚严重度格子说判定（Verdict Cell Rule：同一个
-      对象在全局只有一种颜色），名字是身份（完整，不截断），容量是等宽数字。
-      一个产品不该有两套家具。
+      名字是身份：**完整，不截断** —— 两张卡的名字曾经都截断成
+      `izuf61fgelb6a8mse0avp…`，而真实名字只差最后一个字符（行列表版修对
+      的这件事在卡片里同样成立：`break-all` 换行不丢字）。判定仍然由严重度
+      格子 + 芯片说（Verdict Cell Rule）。卡片尺寸 `auto-fill minmax(300px)`：
+      四个节点一行放得下，1024 以下照旧换行，不留三列网格的空洞。
     -->
-    <ul
+    <div
       v-else-if="nodeDisplays.length"
-      class="divide-y divide-border border border-border rounded-md overflow-hidden"
+      class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4"
     >
-      <li
+      <Card
         v-for="d in nodeDisplays"
         :key="d.node.name"
-        class="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 transition-colors ease-app dur-fast hover:bg-muted/40"
+        class="p-0 overflow-hidden transition-colors ease-app dur-fast hover:border-foreground/20"
       >
-        <!-- 判定格子：与 Pod 详情的病历条、日志行同一套四色。 -->
-        <span class="acuity-cell shrink-0 self-start mt-1.5" :class="nodeAcuityClass(d)" aria-hidden="true" />
+        <CardContent class="p-5 space-y-4">
+          <!-- 名字 + 状态 + 判定：完整名字不截断，判定格子与 Pod 行同一套四色。 -->
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="acuity-cell shrink-0 mt-1" :class="nodeAcuityClass(d)" aria-hidden="true" />
+              <h2 class="text-base font-semibold font-mono text-foreground break-all" :title="d.node.name">{{ d.node.name }}</h2>
+            </div>
+            <StatusChip
+              :tone="d.node.status === 'Ready' ? 'success' : 'error'"
+              :label="d.node.status"
+              dot
+              class="shrink-0"
+            />
+          </div>
 
-        <!-- 身份。完整名字，不截断 —— 两个节点可能只差最后一个字符。 -->
-        <div class="min-w-0 flex-1 basis-full sm:basis-auto">
-          <h2 class="font-mono text-sm font-semibold text-foreground break-all">{{ d.node.name }}</h2>
-          <div class="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-            <span v-if="d.node.roles.length" class="font-mono">{{ d.node.roles.join(', ') }}</span>
+          <!-- 有事要说就出声：判定芯片（同一套 StatusChip，同一套 chip.ts）。 -->
+          <div v-if="nodeIssue(d)" class="flex">
+            <StatusChip
+              :tone="nodeIssue(d)!.kind === 'critical' ? 'error' : 'warning'"
+              :label="nodeIssue(d)!.label"
+            />
+          </div>
+
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span v-if="d.node.roles.length" class="font-mono whitespace-nowrap">{{ d.node.roles.join(', ') }}</span>
             <span v-if="d.node.roles.length" class="opacity-30" aria-hidden="true">·</span>
             <!-- 后端给的就是 kubelet 的原样字符串（v1.29.9），模板不再加 v。 -->
-            <span class="font-mono">{{ d.node.kubelet_version }}</span>
+            <span class="font-mono whitespace-nowrap">{{ d.node.kubelet_version }}</span>
             <span class="opacity-30" aria-hidden="true">·</span>
-            <span class="tabular-nums">{{ d.node.age ?? '—' }}</span>
+            <span class="tabular-nums whitespace-nowrap">{{ d.node.age ?? '—' }}</span>
           </div>
-        </div>
 
-        <!-- 判定说话：状态 + 有事要说的那一句。没事就只有状态胶囊。 -->
-        <div class="flex flex-wrap items-center gap-2 shrink-0">
-          <StatusChip
-            :tone="d.node.status === 'Ready' ? 'success' : 'error'"
-            :label="d.node.status"
-            dot
-          />
-          <StatusChip
-            v-if="nodeIssue(d)"
-            :tone="nodeIssue(d)!.kind === 'critical' ? 'error' : 'warning'"
-            :label="nodeIssue(d)!.label"
-          />
-        </div>
-
-        <!--
-          容量：等宽数字。只有 Pod 利用率有真数据（pod_count / allocatable），
-          所以只有它留一根细条；CPU/内存没有 metrics-server，画条会让人以为
-          那是使用率。
-
-          规格行只给一个数，不摆「可分配 / 总」：X/Y 会被读成使用率，而它是
-          容量比，零诊断价值 —— 会被读错的数字比没有数字更糟。可分配余量不足
-          是真信号，它由上面那枚判定芯片说。
-        -->
-        <div class="flex items-start gap-x-4 gap-y-1 text-xs tabular-nums shrink-0 sm:ml-auto">
+          <!-- Pod 数：核心指标。上限是集群事实（allocatable.pods），拿不到就不编。 -->
           <div>
-            <div class="flex items-baseline gap-1.5">
-              <span class="text-muted-foreground">Pods</span>
-              <!-- 上限是集群事实（kubelet --max-pods，取自 allocatable.pods），
-                   不是常量。拿不到就不编一个 110 再当事实断言（各集群 30/110/
-                   250 不等），只显示实际数。这句话解释它从哪来。 -->
+            <div class="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Box :size="12" :stroke-width="1.75" aria-hidden="true" />
+              Pods
+              <span class="text-xs">{{ t('nodes.podsRunning') }}</span>
+            </div>
+            <div class="mt-1 flex items-baseline gap-2">
               <span
-                :class="podOverloaded(d.node) ? 'text-warning font-semibold' : 'text-foreground'"
-                :title="d.node.allocatable_pods ? t('nodes.podCapTitle', { max: d.node.allocatable_pods }) : undefined"
+                :class="cn(
+                  'text-3xl font-bold tabular-nums leading-none',
+                  podOverloaded(d.node) ? 'text-warning' : 'text-foreground',
+                )"
               >
-                {{ d.node.pod_count }}<span class="text-muted-foreground font-normal"> / {{ d.node.allocatable_pods ?? '—' }}</span>
+                {{ d.node.pod_count }}<span
+                  v-if="d.node.allocatable_pods"
+                  class="text-sm text-muted-foreground font-normal"
+                  :title="t('nodes.podCapTitle', { max: d.node.allocatable_pods })"
+                > / {{ d.node.allocatable_pods }} {{ t('nodes.podCap') }}</span>
               </span>
             </div>
-            <div v-if="d.node.allocatable_pods" class="mt-1 h-1 w-16 bg-muted rounded-full overflow-hidden">
+            <div v-if="podOverloaded(d.node)" class="mt-1 text-xs text-warning">
+              {{ t('nodes.podOverCap', { count: podOverCount(d.node) }) }}
+            </div>
+            <div v-if="d.node.allocatable_pods" class="mt-2 h-1 bg-muted rounded-full overflow-hidden">
               <div
                 :class="cn(
                   // 正常容量走中性灰，超限走琥珀 —— 正常的那根不该是全页最重的形状。
@@ -462,21 +461,24 @@ function podOverCount(n: NodeOut): number {
                 :style="{ width: `${podPct(d.node)}%` }"
               />
             </div>
-            <div v-if="podOverloaded(d.node)" class="mt-1 max-w-[13rem] text-xs text-warning">
-              {{ t('nodes.podOverCap', { count: podOverCount(d.node) }) }}
+          </div>
+
+          <!-- 规格表：一个数字，不摆「可分配/总」—— X/Y 会被读成使用率。 -->
+          <div class="pt-3 border-t border-border space-y-2">
+            <div class="flex items-center gap-2 text-xs">
+              <Cpu :size="12" :stroke-width="1.75" class="text-muted-foreground shrink-0" aria-hidden="true" />
+              <span class="text-muted-foreground w-14 shrink-0">CPU</span>
+              <span class="ml-auto font-mono tabular-nums">{{ d.cpu.cap }}</span>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <MemoryStick :size="12" :stroke-width="1.75" class="text-muted-foreground shrink-0" aria-hidden="true" />
+              <span class="text-muted-foreground w-14 shrink-0">{{ t('nodes.memory') }}</span>
+              <span class="ml-auto font-mono tabular-nums">{{ d.mem.cap }}</span>
             </div>
           </div>
-          <div class="flex items-baseline gap-1.5">
-            <span class="text-muted-foreground">CPU</span>
-            <span class="font-mono text-foreground">{{ d.cpu.cap }}</span>
-          </div>
-          <div class="flex items-baseline gap-1.5">
-            <span class="text-muted-foreground">{{ t('nodes.memory') }}</span>
-            <span class="font-mono text-foreground">{{ d.mem.cap }}</span>
-          </div>
-        </div>
-      </li>
-    </ul>
+        </CardContent>
+      </Card>
+    </div>
 
     <LoadingState v-else-if="!nodes.length && loading" :message="t('nodes.loading')" />
     <!--
