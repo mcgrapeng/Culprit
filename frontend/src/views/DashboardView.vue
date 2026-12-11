@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RefreshCw, AlertCircle, Activity, AlertTriangle, ChevronRight, Inbox, Bot } from '@lucide/vue'
+import { RefreshCw, AlertCircle, Activity, AlertTriangle, ChevronRight, Inbox, Bot, Box } from '@lucide/vue'
 import { podsApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useAiStore } from '@/stores/ai'
@@ -10,15 +10,15 @@ import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { useRelativeTime } from '@/composables/useRelativeTime'
 import PageHeader from '@/components/common/PageHeader.vue'
 import ReasonChip from '@/components/common/ReasonChip.vue'
+import PodStatusPill from '@/components/pod/PodStatusPill.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn, formatNumber } from '@/lib/utils'
 import { isNoisyRestarts } from '@/lib/restart'
-import { restartCountOf, verdictBuckets } from '@/lib/podVerdict'
-import PodStatusPill from '@/components/pod/PodStatusPill.vue'
+import { restartCountOf, verdictBuckets, podAcuityClass, podNeedsStatusChip, podVerdictRank, podVerdictTone } from '@/lib/podVerdict'
+import { shortenMiddle } from '@/lib/podName'
 import PhaseBar, { type PhaseSlice } from '@/components/common/PhaseBar.vue'
 import RestartList from '@/components/common/RestartList.vue'
-import EmptyState from '@/components/common/EmptyState.vue'
 import type { DashboardOut } from '@/api/types'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -125,6 +125,33 @@ const podList = usePodList({
   search: podSearch,
 })
 const verdict = computed(() => verdictBuckets(podList.data.value.items))
+
+/**
+ * 「现在在跑」—— 健康态下这一屏真正读的东西。
+ *
+ * 分诊板回答「先看谁」；答案是「没有人」的时候，读者接下来要的是「那现在
+ * 什么在跑」。以前这一屏的回答是两个安静盒子加一整屏黑 —— 2026-12-12
+ * 用户看了截图说「首页信息很空 很丑」。空态本身没错，错的是空态之外什么
+ * 都没有。
+ *
+ * 零新增请求：这份清单就是 `podList`（行动行的判定已经取过的那份 /pods，
+ * 与 Pods 页共享 30 秒缓存），只是排个序截前 8。行语言和 Pod 列表同一套
+ * （The Verdict Cell Rule）：一枚判定格子 + 名字（shortenMiddle 保尾，
+ * 名字是读者拿去敲 kubectl 的字面量）+ 状态胶囊只在有话可说时出 + 重启
+ * 数等宽数字。
+ */
+const runningPods = computed(() => {
+  const list = [...podList.data.value.items]
+  list.sort((a, b) =>
+    podVerdictRank(b) - podVerdictRank(a) ||
+    restartCountOf(b) - restartCountOf(a) ||
+    a.name.localeCompare(b.name),
+  )
+  return list.slice(0, 8)
+})
+const runningTotal = computed(() => podList.data.value.items.length)
+/** 加载中不报「没有 Pod」—— 读不到 ≠ 没有。 */
+const runningQuiet = computed(() => !podList.loading.value && runningPods.value.length === 0)
 
 /**
  * 屏幕上那份快照是不是正在被换成另一个范围。
@@ -686,6 +713,64 @@ const recentActivity = computed(() => {
     </section>
 
     <!--
+      「现在在跑」清单。
+
+      健康态下分诊板的回答是「没有人」，下一个问题是「那现在什么在跑」——
+      以前答完前半个屏幕就空了（两个安静盒子 + 一整屏黑）。这里把真实的
+      负载清单放上来：数据就是 podList（行动行已经取过的那份 /pods），零
+      新增请求。它不是被删掉的那三张数字卡的复活：数字卡是把上面已经说
+      过的数字再念一遍，这里说的是每一行工作负载自己。
+    -->
+    <section class="mb-6" :class="staleScope && 'stale-dim'">
+      <h2 class="text-base font-semibold mb-3 flex items-center gap-2">
+        <Box :size="16" :stroke-width="1.75" aria-hidden="true" />
+        {{ t('dashboard.nowRunning') }}
+        <router-link
+          v-if="runningTotal"
+          to="/pods"
+          class="ml-auto inline-flex items-center gap-0.5 rounded-sm text-xs font-normal text-muted-foreground transition-colors ease-app dur-fast hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {{ t('dashboard.nowRunningAll', { count: formatNumber(runningTotal) }) }}
+          <ChevronRight :size="12" :stroke-width="1.75" aria-hidden="true" />
+        </router-link>
+      </h2>
+      <Card v-if="runningPods.length" class="p-0 overflow-hidden">
+        <CardContent class="p-0 divide-y divide-border">
+          <router-link
+            v-for="p in runningPods"
+            :key="`${p.namespace}/${p.name}`"
+            :to="{ name: 'pod-detail', params: { namespace: p.namespace, name: p.name } }"
+            class="flex items-center gap-3 px-4 py-2.5 transition-colors ease-app dur-fast hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <!-- 判定格子：与 Pod 列表、病历条、日志行同一套四色。 -->
+            <span class="acuity-cell shrink-0" :class="podAcuityClass(p)" aria-hidden="true" />
+            <!-- 名字不截尾：读者要拿去敲 kubectl（shortenMiddle 两头都保）。 -->
+            <span class="min-w-0 flex-1 truncate font-mono text-sm text-foreground" :title="p.name">{{ shortenMiddle(p.name, 32) }}</span>
+            <!-- 健康行不出声：胶囊只在有话可说时出（含 phase 不是 Running 的）。 -->
+            <PodStatusPill
+              v-if="podNeedsStatusChip(p)"
+              :phase="p.phase"
+              :tone-override="podVerdictTone(p)"
+              class="shrink-0"
+            />
+            <span
+              v-if="restartCountOf(p) > 0"
+              class="shrink-0 tabular-nums text-sm"
+              :class="podVerdictRank(p) > 0 ? 'text-warning font-semibold' : 'text-muted-foreground'"
+            >×{{ restartCountOf(p) }}</span>
+            <span class="hidden shrink-0 font-mono text-xs text-muted-foreground md:inline">{{ p.node ? shortenMiddle(p.node, 24) : '—' }}</span>
+            <span class="shrink-0 text-xs tabular-nums text-muted-foreground">{{ p.age ?? '—' }}</span>
+          </router-link>
+        </CardContent>
+      </Card>
+      <!-- 空态一行，不是大空盒；加载中不说「没有」。 -->
+      <div v-else-if="runningQuiet" class="flex items-center gap-2 py-3 text-sm text-muted-foreground">
+        <Inbox :size="16" :stroke-width="1.75" aria-hidden="true" />
+        {{ t('dashboard.nowRunningEmpty') }}
+      </div>
+    </section>
+
+    <!--
       ponytail: 两张 StatCard 整行删掉。
 
       「告警 25」和上面行动卡里的「25 个 Warning 事件」是同一件事，只隔了
@@ -800,10 +885,15 @@ const recentActivity = computed(() => {
             <AlertTriangle :size="16" :stroke-width="1.75" />
             {{ t('verdict.frequentRestarts') }}
           </h2>
-          <EmptyState
+          <!-- 空态和左边卡同一款：一行安静语。共享 EmptyState 的 py-16 大块
+               在这里就是截图里那个丑盒子 —— 左卡早就改了，这卡漏了。 -->
+          <div
             v-if="noisyRestarts.length === 0"
-            :title="t('dashboard.frequentRestartsEmpty')"
-          />
+            class="flex items-center gap-2 py-3 text-sm text-muted-foreground"
+          >
+            <Inbox :size="16" :stroke-width="1.75" aria-hidden="true" />
+            {{ t('dashboard.frequentRestartsEmpty') }}
+          </div>
           <RestartList v-else :items="noisyRestarts" />
         </CardContent>
       </Card>

@@ -98,7 +98,12 @@ export default {
     recentActivityWindow: 'Last 1h',
     recentActivityEmpty: 'Quiet — no events in the last hour',
     frequentRestarts: 'Frequent restarts',
-    frequentRestartsEmpty: 'None',
+    // Same quiet line as the left card: the empty state is one line, not a
+    // big empty box.
+    frequentRestartsEmpty: 'Quiet — no pods restarting frequently',
+    nowRunning: 'Running now',
+    nowRunningEmpty: 'No pods in this scope',
+    nowRunningAll: 'See all {count} in the pod list',
   },
   // ponytail: verdict vocabulary lives here only — one fact, one wording.
   // See zh-CN.ts. These are the interface's own judgements, not K8s field
