@@ -555,6 +555,27 @@ describe('LogViewer', () => {
     expect(wrapper.text()).not.toContain('连接已断开')
   })
 
+  it('工具栏的播放/暂停跟着 FSM，不在断开时说「暂停」', () => {
+    // 历史接口 500 但 SSE 还开着：streaming=true 且 error 已置 —— 状态栏
+    // 按 FSM 说「连接已断开」，而工具栏曾裸读 streaming 显示 Pause +
+    // 「暂停」。两处给两个答案，正是读者判断「我按的还是工具断了」所依赖
+    // 的两处（04-P2-2）。
+    const wrapper = mount(LogViewer, {
+      props: {
+        lines: [line('info', 'partial')],
+        streaming: true,
+        unreadCount: 0,
+        error: '日志加载失败',
+      },
+      global: { plugins: [i18n] },
+    })
+    expect(wrapper.text()).toContain('连接已断开')
+    // 标签带快捷键后缀（'暂停 (P)' / '继续 (K)'）—— 选择器必须精确匹配。
+    const pauseBtn = wrapper.find('button[aria-label="暂停 (P)"]')
+    expect(pauseBtn.exists(), '断开时工具栏不该提供「暂停」').toBe(false)
+    expect(wrapper.find('button[aria-label="继续 (K)"]').exists()).toBe(true)
+  })
+
   it('keeps the export actions in the overflow menu, enabled when there is something to export', async () => {
     // 复制 / 下载从工具栏的图标挪进了「⋯」菜单：它们是导出，不是值班动作，
     // 而 14px 的图标不说明任何事。菜单里每一项都有文字。

@@ -78,12 +78,14 @@ function storageKey(key: string): string {
   return `cached:${key}`
 }
 
-function readCache<T>(key: string, ttl: number): T | null {
+function readCache<T>(key: string, ttl: number): { value: T; ts: number } | null {
   // 缓存读不到 = 当作没有缓存（重新拉一次），不是错误。
+  // ts 必须带回去：它是「这份数据是几点的」的唯一事实 —— 丢了它，调用方
+  // 只好把水合时刻当数据时刻（见 hydrateFromCache）。
   const env = readJson<CacheEnvelope<T> | null>('local', storageKey(key), null)
   if (!env || typeof env.ts !== 'number') return null
   if (Date.now() - env.ts > ttl) return null
-  return env.value
+  return { value: env.value, ts: env.ts }
 }
 
 function writeCache<T>(key: string, value: T, ts: number): void {
@@ -156,8 +158,11 @@ export function useCachedFetch<T>(opts: CachedFetchOptions<T>): CachedFetchHandl
   function hydrateFromCache(): boolean {
     const cached = readCache<T>(key, ttl)
     if (cached === null) return false
-    opts.data.value = cached
-    loadedAt.value = Date.now()
+    opts.data.value = cached.value
+    // 时刻是**快照自己的**，不是现在。曾经盖 Date.now() —— 断网后水合一份
+    // 55 秒前的快照，横幅会说「更新于 1 秒前」，读者把一分钟前的数字当成刚
+    // 拉的（2026-12-12 八维度审查 04-P2-1）。
+    loadedAt.value = cached.ts
     return true
   }
 
