@@ -30,6 +30,7 @@ import {
 import type { ChipTone } from '@/lib/chip'
 import { restartTone } from '@/lib/restart'
 import { usePodList } from '@/composables/usePodList'
+import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { haptic } from '@/domain/services/haptics'
 import { useClusterStore } from '@/stores/cluster'
 import { usePagination } from '@/composables/usePagination'
@@ -100,6 +101,10 @@ const { data, loading, error, errorStatus, errorPermission, stale, scopeOf, relo
   namespace: computed(() => cluster.activeNamespace),
   search,
 })
+// 切回标签页补刷：后台标签页会停更，而这一页没有轮询 —— 切走 40 分钟
+// 回来，表格还是 40 分钟前的，没有任何提示（03-P2-7）。reload 是静默
+// 形态（旧行留屏上、后台换），不会把一屏数据换成 loading。
+useRefreshOnVisible({ refresh: () => reload() })
 
 /**
  * 屏幕上的行不属于当前范围 —— 换集群 / 命名空间后读取失败时。

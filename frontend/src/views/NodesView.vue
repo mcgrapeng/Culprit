@@ -17,6 +17,7 @@ import { cn, parseCPU, parseMemory, formatMillicores, formatMiB } from '@/lib/ut
 import { nodesApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useCachedFetch } from '@/composables/useCachedFetch'
+import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { useStaleNotice } from '@/composables/useStaleNotice'
 import type { NodeOut } from '@/api/types'
 
@@ -75,6 +76,10 @@ async function load() {
   if (ok) stale.markLoaded()
   else if (nodes.value.length > 0) stale.markFailed(error.value)
 }
+
+// 切回标签页补刷（03-P2-7）：这一页没有轮询，后台标签页会停更 —— 切走
+// 再回来，节点容量还是旧的且无提示。load 是静默形态（hydrate + 后台换）。
+useRefreshOnVisible({ refresh: () => load() })
 
 onMounted(load)
 watch(() => cluster.activeCluster, load)

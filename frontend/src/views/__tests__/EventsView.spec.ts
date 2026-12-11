@@ -201,3 +201,46 @@ describe('EventsView event cards', () => {
     expect(card!.classes().join(' ')).not.toContain('border-l-[3px]')
   })
 })
+
+describe('EventsView 切回标签页补刷', () => {
+  it('离开超过阈值回来就重拉一次', async () => {
+    // 03-P2-7：后台标签页会停更，这一页没有轮询 —— 切走 40 分钟回来，
+    // 列表还是旧的且没有任何提示。
+    const { eventsApi } = await import('@/api/endpoints')
+    const list = eventsApi.list as unknown as ReturnType<typeof vi.fn>
+    list.mockClear()
+
+    const realNow = Date.now
+    let offset = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset)
+    const setVisibility = (state: DocumentVisibilityState) =>
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state)
+
+    const w = mount(EventsView, {
+      global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const before = list.mock.calls.length
+
+    setVisibility('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    // 阈值（默认 2 分钟）之内回来：不刷 —— 纯噪声。
+    offset += 30_000
+    setVisibility('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(list.mock.calls.length).toBe(before)
+
+    // 离开 3 分钟：该补刷。
+    setVisibility('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    offset += 180_000
+    setVisibility('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(list.mock.calls.length).toBeGreaterThan(before)
+    w.unmount()
+    vi.restoreAllMocks()
+  })
+})
