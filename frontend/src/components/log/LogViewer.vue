@@ -285,7 +285,12 @@ function restoreScrollMemory(): void {
   const mem = readScrollMemory()
   if (!mem) return
   const idx = groups.value.findIndex((g) => g.key === mem.key)
-  if (idx < 0) return
+  if (idx < 0) {
+    // 跨导航回来：历史是异步回填的，此刻模型里还没有那个组。别丢 ——
+    // 等它到（settle 里解析），读者自己动了再作废（03-P2-9）。
+    pendingRestoreMemory = mem
+    return
+  }
   pendingRestore = { idx, offset: mem.offset }
   applyAnchor({ idx, delta: mem.offset })
 }
@@ -1057,6 +1062,11 @@ function scheduleSettle(anchor: Anchor | null): void {
 // restore is replayed after every model change until the reader takes
 // over.
 let pendingRestore: { idx: number; offset: number } | null = null
+/**
+ * 记忆在手但模型还没有那个组（跨导航：历史还没回填）—— 挂起等它到。
+ * 与 `pendingRestore` 同一条接管规则：读者自己一动就作废。
+ */
+let pendingRestoreMemory: { key: string; offset: number } | null = null
 // Where the reader was, last time the scroller reported a position. A
 // scroll event fires for two reasons: the reader moved, or the content
 // changed size under them. Only the first ends the follow.
@@ -1079,6 +1089,14 @@ function settle(): void {
   if (measureRendered()) {
     rebuildOffsets()
     recomputeVirtualRange()
+  }
+  // 挂起的跨导航记忆：那个组到了就转正为本轮恢复。
+  if (!pendingRestore && pendingRestoreMemory) {
+    const idx = groups.value.findIndex((g) => g.key === pendingRestoreMemory!.key)
+    if (idx >= 0) {
+      pendingRestore = { idx, offset: pendingRestoreMemory.offset }
+      pendingRestoreMemory = null
+    }
   }
   if (pendingRestore) {
     // The restore owns the position until the reader takes over: it is the
@@ -1578,6 +1596,10 @@ function onScroll() {
   // 先读旧值再赋值 —— 下面要拿它判断“这一帧是不是读者自己动的”。
   const readerMoved = Math.abs(top - lastScrollTop) > 0.5
   lastScrollTop = top
+
+  // 挂起的跨导航恢复在读者自己动了之后作废 —— 与已应用的 pendingRestore
+  // 同一条接管规则（校正自身的回声不算读者，corrected 已滤）。
+  if (pendingRestoreMemory && readerMoved && !corrected) pendingRestoreMemory = null
 
   // 滚到头了 —— 内容没有了，一次最轻的确认（和 iOS 滚到头的回弹同一个作用）。
   //

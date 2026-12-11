@@ -49,12 +49,20 @@ vi.mock('@/composables/usePodLogs', async () => {
   const { ref } = await import('vue')
   // One shared ref, so a test can put real lines on the panel before mounting.
   const lines = ref<any[]>([])
+  // 捕获 opts：初值（autoFollow / tailLines）是 PodDetailView 给日志面板的
+  // 契约，跨导航恢复（03-P2-9）就体现在这两个值上。
+  const __captured: { opts: any } = { opts: null }
   return {
-    usePodLogs: () => ({
-      lines, streaming: ref(false), error: ref(null), errorPermission: ref(null),
-      unreadCount: ref(0), start: vi.fn(), close: vi.fn(), clear: vi.fn(),
-    }),
+    usePodLogs: (opts: any) => {
+      __captured.opts = opts
+      return ({
+        lines, streaming: ref(false), error: ref(null), errorPermission: ref(null),
+        unreadCount: ref(0), start: vi.fn(), close: vi.fn(), clear: vi.fn(),
+        loadEarlier: vi.fn(),
+      })
+    },
     __lines: lines,
+    __captured,
   }
 })
 
@@ -422,5 +430,49 @@ describe('PodDetailView 交给 AI 面板的日志', () => {
 
     expect(useAiStore().pod?.logContent).toBe('oldest\nmiddle\nnewest')
     __lines.value = []
+  })
+})
+
+// 03-P2-9：阅读位置的记忆以前只服务「页内 tab 切换」—— 返回列表再进来，
+// logAutoFollow 总是 true（jumpToBottom），拉宽过的窗口也归 500。读者读到
+// 一半的东西被扔回尾部，还得重新「加载更早」再滚一遍。
+describe('PodDetailView 跨导航回来继续读', () => {
+  const SCROLL_KEY = 'culprit:log-scroll:demo-cluster:default:cache-001'
+  const WIDENED_KEY = 'culprit:log-widened:demo-cluster:default:cache-001'
+
+  async function mountAndCapture() {
+    // `__captured` 是 mock 的导出，真实 composable 类型里没有它。
+    const { __captured } = (await import('@/composables/usePodLogs')) as any
+    const wrapper = mount(PodDetailView, {
+      global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n, createPinia()] },
+    })
+    await flushPromises()
+    const opts = (__captured as any).opts
+    wrapper.unmount()
+    return opts
+  }
+
+  beforeEach(() => {
+    sessionStorage.clear()
+  })
+
+  it('有阅读记忆时自动跟随关着进来（回来继续读）', async () => {
+    sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ key: 'g-1', offset: 12 }))
+    const opts = await mountAndCapture()
+    expect(opts.autoFollow.value).toBe(false)
+  })
+
+  it('拉宽过的窗口重进时直接用宽窗口起', async () => {
+    // 记忆里的那组不在 500 行缓冲里 —— 窗口必须跟着恢复，否则恢复落空。
+    sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ key: 'g-1', offset: 12 }))
+    sessionStorage.setItem(WIDENED_KEY, '1')
+    const opts = await mountAndCapture()
+    expect(opts.tailLines).toBe(5000)
+  })
+
+  it('没有记忆时保持跟随语义（进来看最新）', async () => {
+    const opts = await mountAndCapture()
+    expect(opts.autoFollow.value).toBe(true)
+    expect(opts.tailLines).toBe(500)
   })
 })
