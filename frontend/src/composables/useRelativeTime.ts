@@ -17,10 +17,27 @@ const now = ref(Date.now())
 let timer: ReturnType<typeof setInterval> | null = null
 let users = 0
 
+/**
+ * 切回标签页时立刻推一步心跳。
+ *
+ * 后台标签页的定时器被浏览器钳到 ~1 分钟：切走 20 分钟回来，第一眼显示的
+ * 还是「2 分钟前」（相对时间是新鲜度信号，这是在说假话），最长要等下一次
+ * 定时器才自愈。visibilitychange 是可靠的「读者回来了」信号，不受钳制
+ * （03-P2-10，与 useRefreshOnVisible 同一个论证）。
+ */
+function onVisibilityTick() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    now.value = Date.now()
+  }
+}
+
 function acquire() {
   users += 1
   if (timer === null) {
     timer = setInterval(() => { now.value = Date.now() }, 30_000)
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityTick)
+    }
   }
   // 组件卸载时把计数还回去，最后一个用户走了就把定时器停掉 —— 一个
   // 30 秒一次的定时器在测试里会变成「测试没有结束」的红灯。
@@ -32,6 +49,9 @@ function release() {
   if (users === 0 && timer !== null) {
     clearInterval(timer)
     timer = null
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisibilityTick)
+    }
   }
 }
 
