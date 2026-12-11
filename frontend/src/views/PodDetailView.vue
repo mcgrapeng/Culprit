@@ -440,7 +440,13 @@ async function toggleFavorite() {
 const { data: pod, loading, error, errorStatus, reload: load } = useResource<PodOut>(
   () => podsApi.get(cluster.activeCluster!, namespace.value, name.value),
   {
-    watch: () => [name.value, namespace.value],
+    // 集群也在 watch 源里：顶栏的集群选择器在本页未锁，切集群而 name/namespace
+    // 不变时（对比同名 Pod 的场景），事实条必须跟着走。日志侧（usePodLogs）
+    // 的 watch 一直含 activeCluster —— 不在这里补，就会出现「下方日志是 B 集群
+    // 的，上方重启数还是 A 集群的」这种一屏两个答案（DESIGN.md：同一块面板
+    // 不能同时说两种状态）。pod 资源重拉会触发 watch(pod) → syncFavorite()，
+    // 星标随之收敛，不需要额外代码。
+    watch: () => [cluster.activeCluster, name.value, namespace.value],
     skip: () => !name.value,
   },
 )
@@ -487,7 +493,7 @@ const {
   }).then((all) => all.filter(e =>
     e.involved_kind === 'Pod' && e.involved_name === pod.value?.name,
   )),
-  { watch: () => [podNs.value, pod.value?.name], skip: () => !podNs.value || !pod.value },
+  { watch: () => [cluster.activeCluster, podNs.value, pod.value?.name], skip: () => !podNs.value || !pod.value },
 )
 const podEvents = computed(() => podEventsRaw.value ?? [])
 

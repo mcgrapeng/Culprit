@@ -12,8 +12,12 @@ vi.mock('vue-router', async (orig) => {
   }
 })
 
-vi.mock('@/stores/cluster', () => {
-  const reactiveObj: any = { activeCluster: 'demo-cluster', activeNamespace: 'default' }
+vi.mock('@/stores/cluster', async () => {
+  // reactive 而不是裸对象：PodDetailView 的 useResource watch 源里含
+  // `cluster.activeCluster`，裸对象的属性变更不会触发 Vue 的 watch ——
+  // 那样「切集群重拉」的用例会假绿（什么都不断言到）。
+  const { reactive } = await import('vue')
+  const reactiveObj: any = reactive({ activeCluster: 'demo-cluster', activeNamespace: 'default' })
   return { useClusterStore: () => reactiveObj }
 })
 
@@ -62,9 +66,15 @@ import { getI18n } from '@/i18n'
 
 const i18n = getI18n()
 
-beforeEach(() => {
+beforeEach(async () => {
   i18n.global.locale.value = 'zh-CN'
   vi.clearAllMocks()
+  // cluster store 是模块级单例：「切集群」用例改过 activeCluster 之后必须复位，
+  // 否则泄漏到后续用例（syncFavorite 按 cluster 匹配收藏，串了就星标判断错）。
+  const { useClusterStore } = await import('@/stores/cluster')
+  const cluster = useClusterStore() as any
+  cluster.activeCluster = 'demo-cluster'
+  cluster.activeNamespace = 'default'
 })
 
 describe('PodDetailView', () => {
@@ -88,6 +98,23 @@ describe('PodDetailView', () => {
     // h3, so a screen reader's heading list skipped a level: h1 → h3.
     const levels = wrapper.findAll('h1, h2, h3, h4').map((h) => h.element.tagName)
     expect(levels).toEqual(['H1', 'H2'])
+  })
+
+  it('refetches the pod when the active cluster changes', async () => {
+    // 切集群而 name/namespace 不变（对比同名 Pod）时，事实条必须跟着日志走，
+    // 否则一屏两个集群的两个答案（2026-12-12 八维度审查 04-P1）。
+    const { podsApi } = await import('@/api/endpoints')
+    const { useClusterStore } = await import('@/stores/cluster')
+    const cluster = useClusterStore() as any
+    const wrapper = mount(PodDetailView, {
+      global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n, createPinia()] },
+    })
+    await flushPromises()
+    expect(podsApi.get).toHaveBeenCalledWith('demo-cluster', 'default', 'cache-001')
+
+    cluster.activeCluster = 'other-cluster'
+    await flushPromises()
+    expect(podsApi.get).toHaveBeenCalledWith('other-cluster', 'default', 'cache-001')
   })
 
   it('adds the pod to the favorites', async () => {
