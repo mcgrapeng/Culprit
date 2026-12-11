@@ -228,5 +228,13 @@ export default {
   // 所以需要门禁的 hover 家族（侧边栏轨的展开）直接写在 `styles/main.css`
   // 里，包在同一个 `(hover: hover) and (pointer: fine)` 媒体查询中 —— 那里
   // 有完整的理由和逐条规则。
-  plugins: [require('tailwindcss-animate')],
+  plugins: [
+    require('tailwindcss-animate'),
+    // 触屏（粗指针）专用变体：`coarse:h-9` 之类。只看输入方式不看宽度 ——
+    // iPad 也是触屏（同 DESIGN.md 的 Touch-Target Rule）。用途：iOS 对字号
+    // < 16px 的输入框聚焦时放大页面且不回弹，而桌面密度里这些框是 12–14px。
+    // 16px 文字装不进 28px 的紧凑框，所以触屏下高度要一起放（见 LogViewer
+    // 搜索框的 `coarse:h-9`）。
+    ({ addVariant }) => addVariant('coarse', '@media (pointer: coarse)'),
+  ],
 }

@@ -2916,7 +2916,7 @@ const helpRows = computed(() => [
           ref="searchInput"
           v-model="search"
           :placeholder="t('log.searchPlaceholder')"
-          class="pl-8 pr-8 h-7 text-xs"
+          class="pl-8 pr-8 h-7 text-xs coarse:h-9"
           :aria-label="t('log.searchLabel')"
         />
         <!--

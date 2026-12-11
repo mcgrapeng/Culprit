@@ -667,7 +667,7 @@ watch(groups, () => {
             @update:model-value="(v) => (searchQuery = String(v))"
             :placeholder="t('events.searchPlaceholder')"
             :aria-label="t('events.searchLabel')"
-            class="pl-8 pr-8 h-8 text-xs"
+            class="pl-8 pr-8 h-8 text-xs coarse:h-9"
           />
           <!-- 24×24 的真实盒子（WCAG 2.5.8），不是裸图标。 -->
           <button
