@@ -612,3 +612,81 @@ describe('usePodLogs — 时间窗口', () => {
     expect(history).toHaveBeenCalledTimes(2)
   })
 })
+
+// 03-P2-11：硬断（浏览器放弃，readyState CLOSED）后没有任何东西会再试 ——
+// 合盖、切网、网关 502 都是这个状态，恢复延迟 = 读者发现「重试」的时间。
+// 现在按指数退避自动重连（1s/2s/4s…封顶 30s），且重连尝试期间保持
+// 「已断开」—— 不闪成「实时」（DESIGN.md 三态规则）。
+describe('usePodLogs — 硬断后的自动重连', () => {
+  beforeEach(() => {
+    FakeES.instances = []
+    vi.stubGlobal('EventSource', FakeES as unknown as typeof EventSource)
+    vi.useFakeTimers()
+    vi.spyOn(podsApi, 'historyLogs').mockResolvedValue(lines(3))
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  const tick = async () => { await vi.advanceTimersByTimeAsync(0); await Promise.resolve() }
+
+  it('CLOSED 后按退避重开连接，重连期保持「已断开」', async () => {
+    const { api } = mountLogs(ref<string | null>('c1'), ref('ns'), ref('pod'))
+    await tick()
+    expect(FakeES.instances).toHaveLength(1)
+
+    FakeES.instances[0].fail(2) // 浏览器已放弃
+    await tick()
+    expect(api.error.value, '硬断没报出来').not.toBeNull()
+    // 未到退避点：不重试。
+    expect(FakeES.instances).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    await tick()
+    expect(FakeES.instances).toHaveLength(2)
+    // 尝试期间错误不撤 —— 「已断开」是此刻的真相。
+    expect(api.error.value, '重连尝试把错误闪没了').not.toBeNull()
+
+    // 再断一次（未确认）：退避翻倍 —— 1s 窗口不动，2s 才下一次。
+    FakeES.instances[1].fail(2)
+    await vi.advanceTimersByTimeAsync(1000)
+    await tick()
+    expect(FakeES.instances).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(1000)
+    await tick()
+    expect(FakeES.instances).toHaveLength(3)
+  })
+
+  it('连接确认后错误撤，退避级数归零', async () => {
+    const { api } = mountLogs(ref<string | null>('c1'), ref('ns'), ref('pod'))
+    await tick()
+    FakeES.instances[0].fail(2)
+    await vi.advanceTimersByTimeAsync(1000)
+    await tick()
+    expect(FakeES.instances).toHaveLength(2)
+
+    // 新连接确认（后端 15s 心跳）：错误撤。
+    FakeES.instances[1].emit('ping', {})
+    await tick()
+    expect(api.error.value).toBeNull()
+
+    // 再断：归零后从 1s 重来（若没归零，下一次该是 2s）。
+    FakeES.instances[1].fail(2)
+    await vi.advanceTimersByTimeAsync(1000)
+    await tick()
+    expect(FakeES.instances).toHaveLength(3)
+  })
+
+  it('pod 消失的 end 是终态，不重连', async () => {
+    const { api } = mountLogs(ref<string | null>('c1'), ref('ns'), ref('pod'))
+    await tick()
+    FakeES.instances[0].emit('end', {})
+    await tick()
+    expect(api.error.value).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(60_000)
+    await tick()
+    expect(FakeES.instances, '终态被重连了').toHaveLength(1)
+  })
+})

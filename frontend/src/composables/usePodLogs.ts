@@ -147,11 +147,49 @@ export function usePodLogs(opts: UsePodLogsOptions) {
   // history sat unrequested.
   let historyLoaded = false
 
+  /** 硬断后的重连退避状态（见 scheduleRestart）。 */
+  let restartDelayMs = 1000
+  let restartTimer: ReturnType<typeof setTimeout> | null = null
+
   function closeStream() {
     es?.close()
     es = null
     streaming.value = false
     connected.value = false
+    // 挂着的退避重连也要收 —— 换目标 / 切页签 / 面板卸载都走这里，
+    // 而这些时刻都不该再弹起来一次连接。
+    if (restartTimer !== null) {
+      clearTimeout(restartTimer)
+      restartTimer = null
+    }
+  }
+
+  /**
+   * 硬断后的自动重连：指数退避（1s / 2s / 4s… 封顶 30s）。
+   *
+   * 瞬断场景不需要它：浏览器对 EventSource 自带 ~3s 重试，重放窗口靠
+   * `seen` 去重。缺口在硬断（readyState === CLOSED）—— 合盖、切网、
+   * 网关 502 后浏览器已放弃，没有任何东西会再试，恢复延迟 = 读者发现
+   * 「重试」按钮的时间（03-P2-11）。凌晨三点这个延迟是没有上限的。
+   *
+   * **重连尝试期间不说「实时」**：start() 里那句 `error = null` 是给手动
+   * 重试的（读者自己按的，立刻改口）；重连走 reconnect 语义，错误要留到
+   * 连接真的确认（ping / 首条 log）才撤 —— 否则每次尝试都把「已断开」闪
+   * 成「实时」又闪回来，那正是 DESIGN.md 三态规则不许的假话。
+   */
+  function scheduleRestart(): void {
+    if (restartTimer !== null || !alive) return
+    restartTimer = setTimeout(() => {
+      restartTimer = null
+      if (!alive) return
+      void start({ reconnect: true })
+    }, restartDelayMs)
+    restartDelayMs = Math.min(restartDelayMs * 2, 30_000)
+  }
+
+  /** 连接确认（ping / 首条 log）把退避级数归零：下次硬断从 1s 重来。 */
+  function noteConnected(): void {
+    restartDelayMs = 1000
   }
 
   function commitDeferred() {
@@ -183,8 +221,13 @@ export function usePodLogs(opts: UsePodLogsOptions) {
     void start()
   })
 
-  async function start() {
+  async function start(startOpts?: { reconnect?: boolean }) {
     if (!alive || !opts.name.value) return
+    // 手动重试 / 目标切换：挂起的退避重连作废，这一次就是那次重连。
+    if (restartTimer !== null) {
+      clearTimeout(restartTimer)
+      restartTimer = null
+    }
     // The cluster selection is resolved by App.vue on mount, which runs AFTER
     // child setup. Starting before it lands opens a stream against whatever
     // the kubeconfig's current-context happens to be and then immediately
@@ -233,7 +276,9 @@ export function usePodLogs(opts: UsePodLogsOptions) {
     // re-open of the same target it preserves the count, which is what lets
     // the user know unread lines are still waiting when they scroll back up.
     unreadCount.value = deferred.reduce((n, b) => n + b.length, 0)
-    error.value = null
+    // 重连尝试不清错误：「已断开」要留到连接真的确认（ping / 首条 log）
+    // 才改口 —— 手动重试是读者自己按的，立刻改口才诚实（见 scheduleRestart）。
+    if (!startOpts?.reconnect) error.value = null
 
     // Dedup the SSE backlog against what the panel already shows.
     //
@@ -420,6 +465,7 @@ export function usePodLogs(opts: UsePodLogsOptions) {
         if (error.value !== null) error.value = null
         streaming.value = true
         connected.value = true
+        noteConnected()
         const entries = normalizeStreamPayload(JSON.parse((e as MessageEvent).data))
         for (const raw of entries) {
           const container = raw.container || '—'
@@ -444,6 +490,7 @@ export function usePodLogs(opts: UsePodLogsOptions) {
       if (error.value !== null) error.value = null
       streaming.value = true
       connected.value = true
+      noteConnected()
     })
 
     es.addEventListener('end', () => {
@@ -484,6 +531,8 @@ export function usePodLogs(opts: UsePodLogsOptions) {
         streaming.value = false
         if (errorPermission.value) return
         error.value = t('pod.logsDisconnected')
+        // 浏览器已经放弃了 —— 不再有任何自动重试。自己退避重连。
+        scheduleRestart()
       }
     })
   }
