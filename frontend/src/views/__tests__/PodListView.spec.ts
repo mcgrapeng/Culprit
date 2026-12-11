@@ -655,3 +655,69 @@ describe('PodListView — 滚动恢复在真实布局下', () => {
     expect(el.scrollTop).toBeLessThanOrEqual(99999)
   })
 })
+
+// 「频繁重启」是产品造词，不在 K8s 词典里 —— 芯片要是真能点开的解释入口，
+// 而不是长得一样却点不动、点了穿透到行导航的假入口（2026-12-12 八维度
+// 审查 05-P1-1）。手机卡片也必须渲染 pod 级 reason（05-P1-2）。
+describe('PodListView — 判定词在列表里可读、可解释', () => {
+  async function mountWithRows(rows: any[]) {
+    const { podsApi } = await import('@/api/endpoints')
+    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    const w = mount(PodListView, {
+      global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    return w
+  }
+
+  // 重启轴判定：容器全 ready、但重启 284 次 —— verdictWord 的「频繁重启」。
+  const NOISY = {
+    name: 'noisy-1', namespace: 'ns', node: 'n1', pod_ip: '1.1.1.1', phase: 'Running',
+    reason: null, message: null, restart_count: 284, age: '113d', labels: {},
+    owner_kind: 'ReplicaSet', owner_name: 'rs',
+    containers: [{ name: 'c', image: 'i', ready: true, state: 'running', reason: null, restart_count: 284 }],
+  }
+  // 坏在 reason 的行：CrashLoopBackOff 要在卡片里出现（要拿去敲 kubectl 的串）。
+  const BROKEN = {
+    ...NOISY, name: 'broken-1', restart_count: 5, reason: 'CrashLoopBackOff',
+    containers: [{ name: 'c', image: 'i', ready: false, state: 'waiting', reason: 'CrashLoopBackOff', restart_count: 5 }],
+  }
+
+  it('「频繁重启」芯片是可点开的解释入口，不是纯文本', async () => {
+    const w = await mountWithRows([NOISY])
+    const chips = w.findAll('button').filter((b) => b.text().includes('频繁重启'))
+    // 桌面表格 + 手机卡片各一枚。
+    expect(chips.length).toBeGreaterThanOrEqual(1)
+    // 读屏名带上次数（verdict.frequentRestartsLabel，含 {count}）。
+    const label = chips[0].attributes('aria-label') ?? ''
+    expect(label).toContain('284')
+  })
+
+  it('点「频繁重启」芯片弹出解释，而不是穿透到行导航', async () => {
+    const w = await mountWithRows([NOISY])
+    const chip = w.findAll('button').find((b) => b.text().includes('频繁重启'))!
+    await chip.trigger('click')
+    await flushPromises()
+    // 弹层里是 verdict.frequentRestartsWhat 的文案（「重启一过 10 次…」）。
+    expect(document.body.textContent).toContain('重启一过 10 次')
+  })
+
+  it('手机卡片渲染 pod 级 reason', async () => {
+    const w = await mountWithRows([BROKEN])
+    // 卡片区（md:hidden 的容器）里必须有 CrashLoopBackOff 这个串。
+    // 类名里带 `:`，CSS 选择器要转义，直接用属性包含匹配。
+    const card = w.findAll('[class*="md:hidden"]').at(-1)!
+    expect(card.text()).toContain('CrashLoopBackOff')
+  })
+
+  it('手机卡片的芯片不嵌在按钮里（nested-interactive）', async () => {
+    const w = await mountWithRows([BROKEN])
+    // ReasonChip 的触发器是 <button>，不能嵌在另一个 <button> 里。
+    const nested = w.findAll('button button')
+    expect(nested.length).toBe(0)
+    // 名字是卡片的唯一键盘入口。
+    const nameBtn = w.findAll('button').find((b) => b.attributes('aria-label')?.includes('broken-1'))
+    expect(nameBtn?.exists()).toBe(true)
+  })
+})
