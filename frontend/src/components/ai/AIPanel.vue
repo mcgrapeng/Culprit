@@ -66,6 +66,8 @@ const elapsedMs = ref<number | null>(null)
 const answerModel = ref('')
 /** 403 时缺哪个权限——后端说的是对象，直接塞进界面会渲染成 JSON。 */
 const errorPermission = ref<string | null>(null)
+/** 流被干净截断（无 done 帧）：答案在屏上，但可能只是一半（08-P2-1）。 */
+const truncated = ref(false)
 /** 读不到 provider 时缺哪个权限——与「还没配模型」分开。 */
 const providerPermission = ref<string | null>(null)
 
@@ -533,6 +535,7 @@ async function runRequest(): Promise<void> {
   loading.value = true
   error.value = ''
   errorPermission.value = null
+  truncated.value = false
   const started = Date.now()
   try {
     if (ai.mode === 'analyze' && ai.pod) {
@@ -590,6 +593,12 @@ async function runRequest(): Promise<void> {
         // （"Failed to fetch"）—— 中文界面不亮它，说「连不上后端」
         // （08-P2-2）。
         error.value = t('state.networkError')
+      } else if ((e as Error)?.name === 'TruncatedStreamError') {
+        // 流被代理干净地掐断：答案可能只写了一半，而屏幕上看起来像完整的
+        // —— 必须说出来（08-P2-1）。用 status 不用 alert：答案还在，这是
+        // 对它的边界声明，不是新故障。
+        truncated.value = true
+        error.value = t('ai.streamTruncated')
       } else {
         error.value = message ?? e?.message ?? (status ? `HTTP ${status}` : t('ai.analyzeFailed'))
       }
@@ -1058,7 +1067,15 @@ const citedExcerpt = computed<string>(() => {
           </div>
         </div>
 
-        <div v-if="error" class="text-sm text-error" role="alert">
+        <!--
+          截断是「答案可能只有一半」的边界声明，不是新故障 —— role=status、
+          琥珀语气；其余错误照旧 alert。
+        -->
+        <div
+          v-if="error"
+          :class="truncated ? 'text-sm text-warning' : 'text-sm text-error'"
+          :role="truncated ? 'status' : 'alert'"
+        >
           {{ error }}
           <span v-if="errorPermission" class="block mt-1 text-xs text-muted-foreground">
             {{ t('ai.askAdmin', { permission: errorPermission }) }}

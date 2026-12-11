@@ -643,6 +643,8 @@ export default {
     analyzeQuestionHint: '留空则默认分析根因、异常点与建议。也可以就这些行提问——某个时间段、某个错误、某个 trace。',
     scopeLabel: '范围：',
     analyzeFailed: '分析失败',
+    // 流被代理干净掐断（无 done 帧）：答案在屏上，但可能只写了一半。
+    streamTruncated: '连接在答案写完之前断开 —— 下面的答案可能不完整',
     noProvider: '请先在「AI 设置」中配置并启用一个模型',
     // 配好之后能得到什么 —— 这两种问题的上下文来源不同（PRODUCT.md）：
     // 集群级的发集群快照，Pod 日志级的发日志片段。写在这里，让「去配置」

@@ -1,5 +1,5 @@
 import { http } from './client'
-import { readSSE } from './sse'
+import { readSSE, TruncatedStreamError } from './sse'
 import type {
   AIAnalyzeOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
   EventOut, FavoriteOut, LogHistoryOut, LogLineOut,
@@ -199,6 +199,10 @@ export const aiApi = {
         response: { status: resp.status, data: body },
       })
     }
+    // `done` 是后端在 delta 循环收尾处发的终止帧：「结束了但没有 done」= 中间
+    // 的代理把流干净地掐断了 —— 答案可能写了一半，而客户端看到的和正常结束
+    // 一模一样（08-P2-1）。
+    let sawDone = false
     for await (const frame of readSSE(resp)) {
       if (frame.event === 'delta') {
         const { text } = JSON.parse(frame.data) as { text: string }
@@ -206,8 +210,11 @@ export const aiApi = {
       } else if (frame.event === 'error') {
         const { detail } = JSON.parse(frame.data) as { detail: string }
         throw new Error(detail)
+      } else if (frame.event === 'done') {
+        sawDone = true
       }
     }
+    if (!sawDone) throw new TruncatedStreamError()
   },
   analyze: (cluster: string | null, namespace: string, name: string,
              providerId: number, logLines: string[], question: string,
@@ -253,6 +260,10 @@ export const aiApi = {
         response: { status: resp.status, data: body },
       })
     }
+    // `done` 是后端在 delta 循环收尾处发的终止帧：「结束了但没有 done」= 中间
+    // 的代理把流干净地掐断了 —— 答案可能写了一半，而客户端看到的和正常结束
+    // 一模一样（08-P2-1）。
+    let sawDone = false
     for await (const frame of readSSE(resp)) {
       if (frame.event === 'delta') {
         const { text } = JSON.parse(frame.data) as { text: string }
@@ -260,7 +271,10 @@ export const aiApi = {
       } else if (frame.event === 'error') {
         const { detail } = JSON.parse(frame.data) as { detail: string }
         throw new Error(detail)
+      } else if (frame.event === 'done') {
+        sawDone = true
       }
     }
+    if (!sawDone) throw new TruncatedStreamError()
   },
 }

@@ -634,6 +634,9 @@ export default {
     analyzeQuestionHint: 'Leave empty for the default root-cause analysis. Or ask anything about these lines — a time window, one error, one trace.',
     scopeLabel: 'Scope:',
     analyzeFailed: 'The analysis failed',
+    // A proxy cut the stream cleanly (no done frame): what is on screen may
+    // be half an answer.
+    streamTruncated: 'The connection dropped before the answer finished — what is below may be incomplete',
     noProvider: 'Configure and enable a model in AI settings first',
     // What it does once configured — PRODUCT.md names these two questions,
     // and their context sources differ (a cluster snapshot vs a log excerpt).

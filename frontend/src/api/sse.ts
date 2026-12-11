@@ -15,6 +15,21 @@ export interface SSEFrame {
   data: string
 }
 
+/**
+ * 流被干净地截断：响应正常结束了，但没有等到 `done` 帧。
+ *
+ * 中间的代理（ingress / 网关的读超时）掐断 SSE 时往往是一个「干净」的 EOF
+ * —— 客户端看到的和正常结束一模一样。后端在每个 delta 循环收尾处发
+ * `done` 帧（routes/ai.py 的 `yield {"event": "done"}`），所以「结束了但
+ * 没有 done」= 答案可能写了一半（08-P2-1）。
+ *
+ * 用 `name` 而不是 instanceof 识别：错误会跨模块边界（甚至跨 realm）传递，
+ * 而 name 比对在哪里都成立。
+ */
+export class TruncatedStreamError extends Error {
+  override name = 'TruncatedStreamError'
+}
+
 function parseFrame(raw: string): SSEFrame | null {
   let event = 'message'
   const data: string[] = []

@@ -516,4 +516,38 @@ describe('AIPanel retry', () => {
     expect(document.body.textContent).toContain('连不上后端')
     expect(document.body.textContent).not.toContain('Failed to fetch')
   })
+
+  it('流被干净截断：说「可能不完整」，半截答案留在屏上', async () => {
+    // 中间的代理掐断 SSE 是一个干净的 EOF —— 屏幕上看起来像完整的答案
+    // （08-P2-1）。必须说出来；role=status 不是 alert：答案还在，这是对它
+    // 的边界声明。
+    const store = useAiStore()
+    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mockReset()
+    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>)
+      .mockImplementationOnce(async (...args: unknown[]) => {
+        const onDelta = args[3] as (t: string) => void
+        onDelta('这是写了一半的')
+        const err = new Error('truncated')
+        err.name = 'TruncatedStreamError'
+        throw err
+      })
+    mountPanel()
+    store.openAsk()
+    await flushPromises()
+    const input = document.querySelector('#ai-question') as HTMLTextAreaElement
+    input.value = '哪个 Pod 在反复重启？'
+    input.dispatchEvent(new Event('input'))
+    await flushPromises()
+    askButton().click()
+    await flushPromises()
+
+    expect(document.body.textContent).toContain('答案可能不完整')
+    // 半截答案没被丢。
+    expect(document.body.textContent).toContain('这是写了一半的')
+    // 边界声明是 status，不是 alert。
+    const notice = document.querySelector('[role="status"]')
+    expect(notice?.textContent).toContain('可能不完整')
+    // 重试照旧给（不是权限问题）。
+    expect(document.body.textContent).toContain('重试')
+  })
 })
