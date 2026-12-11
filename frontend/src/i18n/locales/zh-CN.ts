@@ -589,6 +589,10 @@ export default {
     askAdmin: '请让管理员给你的角色加上 {permission} 权限。',
     sendsLogsTo: '这会把 Pod 的日志片段发给',
     sendsContextTo: '这会把你输入的问题和当前集群的概况发给',
+    // 事件入口（「问 AI：这些事件」）发的是事件原文，不是「集群概况」——
+    // 两者敏感度不同：message 里可能带镜像名、内部对象名（08-P1-2）。
+    sendsEventsTo: '这会把这条 Pod 的事件原文（reason、message、次数、时间）发给',
+    eventsDescription: '就这条 Pod 的事件提问',
     // 判定的是地址的形状，不是事实：split-horizon DNS、跨网段的私网 IP
     // 都是反例。所以措辞是「看起来」，不是断言。
     endpointLocal: '。{host} 看起来是你自己网络里的地址，内容不会发到你的网络之外。',

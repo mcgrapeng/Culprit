@@ -754,7 +754,11 @@ const citedExcerpt = computed<string>(() => {
           {{ ai.mode === 'analyze' ? t('ai.logAnalysisTitle') : t('ai.askTitle') }}
         </SheetTitle>
         <SheetDescription>
-          {{ ai.mode === 'analyze' ? t('ai.logAnalysisDescription') : t('ai.askDescription') }}
+          {{ ai.mode === 'analyze'
+            ? t('ai.logAnalysisDescription')
+            : ai.askContext
+              ? t('ai.eventsDescription')
+              : t('ai.askDescription') }}
         </SheetDescription>
       </SheetHeader>
 
@@ -773,7 +777,16 @@ const citedExcerpt = computed<string>(() => {
       >
         <ArrowRightLeft :size="13" :stroke-width="1.75" class="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <p class="text-muted-foreground">
+          <!--
+            内容源是**三**种，不是两种：事件入口（「问 AI：这些事件」）走的
+            是 ask 模式 + 预置上下文，发出去的是 Pod 事件原文
+            （reason / message / 次数 / 时间），不是「集群概况」——
+            事件 message 里可能带镜像名、内部对象名（2026-12-12 八维度
+            审查 08-P1-2：披露说「集群概况」，实发事件原文，是关于数据
+            流向的假话）。
+          -->
           <template v-if="sendsRawContent">{{ t('ai.sendsLogsTo') }}</template>
+          <template v-else-if="ai.askContext">{{ t('ai.sendsEventsTo') }}</template>
           <template v-else>{{ t('ai.sendsContextTo') }}</template>
           <!-- &nbsp;：Vue 会把模板里换行之间的纯空白节点删掉，
                名字和模型名会粘成一坨「我的内网模型qwen2.5-72b」。 -->
