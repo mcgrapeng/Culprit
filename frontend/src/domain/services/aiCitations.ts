@@ -44,7 +44,8 @@ interface ExcerptLine {
  * 把发出去的片段拆成可查找的行。
  *
  * `text.split('\n')` 与 AIPanel 里取片段用的是同一种切法，所以这里的行号和
- * 面板上「最近 N 行」的那个 N 是同一套坐标。
+ * **已发送的那份片段**是同一套坐标（AIPanel 用 `sentExcerpt` 快照锁定它：
+ * 答案展示期间改摘录档位不会让角标漂）。
  */
 export function indexExcerpt(excerpt: string): Map<string, ExcerptLine> {
   const map = new Map<string, ExcerptLine>()

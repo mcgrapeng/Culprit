@@ -278,6 +278,16 @@ const logExcerpt = computed(() => {
 })
 
 /**
+ * 提交那一刻发出去的片段 —— 引用角标的坐标系。
+ *
+ * `logExcerpt` 是活的：改摘录档位（100/200/500）或刷新分析源都会改写它。
+ * 答案展示期间如果角标跟随活片段重算，「发给模型的第 12 行」会变成
+ * 「第 312 行」或干脆消失 —— 读者正要靠这个坐标去日志里核对
+ * （2026-12-12 八维度审查 08-P1-1）。快照一次定坐标，下次提交才更新。
+ */
+const sentExcerpt = ref('')
+
+/**
  * 读不到 provider 有两种成因：「还没配」和「没权限读」。
  *
  * 之前一律当成「没配」——于是没有 ai.use 的用户每次打开面板都被告知
@@ -517,6 +527,8 @@ async function runRequest(): Promise<void> {
   answerAbort = controller
   userStopped.value = false
   resetDeltas()
+  // 锁定引用坐标：从这一刻起，角标说的是**这份**片段的行号。
+  sentExcerpt.value = logExcerpt.value.text
   const timer = setTimeout(() => controller.abort(), ASK_TIMEOUT_MS)
   loading.value = true
   error.value = ''
@@ -707,7 +719,7 @@ const linkablePods = computed<string[]>(() => {
 const citedExcerpt = computed<string>(() => {
   if (restored.value) return ''
   if (ai.mode !== 'analyze') return ''
-  return logExcerpt.value.text
+  return sentExcerpt.value
 })
 </script>
 
