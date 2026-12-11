@@ -19,7 +19,7 @@ import { useClusterStore } from '@/stores/cluster'
 import { aiApi, podsApi } from '@/api/endpoints'
 import { cn, formatNumber } from '@/lib/utils'
 import { modelEndpoint } from '@/lib/modelEndpoint'
-import { readApiError } from '@/lib/apiError'
+import { readApiError, isFetchNetworkError } from '@/lib/apiError'
 import { readItem, writeItem } from '@/lib/safeStorage'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { isComposingEvent } from '@/composables/useKeyboardShortcuts'
@@ -583,9 +583,16 @@ async function runRequest(): Promise<void> {
       // （{code, permission, message}）——直接塞进界面会渲染出原始 JSON。
       const { status, message, permission } = readApiError(e)
       errorPermission.value = permission
-      error.value = e?.code === 'ECONNABORTED'
-        ? t('ai.askTimeout')
-        : message ?? e?.message ?? (status ? `HTTP ${status}` : t('ai.analyzeFailed'))
+      if (e?.code === 'ECONNABORTED') {
+        error.value = t('ai.askTimeout')
+      } else if (isFetchNetworkError(e)) {
+        // fetch 的网络层失败 reject TypeError，message 是浏览器引擎原文
+        // （"Failed to fetch"）—— 中文界面不亮它，说「连不上后端」
+        // （08-P2-2）。
+        error.value = t('state.networkError')
+      } else {
+        error.value = message ?? e?.message ?? (status ? `HTTP ${status}` : t('ai.analyzeFailed'))
+      }
     }
   } finally {
     clearTimeout(timer)

@@ -9,6 +9,7 @@ import { usePodList } from '@/composables/usePodList'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { useRelativeTime } from '@/composables/useRelativeTime'
 import PageHeader from '@/components/common/PageHeader.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
 import ReasonChip from '@/components/common/ReasonChip.vue'
 import PodStatusPill from '@/components/pod/PodStatusPill.vue'
 import { Button } from '@/components/ui/button'
@@ -176,7 +177,13 @@ const staleScope = ref<string | null>(null)
 // ponytail: load() now ACTUALLY USES useCachedFetch. Cache hit → 0 network,
 // miss → fetch + cache. silent=true → bypass cache (user wants fresh).
 async function load(silent = false) {
-  if (!cluster.activeCluster) return
+  if (!cluster.activeCluster) {
+    // 零集群：落定标志，否则 loading 永远为真 —— 读者盯着一个永不结束的
+    // 转圈（模板里没有 stats 就只剩 LoadingState）。空态分支说出原因
+    // （04-P2-3）。
+    loading.value = false
+    return
+  }
   // Rekey here, not at setup: a `computed(...).value` captured at store setup
   // freezes at 'none' and serves one cluster's dashboard for every other one.
   // 命名空间也进键：快照是按命名空间的，键里没有它就会串。
@@ -903,4 +910,15 @@ const recentActivity = computed(() => {
     </div>
 
   </div>
+
+  <!--
+    零集群（token 登录 / Teleport 里没有可达集群）：以前这一块是整页空白 ——
+    没有「没有可访问的集群」、没有下一步，读者只能猜「页面挂了」还是「还在
+    加载」（04-P2-3）。「读不到」有自己的样子。
+  -->
+  <EmptyState
+    v-else
+    :title="t('dashboard.noCluster')"
+    :description="t('dashboard.noClusterHint')"
+  />
 </template>

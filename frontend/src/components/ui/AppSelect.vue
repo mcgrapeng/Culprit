@@ -14,6 +14,11 @@ export interface AppSelectOption {
 
 const { t } = useI18n()
 
+// 非声明属性（title / aria-description 这类「这个控件为什么灰」的解释）
+// 绑到**触发按钮**上。默认落法会把它们掉进 PopoverRoot 的 fragment ——
+// renderless 组件不渲染根元素，属性无声消失（05-P2-2 的解说挂不上）。
+defineOptions({ inheritAttrs: false })
+
 const props = withDefaults(
   defineProps<{
     options: AppSelectOption[]
@@ -81,6 +86,7 @@ function pick(o: AppSelectOption) {
   <Popover v-model:open="open">
     <PopoverTrigger as-child>
       <button
+        v-bind="$attrs"
         type="button"
         role="combobox"
         :id="id"

@@ -121,6 +121,9 @@ export default {
     nowRunning: '现在在跑',
     nowRunningEmpty: '这个范围里没有 Pod',
     nowRunningAll: '在 Pod 列表看全部 {count} 个',
+    // 零集群是「读不到」，不是「没有东西」—— 也不该整页空白或永远转圈。
+    noCluster: '当前会话没有可访问的集群',
+    noClusterHint: '让管理员在 kubeconfig 或 Teleport 里授予至少一个集群，然后重新登录',
   },
   // ponytail: 判定的词汇只住在这里，一个事实一个说法。
   //
@@ -772,6 +775,8 @@ export default {
     empty: '没有匹配的命名空间',
     all: '所有命名空间',
     lockedOnDetail: 'Pod 详情页的命名空间由地址决定，这里改不了这一页',
+    // 控件变灰的理由（无权限 / 加载失败）。不配「重试」：重试不会授予权限。
+    unavailable: '命名空间列表读不到（无权限或加载失败）',
   },
   // ponytail: vue-sonner 早就装好并挂载了 Toaster，但全项目 0 次调用 toast() ——
   // 删除 Provider、删除收藏、复制日志、清空日志全靠页面重渲染表达结果，

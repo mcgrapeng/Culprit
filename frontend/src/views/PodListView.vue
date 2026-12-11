@@ -752,12 +752,16 @@ const filtered = computed(
 )
 
 const emptyTitle = computed(() => {
+  // 零集群是「读不到」不是「没有」：「没有匹配的 Pod」暗示查询跑过了，
+  // 而这里连集群都没有（04-P2-3）。
+  if (!cluster.activeCluster) return t('dashboard.noCluster')
   if (search.value) return t('pods.emptySearch', { query: search.value })
   if (statusFilter.value !== 'all') return t('pods.emptyStatus', { status: statusFilterLabel.value })
   return t('pods.empty')
 })
 
 const emptyDescription = computed(() => {
+  if (!cluster.activeCluster) return t('dashboard.noClusterHint')
   if (!filtered.value) return t('pods.emptyHint')
   const parts: string[] = []
   if (search.value) parts.push(t('pods.filterSearch', { query: search.value }))

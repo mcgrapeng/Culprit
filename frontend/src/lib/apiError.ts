@@ -49,6 +49,19 @@ function detailOf(data: unknown): { message: string | null; permission: string |
   return { message: null, permission: null }
 }
 
+/**
+ * fetch 的网络层失败（连不上后端、DNS、TLS 等）reject 的是 TypeError，
+ * `message` 是浏览器引擎原文（"Failed to fetch" / "NetworkError when
+ * attempting to fetch resource"）—— 它既不像「连不上后端」也不告诉读者
+ * 该查哪一层。判类型，不比对 message 字符串（各引擎文案不同）。
+ *
+ * `readApiError` 的 `network` 判定只认 axios（`isAxiosError`）—— AI 面板的
+ * 两条主通路是 fetch，那个判定对它恒为 false。
+ */
+export function isFetchNetworkError(e: unknown): boolean {
+  return e instanceof TypeError
+}
+
 /** 把 axios 的错误读成 {status, message, permission}。 */
 export function readApiError(e: unknown): ApiError {
   const err = e as {

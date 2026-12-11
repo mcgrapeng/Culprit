@@ -21,6 +21,17 @@ const props = defineProps<{
 const value = computed(() => cluster.activeNamespace)
 const disabled = computed(() => props.disabled || cluster.namespaces.length === 0)
 
+/**
+ * 变灰要有理由。列表空且不是调用方锁的 —— 那是「读不到」（无权限 / 加载
+ * 失败），不是「这个集群只有一个命名空间」也不是「坏了」，读者得知道该
+ * 找谁（05-P2-2）。**不**配「重试」：重试不会授予权限。
+ */
+const disabledHint = computed(() => {
+  if (props.disabled) return props.disabledReason
+  if (disabled.value && cluster.namespacesUnavailable) return t('namespace.unavailable')
+  return undefined
+})
+
 const label = computed(() => {
   if (value.value === '_all') return t('namespace.all')
   return value.value || t('namespace.all')
@@ -48,7 +59,8 @@ function selectNamespace(name: string) {
     :options="options"
     :placeholder="label"
     :disabled="disabled"
-    :title="disabled ? props.disabledReason : undefined"
+    :title="disabledHint"
+    :aria-description="disabledHint"
     :aria-label="t('namespace.select')"
     :search-placeholder="t('namespace.search')"
     :empty-text="t('namespace.empty')"
