@@ -115,7 +115,12 @@ export default {
     recentActivityWindow: '最近 1h',
     recentActivityEmpty: '安静 — 1 小时内没有事件',
     frequentRestarts: '频繁重启',
-    frequentRestartsEmpty: '无',
+    // 和左边卡同一款安静语：空态是一行，不是一个大空盒（左卡注释里批评过
+    // 共享 EmptyState 的 py-16 大块，这里以前漏改）。
+    frequentRestartsEmpty: '安静 — 没有频繁重启的 Pod',
+    nowRunning: '现在在跑',
+    nowRunningEmpty: '这个范围里没有 Pod',
+    nowRunningAll: '在 Pod 列表看全部 {count} 个',
   },
   // ponytail: 判定的词汇只住在这里，一个事实一个说法。
   //

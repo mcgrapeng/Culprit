@@ -140,7 +140,10 @@ describe('DashboardView hero', () => {
     await flushPromises()
     expect(wrapper.text()).not.toMatch(/还有 \d+ 项需要处理/)
     expect(wrapper.text()).not.toContain('其他待处理')
-    const rows = wrapper.findAll('section a')
+    // 只数**分诊板**里的行（第一 section）—— 后面的「现在在跑」小节也是
+    // 一列链接，混进选择器就把行数撑爆了。
+    const board = wrapper.find('section')
+    const rows = board.findAll('a')
     expect(rows.length).toBe(2) // 频繁重启 + 告警：两件事，两行
     expect(rows[0].text()).toContain('3 个 Pod 需要人看一眼')
     expect(rows[1].text()).toContain('25 个 Warning 事件')
@@ -348,5 +351,54 @@ describe('DashboardView scope switch', () => {
     expect(wrapper.text()).toContain('287')
     expect(wrapper.text()).toContain('刷新失败')
     expect(wrapper.text()).toContain('正在切换范围')
+  })
+})
+
+// 2026-12-12：用户看了健康态截图说「首页信息很空 很丑」——右卡的空态是一个
+// py-16 的大空盒（共享 EmptyState），板子下面是整屏黑。改法：空态收成一行
+// 安静语（和左卡同款），空白由「现在在跑」的真实负载清单补上。
+describe('DashboardView 健康态的信息密度', () => {
+  async function mountQuiet() {
+    const { podsApi } = await import('@/api/endpoints')
+    ;(podsApi.stats as any).mockResolvedValue({
+      ...structuredClone(stats), total_pods: 1, running: 1, pending: 0,
+      failed: 0, succeeded: 0, warning_events: 0, restart_top: [], recent_warns: [],
+    })
+    ;(podsApi.list as any).mockResolvedValue({ total: 1, items: [podOf('healthy-a', 0)] })
+    const wrapper = mountDashboard()
+    await flushPromises()
+    return wrapper
+  }
+
+  it('「频繁重启」的空态是一行安静语，不是大空盒', async () => {
+    const wrapper = await mountQuiet()
+    expect(wrapper.text()).toContain('安静 — 没有频繁重启的 Pod')
+    // 左卡同款：安静语之外没有第二个空态标记。
+    expect(wrapper.text()).toContain('安静 — 1 小时内没有事件')
+  })
+
+  it('「现在在跑」把负载清单摆在板子下面，带全量链接', async () => {
+    const wrapper = await mountQuiet()
+    expect(wrapper.text()).toContain('现在在跑')
+    // 名字完整出现在行里（读者要拿去敲 kubectl）。
+    expect(wrapper.text()).toContain('healthy-a')
+    // 全量链接给出去处（stubbed RouterLink 不渲染 href，断言文案即可）。
+    expect(wrapper.text()).toContain('在 Pod 列表看全部')
+  })
+
+  it('排序把要人看一眼的排在健康的前面', async () => {
+    const { podsApi } = await import('@/api/endpoints')
+    ;(podsApi.list as any).mockResolvedValue({ total: 4, items: [
+      podOf('healthy-a', 0),
+      podOf('zz-broken', 7),
+      podOf('healthy-b', 0),
+      podOf('aa-noisy', 300),
+    ] })
+    const wrapper = mountDashboard()
+    await flushPromises()
+    const text = wrapper.text()
+    // 300 > 7 重启，两个都在健康行前面。
+    expect(text.indexOf('aa-noisy')).toBeLessThan(text.indexOf('zz-broken'))
+    expect(text.indexOf('zz-broken')).toBeLessThan(text.indexOf('healthy-a'))
   })
 })
