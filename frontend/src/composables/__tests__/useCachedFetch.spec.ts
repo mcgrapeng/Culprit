@@ -118,3 +118,24 @@ describe('useCachedFetch.rekey', () => {
     expect(loading.value).toBe(false)
   })
 })
+
+describe('useCachedFetch 水合的时刻', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('loadedAt 是快照自己的时刻，不是水合的此刻', async () => {
+    // 04-P2-1：断网后水合一份 30 秒前的快照，横幅曾显示「更新于 1 秒前」——
+    // 读者把半分钟前的数字当成刚拉的。时刻必须随快照带回来。
+    const ts = Date.now() - 30_000
+    localStorage.setItem('cached:k', JSON.stringify({ value: 'snapshot', ts }))
+    const h = handle(async () => 'network')
+    expect(h.hydrateFromCache()).toBe(true)
+    expect(h.loadedAt.value).toBe(ts)
+  })
+
+  it('真拉取的 loadedAt 才是此刻', async () => {
+    const before = Date.now()
+    const h = handle(async () => 'network')
+    await h.load()
+    expect(h.loadedAt.value).toBeGreaterThanOrEqual(before)
+  })
+})

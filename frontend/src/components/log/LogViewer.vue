@@ -119,6 +119,15 @@ const streamState = computed(() =>
 )
 /** 「重试」只在流真的断了时有意义；权限拒绝给它是骗人。 */
 const retryable = computed(() => canRetry(streamState.value))
+/**
+ * 工具栏的播放/暂停图标、标签、色调 —— 同 status 栏，从 FSM 派生。
+ *
+ * 曾经裸读 `props.streaming`：历史接口 500 但 SSE 还开着的那个窗口里，
+ * 状态栏说「连接已断开」而工具栏还是 Pause 图标 + 「暂停」—— 事故时读者
+ * 正靠这两处判断「是我暂停的还是工具断了」，面板给了两个答案
+ * （DESIGN.md：同一块面板不能同时说两种状态）。
+ */
+const toolbarLive = computed(() => streamState.value === 'live')
 
 // `locale` is destructured so it can be listed in the row v-memo arrays below:
 // v-memo skips the whole row subtree when its deps are equal, and the rows now
@@ -3111,16 +3120,16 @@ const helpRows = computed(() => [
           各自带一个键盘快捷键（`P` / `K`）写在说明里 —— 那个键在界面上没有
           别的地方出现过。
         -->
-        <Tooltip :content="streaming ? t('log.pauseLabel') : t('log.resumeLabel')">
+        <Tooltip :content="toolbarLive ? t('log.pauseLabel') : t('log.resumeLabel')">
           <template #trigger>
             <Button
               variant="ghost"
               size="xs"
               @click="togglePause"
-              :aria-label="streaming ? t('log.pauseLabel') : t('log.resumeLabel')"
-              :class="cn('rounded-l-md rounded-r-none border-r border-input/60 min-w-11 touch-target-y', !streaming && 'text-warning')"
+              :aria-label="toolbarLive ? t('log.pauseLabel') : t('log.resumeLabel')"
+              :class="cn('rounded-l-md rounded-r-none border-r border-input/60 min-w-11 touch-target-y', !toolbarLive && 'text-warning')"
             >
-              <Pause v-if="streaming" :size="14" :stroke-width="1.75" />
+              <Pause v-if="toolbarLive" :size="14" :stroke-width="1.75" />
               <Play v-else :size="14" :stroke-width="1.75" />
             </Button>
           </template>

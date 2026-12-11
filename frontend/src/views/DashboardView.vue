@@ -239,7 +239,10 @@ async function load(silent = false) {
       // the reason in `error`, and the page shows the error state.
       if (v) {
         stats.value = v
-        lastRefreshed.value = new Date()
+        // 时刻用数据自己的：loadOrHydrate 可能命中一份几分钟前的缓存，
+        // 盖 new Date() 就是把「旧的」说成「刚拉的」（04-P2-1）。
+        // 真拉取时 loadedAt 就是此刻，两种情况同一行。
+        lastRefreshed.value = new Date(statsFetch.loadedAt.value)
         loadError.value = null
         staleScope.value = null
       }
