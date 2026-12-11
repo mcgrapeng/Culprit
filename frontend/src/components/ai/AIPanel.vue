@@ -1074,7 +1074,13 @@ const citedExcerpt = computed<string>(() => {
         </div>
 
         <div v-if="loading && !result" class="flex items-center justify-center py-8 text-muted-foreground">
-          <Bot :size="16" :stroke-width="1.75" class="mr-2 animate-pulse" />
+          <!--
+            图标不带 animate-pulse：登记表里的三处 pulse 全是「此刻有数据在
+            流动」，而这里是「请求在飞、第一个字还没到」—— 语义不同，不混
+            进同一个信号（2026-12-12 决策：删第四处站点，不给登记表开口子）。
+            「分析中…」的文字和底部的「停止」按钮已经把状态说清了。
+          -->
+          <Bot :size="16" :stroke-width="1.75" class="mr-2" />
           {{ t('ai.analyzing') }}
         </div>
       </div>
