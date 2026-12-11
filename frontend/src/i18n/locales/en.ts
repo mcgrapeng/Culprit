@@ -575,6 +575,11 @@ export default {
     askAdmin: 'Ask an admin to add {permission} to your role.',
     sendsLogsTo: 'This sends the pod\u2019s log excerpt to ',
     sendsContextTo: 'This sends your question and a summary of the current cluster to ',
+    // The events entry point sends the events verbatim (reason, message,
+    // count, time) — not a cluster summary. Event messages may carry image
+    // names and internal object names (08-P1-2).
+    sendsEventsTo: 'This sends this pod\u2019s events verbatim (reason, message, count, time) to ',
+    eventsDescription: 'Ask about this pod\u2019s events',
     // The judgement is about the shape of the address, not a fact:
     // split-horizon DNS and private IPs across segments are both
     // counterexamples. So the wording is "looks like", not an assertion.

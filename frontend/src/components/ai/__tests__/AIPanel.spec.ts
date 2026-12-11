@@ -231,6 +231,29 @@ describe('AIPanel 提问框', () => {
     await flushPromises()
     expect((aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBe('RAW EVENTS')
   })
+
+  it('事件入口的披露说「事件原文」，不说「集群概况」', async () => {
+    // 08-P1-2：点「问 AI：这些事件」时披露写的是「问题和集群的概况」，
+    // 实发的是事件 message 原文（可能带镜像名、内部对象名）——
+    // 关于数据流向的假话。
+    const store = useAiStore()
+    mountPanel()
+    store.openAsk('what happened?', {
+      context: 'RAW EVENTS', summary: 'default/web-0 · 6 events',
+    })
+    await flushPromises()
+    expect(document.body.textContent).toContain('事件原文')
+    expect(document.body.textContent).not.toContain('集群的概况')
+  })
+
+  it('普通提问仍说「集群概况」（两档文案各自名实相符）', async () => {
+    const store = useAiStore()
+    mountPanel()
+    store.openAsk('how many pods?')
+    await flushPromises()
+    expect(document.body.textContent).toContain('集群的概况')
+    expect(document.body.textContent).not.toContain('事件原文')
+  })
 })
 
 describe('AIPanel 日志片段', () => {
