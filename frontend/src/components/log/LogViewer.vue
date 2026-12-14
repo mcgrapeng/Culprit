@@ -208,6 +208,23 @@ function initialWrapMode(): 'wrap' | 'nowrap' {
 }
 
 const wrapMode = ref<'wrap' | 'nowrap'>(initialWrapMode())
+
+// ponytail: 横向溢出提示（02-P2-20）。macOS 的 overlay 滚动条默认隐藏
+// （main.css 的 .scroll-x-hint 记着实测），nowrap 下超长行被切掉的那一截
+// 读者看不见 —— 而被切的往往是 `OOMKilled` 后面那句 reason。Pod 表格早就
+// 有这条渐变，日志舞台漏了。
+const hasOverflowX = ref(false)
+const atRightEdge = ref(true)
+function measureOverflow() {
+  const el = scrollEl.value
+  if (!el) return
+  hasOverflowX.value = el.scrollWidth - el.clientWidth > 1
+  atRightEdge.value = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
+}
+/** 渐变只在横向真的能滚时出现：wrap 模式没有横向溢出，窄屏默认 wrap。 */
+const showOverflowHint = computed(
+  () => wrapMode.value === 'nowrap' && hasOverflowX.value && !atRightEdge.value,
+)
 watch(wrapMode, (m) => {
   // 写失败不影响已经生效的换行模式，只影响下次进页面。
   writeItem('local', STORAGE_KEYS.appLogWrap, m)
@@ -1573,6 +1590,7 @@ function onScroll() {
   if (!scrollEl.value) return
   const top = scrollEl.value.scrollTop
   syncViewMetrics()
+  measureOverflow()
   // 平滑滚动每帧都发 scroll 事件 —— 把窗口往后推，动画就不会被中途截断。
   // 只在**已经**有命令滚动在飞时推：读者自己的滚轮滚动不该关掉校正。
   if (readerScrollInFlight()) markReaderScroll()
@@ -3438,6 +3456,7 @@ const helpRows = computed(() => [
       文字从 sticky 列下面滑过，那两列读成一块比底更亮的方块（实测对比
       1.116:1）。主主题是暗色，所以这个不一致只在最常用的主题下显形。
     -->
+    <div class="relative flex-1 min-w-0 flex">
     <div
       id="culprit-log-scroll"
       ref="scrollEl"
@@ -3870,6 +3889,18 @@ const helpRows = computed(() => [
         </div>
         <div :style="{ height: padBottom + 'px' }" aria-hidden="true" />
       </div>
+      <!--
+        横向溢出提示（02-P2-20）：macOS 的 overlay 滚动条默认隐藏，nowrap 下
+        超长行被切掉的那一截读者看不见 —— 而被切的往往是 `OOMKilled` 后面
+        那句 reason。滚到右缘就消失；wrap 模式不出现（没有横向溢出）。
+        `pointer-events-none`：它只是提示，不拦截点击。
+      -->
+      <div
+        v-if="showOverflowHint"
+        class="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-background to-transparent"
+        aria-hidden="true"
+      />
+    </div>
     </div>
 
     <!--
