@@ -1127,7 +1127,7 @@ const emptyDescription = computed(() => {
                   />
                   <span
                     v-if="!podNeedsStatusChip(row) && !row.reason"
-                    class="text-muted-foreground/60 tabular-nums"
+                    class="text-muted-foreground tabular-nums"
                     aria-hidden="true"
                   >—</span>
                 </div>
@@ -1245,7 +1245,7 @@ const emptyDescription = computed(() => {
             />
             <template v-else>
               <!-- 健康行的「无事」标记，和桌面表格同一句话。 -->
-              <span class="text-muted-foreground/60 tabular-nums" aria-hidden="true">—</span>
+              <span class="text-muted-foreground tabular-nums" aria-hidden="true">—</span>
             </template>
             <!-- pod 级 reason：桌面表格有，手机卡片原来没有 —— 坏掉的行
                  在 390px 上只剩颜色，拿去敲 kubectl 的那个串无处可寻

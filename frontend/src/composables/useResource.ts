@@ -59,7 +59,8 @@ interface Options<T> {
  * 响应（切集群、pod → pod 导航）**不写** `data` / `error` / `loading`。但它
  * **不 `abort` 在飞的请求** —— 与 `usePodList` 不同，后者带 `AbortController`。
  *
- * 这个取舍对当前三个调用点都成立（Pod 详情 / 事件 / 收藏，都不是高频切换），
+ * 这个取舍对当前五个调用点都成立（Pod 详情的 pod 与事件两个实例 / 事件页 /
+ * 收藏 / AI 设置，都不是高频切换），
  * 而丢掉一个只读 GET 的代价是一个后端请求。需要真取消的（搜索框每敲一个
  * 字符发一次、3000 个 Pod 的集群）走 `usePodList`，它自己管 controller。
  *

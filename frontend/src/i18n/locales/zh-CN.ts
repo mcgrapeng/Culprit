@@ -346,7 +346,8 @@ export default {
     emptyTitle: '还没有收藏',
     emptyDescription: '在 Pod 详情页点击星标即可添加收藏',
     open: '打开 {name}',
-    delete: '删除',
+    // 带目标：一屏 N 个「删除」读屏用户分不出删谁（05-P3-1）。
+    delete: '删除 {name}',
     deleteFailed: '删除失败，收藏还在',
   },
   // 「没权限读」是它自己的一种状态，不是「加载失败」，也不是「这里是空的」。
@@ -648,6 +649,9 @@ export default {
     analyzeFailed: '分析失败',
     // 流被代理干净掐断（无 done 帧）：答案在屏上，但可能只写了一半。
     streamTruncated: '连接在答案写完之前断开 —— 下面的答案可能不完整',
+    // 引用角标（发给模型的第 N 行）。
+    citeBadgeTitle: '发给模型的第 {line} 行',
+    citeBadgeLabel: '跳到日志里这一行（发给模型的第 {line} 行）',
     noProvider: '请先在「AI 设置」中配置并启用一个模型',
     // 配好之后能得到什么 —— 这两种问题的上下文来源不同（PRODUCT.md）：
     // 集群级的发集群快照，Pod 日志级的发日志片段。写在这里，让「去配置」

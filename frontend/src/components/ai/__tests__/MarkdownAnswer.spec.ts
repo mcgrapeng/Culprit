@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import MarkdownAnswer from '../MarkdownAnswer.vue'
+import { getI18n } from '@/i18n'
 
 function render(text: string, pods?: string[]) {
   return mount(MarkdownAnswer, {
     props: { text, ...(pods ? { pods } : {}) },
-    global: { stubs: { RouterLink: RouterLinkStub } },
+    global: { stubs: { RouterLink: RouterLinkStub }, plugins: [getI18n()] },
   })
 }
 

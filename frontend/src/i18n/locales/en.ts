@@ -332,7 +332,8 @@ export default {
     emptyTitle: 'No favorites yet',
     emptyDescription: "Click the star on a Pod's detail page to add a favorite",
     open: 'Open {name}',
-    delete: 'Delete',
+    // Carries the target — N buttons all reading 'Delete' are indistinguishable.
+    delete: 'Delete {name}',
     deleteFailed: 'Could not delete it — the favorite is still there',
   },
   // "Not allowed to read" is its own state, not "failed to load" and not
@@ -641,10 +642,13 @@ export default {
     // A proxy cut the stream cleanly (no done frame): what is on screen may
     // be half an answer.
     streamTruncated: 'The connection dropped before the answer finished — what is below may be incomplete',
+    // Citation badges (line N of what was sent to the model).
+    citeBadgeTitle: 'Line {line} of what was sent to the model',
+    citeBadgeLabel: 'Jump to this line in the log (line {line} of what was sent to the model)',
     noProvider: 'Configure and enable a model in AI settings first',
     // What it does once configured — PRODUCT.md names these two questions,
     // and their context sources differ (a cluster snapshot vs a log excerpt).
-    noProviderHint: 'Once configured, it can answer “which pod keeps restarting” with cluster context, or “why will not it start” with a log excerpt.',
+    noProviderHint: 'Once configured, it can answer “which pod keeps restarting” with cluster context, or “why it will not start” with a log excerpt.',
     askTimeout: 'The request timed out — the model did not answer in time',
     askNoActiveCluster: 'No cluster is selected',
     logAnalysisTitle: 'AI log analysis',

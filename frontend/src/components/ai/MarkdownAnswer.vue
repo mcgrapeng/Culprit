@@ -28,7 +28,12 @@
 import { computed, defineComponent, h, type PropType, type VNode } from 'vue'
 import { RouterLink } from 'vue-router'
 import { parseMarkdown, type Block, type InlineNode } from '@/utils/markdown'
+import { useI18n } from 'vue-i18n'
 import { findCitation, indexExcerpt } from '@/domain/services/aiCitations'
+
+// 角标的 title / aria-label 走 i18n：英文界面的读者与读屏用户拿到的是中文句子
+// （08-P3-3；DESIGN.md 为术语解释立的同一条规矩）。
+const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
   text: string
@@ -103,8 +108,8 @@ function citationBadge(value: string): VNode | null {
   return h('button', {
     type: 'button',
     class: 'ml-1.5 inline-flex items-center rounded-sm border border-border bg-muted px-1 text-xs font-mono text-muted-foreground align-middle select-none transition-colors ease-app dur-fast hover:border-foreground/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background touch-target',
-    title: `发给模型的第 ${c.line} 行`,
-    'aria-label': `跳到日志里这一行（发给模型的第 ${c.line} 行）`,
+    title: t('ai.citeBadgeTitle', { line: c.line }),
+    'aria-label': t('ai.citeBadgeLabel', { line: c.line }),
     onClick: () => emit('cite', c.text),
   }, `L${c.line}`)
 }
