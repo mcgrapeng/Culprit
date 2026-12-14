@@ -6,7 +6,7 @@ from kubernetes.client.exceptions import ApiException
 
 from app.application.dto import DashboardOut, PodListOut, PodOut
 from app.application.use_cases.dashboard import DashboardUseCases
-from app.application.use_cases.pods import PodUseCases
+from app.application.use_cases.pods import MAX_LIMIT, PodUseCases
 from app.domain.value_objects.primitives import ResourceRef
 from app.infrastructure.logging import get_logger
 from app.interface.api.v1.dependencies import (
@@ -31,10 +31,21 @@ async def list_pods(
     status: str = Query(default="all"),
     search: str | None = Query(default=None),
     label_selector: str | None = Query(default=None),
+    attention: bool = Query(default=False, description="只留要人看一眼的"),
+    sort: str = Query(default="name", description="name|namespace|phase|containers|restarts|node|age"),
+    dir: str = Query(default="asc", description="asc|desc"),
+    limit: int | None = Query(default=None, ge=1, le=MAX_LIMIT),
+    offset: int = Query(default=0, ge=0),
     uc: PodUseCases = Depends(pod_uc),
 ):
+    # limit / offset 让这一页只带走一页的量：以前一次拉全集群（310 个 Pod、
+    # gzip 21KB），翻页与筛选都是前端对着全量切片 —— 代码自称「分页器是假的」。
+    # 不给 limit 就是全量（旧的调用方式照旧有效）。
     return await k8s_call(
-        uc.list_pods(context, namespace, status, search, label_selector),
+        uc.list_pods(
+            context, namespace, status, search, label_selector,
+            attention=attention, sort=sort, dir=dir, limit=limit, offset=offset,
+        ),
         what="查询 Pod",
     )
 
