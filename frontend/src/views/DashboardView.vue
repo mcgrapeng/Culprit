@@ -676,7 +676,7 @@ const recentActivity = computed(() => {
         </router-link>
         <button
           type="button"
-          class="relative z-10 self-center mr-3 shrink-0 inline-flex items-center gap-1.5 min-h-6 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground transition-colors ease-app dur-fast hover:text-foreground hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          class="relative z-10 self-center mr-3 shrink-0 inline-flex items-center gap-1.5 min-h-6 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground touch-target-y transition-colors ease-app dur-fast hover:text-foreground hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           :aria-label="t('dashboard.askAiAbout', { topic: heroTitle })"
           :title="t('dashboard.askAiAbout', { topic: heroTitle })"
           @click="askAbout(heroAction)"

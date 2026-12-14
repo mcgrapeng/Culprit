@@ -897,7 +897,7 @@ const emptyDescription = computed(() => {
       <button
         v-if="search"
         type="button"
-        class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-accent text-accent-foreground text-xs font-mono hover:bg-accent/80"
+        class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-accent text-accent-foreground text-xs font-mono hover:bg-accent/80 touch-target-x"
         @click="search = ''"
       >
         <span>"{{ search }}"</span>
@@ -906,7 +906,7 @@ const emptyDescription = computed(() => {
       <button
         v-if="statusFilter !== 'all'"
         type="button"
-        class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-accent text-accent-foreground text-xs hover:bg-accent/80"
+        class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-accent text-accent-foreground text-xs hover:bg-accent/80 touch-target-x"
         @click="statusFilter = 'all'"
       >
         <span>{{ statusFilterLabel }}</span>
@@ -915,7 +915,7 @@ const emptyDescription = computed(() => {
       <button
         v-if="attentionOnly"
         type="button"
-        class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-accent text-accent-foreground text-xs hover:bg-accent/80"
+        class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-accent text-accent-foreground text-xs hover:bg-accent/80 touch-target-x"
         @click="attentionOnly = false"
       >
         <span>{{ t('pods.attentionOnly') }}</span>
