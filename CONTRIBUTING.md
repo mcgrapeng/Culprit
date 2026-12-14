@@ -62,42 +62,33 @@ generated types cannot merge.
 
 ## Rules the code depends on
 
-These are enforced by convention and by review, and a change that breaks one
-needs a better reason than convenience. Each has a longer explanation in
-`DESIGN.md` (visual system), `PRODUCT.md` (product position) or the package
-READMEs.
+Most of what used to be here is now a test. A rule that only exists in prose is
+a rule nobody checks: the read-only boundary and the layer purity were both
+written here for a year while nothing stopped a `delete_namespaced_pod` from
+landing. They are assertions now (`backend/tests/unit/test_architecture.py`,
+`frontend/src/__tests__/designBans.spec.ts`), so the prose is gone — if you
+break one, CI names the file and the line.
 
-- **Verdict over fields.** Kubernetes' `phase` reports `Running` for a pod whose
-  container is in `CrashLoopBackOff`. Anything that shows a status goes through
-  the shared verdict functions in `frontend/src/lib/container.ts` and
-  `restart.ts`, never the raw field — otherwise one row ends up saying two
-  different things. `lib/chip.ts` is appearance, not judgement.
+What remains is the part a test cannot decide:
+
 - **A refusal says it is a refusal.** "Empty", "not permitted" and "read failed"
   are three different things. Reporting a permission denial as "this cluster has
-  none" is a false fact about a cluster, which is worse than an error. Use the
-  existing `PermissionDenied` / `ErrorState` paths.
-- **Read-only.** No code path calls a mutating Kubernetes API — no restart, no
-  scale, no delete. This is a product boundary, not a missing feature. If you
-  find yourself adding one, the design has gone somewhere it should not.
-- **`domain/` and `application/` stay pure.** Neither imports `kubernetes` or
-  `litellm`. Everything crosses a port in `application/ports/`. Adding an auth
-  provider, an LLM or a log source means implementing an adapter in
-  `infrastructure/` and registering it — nothing else should move.
-- **Untrusted text is untrusted.** AI answers are built from a parsed node tree
-  with no HTML string anywhere on the path; keep it that way. Log lines are the
-  one place that uses `v-html`, because ANSI colour is the product, and it is
-  safe only because the text is entity-escaped and the class names come from a
-  fixed map. If you change that path, escape first and never take a class name
-  from input.
+  none" is a false fact about a cluster, which is worse than an error. The type
+  system can carry `None` vs `[]`; it cannot tell you which one is honest for a
+  given field.
+- **Verdict over fields.** Kubernetes' `phase` reports `Running` for a pod whose
+  container is in `CrashLoopBackOff`. Anything that shows a status goes through
+  the shared verdict functions — never the raw field — otherwise one row ends up
+  saying two different things. The probe tests pin the behaviour; this line
+  tells you *why* the field cannot be trusted.
 - **Say where the data went.** Anything that sends cluster content or log text
   to a model says so in the UI, and names the endpoint, before the reader sends
   it. The endpoint may be on-prem or a public API, so the wording follows the
   configuration rather than assuming either.
 - **Both locales.** `en-US` and `zh-CN` are equal, not a translation of each
-  other. The interface follows the browser. New user-facing text goes in both,
-  and Kubernetes vocabulary (`CrashLoopBackOff`, `OOMKilled`) stays in English in
-  both — readers copy those strings into `kubectl`. Terms get an inline
-  explanation via `lib/k8sTerms.ts` and the `term.explain.*` i18n keys.
+  other. New user-facing text goes in both, and Kubernetes vocabulary
+  (`CrashLoopBackOff`, `OOMKilled`) stays in English in both — readers copy
+  those strings into `kubectl`.
 
 ## Tests
 

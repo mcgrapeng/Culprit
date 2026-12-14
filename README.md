@@ -100,7 +100,7 @@ at production at 3 a.m.
 - **AI log analysis, any model** — OpenAI · Anthropic · Azure · Gemini · Ollama · DeepSeek, or any OpenAI-compatible endpoint, via LiteLLM. Cluster-level questions ("which pod is restarting in a loop?") and pod-level log analysis in one panel.
 - **Citations you can click** — a quoted log line becomes a badge that jumps the log panel to that line. An AI answer is the one surface that used to be unverifiable.
 - **It tells you where the data goes** — before you send anything, the panel names the model and whether its endpoint is inside your network.
-- **40 Kubernetes terms explained** — `CrashLoopBackOff`, `OOMKilled`, `ImagePullBackOff` and friends can be clicked for a plain-language explanation, in English or Chinese. Handing a read-only account to an application developer should not require a Kubernetes vocabulary test.
+- **41 Kubernetes terms explained** — `CrashLoopBackOff`, `OOMKilled`, `ImagePullBackOff` and friends can be clicked for a plain-language explanation, in English or Chinese. Handing a read-only account to an application developer should not require a Kubernetes vocabulary test.
 
 **Reading the cluster**
 
@@ -485,7 +485,7 @@ single process directly after a frontend build: `bash scripts/start.sh --prod`
 Because you need to be able to copy `CrashLoopBackOff` and paste it into a
 search or a `kubectl` command. Culprit's own judgements — "needs a look",
 "broken" — are translated; Kubernetes' vocabulary is not. The interface follows
-your browser language (English or Chinese) and explains 40 of those terms
+your browser language (English or Chinese) and explains 41 of those terms
 inline.
 
 </details>
