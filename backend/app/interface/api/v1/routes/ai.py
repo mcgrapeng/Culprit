@@ -190,6 +190,46 @@ async def set_default(
 
 
 @router.post(
+    "/ai/providers/{provider_id}/enable",
+    response_model=AIProviderOut,
+    dependencies=[Depends(require_permission("ai.manage"))],
+    responses={404: {"description": "Provider not found"}},
+)
+async def enable_provider(
+    provider_id: int = Path(ge=1, le=_MAX_SQL_ID),
+    uc: AIUseCases = Depends(ai_uc),
+):
+    """启用它，并停用其它。
+
+    **启用是单选，配置不是。** 读者可以配好多个模型，需要时切一个。
+    """
+    try:
+        return _to_out(await uc.enable_provider(provider_id))
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+@router.post(
+    "/ai/providers/{provider_id}/disable",
+    response_model=AIProviderOut,
+    dependencies=[Depends(require_permission("ai.manage"))],
+    responses={404: {"description": "Provider not found"}},
+)
+async def disable_provider(
+    provider_id: int = Path(ge=1, le=_MAX_SQL_ID),
+    uc: AIUseCases = Depends(ai_uc),
+):
+    """停用它。
+
+    **停用最后一个启用的模型是允许的** —— 那样面板会说「还没配模型」。
+    """
+    try:
+        return _to_out(await uc.disable_provider(provider_id))
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+@router.post(
     "/ai/ask",
     response_model=AIAnalyzeOut,
     summary="Answer a cluster-level question with the configured LLM",

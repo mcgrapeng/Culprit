@@ -173,6 +173,12 @@ export const aiApi = {
   deleteProvider: (id: number) => http.delete(`/ai/providers/${id}`),
   setDefault: (id: number) =>
     http.post<AIProviderOut>(`/ai/providers/${id}/default`).then((r) => r.data),
+  /** 启用它，并停用其它（启用是单选，配置不是）。 */
+  enableProvider: (id: number) =>
+    http.post<AIProviderOut>(`/ai/providers/${id}/enable`).then((r) => r.data),
+  /** 停用它（停用最后一个是可以的）。 */
+  disableProvider: (id: number) =>
+    http.post<AIProviderOut>(`/ai/providers/${id}/disable`).then((r) => r.data),
   ask: (providerId: number, question: string, context: string) =>
     http.post<AIAnalyzeOut>('/ai/ask', {
       provider_id: providerId, question, context,

@@ -119,9 +119,15 @@ test('navigate to Pods → Pod detail → log history loads', async ({ page }) =
   test('AI Settings page surfaces the single-active constraint', async ({ page }) => {
     await page.goto('/ai')
     await expect(page.locator('h1').first()).toContainText('AI 模型')
-    await expect(page.getByText(/同时只能启用一个/)).toBeVisible()
+    // **配置多个、启用一个** —— 断言语义（「同时只启用一个」），不逐字。
+    // 以前这句是「系统限制同时只能启用一个模型：启用新的 Provider 前需先
+    // 禁用当前启用的」—— 那句话描述的是一个**限制**，而产品给的是**能力**：
+    // 可以配好多个，需要时切一个。
+    await expect(page.getByText(/同时只启用一个/)).toBeVisible()
     // Fixture provider is enabled — the card shows the 已启用 chip.
     await expect(page.getByText('已启用').first()).toBeVisible()
+    // 启用的那行给「停用」—— 启用是单选，但配置不是，所以两边都得有入口。
+    await expect(page.getByRole('button', { name: '停用' }).first()).toBeVisible()
   })
 
   test('Events page renders the warning row', async ({ page }) => {

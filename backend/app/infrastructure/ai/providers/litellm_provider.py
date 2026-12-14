@@ -78,6 +78,22 @@ class LiteLLMAIRepository(AIRepositoryPort):
     async def set_default(self, provider_id: int) -> AIProviderConfig:
         return await self._providers.set_default(provider_id)
 
+    # ponytail: 这两个转发**不能省**。
+    #
+    # `AIRepositoryPort` 是 Protocol，方法体是 `...` —— 而这个类**继承**了
+    # 它（`class LiteLLMAIRepository(AIRepositoryPort)`）。所以少了转发，
+    # `self._providers` 那一层就不会被调用，而是落到 Protocol 的空壳上：
+    # `disable_provider()` 返回 None，而调用方当它成功 —— 「停用旧的」变成
+    # 静默的空操作，于是同时出现了两个启用的模型。
+    #
+    # 那个 bug 的症状是「新增启用的模型返回 201，但旧的那个还在启用」：
+    # 一路都成功，只是那个动作什么都没做。
+    async def enable_provider(self, provider_id: int) -> AIProviderConfig:
+        return await self._providers.enable_provider(provider_id)
+
+    async def disable_provider(self, provider_id: int) -> AIProviderConfig:
+        return await self._providers.disable_provider(provider_id)
+
     async def analyze(self, cfg: AIProviderConfig, req: AIAnalysisRequest) -> AIAnalysisResult:
         # Lazy import — litellm module surface is heavy and not pydantic-v2-clean.
         import litellm  # type: ignore

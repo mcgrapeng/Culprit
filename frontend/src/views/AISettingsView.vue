@@ -34,6 +34,16 @@ const { data: _raw, loading, error, errorStatus, errorPermission, reload: load }
 const providers = computed(() => _raw.value ?? [])
 
 /**
+ * 现在有别的模型在用吗？
+ *
+ * 表单里勾「启用」会**接管** —— 而接管是一件读者该知道的事，不是一个
+ * 静默的副作用。编辑的那一条自己就在用，不算「别的」。
+ */
+const hasEnabledOther = computed(() =>
+  providers.value.some((p) => p.enabled && p.id !== editing.value?.id),
+)
+
+/**
  * 没权限管理模型（403）。
  *
  * 列表区靠它换成 `PermissionDenied`，页头的「添加」也靠它不渲染 ——
@@ -115,6 +125,31 @@ async function setDefault(p: AIProviderOut) {
     toast.error(e?.response?.data?.detail ?? t('toast.providerActionFailed'))
   }
 }
+
+/**
+ * 启用 / 停用。
+ *
+ * **启用是单选，配置不是** —— 读者可以配好多个模型（远端一套、本地一套、
+ * 便宜的贵的各一套），需要时切一个。
+ *
+ * 启用会把其它启用的停掉（后端做），所以这个按钮在已启用的那行是「停用」，
+ * 在别的行是「启用」—— 读者看到的是**现在这个是什么状态**，而不是一个
+ * 永远叫「启用」的按钮。
+ */
+async function toggleEnabled(p: AIProviderOut) {
+  const action = p.enabled ? aiApi.disableProvider : aiApi.enableProvider
+  try {
+    await action(p.id)
+    toast.success(
+      p.enabled
+        ? t('ai.disabledToast', { name: p.name })
+        : t('ai.enabledToast', { name: p.name }),
+    )
+    await load()
+  } catch (e: any) {
+    toast.error(errorMessage(e))
+  }
+}
 </script>
 
 <template>
@@ -185,6 +220,25 @@ async function setDefault(p: AIProviderOut) {
           <span class="text-xs text-muted-foreground font-mono">{{ p.model }}</span>
           <div class="ml-auto flex items-center gap-1">
             <span class="mr-2 text-xs text-muted-foreground font-mono">{{ p.api_key_masked }}</span>
+            <!--
+              启用 / 停用。
+
+              **启用是单选，配置不是** —— 所以这两个动作必须有入口：不然
+              「只能启用一个」就变成了「只能有一个」。
+
+              按钮的名字跟着当前状态走（已启用 → 「停用」，未启用 → 「启用」），
+              而不是永远叫「启用」—— 后者读起来像「点了就能启用」，而它其实
+              会把当前那个停掉。
+            -->
+            <Button
+              variant="ghost"
+              size="sm"
+              :aria-label="p.enabled ? t('ai.disableTitle') : t('ai.enableTitle')"
+              :title="p.enabled ? t('ai.disableTitle') : t('ai.enableTitle')"
+              @click="toggleEnabled(p)"
+            >
+              {{ p.enabled ? t('ai.disable') : t('ai.enable') }}
+            </Button>
             <Button v-if="!p.is_default" variant="ghost" size="sm" @click="setDefault(p)">
               {{ t('ai.setDefault') }}
             </Button>
@@ -200,7 +254,12 @@ async function setDefault(p: AIProviderOut) {
     </Card>
   </div>
 
-  <AIProviderForm v-model:open="dialogOpen" :initial="editing" @save="save" />
+  <AIProviderForm
+    v-model:open="dialogOpen"
+    :initial="editing"
+    :has-enabled-other="hasEnabledOther"
+    @save="save"
+  />
 
   <!-- 删除确认（reka Dialog：自带焦点陷阱 / Esc / 遮罩关闭） -->
   <Dialog

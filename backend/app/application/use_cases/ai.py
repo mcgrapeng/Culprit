@@ -77,10 +77,23 @@ class AIUseCases:
                 elif stored.provider == cfg.provider:
                     cfg = replace(cfg, api_key=stored.api_key)
         cfg.validate(allow_insecure_api_base=self._allow_insecure_api_base)
-        if cfg.enabled and not await self._can_enable(cfg.id):
-            raise SingleActiveProviderError(
-                "已有启用的 AI 模型，请先禁用后再切换（系统限制同时只可启用一个模型）。"
-            )
+        # **启用是单选，配置不是。**
+        #
+        # 读者可以配好十个模型（远端一套、本地一套、便宜的一套贵的一套），
+        # 需要时切一个。所以「保存一个启用的模型」不应该被拒 —— 它应该
+        # **接管**：启用它、停用其它。
+        #
+        # 以前这里是 409「已有启用的 AI 模型，请先禁用后再切换」。那个约束
+        # 逼读者在添加第二个模型前先想「要不要先停掉旧的」—— 而配置新模型
+        # 的人显然是想用它。409 于是把一件平常事变成一道坎：读者看到的是
+        # 「系统限制」，不知道自己其实可以先停再启。
+        #
+        # 编辑一个**本来就在用**的模型（改名字 / 参数）时，停用其它是无害的
+        # —— 单选保证它们本来就都是禁用的。
+        if cfg.enabled:
+            for p in await self._repo.list_providers():
+                if p.enabled and p.id != cfg.id:
+                    await self._repo.disable_provider(p.id)
         if cfg.id is None:
             return await self._repo.add_provider(cfg)
         return await self._repo.update_provider(cfg)
@@ -90,6 +103,22 @@ class AIUseCases:
 
     async def set_default(self, provider_id: int) -> AIProviderConfig:
         return await self._repo.set_default(provider_id)
+
+    async def enable_provider(self, provider_id: int) -> AIProviderConfig:
+        """启用它，并停用其它。
+
+        **启用是单选，配置不是。** 读者可以配好多个模型，需要时切一个 ——
+        这个动作就是「切换到它」。
+        """
+        return await self._repo.enable_provider(provider_id)
+
+    async def disable_provider(self, provider_id: int) -> AIProviderConfig:
+        """停用它。
+
+        **停用最后一个启用的模型是允许的** —— 那样 AI 面板会说「还没配
+        模型」，而那比「配了一个连不上的模型」诚实。
+        """
+        return await self._repo.disable_provider(provider_id)
 
     async def analyze_logs(
         self, provider_id: int, ref: ResourceRef,
