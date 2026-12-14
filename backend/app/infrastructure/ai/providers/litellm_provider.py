@@ -197,7 +197,16 @@ class LiteLLMAIRepository(AIRepositoryPort):
             "temperature": cfg.temperature,
             "max_tokens": cfg.max_tokens,
         }
-        if cfg.api_key:
+        # **ollama 不发 api_key。**
+        #
+        # 它不需要 key，但库里可能存着一把 —— 比如读者把一个远端 provider
+        # 改成 ollama（见 AIUseCases.upsert_provider：key 被保留，但不发给
+        # 新端点）。之前的写法是「cfg.api_key 非空就带上」，于是那把远端
+        # 的 key 被送到了本地 ollama 的端口上。
+        #
+        # 本地模型通常没有认证，但这把 key 是**厂商的**凭证：它落到一个
+        # 本地端口（或者一个被换掉的本地服务）上，就是凭证外泄。
+        if cfg.api_key and cfg.provider != "ollama":
             kwargs["api_key"] = cfg.api_key
         if cfg.api_base:
             kwargs["api_base"] = cfg.api_base

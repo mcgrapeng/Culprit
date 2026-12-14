@@ -93,6 +93,17 @@ class AIUseCases:
                         raise ValueError(
                             "api_base 已变更：请重新输入该端点的 API Key"
                         )
+                    # Ollama 不需要 key，所以这把 key **不会发给新端点** ——
+                    # 但它也不该被抹掉。
+                    #
+                    # 之前的写法在这里就把 cfg.api_key 留成空串，于是保存时
+                    # 库里的那把 key 被空串覆盖掉了：读者把一个远端 provider
+                    # 改成 ollama（或者反过来），那把 API key 就没了 —— 而
+                    # 他要改回来还得重新去厂商那儿拿一把。
+                    #
+                    # 留着它不产生任何暴露：新端点是 ollama，调用时不会带上
+                    # api_key（见 litellm_provider._build_call_kwargs）。
+                    cfg = replace(cfg, api_key=stored.api_key)
                 elif stored.provider == cfg.provider:
                     cfg = replace(cfg, api_key=stored.api_key)
         cfg.validate(allow_insecure_api_base=self._allow_insecure_api_base)

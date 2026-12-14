@@ -102,6 +102,33 @@ async def test_the_answer_still_comes_back(fake_litellm):
     assert result.output_tokens == 3
 
 
+async def test_ollama_never_sends_an_api_key(fake_litellm):
+    """An ollama provider never carries an api_key to the endpoint.
+
+    Ollama needs no key, but the row may hold one: a reader can switch a
+    remote provider to ollama, and the stored key is deliberately kept (see
+    `test_ai_use_cases.py::test_switching_a_remote_provider_to_ollama_keeps_the_stored_key`).
+    The rule "non-empty key → send it" would then mail the vendor's
+    credential to a local port — and a local port is whatever happens to be
+    listening there.
+    """
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    cfg = _cfg(provider="ollama", model="llama3", api_key="sk-stored-secret")
+
+    await repo.analyze(cfg, _req())
+
+    assert "api_key" not in fake_litellm[0]
+
+
+async def test_a_remote_provider_still_sends_its_key(fake_litellm):
+    """The other half: the key still goes where it belongs."""
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+
+    await repo.analyze(_cfg(api_key="sk-x"), _req())
+
+    assert fake_litellm[0]["api_key"] == "sk-x"
+
+
 async def test_the_extra_dict_cannot_widen_the_timeout(fake_litellm):
     """`extra` is a passthrough for provider params, not for the guard."""
     repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]

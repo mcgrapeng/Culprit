@@ -403,6 +403,76 @@ async def test_a_moved_local_ollama_endpoint_needs_no_key():
     assert moved.api_base == "http://127.0.0.1:11435/v1"
 
 
+async def test_switching_a_remote_provider_to_ollama_keeps_the_stored_key():
+    """改成 ollama 不该抹掉库里那把 key。
+
+    之前的写法在「api_base 变了 + 新 provider 是 ollama」这一支上只跳过了
+    报错，没把存量 key 放回去 —— 于是 `cfg.api_key` 留着空串，保存时把库里
+    的 key 覆盖成了空。读者把一个远端 provider 改成 ollama（或者反过来），
+    那把 API key 就没了，要改回来还得回厂商那儿重新拿一把。
+
+    留着它不产生暴露：新端点是 ollama，调用时不会带上 api_key（见
+    `test_litellm_provider.py::test_ollama_never_sends_an_api_key`）。
+    """
+    uc = AIUseCases(FakeAIRepo())
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="Prod", provider="openai", model="gpt-4o",
+        api_key="sk-secret", api_base="https://api.openai.com/v1",
+        temperature=0.7, max_tokens=1024, is_default=False, enabled=True, extra={},
+    ))
+
+    switched = await uc.upsert_provider(AIProviderConfig(
+        id=saved.id, name="Prod", provider="ollama", model="llama3",
+        api_key="", api_base="http://127.0.0.1:11434/v1",
+        temperature=0.7, max_tokens=1024, is_default=False, enabled=True, extra={},
+    ))
+
+    assert switched.api_key == "sk-secret"
+
+
+async def test_switching_back_to_a_remote_provider_still_works():
+    """改成 ollama 再改回远端：key 没被抹掉，但要重新确认一次。
+
+    切回远端时 api_base 又变了（从本地 ollama 变成厂商地址），于是命中了
+    「端点变了就要重新输 key」这条老规则 —— 这是**对的**：那把 key 是发给
+    某个端点的凭证，端点换了就得重新确认。
+
+    这条测试要说的是：换成 ollama 的那一步**没有抹掉**库里的 key。
+    """
+    repo = FakeAIRepo()
+    uc = AIUseCases(repo)
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="Prod", provider="openai", model="gpt-4o",
+        api_key="sk-secret", api_base="https://api.openai.com/v1",
+        temperature=0.7, max_tokens=1024, is_default=False, enabled=True, extra={},
+    ))
+
+    await uc.upsert_provider(AIProviderConfig(
+        id=saved.id, name="Prod", provider="ollama", model="llama3",
+        api_key="", api_base="http://127.0.0.1:11434/v1",
+        temperature=0.7, max_tokens=1024, is_default=False, enabled=True, extra={},
+    ))
+
+    # key 还在库里（没被空串覆盖）。
+    assert (await repo.get_provider(saved.id)).api_key == "sk-secret"
+
+    # 切回远端端点 = 端点变了 = 要重新输 key（这条规则本来就是对的）。
+    with pytest.raises(ValueError):
+        await uc.upsert_provider(AIProviderConfig(
+            id=saved.id, name="Prod", provider="openai", model="gpt-4o",
+            api_key="", api_base="https://api.openai.com/v1",
+            temperature=0.7, max_tokens=1024, is_default=False, enabled=True, extra={},
+        ))
+
+    # 重新输了 key 就正常。
+    back = await uc.upsert_provider(AIProviderConfig(
+        id=saved.id, name="Prod", provider="openai", model="gpt-4o",
+        api_key="sk-secret", api_base="https://api.openai.com/v1",
+        temperature=0.7, max_tokens=1024, is_default=False, enabled=True, extra={},
+    ))
+    assert back.api_key == "sk-secret"
+
+
 async def test_an_edit_without_a_key_keeps_the_stored_one():
     """The API only ever returns a MASKED key, so an edit round-trip can
     never carry the plaintext one. An empty key means "keep the stored
