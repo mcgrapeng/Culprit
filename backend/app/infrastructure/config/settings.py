@@ -73,6 +73,21 @@ class Settings(BaseSettings):
     admin_users: str = ""
 
     # Database
+    #
+    # **数据目录锚在包根（`backend/app/data/`），不是仓库根（`backend/data/`）。**
+    #
+    # 2026-12-11 的「one process, one port」改造（a1c3c4b9）把它从「跟着工作
+    # 目录走」改成「跟着包走」：从仓库根跑后端时不再凭空长出第二棵 data/ 树。
+    # `settings.py` 在 `backend/app/infrastructure/config/`，所以
+    # `parents[2]` 是 `backend/app`。
+    #
+    # **别「修正」成 `parents[3]`。** 那样会指回 `backend/data/` —— 那是改造
+    # 之前的残留目录，里面是一份**不再被读**的旧库（`model-x (vLLM)` 那条
+    # 配置已于 2026-12-14 迁进活跃库）。两个库并存时，读到哪一份取决于这一行
+    # —— 而「读不到自己刚配的模型」是那种极难自查的问题。
+    #
+    # 数据库与主密钥（`.secret_key`）都在这个目录里，且**不进版本库**
+    # （见 backend/tests/unit/test_runtime_data_not_tracked.py）。
     database_url: str = f"sqlite+aiosqlite:///{Path(__file__).resolve().parents[2] / 'data' / 'app.db'}"
     # 逗号分隔的允许来源。留空 = 只答同源请求：前端走 vite 代理
     # （相对路径 /api/v1），浏览器只看到一个源，本来就不需要 CORS。

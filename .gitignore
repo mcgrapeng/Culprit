@@ -164,6 +164,17 @@ _*.mjs
 out/
 .superpowers
 backend/data
+backend/data.legacy-*
+
+# 运行时数据（SQLite 库、会话、主密钥）。
+#
+# **`.secret_key` 是加密主密钥** —— 库里的 API key 用它封存，它泄露了那些
+# key 就等于没了。它曾经被提交进历史（a1c3c4b9），所以密钥已经轮换过。
+#
+# 路径是 `backend/app/data/` 而不是 `backend/data/`：2026-12-11 的「one
+# process, one port」改造把数据目录锚在了包根（settings.py 的
+# `parents[2]`），而 `backend/data/` 是那次之前的残留。
+backend/app/data/
 
 # E2E specs ARE tracked — the repo had zero committed browser tests, which is
 # how the `?context=` / `?cluster=` mismatch survived since `init`: every spec
