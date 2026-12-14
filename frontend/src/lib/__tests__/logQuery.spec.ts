@@ -96,6 +96,44 @@ describe('parseLogQuery', () => {
       { exclude: false, field: 'text', value: 'connection refused' },
     ])
   })
+
+  it('key=value 是 JSON 字段的**值**条件', () => {
+    expect(parseLogQuery('result=success').terms).toEqual([
+      { exclude: false, field: 'json', key: 'result', value: 'success' },
+    ])
+  })
+
+  it('key=value 的 key 不区分大小写，value 保留原样', () => {
+    expect(parseLogQuery('Result=Success').terms).toEqual([
+      { exclude: false, field: 'json', key: 'Result', value: 'Success' },
+    ])
+  })
+
+  it('-key=value 是排除', () => {
+    expect(parseLogQuery('-result=success').terms).toEqual([
+      { exclude: true, field: 'json', key: 'result', value: 'success' },
+    ])
+  })
+
+  it('key 不是标识符时回落子串 —— 裸词里的 = 不被抢走', () => {
+    // URL 的查询串、base64、`a=b` 都得是老的子串语义。
+    expect(parseLogQuery('=novalue').terms).toEqual([
+      { exclude: false, field: 'text', value: '=novalue' },
+    ])
+    expect(parseLogQuery('key=').terms).toEqual([
+      { exclude: false, field: 'text', value: 'key=' },
+    ])
+  })
+
+  it('key 是标识符时是候选字段条件（key 保留原样）', () => {
+    // 语法层不知道 `a` 是不是字段 —— 语义层拿实际字段名确认。
+    expect(parseLogQuery('a=b').terms).toEqual([
+      { exclude: false, field: 'json', key: 'a', value: 'b' },
+    ])
+    expect(parseLogQuery('Result=Success').terms).toEqual([
+      { exclude: false, field: 'json', key: 'Result', value: 'Success' },
+    ])
+  })
 })
 
 describe('compileText / hasInvalidRegex', () => {

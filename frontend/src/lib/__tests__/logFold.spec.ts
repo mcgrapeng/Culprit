@@ -5,7 +5,7 @@
  * 是这个面板最容易出错、也最容易测的一块。
  */
 import { describe, expect, it } from 'vitest'
-import { foldRuns, normalize } from '../logFold'
+import { foldRuns, normalize, insertDateSeparators } from '../logFold'
 
 describe('normalize', () => {
   it('folds away the numbers that are noise', () => {
@@ -59,5 +59,45 @@ describe('foldRuns', () => {
     const same = Array.from({ length: 3 }, (_, i) => ({ raw: { content: 'tick' }, id: `id-${i}` }))
     const groups = foldRuns(same, () => 'same', (l) => l.id, () => true)
     expect(groups[0]!.expanded).toBe(true)
+  })
+})
+
+describe('insertDateSeparators', () => {
+  interface G { key: string; lines: string[]; kind: string; expanded: boolean; label?: string }
+  const g = (key: string, day: string): G => ({ key, lines: [day], kind: 'single', expanded: false })
+
+  it('跨天时在每天的第一组前插一条分隔条', () => {
+    const groups = [g('a', '2026-12-09'), g('b', '2026-12-09'), g('c', '2026-12-10')]
+    const out = insertDateSeparators(groups, (x) => x.lines[0]!, (d) => d)
+    // 3 组 + 2 条分隔条。
+    expect(out).toHaveLength(5)
+    expect(out[0]!.kind).toBe('date')
+    expect(out[0]!.label).toBe('2026-12-09')
+    expect(out[1]!.kind).toBe('single')
+    expect(out[2]!.kind).toBe('single')
+    // 第二天之前再插一条。
+    expect(out[3]!.kind).toBe('date')
+    expect(out[3]!.label).toBe('2026-12-10')
+    expect(out[4]!.key).toBe('c')
+  })
+
+  it('只有一天时**不插** —— 没人需要的横线不该占一行高度', () => {
+    const groups = [g('a', '2026-12-09'), g('b', '2026-12-09')]
+    const out = insertDateSeparators(groups, (x) => x.lines[0]!, (d) => d)
+    expect(out).toHaveLength(2)
+    expect(out.every((x) => x.kind === 'single')).toBe(true)
+  })
+
+  it('分隔条的 key 用日期 —— 重建时是稳定的', () => {
+    const groups = [g('a', '2026-12-09'), g('b', '2026-12-10')]
+    const out = insertDateSeparators(groups, (x) => x.lines[0]!, (d) => d)
+    expect(out[0]!.key).toBe('date:2026-12-09')
+    expect(out[2]!.key).toBe('date:2026-12-10')
+  })
+
+  it('分组没有日（null）时不插', () => {
+    const groups = [g('a', 'x')]
+    const out = insertDateSeparators(groups, () => null, (d) => d)
+    expect(out).toHaveLength(1)
   })
 })

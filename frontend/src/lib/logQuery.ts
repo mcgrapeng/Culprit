@@ -9,9 +9,15 @@
  *   level:err       级别下限（err = 3 及以上）；level:unknown 只看未识别
  *   container:app   容器名精确匹配（忽略大小写）
  *   trace:<uuid>    精确 trace
+ *   key=value       JSON 字段的值精确匹配（字段名与值都不区分大小写）
  *   -word           排除（含 -level:… / -container:… / "短语"）
  *   "exact phrase"  短语（含空格）
  *   其余 / 未识别的 key:value 当普通子串（JSON 字段筛选用 `"key":` 短语）
+ *
+ * **`key=value` 与 `key:value` 是两件事。** 前者是「这个字段的值等于它」
+ * —— 结构化日志里真正要筛的东西（`result=success` / `status=200`）；后者
+ * 是「这个键存在」—— 一批 JSON 日志每行都有全部字段，于是那个条件筛完
+ * 500 行还是 500 行，是一个死条件。
  */
 
 /** 档位表就是这门语言的 level 词汇（useLogFilters 的过滤也用它）。 */
@@ -28,6 +34,8 @@ export type LogTerm =
   | { exclude: boolean; field: 'level'; rank: number; unknownOnly: boolean }
   | { exclude: boolean; field: 'container'; value: string }
   | { exclude: boolean; field: 'trace'; value: string }
+  /** JSON 字段的**值**条件。`key` 保留原样（不归一大小写）—— 只有语义层知道这个 key 是不是真字段。 */
+  | { exclude: boolean; field: 'json'; key: string; value: string }
   | { exclude: boolean; field: 'text'; value: string }
 
 export interface ParsedQuery {
@@ -80,6 +88,14 @@ export function hasInvalidRegex(query: string, opts: MatchOptions): boolean {
 }
 
 const TRACE_PAYLOAD_RE = /^[0-9a-f-]{8,}$/
+
+/**
+ * JSON 字段名的合法形态。
+ *
+ * 只收字母、数字、下划线、连字符、点 —— 而不收引号和空格。引号包着的
+ * `"key":` 是**存在**语义（老的字段芯片用的就是它），它不归这里管。
+ */
+const JSON_KEY_RE = /^[A-Za-z_][A-Za-z0-9_.-]*$/
 
 /**
  * 按空白切 token，但引号内的空格不切。
@@ -157,6 +173,22 @@ export function parseLogQuery(input: string): ParsedQuery {
       continue
     }
     // text 条件保留**原始大小写**：区分大小写开关要拿它比。
+    //
+    // `key=value` 是 JSON 字段的**值**条件 —— 结构化日志里真正能收窄行数的
+    // 那个条件（`result=success` / `status=200`）。
+    //
+    // 语法层不知道 `a` 是不是 JSON 字段（`a=b` 也可能是 base64 的一段），
+    // 所以这里**只把形态像的**（key 是标识符）认成候选，语义层再拿实际字段名
+    // 确认；认不出就回落成子串 —— 旧语义一个字都不变。
+    const eq = value.indexOf('=')
+    if (eq > 0) {
+      const k = value.slice(0, eq)
+      const v = value.slice(eq + 1)
+      if (JSON_KEY_RE.test(k) && v) {
+        terms.push({ exclude, field: 'json', key: k, value: v })
+        continue
+      }
+    }
     terms.push({ exclude, field: 'text', value })
   }
   return { terms, legacy: null }

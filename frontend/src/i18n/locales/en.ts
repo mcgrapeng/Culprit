@@ -869,6 +869,8 @@ export default {
     shortcutsHeading: 'Shortcuts',
     field: 'Fields',
     filterField: 'Filter lines with the {field} field',
+    pickFieldValue: 'Pick a value for {field}',
+    filterByFieldValue: '{field} = {value} ({count} lines)',
     clearFieldFilter: 'Clear field filter',
     outputLabel: 'Log output (newest on the bottom)',
     newLines: '{count} new · Jump',

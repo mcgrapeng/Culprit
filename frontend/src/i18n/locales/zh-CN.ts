@@ -883,6 +883,8 @@ export default {
     shortcutsHeading: '快捷键',
     field: '字段',
     filterField: '过滤含 {field} 字段的行',
+    pickFieldValue: '选 {field} 的值',
+    filterByFieldValue: '{field} = {value}（{count} 行）',
     clearFieldFilter: '清除字段过滤',
     outputLabel: '日志输出（最新在下）',
     newLines: '{count} 条新 · 跳转',

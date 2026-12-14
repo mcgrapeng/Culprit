@@ -132,6 +132,87 @@ describe('useLogFilters — 查询语法', () => {
     expect(filtered.value.map((l) => l.content)).toEqual(['{"id":1,"level":"ERROR"}'])
   })
 
+  it('key=value 比的是**值**，不是子串', () => {
+    // `result=success` 若按子串匹配，`"result":"successful"` 也会命中 ——
+    // 一个「精确」的筛选却匹配了更长的值，说谎。
+    const lines = ref<readonly LogLineOut[]>([
+      line('{"result":"success"}'),
+      line('{"result":"successful"}'),
+      line('{"result":"failed"}'),
+    ])
+    const { filtered } = useLogFilters({ lines, search: ref('result=success'), minSeverity: ref(0) })
+    expect(filtered.value.map((l) => l.content)).toEqual(['{"result":"success"}'])
+  })
+
+  it('key=value 不区分大小写', () => {
+    const lines = ref<readonly LogLineOut[]>([
+      line('{"Result":"Success"}'),
+      line('{"result":"failed"}'),
+    ])
+    const { filtered } = useLogFilters({ lines, search: ref('result=SUCCESS'), minSeverity: ref(0) })
+    expect(filtered.value.map((l) => l.content)).toEqual(['{"Result":"Success"}'])
+  })
+
+  it('key=value 对数字与布尔比字面量', () => {
+    const lines = ref<readonly LogLineOut[]>([
+      line('{"status":200}'),
+      line('{"status":404}'),
+      line('{"ok":true}'),
+    ])
+    const { filtered } = useLogFilters({ lines, search: ref('status=200'), minSeverity: ref(0) })
+    expect(filtered.value.map((l) => l.content)).toEqual(['{"status":200}'])
+    const { filtered: ok } = useLogFilters({ lines, search: ref('ok=true'), minSeverity: ref(0) })
+    expect(ok.value.map((l) => l.content)).toEqual(['{"ok":true}'])
+  })
+
+  it('key=value 不把「字段不存在」的 JSON 行筛掉 —— 那是藏证据', () => {
+    const lines = ref<readonly LogLineOut[]>([
+      line('{"result":"success"}'),
+      line('{"other":"x"}'),
+    ])
+    const { filtered } = useLogFilters({ lines, search: ref('result=success'), minSeverity: ref(0) })
+    // 字段不存在 → 不命中（它是 JSON，说得出「没有这个字段」）。
+    expect(filtered.value.map((l) => l.content)).toEqual(['{"result":"success"}'])
+  })
+
+  it('key=value 对**非 JSON** 行不生效 —— 一行文字不该因为没字段而被藏掉', () => {
+    // 读者写 `result=success` 是想看成功的行，而一条非 JSON 行可能就是
+    // 成功的 —— 只是这份日志不是 JSON。把它静默筛掉是在藏证据。
+    const lines = ref<readonly LogLineOut[]>([
+      line('{"result":"success"}'),
+      line('plain success line'),
+    ])
+    const { filtered } = useLogFilters({ lines, search: ref('result=success'), minSeverity: ref(0) })
+    expect(filtered.value.map((l) => l.content)).toEqual([
+      '{"result":"success"}',
+      'plain success line',
+    ])
+  })
+
+  it('key=value 与其它条件 AND', () => {
+    const lines = ref<readonly LogLineOut[]>([
+      line('{"result":"success"}', 'error', 'app'),
+      line('{"result":"success"}', 'info', 'app'),
+      line('{"result":"failed"}', 'error', 'app'),
+    ])
+    const { filtered } = useLogFilters({
+      lines, search: ref('result=success level:err'), minSeverity: ref(0),
+    })
+    expect(filtered.value.map((l) => l.severity)).toEqual(['error'])
+  })
+
+  it('key 不是这批日志的字段时回落成子串 —— base64 的一段不会被当条件', () => {
+    // 语法层看到 `a=b` 无从判断它是字段还是 base64；语义层知道这批日志
+    // 没有 `a` 这个字段，于是回落成子串（老语义）。
+    const lines = ref<readonly LogLineOut[]>([
+      line('{"result":"success"}'),
+      line('payload a=b here'),
+      line('other'),
+    ])
+    const { filtered } = useLogFilters({ lines, search: ref('a=b'), minSeverity: ref(0) })
+    expect(filtered.value.map((l) => l.content)).toEqual(['payload a=b here'])
+  })
+
   it('组合条件：级别 + 容器 + 排除', () => {
     const lines = ref<readonly LogLineOut[]>([
       line('timeout in app', 'error', 'app'),

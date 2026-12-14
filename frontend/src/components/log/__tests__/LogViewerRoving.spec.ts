@@ -39,7 +39,15 @@ function mountViewer() {
   })
 }
 
-const rows = () => [...document.querySelectorAll('.log-group')]
+/**
+ * 「行」= 有行内控件的那些组。
+ *
+ * **日期分隔条不是一行** —— 它是一段标签，没有行内控件，所以它不进
+ * roving tabindex 的停靠点计算。选它时用 `:not(:has(.log-date-separator))`
+ * 而不是靠类名过滤，因为 `.log-group` 容器同时装着两者。
+ */
+const rows = () =>
+  [...document.querySelectorAll('.log-group:not(:has(.log-date-separator))')]
 const controlsIn = (row: Element) =>
   [...row.querySelectorAll<HTMLElement>('[data-row-control]')]
 
