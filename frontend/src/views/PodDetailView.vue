@@ -933,8 +933,12 @@ function searchByName() {
                       `formatNumber(g.count)`（`×101,455`），这里原来是裸的
                       `×101455` —— 6 位裸数字在 tabular-nums 下占一整块宽度，
                       而且要读者自己数位数。
+
+                      tabular-nums 跟着补上（06-P3-2）：事件页同一个数字有，
+                      这里没有 —— 计数刷新时数字宽度变化会把行内的时间戳挤动。
+                      注释原来声称「同一种写法」，实现却不一致。
                     -->
-                    <span>×{{ formatNumber(ev.count) }}</span>
+                    <span class="tabular-nums">×{{ formatNumber(ev.count) }}</span>
                   </div>
                 </div>
               </div>
