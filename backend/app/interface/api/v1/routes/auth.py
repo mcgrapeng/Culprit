@@ -151,10 +151,15 @@ async def status(
     # Open mode is the exception, and it is NOT an exception in the
     # permissive direction: with no auth plugin configured, the permission
     # guard treats every request as the shared `dev` identity (see
-    # `current_username`), which is admin. Reporting an empty list here
-    # would say "you may do nothing" while the API grants everything —
-    # and any UI that started trusting this list would break exactly the
-    # self-hosted, no-auth deployment the product is built for.
+    # `current_username`). Reporting an empty list here would say "you may do
+    # nothing" while the API grants everything — and any UI that started
+    # trusting this list would break exactly the self-hosted, no-auth
+    # deployment the product is built for.
+    #
+    # **`dev` 解析成的是 `user` 角色，不是 admin。** 它有 ai.manage 和
+    # pods.logs，没有 roles.manage / users.manage —— 见
+    # BUILTIN_ROLES。开放模式没有「谁能管理权限」这个问题，所以这个差别
+    # 是有意的；但把它写成 admin 会让人以为开放模式下的 dev 能改角色。
     permissions: list[str] = []
     if sess is not None:
         effective = await uc.effective_permissions(sess.identity.username)
