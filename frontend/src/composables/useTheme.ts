@@ -33,11 +33,27 @@ function resolve(m: ThemeMode): 'light' | 'dark' {
   return m
 }
 
+/**
+ * 移动端状态栏的颜色 —— 两个主题各自的页面底（main.css 的 --background）。
+ *
+ * 不能写成静态 `<meta media="(prefers-color-scheme: …)">`：那种 meta 跟着
+ * 系统偏好走，而这个产品**默认 dark、不跟系统**（PRODUCT.md：暗色是主场景）
+ * —— 读者选了亮色而系统是暗色时，状态栏会跟界面反着。
+ */
+const THEME_COLORS = { light: '#FAFAFA', dark: '#0B0E13' } as const
+
 function apply() {
   const resolved = resolve(mode.value)
   if (typeof document === 'undefined') return
   document.documentElement.classList.toggle('dark', resolved === 'dark')
   document.documentElement.style.colorScheme = resolved
+  let meta = document.querySelector('meta[name="theme-color"]')
+  if (!meta) {
+    meta = document.createElement('meta')
+    meta.setAttribute('name', 'theme-color')
+    document.head.appendChild(meta)
+  }
+  meta.setAttribute('content', THEME_COLORS[resolved])
 }
 
 // Module-level wiring: one media-query listener and one persistence watcher

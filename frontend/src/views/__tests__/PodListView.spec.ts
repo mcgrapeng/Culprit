@@ -766,3 +766,55 @@ describe('PodListView 可访问名', () => {
     }
   })
 })
+
+// 05-P3-2：分面计数必须跟着另一个分面取交集。开「只看待处理」+ 选「正常」
+// 时表 0 行、「0 个结果」，而下拉若仍写「正常 · 273」—— 两个数字隔着 200px
+// 互相矛盾。日志面板的容器芯片计数早就跟着级别筛走。
+describe('PodListView 分面计数取交集', () => {
+  const pod = (name: string, over: Record<string, unknown> = {}) => ({
+    name, namespace: 'ns', node: 'n1', pod_ip: '1.1.1.1', phase: 'Running',
+    reason: null, message: null, restart_count: 0, age: '1d', labels: {},
+    owner_kind: 'Deployment', owner_name: 'd',
+    containers: [{ name: 'c', image: 'i', ready: true, state: 'running', reason: null, restart_count: 0 }],
+    ...over,
+  })
+
+  async function mountWith(rows: any[], query: Record<string, string> = {}) {
+    routeState.query = query
+    const { podsApi } = await import('@/api/endpoints')
+    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    const w = mount(PodListView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
+    await flushPromises()
+    return w
+  }
+
+  it('状态桶计数跟着「只看待处理」收窄', async () => {
+    // 3 个健康 + 2 个需要看（一个没就绪、一个重启）。
+    const rows = [
+      pod('ok-1'), pod('ok-2'), pod('ok-3'),
+      pod('not-ready', { reason: 'ContainersNotReady', containers: [{ name: 'c', image: 'i', ready: false, state: 'running', reason: null, restart_count: 0 }] }),
+      pod('noisy', { restart_count: 50 }),
+    ]
+    const w = await mountWith(rows, { attention: '1' })
+    // 下拉的选项在 props 里（未展开时不进 DOM）—— 同既有用例的断言方式。
+    const options = w.findComponent(AppSelect).props('options') as Array<{ value: string; label: string }>
+    const by = (v: string) => options.find((o) => o.value === v)?.label
+    // 只看待处理开着：全部 = 2（不是 5），正常 = 0（不是 3）。
+    expect(by('all')).toBe('全部 · 2')
+    expect(by('ok')).toBe('正常 · 0')
+  })
+
+  it('「只看待处理」的计数跟着状态筛收窄', async () => {
+    const rows = [
+      pod('ok-1'), pod('ok-2'),
+      pod('broken', { containers: [{ name: 'c', image: 'i', ready: false, state: 'waiting', reason: 'CrashLoopBackOff', restart_count: 5 }] }),
+      pod('noisy', { restart_count: 50 }),
+    ]
+    // 选「坏了」：只有 broken 是 error 判定（noisy 是 warning 轴）。
+    const w = await mountWith(rows, { status: 'error' })
+    // 计数是 1（broken），不是 2（broken + noisy）。
+    expect(w.find('button[aria-label*="只看待处理"]').exists()).toBe(true)
+    const btn = w.findAll('button').find((b) => b.text().includes('只看待处理'))!
+    expect(btn.text()).toContain('1')
+  })
+})

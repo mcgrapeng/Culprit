@@ -116,6 +116,32 @@ export const STORAGE_KEYS = {
   sessionLogFilter: (cluster: string, namespace: string, pod: string) =>
     `culprit:log-filter:${cluster}:${namespace}:${pod}`,
 
+  /**
+   * 事件页的滚动位置。
+   *
+   * 原来在 EventsView 里裸拼（`culprit:events-scroll:…`），绕过了这个
+   * registry —— 而 registry 存在的理由（可 grep、可重命名、维度集中）对它
+   * 同样成立：改键名或加维度时 `git grep STORAGE_KEYS` 找不到它，两套键格式
+   * 各自漂移（03-P3-3）。
+   */
+  sessionEventsScroll: (cluster: string, namespace: string, type: string) =>
+    `culprit:events-scroll:${cluster}:${namespace}:${type}`,
+
+  /**
+   * Pod 表格的滚动位置。键里带决定「这是哪个视图」的每一个维度 —— 少了
+   * 任何一维，读者翻页 / 换密度后的位置记忆就会串。
+   *
+   * 搜索词**不进**键：每敲一个字符就换一次键，一次搜索把整个视图的位置
+   * 记忆全丢（与 `sessionLogFilter` 同一条理由）。
+   */
+  sessionPodTableScroll: (
+    cluster: string, namespace: string,
+    status: string, attention: boolean,
+    sortKey: string, sortDir: string, pageSize: number,
+  ) =>
+    `culprit:pod-table-scroll:${cluster}:${namespace}`
+    + `:${status}:${attention}:${sortKey}:${sortDir}:${pageSize}`,
+
   // ─── useCachedFetch keys ───────────────────────────────────────
   // Passed to useCachedFetch; it prefixes them with `cached:` itself. Only
   // list a key here if some code builds it from this registry — an entry

@@ -197,10 +197,13 @@ const statusFilterLabel = computed(
 const statusSelectOptions = computed(() =>
   statusOptions.value.map((o) => ({
     ...o,
+    // 计数跟着**另一个分面**取交集（05-P3-2）：开「只看待处理」+ 选「正常」
+    // 时表 0 行、「0 个结果」，而下拉仍写「正常 · 273」—— 两个数字隔 200px
+    // 互相矛盾。日志面板的容器芯片计数早就跟着级别筛走，这里没对齐。
+    // 「全部」那一档同理：它说的是「点了会看到几行」，不是集群总数。
     label: `${o.label} · ${
-      o.value === 'all'
-        ? data.value.items.length
-        : data.value.items.filter((p) => podMatchesFilter(p, o.value)).length
+      (attentionOnly.value ? data.value.items.filter(needsAttention) : data.value.items)
+        .filter((p) => o.value === 'all' || podMatchesFilter(p, o.value)).length
     }`,
   })),
 )
@@ -343,7 +346,12 @@ function wordOf(p: PodOut) {
  * 首屏该回答「现在最该管的是什么」。列表本身平着走，所以答案得由头部
  * 给：一个需要人看一眼的数量。颜色是信号色，不是装饰（Signal Rule）。
  */
-const attentionCount = computed(() => data.value.items.filter(needsAttention).length)
+const attentionCount = computed(() =>
+  data.value.items.filter((p) =>
+    needsAttention(p) &&
+    (statusFilter.value === 'all' || podMatchesFilter(p, statusFilter.value)),
+  ).length,
+)
 
 // ponytail: 底色跟判定走，不跟 phase 走。
 //
@@ -617,9 +625,11 @@ watch(pagedPods, () => nextTick(restoreTableScroll))
  * 是一定发生过的。
  */
 const SCROLL_KEY = computed(() =>
-  `culprit:pod-table-scroll:${cluster.activeCluster ?? ''}:${cluster.activeNamespace}`
-  + `:${statusFilter.value}:${attentionOnly.value}`
-  + `:${sortKey.value}:${sortDir.value}:${pageSize.value}`,
+  STORAGE_KEYS.sessionPodTableScroll(
+    cluster.activeCluster ?? '', cluster.activeNamespace,
+    statusFilter.value, attentionOnly.value,
+    sortKey.value, sortDir.value, pageSize.value,
+  ),
 )
 
 let scrollSaveRaf = 0
