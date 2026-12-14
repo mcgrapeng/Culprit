@@ -67,7 +67,7 @@ function confirmLogout() {
             :key="item.to"
             :to="item.to"
             :class="cn(
-              'flex items-center gap-3 p-4 transition-colors ease-app dur-fast hover:bg-muted/40 focus-visible:outline-none focus-visible:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+              'flex items-center gap-3 p-4 transition-colors ease-app dur-fast hover:bg-state-hover focus-visible:outline-none focus-visible:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
               idx > 0 && 'border-t border-border',
             )"
           >

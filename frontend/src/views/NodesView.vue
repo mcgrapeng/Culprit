@@ -329,7 +329,7 @@ function podOverCount(n: NodeOut): number {
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             statusFilter === opt.value
               ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-              : 'bg-background text-muted-foreground hover:bg-muted/40',
+              : 'bg-background text-muted-foreground hover:bg-state-hover',
           )"
           @click="statusFilter = opt.value"
         >

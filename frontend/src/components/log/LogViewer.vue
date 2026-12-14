@@ -2093,6 +2093,45 @@ function flashFocus(key: string): void {
   focusing.value = true
   if (focusTimer) clearTimeout(focusTimer)
   focusTimer = setTimeout(() => { focusing.value = false }, 2600)
+  igniteLamp()
+}
+
+/**
+ * 灯点亮：那根 3px 的光条从行中向上下展开，200ms。
+ *
+ * **为什么是 Web Animations API 而不是 CSS。** 写在 CSS 里（`.next-cursor` 上一条
+ * `animation`）会在每次挂载时重播，而日志行是虚拟滚动的：光标指向的那一行滚出
+ * 缓冲区再滚回来就要重新挂载一次，于是每滚回来一次灯都再亮一遍。那不是动效，
+ * 那是闪烁 —— 而「灯只在注意力落下的那一刻亮」正是它该有的语义。
+ *
+ * 所以动画只由**跳转**触发，而不是由「那一行存在」触发。首次挂载时 `focusKey`
+ * 由 `watch(groups)` 选定（第一行 ERROR），那条路径不经过这里，所以开面板时灯
+ * 是静的 —— 与 `PhaseBar` / `value-in` 同一条取舍：进场不播，数据变化才播。
+ *
+ * **等两帧再找元素。** `revealGroup` 是瞬时滚动（`correction`），目标行要等滚动
+ * 位置落定、虚拟窗口重算之后才在 DOM 里；而 `flashFocus` 在它之前就跑完了。
+ * `nextTick` 等 Vue 把 `v-if` 补上，`rAF` 等滚动事件把那一行真正渲染进来。
+ *
+ * **不做位移。** 光标跳过去的同时视口在滚动飞行中，起点终点都在变，两段动画叠
+ * 在一起是抖的。原地展开不依赖任何位置。
+ *
+ * 减少动态效果下只留淡入：缩放是运动，灯条照旧立在行缘。
+ */
+function igniteLamp(): void {
+  if (prefersReducedMotion.value) return
+  void nextTick(() => {
+    requestAnimationFrame(() => {
+      const el = scrollEl.value?.querySelector<HTMLElement>('.next-cursor')
+      if (!el?.animate) return
+      el.animate(
+        [
+          { transform: 'scaleY(0)', opacity: 0 },
+          { transform: 'scaleY(1)', opacity: 1 },
+        ],
+        { duration: 200, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
+      )
+    })
+  })
 }
 
 // 分布条消失了就一定不在拖拽：否则下一次 pointermove 会在一块不存在的条上
@@ -2866,7 +2905,7 @@ const helpRows = computed(() => [
         type="button"
         :aria-pressed="selectedContainer === null"
         :class="cn(
-          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border text-xs font-medium transition-colors ease-app dur-fast active:bg-muted/60 touch-target',
+          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border text-xs font-medium transition-colors ease-app dur-fast active:bg-state-press touch-target',
           selectedContainer === null
             ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
             : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -2885,7 +2924,7 @@ const helpRows = computed(() => [
         :aria-pressed="selectedContainer === c"
         :title="c"
         :class="cn(
-          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border text-xs font-medium transition-colors ease-app dur-fast active:bg-muted/60 max-w-[180px] truncate',
+          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border text-xs font-medium transition-colors ease-app dur-fast active:bg-state-press max-w-[180px] truncate',
           selectedContainer === c
             ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
             : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -2913,7 +2952,7 @@ const helpRows = computed(() => [
         type="button"
         :aria-pressed="minSeverity === 0"
         :class="cn(
-          'inline-flex items-center gap-1.5 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-muted/60 text-xs touch-target',
+          'inline-flex items-center gap-1.5 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
           minSeverity === 0
             ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
             : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -2931,7 +2970,7 @@ const helpRows = computed(() => [
         type="button"
         :aria-pressed="minSeverity === chip.rank"
         :class="cn(
-          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-muted/60 text-xs touch-target',
+          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
           minSeverity === chip.rank
             ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
             : cn(
@@ -2966,7 +3005,7 @@ const helpRows = computed(() => [
         type="button"
         :aria-pressed="unknownOnly"
         :class="cn(
-          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-muted/60 text-xs touch-target',
+          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
           unknownOnly
             ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
             : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -3141,7 +3180,7 @@ const helpRows = computed(() => [
             v-for="r in TIME_RANGES"
             :key="r.value ?? 'all'"
             type="button"
-            class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs rounded-sm hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs rounded-sm hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             :aria-pressed="(since ?? null) === r.value"
             @click="setTimeRange(r.value)"
           >
@@ -3241,7 +3280,7 @@ const helpRows = computed(() => [
               v-for="q in recentSearches"
               :key="q"
               type="button"
-              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-mono hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-mono hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               @click="applyRecent(q)"
             >
               <span class="flex-1 truncate">{{ q }}</span>
@@ -3255,7 +3294,7 @@ const helpRows = computed(() => [
           <div class="border-t border-border p-1">
             <button
               type="button"
-              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
+              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
               :disabled="!displayedLines.length"
               @click="moreOpen = false; copyAll()"
             >
@@ -3264,7 +3303,7 @@ const helpRows = computed(() => [
             </button>
             <button
               type="button"
-              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
+              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
               :disabled="!filtered.length"
               @click="moreOpen = false; downloadLogs()"
             >
@@ -3273,7 +3312,7 @@ const helpRows = computed(() => [
             </button>
             <button
               type="button"
-              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
+              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
               :disabled="!traceSummaries.length"
               :aria-label="t('log.traceListLabel')"
               @click="moreOpen = false; traceListOpen = true"
@@ -3286,7 +3325,7 @@ const helpRows = computed(() => [
           <div class="border-t border-border p-1">
             <button
               type="button"
-              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               @click="moreOpen = false; toggleWrap()"
             >
               <WrapText v-if="wrapMode === 'wrap'" :size="14" :stroke-width="1.75" class="text-muted-foreground shrink-0" />
@@ -3550,7 +3589,7 @@ const helpRows = computed(() => [
             <div
               :class="cn(
                 'grid grid-cols-[5.5rem_1fr] sm:grid-cols-[5.5rem_4.5rem_1fr] gap-x-3 items-baseline px-3 leading-[1.375rem] min-h-[1.375rem] border-l-[3px] relative severity-row',
-                'hover:bg-muted/40 transition-[color,background-color,border-color,opacity] ease-app dur-fast',
+                'hover:bg-state-hover transition-[color,background-color,border-color,opacity] ease-app dur-fast',
                 severityBorderFor(group.lines[0].raw.severity),
                 arrivalFlashClass(group),
                 group.key === focusKey && 'lamp-row',
@@ -3689,7 +3728,7 @@ const helpRows = computed(() => [
             <div
               :class="cn(
                 'grid grid-cols-[5.5rem_1fr] sm:grid-cols-[5.5rem_4.5rem_1fr] gap-x-3 items-baseline px-3 leading-[1.375rem] min-h-[1.375rem] border-l-[3px] cursor-pointer select-none relative group/fold fold-row severity-row',
-                'hover:bg-muted/40 active:bg-muted/60 transition-[color,background-color,border-color,opacity] ease-app dur-fast',
+                'hover:bg-state-hover active:bg-state-press transition-[color,background-color,border-color,opacity] ease-app dur-fast',
                 severityBorderFor(group.lines[0].raw.severity),
                 arrivalFlashClass(group),
                 group.key === focusKey && 'lamp-row',

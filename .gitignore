@@ -135,6 +135,8 @@ credentials/
 .continue/
 .cody/
 .windsurf/
+# pi harness 的目标日志与 checkpoint —— 不是项目代码。
+.pi/
 
 # --- Project-local artefacts ---
 .screenshots/

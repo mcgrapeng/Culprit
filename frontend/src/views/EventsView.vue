@@ -637,7 +637,7 @@ watch(groups, () => {
             // 染上它会污染语义。Warning 的身份由常驻的三角图标承担。
             typeFilter === tab
               ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground border-foreground dark:border-accent'
-              : 'bg-background text-muted-foreground border-border hover:bg-muted/40',
+              : 'bg-background text-muted-foreground border-border hover:bg-state-hover',
           )"
         >
           <!--
@@ -807,7 +807,7 @@ watch(groups, () => {
         // 不透明度会把整页洗白，而降透明度的正是要读的字。
         g.type === 'Warning'
           ? 'bg-warning/[0.04] hover:bg-warning/[0.08]'
-          : 'hover:bg-muted/40',
+          : 'hover:bg-state-hover',
       )"
     >
       <div class="flex items-start gap-3 px-3 py-2.5">

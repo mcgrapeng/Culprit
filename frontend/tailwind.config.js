@@ -121,6 +121,18 @@ export default {
           bg: 'hsl(var(--info-bg))',
           border: 'hsl(var(--info-border))',
         },
+        // 交互态（悬停 / 按下）的底 —— Material 3 的 state layer，值在 main.css 的
+        // --state-*-bg。
+        //
+        // 这两个存的是**完整颜色值**（`hsl(var(--foreground) / 0.08)`），不像上面
+        // 那些包一层 hsl() —— 因为它们自带 alpha，而 alpha 不能套在 hsl() 外面
+        // 再包一层。改成裸三元组 + `<alpha-value>` 也能走通，但那时 18 处
+        // `hover:bg-muted/40` 要写成 `hover:bg-state-hover/40`（两个数字），而
+        // 实际的意图是「就是 8%」，不是「40% 的 8%」。
+        state: {
+          hover: 'var(--state-hover-bg)',
+          press: 'var(--state-press-bg)',
+        },
         sidebar: {
           DEFAULT: 'hsl(var(--sidebar-background))',
           foreground: 'hsl(var(--sidebar-foreground))',

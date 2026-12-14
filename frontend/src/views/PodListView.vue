@@ -495,7 +495,7 @@ function rowClass(p: PodOut) {
   const tone = podVerdictTone(p)
   if (tone === 'error') return 'bg-error/10 hover:bg-error/15'
   if (tone === 'warning') return 'bg-warning/10 hover:bg-warning/15'
-  return 'hover:bg-muted/40'
+  return 'hover:bg-state-hover'
 }
 
 const severityMap = computed(() => {
@@ -509,7 +509,7 @@ const rowClassMap = computed(() => {
   return m
 })
 function sevOf(p: PodOut) { return severityMap.value.get(`${p.namespace}/${p.name}`) ?? 'normal' }
-function clsOf(p: PodOut) { return rowClassMap.value.get(`${p.namespace}/${p.name}`) ?? 'hover:bg-muted/40' }
+function clsOf(p: PodOut) { return rowClassMap.value.get(`${p.namespace}/${p.name}`) ?? 'hover:bg-state-hover' }
 
 function open(p: PodOut) {
   router.push({ name: 'pod-detail', params: { namespace: p.namespace, name: p.name } })
@@ -1208,7 +1208,7 @@ const emptyDescription = computed(() => {
         <div
           v-for="row in pagedPods"
           :key="`${row.namespace}/${row.name}`"
-          class="p-3 cursor-pointer active:bg-muted/60 transition-colors ease-app dur-fast"
+          class="p-3 cursor-pointer active:bg-state-press transition-colors ease-app dur-fast"
           :class="clsOf(row)"
           @click="open(row)"
         >
