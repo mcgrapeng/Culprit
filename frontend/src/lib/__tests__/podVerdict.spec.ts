@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { podAcuityClass, podMatchesFilter, podNeedsAttention, podNeedsStatusChip, podVerdictKind, podVerdictRank, podVerdictTone, restartCountOf, type PodFacts } from '../podVerdict'
+import { podAcuityClass, podMatchesFilter, podNeedsAttention, podNeedsStatusChip, podVerdictKind, podVerdictRank, podVerdictTone, podCulpritOf, restartCountOf, type PodFacts } from '../podVerdict'
 
 /** 容器全好、重启不多：判定没话可说。 */
 const healthy = {
@@ -182,6 +182,88 @@ describe('podVerdictRank：排序用的判定严重度', () => {
     expect(podVerdictRank(watching)).toBe(1)
     expect(podVerdictRank(noisy)).toBe(1)
     expect(podVerdictRank(healthy)).toBe(0)
+  })
+})
+
+/**
+ * 行动行要点名那个最该看的对象。
+ *
+ * ## 为什么有这个函数
+ *
+ * 分诊板的行动行给的是「有多少」：「3 个 Pod 需要人看一眼」+ 主位一个 284。
+ * 而那个 284 是**单个** Pod 的重启次数（`worst` = 桶里的最大值），不是 284
+ * 个 Pod —— 可界面上没有任何地方说这是谁的。读者第一眼会读成「284 个
+ * Pod」。而这一屏的定位是「先看谁」：给了量却省了身份，等于把这个问题又推回
+ * 给读者。真正的答案在同一页往下 300px 的「现在在跑」清单第一行。
+ *
+ * ## 选法
+ *
+ * ① 判定轴优先：容器坏了（`container`）比重启多（`restarts`）更该先看 ——
+ *    容器坏了有直接原因（CrashLoopBackOff / OOMKilled），而「重启多」是
+ *    症状，原因得再挖一层。判定轴读后端给的 `verdict_kind`（后端是判定的
+ *    唯一源），不在这里重排严重度。
+ *
+ * ② 同轴内按重启次数降序：同一类问题里 21,320 次的比 91 次的更急。
+ *
+ * ③ 重启次数相同按名字：结果稳定 —— 数组顺序不该决定谁被点名。
+ */
+describe('podCulpritOf：这个桶里最该看的那个', () => {
+  const named = (name: string, restarts: number, kind: 'container' | 'restarts' | null) => ({
+    name,
+    namespace: 'default',
+    restart_count: restarts,
+    ...(kind ? { verdict: kind === 'container' ? 'error' : 'warning', verdict_kind: kind } : {}),
+    containers: kind === 'container'
+      ? [{ ready: false, state: 'waiting', reason: 'CrashLoopBackOff' }]
+      : [{ ready: true, state: 'running', reason: null }],
+  })
+
+  it('空桶没有罪魁', () => {
+    expect(podCulpritOf([])).toBeUndefined()
+  })
+
+  it('判定轴优先：容器坏了的排比重启多的前', () => {
+    // 容器坏了只有 2 次重启，重启多的那个有 5000 次 —— 容器坏了仍然在前：
+    // 它的原因已经知道了（CrashLoopBackOff），而 5000 次的那个原因还没挖。
+    const culprit = podCulpritOf([
+      named('noisy-one', 5000, 'restarts'),
+      named('broken-one', 2, 'container'),
+    ])
+    expect(culprit?.name).toBe('broken-one')
+  })
+
+  it('同轴内按重启次数降序', () => {
+    const culprit = podCulpritOf([
+      named('small', 91, 'restarts'),
+      named('big', 284, 'restarts'),
+      named('mid', 120, 'restarts'),
+    ])
+    expect(culprit?.name).toBe('big')
+  })
+
+  it('重启次数相同按名字 —— 结果不随数组顺序变', () => {
+    const a = named('aaa', 100, 'restarts')
+    const b = named('bbb', 100, 'restarts')
+    expect(podCulpritOf([a, b])?.name).toBe('aaa')
+    expect(podCulpritOf([b, a])?.name).toBe('aaa')
+  })
+
+  it('不改动传入的数组（排序不能有副作用）', () => {
+    const input = [named('b', 10, 'restarts'), named('a', 20, 'restarts')]
+    const before = input.map((p) => p.name)
+    podCulpritOf(input)
+    expect(input.map((p) => p.name)).toEqual(before)
+  })
+
+  it('没有 verdict_kind 字段时回退到本地算的判定', () => {
+    // 旧缓存 / 合成 fixture 里没有后端字段 —— 判定要能从容器状态算出来。
+    const culprit = podCulpritOf([
+      { name: 'x', namespace: 'default', restart_count: 5,
+        containers: [{ ready: false, state: 'waiting', reason: 'CrashLoopBackOff' }] },
+      { name: 'y', namespace: 'default', restart_count: 9000,
+        containers: [{ ready: true, state: 'running', reason: null }] },
+    ])
+    expect(culprit?.name).toBe('x')
   })
 })
 

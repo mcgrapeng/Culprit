@@ -200,3 +200,49 @@ export function verdictBuckets<T extends PodFacts>(pods: T[]): {
 export function podRestartTone(p: PodFacts): RestartTone {
   return restartTone(restartCountOf(p))
 }
+
+/**
+ * 这个桶里**最该看的那个** Pod。
+ *
+ * ## 为什么需要它
+ *
+ * 分诊板的行动行给的是「有多少」：「3 个 Pod 需要人看一眼」+ 一个 284。
+ * 但 284 是**单个** Pod 的重启次数（`Math.max` 出来的最高值），不是 284 个
+ * Pod —— 而那一行没有任何地方说这是谁的。读者第一眼会读成「284 个 Pod」，
+ * 或者干脆不知道 284 是什么的单位。真正的答案（webapp-001 ×284）在往下
+ * 300px 的「现在在跑」清单第一行，同一个页面上，隔着 300px。
+ *
+ * 而这一屏的产品定位是「先看谁」。**给了量却省了身份，等于把「先看谁」
+ * 这个问题又推回给读者。** 所以行动行的副行要点名那个对象。
+ *
+ * ## 选法（与其它地方的排序保持一致）
+ *
+ * error 桶先按**判定轴**分：容器坏了（`verdict_kind === 'container'`）比
+ * 重启多更该先看 —— 容器坏了有直接原因（CrashLoopBackOff / OOMKilled），
+ * 而「重启多」是一个症状，它的原因得再挖一层才知道。判定轴用后端给的
+ * `verdict_kind`（后端是判定的唯一源），不在这儿重排严重度。
+ *
+ * 同轴内按重启次数降序 —— 同一类问题里，21,320 次的那个比 91 次的更急。
+ * 重启次数相同时按名字排，让结果稳定（数组顺序不该决定谁被点名）。
+ *
+ * warning 桶只有重启轴（容器没坏），直接按重启次数降序。
+ *
+ * 返回 undefined：桶是空的。
+ */
+export function podCulpritOf<T extends PodFacts & { name?: string; namespace?: string }>(pods: T[]): T | undefined {
+  if (pods.length === 0) return undefined
+  const byName = (a: T, b: T): number => (a.name ?? '').localeCompare(b.name ?? '')
+  return [...pods].sort((a, b) => {
+    // 判定轴：容器坏了（直接原因）排前，重启轴（症状）在后。
+    const axis = (p: T): number => (podVerdictKind(p) === 'container' ? 0 : 1)
+    const ax = axis(a)
+    const bx = axis(b)
+    if (ax !== bx) return ax - bx
+    // 同轴内：重启次数降序。
+    const ra = restartCountOf(a)
+    const rb = restartCountOf(b)
+    if (ra !== rb) return rb - ra
+    // 重启次数相同：按名字，让结果稳定（数组顺序不该决定谁被点名）。
+    return byName(a, b)
+  })[0]
+}

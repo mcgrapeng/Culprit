@@ -66,6 +66,18 @@ export default {
     actionNodesNotReady: '{count} nodes not ready',
     actionNodesNotReadyDetail: 'Node Ready {ready}/{total}',
     actionNeedsAttention: '{count} pods need a look',
+    // The sub-line names the one to look at.
+    //
+    // The action row says "how many", not "who": the big number is **one**
+    // pod's restart count, and nothing on the line says whose it is — a
+    // reader takes it for "284 pods". This screen answers "who first", and
+    // giving the count while dropping the identity pushes that question
+    // back at the reader.
+    //
+    // Two parts: the name is **content** (who), the rest is a **navigation
+    // contract** (what clicking shows). The sub-line used to carry only the
+    // latter, taking the content's place.
+    culpritPlain: '{name}',
     statHealth: 'Health',
     statPods: 'Total pods',
     statPodsRunning: 'Running {count}',
@@ -85,7 +97,6 @@ export default {
     askAiQuestionWhy: '{topic} — why?',
     askAiQuestionWhat: '{topic} — what does that mean?',
     phaseDistribution: 'Pod phase distribution',
-    actionNeedsAttentionDetail: 'Sorted by restarts, worst first',
     restartLeadGap: '{count} more than 2nd place',
     restartLeadTie: 'Level with 2nd place',
     unitBrokenPods: 'broken pods',
