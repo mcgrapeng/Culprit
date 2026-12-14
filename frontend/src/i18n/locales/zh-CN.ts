@@ -201,6 +201,9 @@ export default {
     densityLabel: '行密度',
     largeListHint: '本次拉取了 {count} 个 Pod（当前是前端全量加载，排序和筛选都在本地完成）',
     viewDetail: '查看 {name} 详情',
+    // 判定进可访问名：列表里 20 个按钮都念「查看 X 详情」的话，读屏用户分不出
+    // 哪个需要人看一眼（07-P2-21）。
+    viewDetailWithVerdict: '查看 {name} 详情，{verdict}',
     containersReady: '{total} 个容器中 {ready} 个就绪',
     containerNotReady: '在跑，但没就绪',
     containerReady: 'ready',

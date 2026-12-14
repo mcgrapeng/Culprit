@@ -721,3 +721,48 @@ describe('PodListView — 判定词在列表里可读、可解释', () => {
     expect(nameBtn?.exists()).toBe(true)
   })
 })
+
+// 07-P2-21：判定进可访问名（二十个按钮都念「查看 X 详情」的话，读屏用户分
+// 不出哪个需要人看一眼）；重启计数的 aria-label 写在 generic 元素上会被
+// 读屏丢掉（generic 不允许命名 —— 本文件自己的注释说过这条规则）。
+describe('PodListView 可访问名', () => {
+  const NOISY = {
+    name: 'noisy-1', namespace: 'ns', node: 'n1', pod_ip: '1.1.1.1', phase: 'Running',
+    reason: null, message: null, restart_count: 284, age: '113d', labels: {},
+    owner_kind: 'ReplicaSet', owner_name: 'rs',
+    containers: [{ name: 'c', image: 'i', ready: true, state: 'running', reason: null, restart_count: 284 }],
+  }
+  const HEALTHY = { ...NOISY, name: 'healthy-1', restart_count: 0, containers: [{ name: 'c', image: 'i', ready: true, state: 'running', reason: null, restart_count: 0 }] }
+
+  async function mountWithRows(rows: any[]) {
+    const { podsApi } = await import('@/api/endpoints')
+    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    const w = mount(PodListView, {
+      global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    return w
+  }
+
+  it('需要人看一眼的行，详情入口的名字带判定', async () => {
+    const w = await mountWithRows([NOISY, HEALTHY])
+    const names = w.findAll('[aria-label*="详情"]').map((el) => el.attributes('aria-label') ?? '')
+    const noisy = names.find((n) => n.includes('noisy-1'))
+    const healthy = names.find((n) => n.includes('healthy-1'))
+    expect(noisy, '没找到 noisy-1 的详情入口').toBeTruthy()
+    expect(noisy).toContain('频繁重启')
+    // 健康行不多说：名字里没有判定词。
+    expect(healthy).not.toContain('频繁重启')
+    expect(healthy).not.toContain('需要人看一眼')
+  })
+
+  it('重启计数有 role（generic 上的 aria-label 会被读屏丢掉）', async () => {
+    const w = await mountWithRows([NOISY])
+    const restartCells = w.findAll('[aria-label*="次重启"]')
+    expect(restartCells.length).toBeGreaterThan(0)
+    for (const cell of restartCells) {
+      expect(cell.attributes('role'), '重启计数缺 role').toBe('img')
+    }
+  })
+})

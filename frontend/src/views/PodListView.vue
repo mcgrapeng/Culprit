@@ -309,6 +309,20 @@ function verdictWord(p: PodOut): { term: string; explain: boolean; what?: string
     : { term: t('pods.filterWatch'), explain: false }
 }
 
+/**
+ * 详情入口的可访问名 —— 带判定（07-P2-21）。
+ *
+ * 列表里二十个按钮都念「查看 X 详情」的话，读屏用户分不出哪个需要人看一眼
+ * —— 而这正是这个产品要交付的那个状态。有 reason 的行（CrashLoopBackOff）
+ * 由 ReasonChip 自己说，链接名里不重复；判定词只在还没有话可说的行出现。
+ */
+function detailAriaLabel(p: PodOut): string {
+  const word = verdictWord(p)
+  return word
+    ? t('pods.viewDetailWithVerdict', { name: p.name, verdict: word.term })
+    : t('pods.viewDetail', { name: p.name })
+}
+
 // ponytail: 和 rowClassMap 同一个模式 —— 模板里每行调三次就是 300 次/渲染。
 const verdictWordMap = computed(() => {
   const m = new Map<string, { term: string; explain: boolean; what?: string; next?: string; label?: string } | null>()
@@ -1034,7 +1048,7 @@ const emptyDescription = computed(() => {
                     :to="{ name: 'pod-detail', params: { namespace: row.namespace, name: row.name } }"
                     class="inline-flex items-center min-h-6 font-mono text-sm font-medium text-foreground truncate max-w-[320px] rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                     :title="row.name"
-                    :aria-label="t('pods.viewDetail', { name: row.name })"
+                    :aria-label="detailAriaLabel(row)"
                     @click.stop
                   >{{ row.name }}</router-link>
                   <span
@@ -1149,6 +1163,7 @@ const emptyDescription = computed(() => {
                 <div
                   v-if="row.restart_count > 0"
                   class="flex items-center justify-end gap-1 tabular-nums text-sm"
+                  role="img"
                   :aria-label="t('pods.restartsCount', { count: row.restart_count })"
                 >
                   <AlertTriangle
@@ -1216,7 +1231,7 @@ const emptyDescription = computed(() => {
               <button
                 type="button"
                 class="block w-full text-left font-mono text-sm text-foreground truncate rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                :aria-label="t('pods.viewDetail', { name: row.name })"
+                :aria-label="detailAriaLabel(row)"
                 @click.stop="open(row)"
               >{{ row.name }}</button>
               <div v-if="row.owner_kind" class="text-xs text-muted-foreground font-mono truncate">
@@ -1265,6 +1280,7 @@ const emptyDescription = computed(() => {
             <span v-if="nodeShown(row)" class="font-mono">{{ nodeShown(row) }}</span>
             <span class="tabular-nums">{{ row.age ?? '—' }}</span>
             <span v-if="row.restart_count > 0"
+              role="img"
               :title="t('pods.restartsCount', { count: row.restart_count })"
               :aria-label="t('pods.restartsCount', { count: row.restart_count })"
               :class="cn(
