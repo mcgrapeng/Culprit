@@ -42,11 +42,28 @@ _AI_MAX_PER_MINUTE = 20
 _ai_calls: dict[str, list[float]] = {}
 _ai_lock = Lock()
 
+# The provider write routes get their own, smaller budget.
+#
+# **它们不发外网请求** —— 写一个 provider 只动数据库。所以这一条限流挡的
+# 不是「花钱」，是另外两件事：
+#
+# - **行数无上限**：每个 POST 落一行，脚本可以一直写，库就一直涨。
+# - **把当前模型反复切走**：保存一个 enabled 的 provider 会停用其它的
+#   （单选规则），于是 AI 面板上正在用的模型被反复换掉。脚本能把它变成
+#   一道「每次面板刷新时正在用的模型都在变」的单向门。
+#
+# 写比读贵（一个 provider 是多行），所以额度比模型调用小。
+_PROVIDER_WINDOW_SECONDS = 60.0
+_PROVIDER_MAX_PER_MINUTE = 10
+_provider_calls: dict[str, list[float]] = {}
+_provider_lock = Lock()
 
-# shortcut: 限流计数在进程内。单进程下每分钟 20 次是每用户 20 次；多 worker
-# 下会变成每进程 20 次。同上，真要多 worker 时挪进共享存储。
-def _ai_rate_limited(bucket: str) -> bool:
-    """Whether this caller is over their model-call budget.
+
+def _bucket_limited(
+    buckets: dict[str, list[float]], lock: Lock, bucket: str,
+    *, window: float, limit: int,
+) -> bool:
+    """Whether `bucket` is over its budget. Shared by both limiters.
 
     The key is the SESSION TOKEN, not the username: the username is chosen
     by whoever logs in (the shared-token plugin accepts any name), so a
@@ -54,24 +71,48 @@ def _ai_rate_limited(bucket: str) -> bool:
     is issued by the server and is not guessable.
     """
     now = time.monotonic()
-    with _ai_lock:
-        kept = [t for t in _ai_calls.get(bucket, []) if now - t < _AI_WINDOW_SECONDS]
+    with lock:
+        kept = [t for t in buckets.get(bucket, []) if now - t < window]
         if not kept:
             # Drop the bucket once its window is empty, or every session that
             # ever called the model leaves an entry behind for good.
-            _ai_calls.pop(bucket, None)
-        if len(kept) >= _AI_MAX_PER_MINUTE:
-            _ai_calls[bucket] = kept
+            buckets.pop(bucket, None)
+        if len(kept) >= limit:
+            buckets[bucket] = kept
             return True
         kept.append(now)
-        _ai_calls[bucket] = kept
+        buckets[bucket] = kept
         return False
+
+
+# shortcut: 限流计数在进程内。单进程下每分钟 20 次是每用户 20 次；多 worker
+# 下会变成每进程 20 次。同上，真要多 worker 时挪进共享存储。
+def _ai_rate_limited(bucket: str) -> bool:
+    """Whether this caller is over their model-call budget."""
+    return _bucket_limited(
+        _ai_calls, _ai_lock, bucket,
+        window=_AI_WINDOW_SECONDS, limit=_AI_MAX_PER_MINUTE,
+    )
+
+
+def _provider_rate_limited(bucket: str) -> bool:
+    """Whether this caller is over their provider-write budget."""
+    return _bucket_limited(
+        _provider_calls, _provider_lock, bucket,
+        window=_PROVIDER_WINDOW_SECONDS, limit=_PROVIDER_MAX_PER_MINUTE,
+    )
 
 
 def _limit_model_calls(request: Request) -> None:
     """Dependency: refuse the call when the caller is over their budget."""
     if _ai_rate_limited(current_session(request).token):
         raise HTTPException(status_code=429, detail="AI 请求过于频繁，请稍后再试")
+
+
+def _limit_provider_writes(request: Request) -> None:
+    """Dependency: refuse a provider write when the caller is over budget."""
+    if _provider_rate_limited(current_session(request).token):
+        raise HTTPException(status_code=429, detail="AI 模型配置请求过于频繁，请稍后再试")
 
 
 def _to_entity(p: AIProviderIn, *, id: int | None = None) -> AIProviderConfig:
@@ -118,7 +159,7 @@ async def list_providers(uc: AIUseCases = Depends(ai_uc)):
     "/ai/providers",
     response_model=AIProviderOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_permission("ai.manage"))],
+    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
     responses={400: {"description": "Invalid provider configuration"}},
 )
 async def add_provider(payload: AIProviderIn, uc: AIUseCases = Depends(ai_uc)):
@@ -136,7 +177,7 @@ async def add_provider(payload: AIProviderIn, uc: AIUseCases = Depends(ai_uc)):
 @router.put(
     "/ai/providers/{provider_id}",
     response_model=AIProviderOut,
-    dependencies=[Depends(require_permission("ai.manage"))],
+    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
     responses={
         400: {"description": "Invalid provider configuration"},
         404: {"description": "Provider not found"},
@@ -160,7 +201,7 @@ async def update_provider(
 @router.delete(
     "/ai/providers/{provider_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_permission("ai.manage"))],
+    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
     responses={404: {"description": "Provider not found"}},
 )
 async def delete_provider(
@@ -176,7 +217,7 @@ async def delete_provider(
 @router.post(
     "/ai/providers/{provider_id}/default",
     response_model=AIProviderOut,
-    dependencies=[Depends(require_permission("ai.manage"))],
+    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
     responses={404: {"description": "Provider not found"}},
 )
 async def set_default(
@@ -192,7 +233,7 @@ async def set_default(
 @router.post(
     "/ai/providers/{provider_id}/enable",
     response_model=AIProviderOut,
-    dependencies=[Depends(require_permission("ai.manage"))],
+    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
     responses={404: {"description": "Provider not found"}},
 )
 async def enable_provider(
@@ -212,7 +253,7 @@ async def enable_provider(
 @router.post(
     "/ai/providers/{provider_id}/disable",
     response_model=AIProviderOut,
-    dependencies=[Depends(require_permission("ai.manage"))],
+    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
     responses={404: {"description": "Provider not found"}},
 )
 async def disable_provider(
