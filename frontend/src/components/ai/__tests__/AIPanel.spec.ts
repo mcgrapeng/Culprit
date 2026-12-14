@@ -551,3 +551,38 @@ describe('AIPanel retry', () => {
     expect(document.body.textContent).toContain('重试')
   })
 })
+
+describe('AIPanel — 披露句里的模型名', () => {
+  it('名字里已经带了模型名 → 不再说一遍', async () => {
+    // 「本地 Ollama (qwen3:8b)」这种命名很常见（区分几个 provider 最快的
+    // 办法），而披露句会读成「本地 Ollama (qwen3:8b) qwen3:8b」—— 同一个串
+    // 说了两遍。
+    ;(aiApi.listProviders as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 1, name: '本地 Ollama (qwen3:8b)', provider: 'ollama', model: 'qwen3:8b', enabled: true },
+    ])
+    const store = useAiStore()
+    mountPanel()
+    store.openAsk()
+    await flushPromises()
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('本地 Ollama (qwen3:8b)')
+    expect(text).not.toContain('qwen3:8b) qwen3:8b')
+    // 出现的次数：名字里一次。
+    expect(text.split('qwen3:8b').length - 1).toBe(1)
+  })
+
+  it('名字没提模型名 → 要说清楚是哪个模型', async () => {
+    ;(aiApi.listProviders as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 1, name: '远端那套', provider: 'openai', model: 'Qwen3.8-Flash-Next', enabled: true },
+    ])
+    const store = useAiStore()
+    mountPanel()
+    store.openAsk()
+    await flushPromises()
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('远端那套')
+    expect(text).toContain('Qwen3.8-Flash-Next')
+  })
+})
