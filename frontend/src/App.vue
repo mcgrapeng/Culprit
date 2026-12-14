@@ -137,7 +137,7 @@ onUnmounted(() => {
   >
     <AlertTriangle :size="32" class="text-warning" :stroke-width="1.5" aria-hidden="true" />
     <h1 class="text-lg font-semibold">{{ t('fatal.title') }}</h1>
-    <p class="text-sm text-muted-foreground max-w-md">{{ t('fatal.body') }}</p>
+    <p class="text-base text-muted-foreground max-w-md">{{ t('fatal.body') }}</p>
     <Button variant="outline" size="sm" @click="reload">
       <RotateCcw :size="14" :stroke-width="1.75" class="mr-1.5" aria-hidden="true" />
       {{ t('fatal.reload') }}
@@ -153,7 +153,7 @@ onUnmounted(() => {
     >
       <AlertTriangle :size="32" class="text-warning" :stroke-width="1.5" aria-hidden="true" />
       <h1 class="text-lg font-semibold">{{ t('fatal.title') }}</h1>
-      <p class="text-sm text-muted-foreground max-w-md">{{ t('fatal.body') }}</p>
+      <p class="text-base text-muted-foreground max-w-md">{{ t('fatal.body') }}</p>
       <!--
         附上出错的那句话。读者报障的时候需要它，而「页面出错了」不带任何
         可复述的信息。第一行、不带堆栈。

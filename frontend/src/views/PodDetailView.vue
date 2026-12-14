@@ -671,7 +671,7 @@ function searchByName() {
         <!-- 页面标题是 h1：视觉上它只是病历条里的一个名字，但读屏的大纲要它。
              title 常给完整名字 —— 显示的是保两端的缩短版。 -->
         <h1
-          class="font-mono text-sm font-semibold text-foreground min-w-0 truncate"
+          class="font-mono text-base font-semibold text-foreground min-w-0 truncate"
           :title="pod.name"
         >{{ nameShown }}</h1>
       </div>
@@ -916,7 +916,7 @@ function searchByName() {
                   aria-hidden="true"
                 />
                 <div class="flex-1 min-w-0">
-                  <div class="flex items-center gap-2 flex-wrap text-sm">
+                  <div class="flex items-center gap-2 flex-wrap text-base">
                     <span
                       :class="cn(
                         'text-xs font-medium',
@@ -931,7 +931,7 @@ function searchByName() {
                       class="font-mono text-foreground"
                     />
                   </div>
-                  <p class="text-sm text-muted-foreground mt-1">{{ ev.message }}</p>
+                  <p class="text-base text-muted-foreground mt-1">{{ ev.message }}</p>
                   <div class="text-xs text-muted-foreground mt-1 flex gap-3">
                     <span :title="ev.last_seen ?? undefined">
                       <Clock :size="12" class="inline -mt-0.5" :stroke-width="1.75" />
@@ -990,19 +990,19 @@ function searchByName() {
                 </div>
 
                 <div class="mt-4 pt-4 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
-                  <div class="flex items-baseline gap-2 text-sm">
+                  <div class="flex items-baseline gap-2 text-base">
                     <span class="text-muted-foreground text-xs w-20 shrink-0">{{ t('pod.metaNamespace') }}</span>
                     <span class="font-mono text-foreground truncate">{{ pod.namespace }}</span>
                   </div>
-                  <div class="flex items-baseline gap-2 text-sm">
+                  <div class="flex items-baseline gap-2 text-base">
                     <span class="text-muted-foreground text-xs w-20 shrink-0">{{ t('pod.metaNode') }}</span>
                     <span class="font-mono text-foreground truncate">{{ pod.node || '—' }}</span>
                   </div>
-                  <div class="flex items-baseline gap-2 text-sm">
+                  <div class="flex items-baseline gap-2 text-base">
                     <span class="text-muted-foreground text-xs w-20 shrink-0">{{ t('pod.metaIp') }}</span>
                     <span class="font-mono text-foreground truncate">{{ pod.pod_ip || '—' }}</span>
                   </div>
-                  <div v-if="pod.owner_kind" class="flex items-baseline gap-2 text-sm min-w-0">
+                  <div v-if="pod.owner_kind" class="flex items-baseline gap-2 text-base min-w-0">
                     <span class="text-muted-foreground text-xs w-20 shrink-0">{{ t('pod.metaOwner') }}</span>
                     <span class="font-mono text-foreground truncate">{{ pod.owner_kind }}/{{ pod.owner_name }}</span>
                   </div>

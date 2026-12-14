@@ -65,7 +65,7 @@ function open(f: FavoriteOut) {
         <div class="flex items-start gap-2">
           <Star :size="16" class="text-warning shrink-0 mt-0.5" :stroke-width="1.75" fill="currentColor" />
           <div class="flex-1 min-w-0">
-            <div class="font-mono text-sm font-semibold truncate">{{ f.name }}</div>
+            <div class="font-mono text-base font-semibold truncate">{{ f.name }}</div>
             <div class="text-xs text-muted-foreground">{{ f.resource_type }} · {{ f.namespace }}</div>
             <div v-if="f.note" class="text-xs mt-2">{{ f.note }}</div>
           </div>

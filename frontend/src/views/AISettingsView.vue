@@ -180,7 +180,7 @@ async function setDefault(p: AIProviderOut) {
             <Star :size="12" :stroke-width="1.75" fill="currentColor" />
             {{ t('ai.isDefault') }}
           </span>
-          <span class="font-mono text-sm font-semibold">{{ p.name }}</span>
+          <span class="font-mono text-base font-semibold">{{ p.name }}</span>
           <span class="text-xs px-1.5 py-0.5 rounded-sm bg-muted text-muted-foreground font-mono">{{ p.provider }}</span>
           <span class="text-xs text-muted-foreground font-mono">{{ p.model }}</span>
           <div class="ml-auto flex items-center gap-1">
@@ -214,7 +214,7 @@ async function setDefault(p: AIProviderOut) {
         </span>
         {{ t('ai.deleteTitle') }}
       </DialogTitle>
-      <i18n-t keypath="ai.deleteDescription" tag="p" class="text-sm text-muted-foreground">
+      <i18n-t keypath="ai.deleteDescription" tag="p" class="text-base text-muted-foreground">
         <template #name>
           <span class="font-mono text-foreground">{{ deleteConfirm?.name }}</span>
         </template>

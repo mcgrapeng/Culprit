@@ -14,7 +14,7 @@ export const buttonVariants = cva(
   // 里那条全局的 `button:not(:disabled):active { scale: 0.98 }` —— 两条同时
   // 存在会乘成 0.96（Tailwind 的 `scale-*` 走 `transform`，独立 `scale` 属性
   // 与它相乘）。全局那条覆盖全项目 56 个裸 `<button>`，而不只是一个组件。
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-[color,background-color,border-color] dur-fast ease-app focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-base font-medium ring-offset-background transition-[color,background-color,border-color] dur-fast ease-app focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       variant: {

@@ -450,7 +450,7 @@ function podOverCount(n: NodeOut): number {
               >
                 {{ d.node.pod_count }}<span
                   v-if="d.node.allocatable_pods"
-                  class="text-sm text-muted-foreground font-normal"
+                  class="text-base text-muted-foreground font-normal"
                   :title="t('nodes.podCapTitle', { max: d.node.allocatable_pods })"
                 > / {{ d.node.allocatable_pods }} {{ t('nodes.podCap') }}</span>
               </span>

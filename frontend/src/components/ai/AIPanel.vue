@@ -950,7 +950,7 @@ const citedExcerpt = computed<string>(() => {
                    markdown，给模型看的）直接糊在面板上，占掉四成高度，
                    读者一句都用不上。先给一句「哪个集群、多少 Pod、多少
                    告警」，原始快照收进一个折叠里。 -->
-              <p class="text-sm text-foreground">{{ contextSummary }}</p>
+              <p class="text-base text-foreground">{{ contextSummary }}</p>
               <button
                 type="button"
                 class="mt-1.5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-sm"
@@ -1073,7 +1073,7 @@ const citedExcerpt = computed<string>(() => {
         -->
         <div
           v-if="error"
-          :class="truncated ? 'text-sm text-warning' : 'text-sm text-error'"
+          :class="truncated ? 'text-base text-warning' : 'text-base text-error'"
           :role="truncated ? 'status' : 'alert'"
         >
           {{ error }}

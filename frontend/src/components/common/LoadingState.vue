@@ -28,6 +28,6 @@ const text = computed(() => props.message ?? t('state.loading'))
     <div class="rounded-full bg-muted p-4">
       <Loader2 :size="32" class="animate-spin text-muted-foreground" :stroke-width="1.5" aria-hidden="true" />
     </div>
-    <p class="text-sm text-muted-foreground">{{ text }}</p>
+    <p class="text-base text-muted-foreground">{{ text }}</p>
   </div>
 </template>

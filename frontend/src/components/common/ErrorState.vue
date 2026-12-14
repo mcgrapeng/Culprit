@@ -35,7 +35,7 @@ defineEmits<{
     </div>
     <!-- h2 不是 h3：同 EmptyState —— 页面 h1 下面不该跳级。 -->
     <h2 class="text-base font-semibold text-foreground mb-1">{{ heading }}</h2>
-    <p v-if="message && message !== heading" class="text-sm text-muted-foreground max-w-md mb-4">{{ message }}</p>
+    <p v-if="message && message !== heading" class="text-base text-muted-foreground max-w-md mb-4">{{ message }}</p>
     <slot name="actions" />
     <Button v-if="retryable" size="sm" @click="$emit('retry')">{{ t('state.retry') }}</Button>
   </div>

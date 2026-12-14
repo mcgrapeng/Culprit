@@ -656,7 +656,7 @@ const recentActivity = computed(() => {
               aria-hidden="true"
             />
             <div class="flex-1 min-w-0">
-              <div class="text-sm font-semibold text-foreground">{{ heroTitle }}</div>
+              <div class="text-base font-semibold text-foreground">{{ heroTitle }}</div>
               <div class="text-xs text-muted-foreground sm:truncate">{{ heroDetail }}</div>
             </div>
           </div>
@@ -686,7 +686,7 @@ const recentActivity = computed(() => {
         </button>
       </div>
       <div v-else class="px-4 py-3 border-b border-border">
-        <div class="text-sm font-semibold" :class="heroTone">{{ heroTitle }}</div>
+        <div class="text-base font-semibold" :class="heroTone">{{ heroTitle }}</div>
         <p class="text-xs text-muted-foreground mt-0.5">{{ heroDetail }}</p>
       </div>
 
@@ -702,10 +702,10 @@ const recentActivity = computed(() => {
           aria-hidden="true"
         />
         <div class="flex-1 min-w-0">
-          <div class="text-sm">{{ item.label }}</div>
+          <div class="text-base">{{ item.label }}</div>
           <div class="text-xs text-muted-foreground truncate">{{ item.detail }}</div>
         </div>
-        <span class="font-mono tabular-nums text-sm font-medium shrink-0">{{ item.metric.value }}</span>
+        <span class="font-mono tabular-nums text-base font-medium shrink-0">{{ item.metric.value }}</span>
         <ChevronRight class="shrink-0 text-muted-foreground" :size="14" :stroke-width="1.75" aria-hidden="true" />
       </router-link>
 
@@ -755,7 +755,7 @@ const recentActivity = computed(() => {
             <!-- 判定格子：与 Pod 列表、病历条、日志行同一套四色。 -->
             <span class="acuity-cell shrink-0" :class="podAcuityClass(p)" aria-hidden="true" />
             <!-- 名字不截尾：读者要拿去敲 kubectl（shortenMiddle 两头都保）。 -->
-            <span class="min-w-0 flex-1 truncate font-mono text-sm text-foreground" :title="p.name">{{ shortenMiddle(p.name, 32) }}</span>
+            <span class="min-w-0 flex-1 truncate font-mono text-base text-foreground" :title="p.name">{{ shortenMiddle(p.name, 32) }}</span>
             <!-- 健康行不出声：胶囊只在有话可说时出（含 phase 不是 Running 的）。 -->
             <PodStatusPill
               v-if="podNeedsStatusChip(p)"
@@ -765,7 +765,7 @@ const recentActivity = computed(() => {
             />
             <span
               v-if="restartCountOf(p) > 0"
-              class="shrink-0 tabular-nums text-sm"
+              class="shrink-0 tabular-nums text-base"
               :class="podVerdictRank(p) > 0 ? 'text-warning font-semibold' : 'text-muted-foreground'"
             >×{{ restartCountOf(p) }}</span>
             <span class="hidden shrink-0 font-mono text-xs text-muted-foreground md:inline">{{ p.node ? shortenMiddle(p.node, 24) : '—' }}</span>
@@ -774,7 +774,7 @@ const recentActivity = computed(() => {
         </CardContent>
       </Card>
       <!-- 空态一行，不是大空盒；加载中不说「没有」。 -->
-      <div v-else-if="runningQuiet" class="flex items-center gap-2 py-3 text-sm text-muted-foreground">
+      <div v-else-if="runningQuiet" class="flex items-center gap-2 py-3 text-base text-muted-foreground">
         <Inbox :size="16" :stroke-width="1.75" aria-hidden="true" />
         {{ t('dashboard.nowRunningEmpty') }}
       </div>
@@ -815,7 +815,7 @@ const recentActivity = computed(() => {
                没有事件。真正的信号（重启次数）在右边的条形图里。 -->
           <div
             v-if="recentActivity.length === 0"
-            class="flex items-center gap-2 py-3 text-sm text-muted-foreground"
+            class="flex items-center gap-2 py-3 text-base text-muted-foreground"
           >
             <Inbox :size="16" :stroke-width="1.75" aria-hidden="true" />
             {{ t('dashboard.recentActivityEmpty') }}
@@ -833,7 +833,7 @@ const recentActivity = computed(() => {
             <li
               v-for="(item, i) in recentActivity"
               :key="i"
-              class="flex flex-wrap items-start gap-x-3 gap-y-1 text-sm py-1"
+              class="flex flex-wrap items-start gap-x-3 gap-y-1 text-base py-1"
             >
               <span
                 class="shrink-0 w-5 flex justify-center pt-1.5"
@@ -899,7 +899,7 @@ const recentActivity = computed(() => {
                在这里就是截图里那个丑盒子 —— 左卡早就改了，这卡漏了。 -->
           <div
             v-if="noisyRestarts.length === 0"
-            class="flex items-center gap-2 py-3 text-sm text-muted-foreground"
+            class="flex items-center gap-2 py-3 text-base text-muted-foreground"
           >
             <Inbox :size="16" :stroke-width="1.75" aria-hidden="true" />
             {{ t('dashboard.frequentRestartsEmpty') }}
