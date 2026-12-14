@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useResizeObserver } from '@vueuse/core'
-import { Search, RefreshCw, AlertTriangle, ChevronLeft, ChevronRight, Info, X } from '@lucide/vue'
+import { Search, RefreshCw, AlertTriangle, ChevronLeft, ChevronRight, X } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -21,7 +21,6 @@ import { cn } from '@/lib/utils'
 import { shortenMiddle } from '@/lib/podName'
 import { containerDotClass, containerStateText, containerTone } from '@/lib/container'
 import {
-  podMatchesFilter,
   podNeedsAttention,
   podNeedsStatusChip,
   podVerdictKind,
@@ -97,18 +96,6 @@ const statusFilter = computed<string>({
   },
 })
 
-const { data, loading, error, errorStatus, errorPermission, stale, scopeOf, reload } = usePodList({
-  cluster: computed(() => cluster.activeCluster),
-  namespace: computed(() => cluster.activeNamespace),
-  search,
-})
-// 切回标签页补刷：后台标签页会停更，而这一页没有轮询 —— 切走 40 分钟
-// 回来，表格还是 40 分钟前的，没有任何提示（03-P2-7）。reload 是静默
-// 形态（旧行留屏上、后台换），不会把一屏数据换成 loading。
-useRefreshOnVisible({ refresh: () => reload() })
-// 恢复在线也重拉（04-P3-7）：断网期间没触发过加载时 stale 横幅不出现，
-// 恢复后横幅消失、旧行留下 —— 没有任何东西会自愈。
-onOnline(() => reload())
 
 /**
  * 屏幕上的行不属于当前范围 —— 换集群 / 命名空间后读取失败时。
@@ -141,8 +128,6 @@ const staleScope = computed<string | null>(() => {
  */
 const permissionDenied = computed(() => errorStatus.value === 403)
 
-const LARGE_LIST_THRESHOLD = 500
-
 const pageSizeOptions = [10, 20, 50, 100].map((n) => ({ value: n, label: String(n) }))
 const VALID_PAGE_SIZES = new Set(pageSizeOptions.map((o) => Number(o.value)))
 const DEFAULT_PAGE_SIZE = 20
@@ -164,6 +149,142 @@ const pageSize = ref<number>((() => {
   return VALID_PAGE_SIZES.has(stored) ? stored : DEFAULT_PAGE_SIZE
 })())
 watch(pageSize, (v) => { writeItem('local', PAGE_SIZE_KEY, String(v)) })
+
+// ── 排序 / 筛选 / 分页的状态 ──────────────────────────────────────────────
+//
+// **声明必须在 usePodList 之前**：它现在把这些当请求参数（服务端分页要求
+// 服务端排序与筛选），而 usePodList 在 setup 里同步读 opts —— 放在后面就是
+// TDZ（这个文件里已经踩过两次：「Cannot access 'pod' before initialization」
+// 让 16 个用例全红）。
+//
+// 排序键进 URL（?sort=restarts&dir=desc）：仪表盘那个「去看看」指着
+// 「3 个 Pod 频繁重启」，点过去如果还是按名字排的 287 个 Pod，这个承诺
+// 就没有兑现 —— 读者得自己再点一次表头才知道要看哪一列。
+const VALID_SORTS = new Set<PodSortKey>([
+  'name', 'namespace', 'phase', 'containers', 'restarts', 'node', 'age',
+])
+const querySort = computed<PodSortKey>(() => {
+  const v = route.query.sort as string | undefined
+  return v && VALID_SORTS.has(v as PodSortKey) ? (v as PodSortKey) : 'name'
+})
+const queryDir = computed<SortDir>(() => (route.query.dir === 'desc' ? 'desc' : 'asc'))
+
+// source 传 null：排序交给后端，这里只借它的状态、toggle 与 aria-sort。
+const { sortKey, sortDir, toggle, ariaSortFor } = usePodSorting(
+  null,
+  { key: querySort.value, dir: queryDir.value },
+)
+
+// URL → 排序：链接带着 ?sort= 进来时，表格按那个排。组件不重新挂载
+// （AppLayout 的 key 只看 path），所以这里要主动同步一次。
+watch([querySort, queryDir], ([k, d]) => {
+  if (k !== sortKey.value) sortKey.value = k
+  if (d !== sortDir.value) sortDir.value = d
+})
+
+// 排序 → URL：排序是别人会复制粘贴的上下文，刷新和分享都该带着。
+// 只在真的有差别时 replace，两个 watcher 才不会互相绕。
+watch([sortKey, sortDir], ([k, d]) => {
+  const isDefault = k === 'name' && d === 'asc'
+  const q = { ...route.query }
+  if (isDefault) {
+    delete q.sort
+    delete q.dir
+  } else {
+    q.sort = k
+    q.dir = d
+  }
+  if (String(q.sort ?? '') === String(route.query.sort ?? '')
+      && String(q.dir ?? '') === String(route.query.dir ?? '')) return
+  router.replace({ query: q })
+})
+
+const attentionOnly = computed<boolean>({
+  get() {
+    return route.query.attention === '1'
+  },
+  set(v) {
+    const newQuery = { ...route.query }
+    if (v) newQuery.attention = '1'
+    else delete newQuery.attention
+    router.replace({ query: newQuery })
+  },
+})
+
+// ── 分页：页码归 usePagination，但**每页显示什么**由后端决定 ──────────────
+//
+// totalItems 是一个独立的 ref，由下面的 watch 从 `data.total` 同步过来
+// （筛选后、分页前的条数，后端给的就是这个数）。
+//
+// **为什么不是 `computed(() => data.value.total)`**：`usePagination` 挂载时
+// 就会读一次 totalItems，而 `data` 来自 usePodList，usePodList 又要读 `page`
+// —— 那是循环：usePagination → data → usePodList → page → usePagination。
+// 独立 ref 把环解开（这个文件里已经踩过两次同类 TDZ）。
+const pageTotal = ref(0)
+const { page, totalPages } = usePagination({
+  totalItems: pageTotal,
+  pageSize,
+  // 键里是**筛选 / 排序 / 搜索**：换了「屏幕上剩下哪些行」就要回到第 1 页。
+  // 数据只是重新拉了一遍的话，第 3 页还是第 3 页（深链 ?page=3 不会被
+  // 一次刷新抹掉）。
+  resetKey: computed(() =>
+    `${statusFilter.value}\u0000${attentionOnly.value}\u0000${sortKey.value}\u0000${sortDir.value}\u0000${search.value}`,
+  ),
+})
+
+/**
+ * 页码进 URL（`?page=3`）—— 分享的理由正是「第 3 页上那几行」。
+ *
+ * 写法跟 `statusFilter` 一致（computed 读 URL + watcher 写回），不用双向
+ * computed：`page` 由 `usePagination` 拥有，它会在 pageSize / 数据变化时自己
+ * 重置和夹紧 —— 那些写入必须落到内部 ref 上，不能经过 URL setter。
+ * 两个方向都要「真的有差别才写」，否则两个 watcher 互相绕。
+ */
+const queryPage = computed(() => {
+  const v = Number(route.query.page)
+  return Number.isInteger(v) && v >= 1 ? v : 1
+})
+// URL → 内部。immediate：深链进来就要落在那一页上。
+watch(queryPage, (v) => {
+  if (v !== page.value) page.value = v
+}, { immediate: true })
+// 内部 → URL。`page <= 1` 时删掉参数，而不是写 `page=1`（那不是值得分享的状态）。
+watch(page, (v) => {
+  const q = { ...route.query }
+  if (v <= 1) delete q.page
+  else q.page = String(v)
+  if (String(route.query.page ?? '') === String(q.page ?? '')) return
+  router.replace({ query: q })
+})
+
+// ── 真正的请求：服务端分页 ────────────────────────────────────────────────
+//
+// 以前这里一次拉全集群（310 个 Pod、gzip 21KB），筛选、排序、切片全在浏览器
+// 里 —— 代码自称「分页器是假的」。现在每翻一页、每换一次筛选或排序，只带走
+// 一页；分面计数由后端一起给。
+const { data, loading, error, errorStatus, errorPermission, stale, scopeOf, reload } = usePodList({
+  cluster: computed(() => cluster.activeCluster),
+  namespace: computed(() => cluster.activeNamespace),
+  search,
+  status: statusFilter,
+  attention: attentionOnly,
+  sort: sortKey,
+  dir: sortDir,
+  page,
+  pageSize,
+})
+// 切回标签页补刷：后台标签页会停更，而这一页没有轮询 —— 切走 40 分钟
+// 回来，表格还是 40 分钟前的，没有任何提示（03-P2-7）。reload 是静默
+// 形态（旧行留屏上、后台换），不会把一屏数据换成 loading。
+useRefreshOnVisible({ refresh: () => reload() })
+// 恢复在线也重拉（04-P3-7）：断网期间没触发过加载时 stale 横幅不出现，
+// 恢复后横幅消失、旧行留下 —— 没有任何东西会自愈。
+onOnline(() => reload())
+
+/** 屏幕上的那些行 —— 后端已经筛好、排好、切好了。 */
+const pagedPods = computed(() => data.value.items)
+// 翻页器的总数跟着后端给的筛选后条数走。
+watch(() => data.value.total, (v) => { pageTotal.value = v }, { immediate: true })
 
 // ponytail: 状态下拉是判定桶，不是 phase —— 值班的人要按「坏了」找那个
 // 该看的 Pod，phase 找不到它（真正坏掉的那个 phase 还是 Running）。
@@ -197,14 +318,10 @@ const statusFilterLabel = computed(
 const statusSelectOptions = computed(() =>
   statusOptions.value.map((o) => ({
     ...o,
-    // 计数跟着**另一个分面**取交集（05-P3-2）：开「只看待处理」+ 选「正常」
-    // 时表 0 行、「0 个结果」，而下拉仍写「正常 · 273」—— 两个数字隔 200px
-    // 互相矛盾。日志面板的容器芯片计数早就跟着级别筛走，这里没对齐。
-    // 「全部」那一档同理：它说的是「点了会看到几行」，不是集群总数。
-    label: `${o.label} · ${
-      (attentionOnly.value ? data.value.items.filter(needsAttention) : data.value.items)
-        .filter((p) => o.value === 'all' || podMatchesFilter(p, o.value)).length
-    }`,
+    // 计数由**后端**给（`facets.status`）：每个分面的数字在另一个分面的
+    // 约束下算 —— 「点了会看到几行」是它唯一的含义。服务端分页之后
+    // `data.items` 只有一页，前端再也数不出全量（以前是客户端切片时的算法）。
+    label: `${o.label} · ${data.value.facets.status[o.value] ?? 0}`,
   })),
 )
 
@@ -214,16 +331,17 @@ const subtitle = computed(() => {
     ? t('namespace.all')
     : cluster.activeNamespace
   // 筛过之后头写服务端总数、表里只有几行，读者只能滚到分页条才看到真数。
-  // 「筛后 N / 共 M」把两个数并排说出来。
-  const shown = visiblePods.value.length
-  if (shown !== data.value.items.length) {
+  // 「筛后 N / 共 M」把两个数并排说出来 —— 两个数都是后端给的：total 是
+  // 筛选后，scope_total 是范围内总数。
+  const shown = data.value.total
+  if (shown !== data.value.scope_total) {
     return t('pods.subtitleFiltered', {
       shown: shown.toLocaleString(),
-      total: data.value.total.toLocaleString(),
+      total: data.value.scope_total.toLocaleString(),
       namespace: ns,
     })
   }
-  return t('pods.subtitle', { count: data.value.total.toLocaleString(), namespace: ns })
+  return t('pods.subtitle', { count: data.value.scope_total.toLocaleString(), namespace: ns })
 })
 
 // ponytail: per-row helpers memoized in two Map<string, ...> lookups keyed by
@@ -346,12 +464,8 @@ function wordOf(p: PodOut) {
  * 首屏该回答「现在最该管的是什么」。列表本身平着走，所以答案得由头部
  * 给：一个需要人看一眼的数量。颜色是信号色，不是装饰（Signal Rule）。
  */
-const attentionCount = computed(() =>
-  data.value.items.filter((p) =>
-    needsAttention(p) &&
-    (statusFilter.value === 'all' || podMatchesFilter(p, statusFilter.value)),
-  ).length,
-)
+/** 「只看待处理」的计数 —— 同样是后端给的（status 约束下的条数）。 */
+const attentionCount = computed(() => data.value.facets.attention)
 
 // ponytail: 底色跟判定走，不跟 phase 走。
 //
@@ -418,69 +532,6 @@ function open(p: PodOut) {
  * Router 4 把 query 里的 undefined 当字符串 'undefined' 保留，必须显式
  * delete 才会真的清掉。
  */
-const attentionOnly = computed<boolean>({
-  get() {
-    return route.query.attention === '1'
-  },
-  set(v) {
-    const newQuery = { ...route.query }
-    if (v) newQuery.attention = '1'
-    else delete newQuery.attention
-    router.replace({ query: newQuery })
-  },
-})
-
-/** 判定说了话（坏了 / 要人看一眼 / 重启太多）就算「待处理」。 */
-function needsAttention(p: PodOut): boolean {
-  return podNeedsAttention(p)
-}
-
-// ponytail: 排序 + 密度。
-// 排序：这张表之前一个能排序的列都没有，而 on-call 的第一个动作就是
-// 「按重启次数倒序找罪魁」。默认按名称升序（可预期），点「重启」即按
-// 次数倒序 —— 数字列第一次点击就用「大的在前」，小的在前没有意义。
-//
-// 排序键进 URL（?sort=restarts&dir=desc）：仪表盘那个「去看看」指着
-// 「3 个 Pod 频繁重启」，点过去如果还是按名字排的 287 个 Pod，这个承诺
-// 就没有兑现 —— 读者得自己再点一次表头才知道要看哪一列。
-const VALID_SORTS = new Set<PodSortKey>([
-  'name', 'namespace', 'phase', 'containers', 'restarts', 'node', 'age',
-])
-const querySort = computed<PodSortKey>(() => {
-  const v = route.query.sort as string | undefined
-  return v && VALID_SORTS.has(v as PodSortKey) ? (v as PodSortKey) : 'name'
-})
-const queryDir = computed<SortDir>(() => (route.query.dir === 'desc' ? 'desc' : 'asc'))
-
-const { sortKey, sortDir, sorted, toggle, ariaSortFor } = usePodSorting(
-  computed(() => data.value.items),
-  { key: querySort.value, dir: queryDir.value },
-)
-
-// URL → 排序：链接带着 ?sort= 进来时，表格按那个排。组件不重新挂载
-// （AppLayout 的 key 只看 path），所以这里要主动同步一次。
-watch([querySort, queryDir], ([k, d]) => {
-  if (k !== sortKey.value) sortKey.value = k
-  if (d !== sortDir.value) sortDir.value = d
-})
-
-// 排序 → URL：排序是别人会复制粘贴的上下文，刷新和分享都该带着。
-// 只在真的有差别时 replace，两个 watcher 才不会互相绕。
-watch([sortKey, sortDir], ([k, d]) => {
-  const isDefault = k === 'name' && d === 'asc'
-  const q = { ...route.query }
-  if (isDefault) {
-    delete q.sort
-    delete q.dir
-  } else {
-    q.sort = k
-    q.dir = d
-  }
-  if (String(q.sort ?? '') === String(route.query.sort ?? '')
-      && String(q.dir ?? '') === String(route.query.dir ?? '')) return
-  router.replace({ query: q })
-})
-
 // 密度：默认行高是为「好看」定的，SRE 关心的是一屏能扫多少个 Pod。
 const DENSITY_KEY = STORAGE_KEYS.podTableDensity
 const density = ref<PodDensity>(
@@ -493,71 +544,6 @@ const densityLabels = computed(() => ({
   standard: t('pods.densityStandard'),
   loose: t('pods.densityLoose'),
 }))
-
-// 筛选链：判定筛选 → 只看待处理 → 分页。全在客户端 —— 判定（podTone）
-// 只在前端有；把判定桶发给服务端按 phase 过滤，一个控件就两种语义。
-const visiblePods = computed(() => {
-  let list = sorted.value
-  if (statusFilter.value !== 'all') {
-    list = list.filter((p) => podMatchesFilter(p, statusFilter.value))
-  }
-  if (attentionOnly.value) list = list.filter(needsAttention)
-  return list
-})
-
-// usePagination 挂载时就读 totalItems，所以它必须排在 visiblePods 后面、
-// 数的是筛选后的条数 —— 之前它数 data.items，「只看待处理」开着时翻页器
-// 显示 15 页而表里只有 3 行。
-const { page, totalPages } = usePagination({
-  totalItems: computed(() => visiblePods.value.length),
-  pageSize,
-  // 键里是**筛选 / 排序 / 搜索**，不是 `data.value.items`。
-  //
-  // 以前是 items 数组本身：每次刷新（轮询、手点刷新、切回标签页）都换一个
-  // 新数组，于是每次刷新都把页码重置为 1 —— 读者翻到第 3 页，一分钟后自己
-  // 跳回第 1 页，深链 `?page=3` 也在数据到达时被抹掉。
-  //
-  // 真正需要回到第 1 页的只有「屏幕上剩下哪些行」变了的情况：换了筛选、换了
-  // 排序、换了搜索词。数据只是重新拉了一遍的话，第 3 页还是第 3 页。
-  resetKey: computed(() =>
-    `${statusFilter.value}\u0000${attentionOnly.value}\u0000${sortKey.value}\u0000${sortDir.value}\u0000${search.value}`,
-  ),
-})
-
-/**
- * 页码进 URL（`?page=3`）。
- *
- * 这是最后一个决定「屏幕上剩下哪几行」却没进 URL 的东西：排序、筛选、搜索
- * 都在 URL 里，翻到第 3 页复制链接给同事，他打开看到的是第 1 页 —— 而
- * 「第 3 页上那几行」正是分享的理由。
- *
- * 写法跟 `statusFilter` 一致（computed 读 URL + watcher 写回），不用双向
- * computed：`page` 由 `usePagination` 拥有，它会在 pageSize / 数据变化时自己
- * 重置和夹紧 —— 那些写入必须落到内部 ref 上，不能经过 URL setter。
- *
- * 两个方向都要「真的有差别才写」，否则两个 watcher 互相绕。
- */
-const queryPage = computed(() => {
-  const v = Number(route.query.page)
-  return Number.isInteger(v) && v >= 1 ? v : 1
-})
-// URL → 内部。immediate：深链进来就要落在那一页上。
-watch(queryPage, (v) => {
-  if (v !== page.value) page.value = v
-}, { immediate: true })
-// 内部 → URL。`page <= 1` 时删掉参数，而不是写 `page=1`（那不是值得分享的状态）。
-watch(page, (v) => {
-  const q = { ...route.query }
-  if (v <= 1) delete q.page
-  else q.page = String(v)
-  if (String(route.query.page ?? '') === String(q.page ?? '')) return
-  router.replace({ query: q })
-})
-
-const pagedPods = computed(() => {
-  const start = (page.value - 1) * pageSize.value
-  return visiblePods.value.slice(start, start + pageSize.value)
-})
 
 // ponytail: 横向溢出提示。1280px 下这张表仍比容器宽 104px、1024px 下宽
 // 360px，而滚动条是隐藏的 overlay —— 被切掉的「存在时间」于是看起来
@@ -935,23 +921,9 @@ const emptyDescription = computed(() => {
         <span>{{ t('pods.attentionOnly') }}</span>
         <X :size="12" :stroke-width="2" />
       </button>
-      <span class="text-xs text-muted-foreground">{{ t('pods.resultCount', { count: visiblePods.length }) }}</span>
+      <span class="text-xs text-muted-foreground">{{ t('pods.resultCount', { count: data.total }) }}</span>
     </div>
 
-    <!--
-      ponytail: 大列表提示。
-      /api/v1/pods 目前是全量返回、前端切片（分页器是假的），3000 Pod 的集群
-      一次拉 3000 条 JSON、每次筛选全量重渲染。服务端分页要改接口契约，
-      留到下一轮；在此之前，把这件事说出来，而不是让用户以为表格只加载了
-      屏幕上这些。
-    -->
-    <p
-      v-if="data.items.length > LARGE_LIST_THRESHOLD"
-      class="text-xs text-muted-foreground flex items-center gap-1.5 -mt-2"
-    >
-      <Info :size="12" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
-      {{ t('pods.largeListHint', { count: data.items.length.toLocaleString() }) }}
-    </p>
 
     <!--
       权限不足是它自己的一种状态：没有重试按钮（重试不会授予权限），
@@ -977,7 +949,7 @@ const emptyDescription = computed(() => {
 
     <Card v-else class="p-0 overflow-hidden flex flex-col flex-1 min-h-0">
       <div
-        v-if="!loading && visiblePods.length === 0"
+        v-if="!loading && data.total === 0"
         class="flex-1 flex items-center justify-center"
       >
       <EmptyState
@@ -1334,14 +1306,14 @@ const emptyDescription = computed(() => {
 
       <!-- Pagination footer -->
       <div
-        v-if="visiblePods.length > 0"
+        v-if="data.total > 0"
         class="flex items-center justify-between gap-3 px-4 py-2.5 border-t border-border bg-muted/20 text-xs text-muted-foreground shrink-0"
       >
         <div class="tabular-nums">
           {{ t('pods.pageRange', {
             from: (page - 1) * pageSize + 1,
-            to: Math.min(page * pageSize, visiblePods.length),
-            total: visiblePods.length.toLocaleString(),
+            to: Math.min(page * pageSize, data.total),
+            total: data.total.toLocaleString(),
           }) }}
         </div>
         <div class="flex items-center gap-2">

@@ -69,7 +69,7 @@ function compare(a: PodOut, b: PodOut, key: PodSortKey): number {
  * me the worst one" - that was impossible.
  */
 export function usePodSorting(
-  source: Ref<PodOut[]>,
+  source: Ref<PodOut[]> | null,
   initial: { key?: PodSortKey; dir?: SortDir } = {},
 ) {
   // The initial sort can come from the URL: the dashboard's "go see" link
@@ -87,7 +87,15 @@ export function usePodSorting(
     }
   }
 
+  /**
+   * 客户端排序的结果 —— **只在给了 source 时算**。
+   *
+   * 列表页的排序已经交给后端（服务端分页必须服务端排序），它只借这个
+   * composable 的状态与 toggle；`source` 传 null 时这里返回空数组，模板不读
+   * 它。DashboardView 之类要自己排的调用点照旧传数组。
+   */
   const sorted = computed(() => {
+    if (!source) return []
     const dir = sortDir.value === 'asc' ? 1 : -1
     return [...source.value].sort((a, b) => compare(a, b, sortKey.value) * dir)
   })

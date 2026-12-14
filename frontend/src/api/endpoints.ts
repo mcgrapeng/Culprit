@@ -78,9 +78,19 @@ export const namespacesApi = {
 }
 
 export const podsApi = {
+  /**
+   * 一页 Pod + 分面计数。
+   *
+   * 不给 limit 就是全量（DashboardView 要全量算判定桶）；PodListView 给
+   * limit/offset，只带走一页 —— 以前这里一次拉全集群，筛选排序切片全在
+   * 浏览器里，代码自称「分页器是假的」。
+   */
   list: (params: {
     cluster?: string | null; namespace?: string | null;
     status?: string; search?: string; labelSelector?: string;
+    attention?: boolean;
+    sort?: string; dir?: 'asc' | 'desc';
+    limit?: number; offset?: number;
     signal?: AbortSignal;
   }) =>
     http.get<PodListOut>('/pods', {
@@ -89,6 +99,9 @@ export const podsApi = {
         namespace: params.namespace || undefined,
         status: params.status, search: params.search,
         label_selector: params.labelSelector,
+        attention: params.attention || undefined,
+        sort: params.sort, dir: params.dir,
+        limit: params.limit, offset: params.offset,
       },
       signal: params.signal,
     }).then((r) => r.data),

@@ -23,9 +23,18 @@ interface CacheEnvelope {
   ts: number
 }
 
-/** 缓存键：集群 + 命名空间 + 搜索词。三者任一不同就是另一份数据。 */
-function cacheKey(cluster: string | null, namespace: string | null, search: string): string {
-  return `cached:pods:${cluster ?? ''}:${namespace ?? '_all'}:${search}`
+/**
+ * 缓存键：集群 + 命名空间 + 搜索词 + 读法（筛选 / 排序 / 页）。
+ *
+ * 读法也进键：分页之后缓存里装的是**一页**，翻到第 2 页若还命中第 1 页的
+ * 键，就会把第 1 页再显示一遍。全量调用（DashboardView）不带读法维度，
+ * 与旧键兼容。
+ */
+function cacheKey(
+  cluster: string | null, namespace: string | null, search: string,
+  view: string,
+): string {
+  return `cached:pods:${cluster ?? ''}:${namespace ?? '_all'}:${search}${view}`
 }
 
 /**
@@ -50,10 +59,26 @@ export function usePodList(opts: {
   namespace: Ref<string | null>
   search: Ref<string>
   debounceMs?: number
+  /**
+   * 服务端分页 / 排序 / 筛选（可选，缺省 = 全量、按名称升序）。
+   *
+   * 全是 `Ref`：翻页、改排序、切筛选都要重新发一次请求。DashboardView 不给
+   * 它们 —— 它要全量来算判定桶。PodListView 给全套：以前它一次拉全集群，
+   * 筛选排序切片都在浏览器里，代码自称「分页器是假的」。
+   */
+  status?: Ref<string>
+  attention?: Ref<boolean>
+  sort?: Ref<string>
+  dir?: Ref<'asc' | 'desc'>
+  page?: Ref<number>
+  pageSize?: Ref<number>
 }) {
   // ponytail: shallowRef — PodListOut reassigned whole; never mutate inner items
   // individually, so deep reactivity is wasted overhead on every prop of every pod.
-  const data = shallowRef<PodListOut>({ total: 0, items: [] })
+  const data = shallowRef<PodListOut>({
+    total: 0, items: [], scope_total: 0,
+    facets: { status: {}, attention: 0 },
+  })
   const loading = ref(false)
   const error = ref<string | null>(null)
   /**
@@ -104,15 +129,41 @@ export function usePodList(opts: {
    * （`loadedAt` 还是 null），读者看得到旧数据却看不到「有多旧」——
    * 正是这个 composable 要解决的那件事。
    */
+  /** 读法维度：筛选 / 排序 / 页。空串 = 全量（DashboardView）。 */
+  function viewKey(): string {
+    if (!opts.pageSize) return ''
+    const page = opts.page?.value ?? 1
+    return `\u0000${opts.status?.value ?? 'all'}\u0000${opts.attention?.value ? 1 : 0}`
+      + `\u0000${opts.sort?.value ?? 'name'}\u0000${opts.dir?.value ?? 'asc'}\u0000${page}\u0000${opts.pageSize.value}`
+  }
+
+  /** 发给后端的分页 / 排序 / 筛选参数。全量调用时全是 undefined。 */
+  function listParams() {
+    if (!opts.pageSize) return {}
+    const page = opts.page?.value ?? 1
+    return {
+      status: opts.status?.value,
+      attention: opts.attention?.value,
+      sort: opts.sort?.value,
+      dir: opts.dir?.value,
+      limit: opts.pageSize.value,
+      offset: (page - 1) * opts.pageSize.value,
+    }
+  }
+
   function hydrate(): boolean {
     const env = readJson<CacheEnvelope | null>(
       'local',
-      cacheKey(opts.cluster.value, opts.namespace.value, opts.search.value),
+      cacheKey(opts.cluster.value, opts.namespace.value, opts.search.value, viewKey()),
       null,
     )
     if (!env || typeof env.ts !== 'number') return false
     if (Date.now() - env.ts > CACHE_TTL_MS) return false
     if (!env.value || !Array.isArray(env.value.items)) return false
+    // 旧格式的快照（服务端分页之前写的：没有 facets / scope_total）当没有
+    // 缓存处理 —— 拿它渲染会崩（`scope_total.toLocaleString()`），而 30 秒
+    // TTL 内最多多发一次请求。宁可多一次请求，也不读一份读不懂的数据。
+    if (typeof env.value.scope_total !== 'number' || !env.value.facets) return false
     if (data.value.items.length > 0) return false
     data.value = env.value
     stale.markLoadedAt(env.ts)
@@ -181,6 +232,7 @@ export function usePodList(opts: {
         cluster: opts.cluster.value,
         namespace: opts.namespace.value,
         search: opts.search.value || undefined,
+        ...listParams(),
         signal: controller.signal,
       })
 
@@ -191,7 +243,7 @@ export function usePodList(opts: {
       // 写失败（配额满）不报错：缓存只是加速，不是正确性的前提。
       writeJson(
         'local',
-        cacheKey(opts.cluster.value, opts.namespace.value, opts.search.value),
+        cacheKey(opts.cluster.value, opts.namespace.value, opts.search.value, viewKey()),
         { value: result, ts: Date.now() },
       )
     } catch (e: any) {
@@ -251,6 +303,14 @@ export function usePodList(opts: {
   )
 
   watch(() => opts.search.value, scheduleLoad)
+
+  // 翻页 / 排序 / 筛选变化：重拉。搜索词走防抖（读者在打字），这些是**已经
+  // 完成的决定**，不该等一个防抖窗口 —— 点「第 2 页」等 150ms 就像卡住了。
+  watch(
+    () => [opts.status?.value, opts.attention?.value, opts.sort?.value, opts.dir?.value,
+           opts.page?.value, opts.pageSize?.value],
+    () => { if (alive) { clearDebounce(); void load() } },
+  )
 
   // Manual refresh. Cancels a pending debounced search first, otherwise the
   // timer fires a second load moments later and the table flicks between two

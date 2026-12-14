@@ -42,6 +42,18 @@ export type PodFacts = {
   containers?: ContainerFacts[]
   restart_count?: number
   restarts?: number
+  /**
+   * 后端算好的判定（方案 A：后端是唯一源）。
+   *
+   * `undefined` = **字段不在**（30 秒 localStorage 缓存里的旧快照），回退
+   * 到本地计算；`null` = 后端说「没话可说」，那就是答案，不再算一遍。
+   * 两者必须分得清，否则健康行会被当成「读不到」重新计算。
+   */
+  // 类型是 string：openapi-typescript 从后端的 Optional[str] 生成不出字面量
+  // 联合，而生成的 PodOut 必须能直接传给这个函数。运行时后端只发那两个值
+  // （app/domain/services/pod_verdict.py 的枚举），读口按字面量比较。
+  verdict?: string | null
+  verdict_kind?: string | null
 }
 
 /** 重启次数的统一读口。缺字段当 0 —— 不是「有很多次」。 */
@@ -57,6 +69,13 @@ export function restartCountOf(p: PodFacts): number {
  * 不要当成「读不到」——读不到是 containers 为空，那是另一回事。
  */
 export function podVerdictTone(p: PodFacts): ContainerTone | undefined {
+  // 后端算过的就用后端的：一份实现，零漂移。字段缺失才回退到本地计算
+  // （旧缓存、合成 fixture、DashboardOut 的 restart_top —— 后者本来就没有
+  // 容器信息，只有重启数）。
+  if (p.verdict !== undefined) {
+    if (p.verdict === 'error' || p.verdict === 'warning') return p.verdict
+    return undefined
+  }
   const c = podTone(p.containers ?? [])
   if (c === 'error') return 'error'
   // 重启次数最多只能把结论提到「要人看一眼」，永远不提成「坏了」：
@@ -72,6 +91,10 @@ export function podVerdictTone(p: PodFacts): ContainerTone | undefined {
 export type PodVerdictKind = 'container' | 'restarts' | null
 
 export function podVerdictKind(p: PodFacts): PodVerdictKind {
+  if (p.verdict_kind !== undefined) {
+    if (p.verdict_kind === 'container' || p.verdict_kind === 'restarts') return p.verdict_kind
+    return null
+  }
   const c = podTone(p.containers ?? [])
   if (c === 'error' || c === 'warning') return 'container'
   return isNoisyRestarts(restartCountOf(p)) ? 'restarts' : null
