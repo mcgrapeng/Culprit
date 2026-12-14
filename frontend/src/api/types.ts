@@ -20,6 +20,7 @@ export type LogHistoryOut = Schemas['LogHistoryOut']
 export type LogStreamParams = Schemas['LogStreamParams']
 export type NamespaceOut = Schemas['NamespaceOut']
 export type NodeOut = Schemas['NodeOut']
+export type PodFacetsOut = Schemas['PodFacetsOut']
 export type PodListOut = Schemas['PodListOut']
 export type PodOut = Schemas['PodOut']
 

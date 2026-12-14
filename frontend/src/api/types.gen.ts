@@ -427,6 +427,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/analyze/{namespace}/{name}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyze pod logs with the configured LLM, streaming the answer
+         * @description The same analysis as `/ai/analyze`, delivered token by token.
+         *
+         *     A 500-line analysis regularly runs past the provider's hard timeout;
+         *     streamed, the reader keeps what the model already wrote instead of
+         *     losing the whole answer. The provider is checked before the response
+         *     starts, so a missing or disabled provider is a 400 rather than a
+         *     stream that dies halfway through.
+         */
+        post: operations["analyze_stream_api_v1_ai_analyze__namespace___name__stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/permissions/me": {
         parameters: {
             query?: never;
@@ -563,6 +589,11 @@ export interface components {
             question: string;
             /** Log Lines */
             log_lines?: string[];
+            /**
+             * Scope
+             * @default
+             */
+            scope: string;
         };
         /** AIAnalyzeOut */
         AIAnalyzeOut: {
@@ -943,12 +974,41 @@ export interface components {
              */
             description: string;
         };
-        /** PodListOut */
+        /**
+         * PodFacetsOut
+         * @description 分面计数：每个分面的数字都在**另一个分面**的约束下算。
+         *
+         *     以前前端自己算（「正常 · 273」旁边写着「0 个结果」——两个数字隔 200px
+         *     互相矛盾）。现在后端给一份，前端只读。
+         *
+         *     status: 键是 status 值（all / error / warning / ok，以及传入的 phase 值），
+         *             值是在 attention 约束下的条数 —— 「点了会看到几行」。
+         *     attention: 在 status 约束下要人看一眼的条数。
+         */
+        PodFacetsOut: {
+            /** Status */
+            status: {
+                [key: string]: number;
+            };
+            /** Attention */
+            attention: number;
+        };
+        /**
+         * PodListOut
+         * @description 一页 Pod。
+         *
+         *     total 是**筛选后、分页前**的条数（翻页器用它算总页数），不是范围内总数
+         *     —— 范围内总数是 `scope_total`，副标题的「筛后 N / 共 M」要的是这两个数
+         *     并排。
+         */
         PodListOut: {
             /** Total */
             total: number;
             /** Items */
             items: components["schemas"]["PodOut"][];
+            facets: components["schemas"]["PodFacetsOut"];
+            /** Scope Total */
+            scope_total: number;
         };
         /** PodOut */
         PodOut: {
@@ -983,6 +1043,10 @@ export interface components {
             owner_kind?: string | null;
             /** Owner Name */
             owner_name?: string | null;
+            /** Verdict */
+            verdict?: string | null;
+            /** Verdict Kind */
+            verdict_kind?: string | null;
         };
         /**
          * ProviderFieldOut
@@ -1383,6 +1447,14 @@ export interface operations {
                 status?: string;
                 search?: string | null;
                 label_selector?: string | null;
+                /** @description 只留要人看一眼的 */
+                attention?: boolean;
+                /** @description name|namespace|phase|containers|restarts|node|age */
+                sort?: string;
+                /** @description asc|desc */
+                dir?: string;
+                limit?: number | null;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -1942,6 +2014,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AIAnalyzeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_stream_api_v1_ai_analyze__namespace___name__stream_post: {
+        parameters: {
+            query?: {
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                namespace: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIAnalyzeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

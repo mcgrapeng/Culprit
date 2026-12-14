@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  podAcuityClass,
-  podMatchesFilter,
-  podNeedsAttention,
-  podNeedsStatusChip,
-  podVerdictKind,
-  podVerdictRank,
-  podVerdictTone,
-  restartCountOf,
-} from '../podVerdict'
+import { podAcuityClass, podMatchesFilter, podNeedsAttention, podNeedsStatusChip, podVerdictKind, podVerdictRank, podVerdictTone, restartCountOf, type PodFacts } from '../podVerdict'
 
 /** 容器全好、重启不多：判定没话可说。 */
 const healthy = {
@@ -191,5 +182,75 @@ describe('podVerdictRank：排序用的判定严重度', () => {
     expect(podVerdictRank(watching)).toBe(1)
     expect(podVerdictRank(noisy)).toBe(1)
     expect(podVerdictRank(healthy)).toBe(0)
+  })
+})
+
+// 方案 A：后端是唯一判定源。podVerdict.ts 读后端字段，自己不再算 ——
+// 这条断言是「两端对同一 fixture 给同一个答案」的前端那一半
+// （后端那一半在 backend/tests/unit/domain/test_pod_verdict.py）。
+describe('读后端算好的判定', () => {
+  it('有 verdict 字段就用它，哪怕本地数据看起来相反', () => {
+    // 后端说 error，而 containers 全 ready —— 本地计算会给出「没话可说」。
+    // 这正是不能两套实现各算各的：分叉时同一个 Pod 在列表和详情给两个答案。
+    const p = {
+      phase: 'Running',
+      containers: [{ ready: true, state: 'running', reason: null }],
+      restart_count: 0,
+      verdict: 'error' as const,
+      verdict_kind: 'container' as const,
+    }
+    expect(podVerdictTone(p)).toBe('error')
+    expect(podVerdictKind(p)).toBe('container')
+    expect(podNeedsAttention(p)).toBe(true)
+  })
+
+  it('verdict: null 是「没话可说」，不是「字段缺失」', () => {
+    const p = {
+      phase: 'Running',
+      containers: [{ ready: false, state: 'waiting', reason: 'CrashLoopBackOff' }],
+      verdict: null,
+      verdict_kind: null,
+    }
+    // 字段在场而值为 null：后端说健康，不再回退重算（重算会说 error）。
+    expect(podVerdictTone(p)).toBeUndefined()
+    expect(podVerdictKind(p)).toBeNull()
+    expect(podNeedsAttention(p)).toBe(false)
+  })
+
+  it('字段缺失（undefined）才回退到本地计算 —— 旧缓存 / 合成 fixture', () => {
+    const p: PodFacts = {
+      phase: 'Running',
+      containers: [{ ready: false, state: 'waiting', reason: 'CrashLoopBackOff' }],
+      restart_count: 0,
+    }
+    expect(p.verdict).toBeUndefined()
+    expect(podVerdictTone(p)).toBe('error')
+    expect(podVerdictKind(p)).toBe('container')
+  })
+
+  it('后端的 verdict_kind 与本地算的一致（同一组事实，两端同答）', () => {
+    // 与 backend/tests/unit/domain/test_pod_verdict.py 的同名用例同一组事实。
+    const cases = [
+      {
+        facts: { containers: [{ ready: true, state: 'running', reason: null }], restart_count: 0 },
+        verdict: null, kind: null,
+      },
+      {
+        facts: { containers: [{ ready: true, state: 'running', reason: null }], restart_count: 21_320 },
+        verdict: 'warning' as const, kind: 'restarts' as const,
+      },
+      {
+        facts: { containers: [{ ready: false, state: 'waiting', reason: 'CrashLoopBackOff' }], restart_count: 0 },
+        verdict: 'error' as const, kind: 'container' as const,
+      },
+    ]
+    for (const c of cases) {
+      // 本地计算（不给字段）与后端给的字段必须一致。
+      expect(podVerdictTone(c.facts)).toBe(c.verdict ?? undefined)
+      expect(podVerdictKind(c.facts)).toBe(c.kind)
+      // 带字段时读字段，答案不变。
+      expect(podVerdictTone({ ...c.facts, verdict: c.verdict, verdict_kind: c.kind }))
+        .toBe(c.verdict ?? undefined)
+    }
   })
 })

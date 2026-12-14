@@ -8,6 +8,16 @@ vi.mock('@/api/endpoints', () => ({
   podsApi: { list: vi.fn() },
 }))
 
+/** 一份完整的 PodListOut —— 分页之后响应带 facets 与 scope_total。 */
+function page(total: number, items: unknown[] = []) {
+  return {
+    total,
+    items,
+    scope_total: total,
+    facets: { status: { all: total }, attention: 0 },
+  } as any
+}
+
 describe('usePodList', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -20,7 +30,7 @@ describe('usePodList', () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
   it('loads immediately on cluster set', async () => {
-    vi.mocked(podsApi.list).mockResolvedValue({ total: 0, items: [] })
+    vi.mocked(podsApi.list).mockResolvedValue(page(0, []))
     const cluster = ref<string | null>('c1')
     const namespace = ref<string | null>('ns')
     const search = ref('')
@@ -47,7 +57,7 @@ describe('usePodList', () => {
     // the condition — the grid collapsed to a spinner and popped back on
     // every cluster / namespace change.
     const rows = [{ name: 'p1', namespace: 'ns', status: 'Running' }] as any
-    vi.mocked(podsApi.list).mockResolvedValue({ total: 1, items: rows })
+    vi.mocked(podsApi.list).mockResolvedValue(page(1, rows))
     const cluster = ref<string | null>('c1')
     const namespace = ref<string | null>('ns')
     const search = ref('')
@@ -64,7 +74,7 @@ describe('usePodList', () => {
     expect(loading.value).toBe(true)
     expect(data.value.items).toHaveLength(1)   // never emptied
 
-    release({ total: 0, items: [] })
+    release(page(0))
     await vi.waitFor(() => expect(loading.value).toBe(false))
     expect(data.value.items).toHaveLength(0)
   })
@@ -76,7 +86,7 @@ describe('usePodList', () => {
     // `loading && items.length === 0` (spinner) and
     // `!loading && items.length === 0` (empty) — spins forever. Reachable
     // when the clusters list comes back empty, and on logout->login.
-    vi.mocked(podsApi.list).mockResolvedValue({ total: 0, items: [] })
+    vi.mocked(podsApi.list).mockResolvedValue(page(0, []))
     const cluster = ref<string | null>('c1')
     const namespace = ref<string | null>('ns')
     const search = ref('')
@@ -91,7 +101,7 @@ describe('usePodList', () => {
 
   it('debounces search changes', async () => {
     vi.useFakeTimers()
-    vi.mocked(podsApi.list).mockResolvedValue({ total: 0, items: [] })
+    vi.mocked(podsApi.list).mockResolvedValue(page(0, []))
     const cluster = ref<string | null>('c1')
     const namespace = ref<string | null>('ns')
     const search = ref('')
@@ -135,7 +145,7 @@ describe('usePodList', () => {
   })
 
   it('reload() re-invokes podsApi.list', async () => {
-    vi.mocked(podsApi.list).mockResolvedValue({ total: 1, items: [{ name: 'p1', namespace: 'ns', node: 'n', pod_ip: '', phase: 'Running', reason: null, message: null, restart_count: 1, age: '1d', created_at: null, labels: {}, containers: [], owner_kind: null, owner_name: null }] as any })
+    vi.mocked(podsApi.list).mockResolvedValue(page(1, [{ name: 'p1', namespace: 'ns', node: 'n', pod_ip: '', phase: 'Running', reason: null, message: null, restart_count: 1, age: '1d', created_at: null, labels: {}, containers: [], owner_kind: null, owner_name: null }]))
     const cluster = ref<string | null>('c1')
     const namespace = ref<string | null>('ns')
     const search = ref('')
@@ -152,7 +162,7 @@ describe('usePodList', () => {
     // timer fired a second load — the table flickered between two nearly
     // identical result sets on every refresh-while-typing.
     vi.useFakeTimers()
-    vi.mocked(podsApi.list).mockResolvedValue({ total: 0, items: [] })
+    vi.mocked(podsApi.list).mockResolvedValue(page(0, []))
     const cluster = ref<string | null>('c1')
     const namespace = ref<string | null>('ns')
     const search = ref('')
@@ -172,7 +182,7 @@ describe('usePodList', () => {
     let releaseA!: (v: any) => void
     vi.mocked(podsApi.list)
       .mockReturnValueOnce(new Promise((r) => { releaseA = r }) as any)
-      .mockResolvedValueOnce({ total: 2, items: [{ name: 'fresh' }] } as any)
+      .mockResolvedValueOnce(page(2, [{ name: 'fresh' }]))
     const cluster = ref<string | null>('c1')
     const namespace = ref<string | null>('ns')
     const search = ref('')
@@ -180,7 +190,7 @@ describe('usePodList', () => {
     await nextTick()
     namespace.value = 'other'                // second load wins
     await vi.waitFor(() => expect(data.value.total).toBe(2))
-    releaseA({ total: 99, items: [] })        // stale reply lands late
+    releaseA(page(99))        // stale reply lands late
     await new Promise((r) => setTimeout(r, 5))
     expect(data.value.total).toBe(2)
   })
@@ -207,7 +217,7 @@ describe('usePodList — 本地快照与陈旧提示', () => {
     }
   }
 
-  const ROWS = { total: 2, items: [{ name: 'a' }, { name: 'b' }] } as any
+  const ROWS = page(2, [{ name: 'a' }, { name: 'b' }])
 
   it('writes a snapshot after a successful load', async () => {
     vi.mocked(podsApi.list).mockResolvedValue(ROWS)

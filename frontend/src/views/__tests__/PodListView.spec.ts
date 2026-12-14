@@ -38,10 +38,73 @@ vi.mock('@/stores/cluster', async () => {
 })
 
 vi.mock('@/api/endpoints', () => ({
-  podsApi: { list: vi.fn(async () => ({ total: 0, items: [] })) },
+  podsApi: { list: vi.fn(async () => page(0)) },
   favoritesApi: { list: vi.fn(async () => []) },
 }))
 
+/**
+ * 一份完整的 PodListOut —— 服务端分页之后响应带 facets 与 scope_total。
+ */
+function page(total: number, items: any[] = []) {
+  return {
+    total,
+    items,
+    scope_total: total,
+    facets: { status: { all: total }, attention: 0 },
+  }
+}
+
+/**
+ * **假后端**：按请求参数算出响应。
+ *
+ * 视图不再自己筛选、排序、切片 —— 那些现在都是后端的事。所以测试里
+ * 「筛出几行 / 第 3 页是哪几行」的断言必须由 mock 按 `status` / `attention`
+ * / `sort` / `dir` / `limit` / `offset` 算出来，而不是喂一份固定的全量。
+ *
+ * 判定直接用 `@/lib/podVerdict` —— 它现在读后端字段，字段缺失时回退本地
+ * 计算，而 fixture 都没有 verdict 字段，所以这里走的就是本地那条路径；
+ * 后端那一侧的等价性由 backend/tests/unit/domain/test_pod_verdict.py 钉。
+ */
+function fakeBackend(rows: any[]) {
+  return async (params: any = {}) => {
+    const status = params.status ?? 'all'
+    const attention = params.attention === true
+    // 分面：状态桶在 attention 约束下算，attention 在 status 约束下算。
+    const pool = attention ? rows.filter(podNeedsAttention) : rows
+    const filtered = pool.filter((p) => podMatchesFilter(p, status))
+    const counts: Record<string, number> = { all: pool.length }
+    for (const b of ['error', 'warning', 'ok']) {
+      counts[b] = pool.filter((p) => podMatchesFilter(p, b)).length
+    }
+    if (!(status in counts)) {
+      counts[status] = pool.filter((p) => podMatchesFilter(p, status)).length
+    }
+    const attentionCount = rows.filter(
+      (p) => podNeedsAttention(p) && (status === 'all' || podMatchesFilter(p, status)),
+    ).length
+
+    const { sorted } = usePodSorting(ref(filtered) as any, {
+      key: (params.sort ?? 'name') as any,
+      dir: (params.dir ?? 'asc') as any,
+    })
+    const ordered = sorted.value
+    const offset = params.offset ?? 0
+    const items = params.limit
+      ? ordered.slice(offset, offset + params.limit)
+      : ordered.slice(offset)
+
+    return {
+      total: ordered.length,
+      items,
+      scope_total: rows.length,
+      facets: { status: counts, attention: attentionCount },
+    }
+  }
+}
+
+import { ref } from 'vue'
+import { podMatchesFilter, podNeedsAttention } from '@/lib/podVerdict'
+import { usePodSorting } from '@/composables/usePodSorting'
 import PodListView from '../PodListView.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import { getI18n } from '@/i18n'
@@ -131,7 +194,7 @@ describe('PodListView — 只看待处理', () => {
 
   async function mountWith() {
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: 3, items: PODS })
+    ;(podsApi.list as any).mockImplementation(fakeBackend(PODS))
     const w = mount(PodListView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
     await flushPromises()
     return w
@@ -189,7 +252,7 @@ describe('PodListView — 状态筛选按判定', () => {
   async function mountWithQuery(query: Record<string, string>) {
     routeState.query = query
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: PODS.length, items: PODS })
+    ;(podsApi.list as any).mockImplementation(fakeBackend(PODS))
     const w = mount(PodListView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
     await flushPromises()
     return w
@@ -248,7 +311,7 @@ describe('PodListView — 状态筛选按判定', () => {
     // 「第 1–0 条 / 共 0 条」。
     routeState.query = { status: 'error' }
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: 1, items: [PODS[0]] })
+    ;(podsApi.list as any).mockImplementation(fakeBackend([PODS[0]]))
     const w = mount(PodListView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
     await flushPromises()
     expect(w.text()).toContain('没有「坏了」的 Pod')
@@ -267,7 +330,7 @@ describe('PodListView — 状态胶囊只说有话可说的', () => {
 
   async function mountWithRows(rows: any[]) {
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    ;(podsApi.list as any).mockImplementation(fakeBackend(rows))
     const w = mount(PodListView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
     await flushPromises()
     return w
@@ -302,7 +365,7 @@ describe('PodListView — 行底色跟判定走', () => {
 
   async function mountWithRows(rows: any[]) {
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    ;(podsApi.list as any).mockImplementation(fakeBackend(rows))
     const w = mount(PodListView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
     await flushPromises()
     return w
@@ -401,7 +464,7 @@ describe('PodListView — 行底色跟判定走', () => {
 describe('PodListView — 搜索词跟 URL 双向同步', () => {
   async function mountWithRows(rows: any[]) {
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    ;(podsApi.list as any).mockImplementation(fakeBackend(rows))
     const w = mount(PodListView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
     await flushPromises()
     return w
@@ -460,7 +523,7 @@ describe('PodListView — 页码与每页条数', () => {
 
   async function mountWithRows(rows: any[]) {
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    ;(podsApi.list as any).mockImplementation(fakeBackend(rows))
     const w = mount(PodListView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
     await flushPromises()
     return w
@@ -545,7 +608,7 @@ describe('PodListView — 滚动恢复在真实布局下', () => {
 
   async function mountWithRows(rows: any[]) {
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    ;(podsApi.list as any).mockImplementation(fakeBackend(rows))
     const w = mount(PodListView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
     await flushPromises()
     return w
@@ -662,7 +725,7 @@ describe('PodListView — 滚动恢复在真实布局下', () => {
 describe('PodListView — 判定词在列表里可读、可解释', () => {
   async function mountWithRows(rows: any[]) {
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    ;(podsApi.list as any).mockImplementation(fakeBackend(rows))
     const w = mount(PodListView, {
       global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] },
       attachTo: document.body,
@@ -736,7 +799,7 @@ describe('PodListView 可访问名', () => {
 
   async function mountWithRows(rows: any[]) {
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    ;(podsApi.list as any).mockImplementation(fakeBackend(rows))
     const w = mount(PodListView, {
       global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] },
       attachTo: document.body,
@@ -782,7 +845,7 @@ describe('PodListView 分面计数取交集', () => {
   async function mountWith(rows: any[], query: Record<string, string> = {}) {
     routeState.query = query
     const { podsApi } = await import('@/api/endpoints')
-    ;(podsApi.list as any).mockResolvedValue({ total: rows.length, items: rows })
+    ;(podsApi.list as any).mockImplementation(fakeBackend(rows))
     const w = mount(PodListView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
     await flushPromises()
     return w
