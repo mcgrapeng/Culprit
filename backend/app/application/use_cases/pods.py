@@ -181,6 +181,9 @@ class PodUseCases:
             total=total,
             items=[_to_out(p) for p in window],
             facets=_facets(pods, status_key, attention),
+            # 范围内总数：副标题「筛后 N / 共 M」里的 M。不受 status /
+            # attention 约束 —— 那两个是筛选，不是范围。
+            scope_total=len(pods),
         )
 
     async def get_pod(self, ref: ResourceRef) -> PodOut:

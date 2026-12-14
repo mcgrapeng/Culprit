@@ -62,10 +62,13 @@ class PodFacetsOut(BaseModel):
 class PodListOut(BaseModel):
     """一页 Pod。
 
-    total 是**筛选后、分页前**的条数（翻页器用它算总页数），不是全集群
-    规模 —— 全集群规模由前端已有的「共 N 个」从别的口径给。
+    total 是**筛选后、分页前**的条数（翻页器用它算总页数），不是范围内总数
+    —— 范围内总数是 `scope_total`，副标题的「筛后 N / 共 M」要的是这两个数
+    并排。
     """
 
     total: int
     items: list[PodOut]
     facets: PodFacetsOut
+    # 范围内（集群 + 命名空间 + 搜索词）的总数，不受 status / attention 约束。
+    scope_total: int
