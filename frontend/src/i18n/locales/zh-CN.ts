@@ -77,6 +77,16 @@ export default {
     actionNodesNotReady: '{count} 个 Node 未就绪',
     actionNodesNotReadyDetail: '节点就绪 {ready}/{total}',
     actionNeedsAttention: '{count} 个 Pod 需要人看一眼',
+    // 副行点名那个最该看的对象。
+    //
+    // 行动行给的是「有多少」，不是「是谁」：主位上那个 284 是**单个** Pod
+    // 的重启次数，可这一行没有任何地方说这是谁的 —— 读者第一眼会读成
+    // 「284 个 Pod」。而这一屏是「先看谁」的板，给了量却省了身份，等于把
+    // 这个问题又推回给读者。真正的答案在同一页往下 300px 的清单第一行。
+    //
+    // 两句分开：点名的部分是**内容**（谁），跳转说明是**导航契约**（点了
+    // 会看到什么）。之前副行只有后者，把内容的位子占了。
+    culpritPlain: '{name}',
     statHealth: '健康',
     statPods: 'Pod 总数',
     statPodsRunning: '运行中 {count}',
@@ -96,7 +106,6 @@ export default {
     askAiQuestionWhy: '{topic}，为什么？',
     askAiQuestionWhat: '{topic}，这是什么意思？',
     phaseDistribution: 'Pod 阶段分布',
-    actionNeedsAttentionDetail: '按重启次数倒序，罪魁在前',
     // ponytail: 那张表原来是一张条形图，每根条的长度是 restarts/max ——
     // 真实集群上的前三名是 21,302 / 21,320 / 21,320，画出来是三条一样长
     // 的满格线。条形图的全部意义是相对大小，相对大小恒等于 1 的时候它

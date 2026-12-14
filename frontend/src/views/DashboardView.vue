@@ -11,12 +11,13 @@ import { useRelativeTime } from '@/composables/useRelativeTime'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ReasonChip from '@/components/common/ReasonChip.vue'
+import ActionSubline from '@/components/common/ActionSubline.vue'
 import PodStatusPill from '@/components/pod/PodStatusPill.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn, formatNumber } from '@/lib/utils'
 import { isNoisyRestarts } from '@/lib/restart'
-import { restartCountOf, verdictBuckets, podAcuityClass, podNeedsStatusChip, podVerdictRank, podVerdictTone } from '@/lib/podVerdict'
+import { restartCountOf, verdictBuckets, podAcuityClass, podNeedsStatusChip, podVerdictRank, podVerdictTone, podCulpritOf } from '@/lib/podVerdict'
 import { shortenMiddle } from '@/lib/podName'
 import PhaseBar, { type PhaseSlice } from '@/components/common/PhaseBar.vue'
 import RestartList from '@/components/common/RestartList.vue'
@@ -340,6 +341,28 @@ type ActionLink =
   | { name: 'events'; query?: Record<string, string> }
   | { name: 'nodes'; query?: Record<string, string> }
 
+/**
+ * 这个桶里最该看的那个对象 —— 副行要点名它。
+ *
+ * 选法在 `lib/podVerdict.ts` 的 `podCulpritOf`（判定相关的唯一入口）。
+ * 这里只把它包成副行要用的形状：**只有名字**。
+ *
+ * **为什么副行要点名。** 行动行给的是「有多少」，不是「是谁」：主位那个
+ * 284 是单个 Pod 的重启次数，可没有任何地方说这是谁的，读者第一眼会读
+ * 成「284 个 Pod」。而这一屏的定位是「先看谁」——给了量却省了身份，等于把
+ * 这个问题又推回给读者。真正的答案在同一页往下 300px 的「现在在跑」清单
+ * 第一行。
+ *
+ * **为什么只有名字。** 次数留在主位（那个数字就是它的次数，同一个桶的最
+ * 高值），副行再说一遍就是同一页出现两次 284。命名空间不显示 —— 标题已经
+ * 说了是几个 Pod，名字是最强的那个标识。
+ */
+function culpritOf(pods: Parameters<typeof podCulpritOf>[0]): { name: string } | undefined {
+  const c = podCulpritOf(pods)
+  if (!c?.name) return undefined
+  return { name: c.name }
+}
+
 const actionItems = computed<Array<{
   severity: 'critical' | 'warning'
   label: string
@@ -347,10 +370,23 @@ const actionItems = computed<Array<{
   link: ActionLink
   /** The number that earns the hero slot on the first screen. */
   metric: { value: string; unit: string }
+  /**
+   * 这个桶里最该看的那个对象 —— 副行要点名它。
+   *
+   * 之前副行只说「点了会看到什么」（“Pods 页已自动过滤「坏了」”、“按重启
+   * 次数倒序，罪魁在前”），于是行动行给的是「有多少」而不是「是谁」：主位
+   * 那个 284 是单个 Pod 的重启次数，可没有任何地方说这是谁的，读者第一眼
+   * 会读成「284 个 Pod」。而这一屏的定位是「先看谁”—— 给了量却省了身份，
+   * 等于把这个问题又推回给读者。
+   *
+   * 真正的答案在同一页往下 300px 的「现在在跑」清单第一行。
+   */
+  culprit?: { name: string }
 }>>(() => {
   const items: Array<{
     severity: 'critical' | 'warning'; label: string; detail: string; link: ActionLink
     metric: { value: string; unit: string }
+    culprit?: { name: string }
   }> = []
 
   // ponytail: 这一行数的是**判定桶**，不是 phase。
@@ -373,6 +409,9 @@ const actionItems = computed<Array<{
         value: formatNumber(broken),
         unit: t('dashboard.unitBrokenPods'),
       },
+      // 点名最该看的那个。坏掉的 Pod 里可能是好几个不同原因，而「3 个
+      // Pod 坏了」这句话不说是哪个 —— 读者得点进列表才知道要看谁。
+      culprit: culpritOf(verdict.value.error),
     })
   }
 
@@ -408,8 +447,13 @@ const actionItems = computed<Array<{
     items.push({
       severity: 'warning',
       label: t('dashboard.actionNeedsAttention', { count: attention.length }),
-      // 详情说人话：具体是哪几个 Pod 交给「频繁重启」那张表。
-      detail: t('dashboard.actionNeedsAttentionDetail'),
+      // 副行不另加说明：点名已经把这一行说完了（几个 = 标题，谁 = 点名，
+      // 多少 = 主位的 284）。
+      //
+      // 原来这句是「按重启次数倒序，罪魁在前」，而点名之后它变成废话 ——
+      // 罪魁就在前面写着。而链接本来就带 sort=restarts&dir=desc，列表打开
+      // 时已经是罪魁在前，不必在界面上再说一遍。
+      detail: '',
       // ponytail: 链接把「只看待处理」和「按重启倒序」一起打开。
       //
       // 之前是 { sort: 'restarts', dir: 'desc' } —— 287 个 Pod 按重启排，
@@ -422,6 +466,9 @@ const actionItems = computed<Array<{
       // 但它说的是**单个 Pod 的最高值**，不是这 N 个的总和 —— 单位里标
       // 出「最高」，否则一行里是两种度量语义。
       metric: { value: formatNumber(worst), unit: t('dashboard.unitRestarts') },
+      // 点名最该看的那个。284 这个数字说的是**一个** Pod 的重启次数，
+      // 而这一行没有任何地方说这是谁的 —— 读者会读成「284 个 Pod」。
+      culprit: culpritOf(attention),
     })
   }
 
@@ -657,7 +704,11 @@ const recentActivity = computed(() => {
             />
             <div class="flex-1 min-w-0">
               <div class="text-base font-semibold text-foreground">{{ heroTitle }}</div>
-              <div class="text-xs text-muted-foreground sm:truncate">{{ heroDetail }}</div>
+              <ActionSubline
+                :culprit="heroAction?.culprit"
+                :detail="heroDetail"
+                class="sm:truncate"
+              />
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0 max-sm:basis-full max-sm:pl-6">
@@ -703,7 +754,7 @@ const recentActivity = computed(() => {
         />
         <div class="flex-1 min-w-0">
           <div class="text-base">{{ item.label }}</div>
-          <div class="text-xs text-muted-foreground truncate">{{ item.detail }}</div>
+          <ActionSubline :culprit="item.culprit" :detail="item.detail" />
         </div>
         <span class="font-mono tabular-nums text-base font-medium shrink-0">{{ item.metric.value }}</span>
         <ChevronRight class="shrink-0 text-muted-foreground" :size="14" :stroke-width="1.75" aria-hidden="true" />
