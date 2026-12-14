@@ -738,7 +738,7 @@ const recentActivity = computed(() => {
         <router-link
           v-if="runningTotal"
           to="/pods"
-          class="ml-auto inline-flex items-center gap-0.5 rounded-sm text-xs font-normal text-muted-foreground transition-colors ease-app dur-fast hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class="ml-auto inline-flex items-center gap-0.5 min-h-6 px-1 -mr-1 rounded-sm text-xs font-normal text-muted-foreground transition-colors ease-app dur-fast hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {{ t('dashboard.nowRunningAll', { count: formatNumber(runningTotal) }) }}
           <ChevronRight :size="12" :stroke-width="1.75" aria-hidden="true" />

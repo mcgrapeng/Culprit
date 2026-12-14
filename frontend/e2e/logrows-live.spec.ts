@@ -23,11 +23,56 @@ test.describe('日志行内交互与键盘（真实集群）', () => {
     return errs
   }
 
-  /** 一个真有日志的 Pod。 */
-  async function podWithLogs(page: Page, request: any): Promise<{ namespace: string; name: string }> {
+  /**
+   * 一个真有日志的 Pod。
+   *
+   * **默认挑「行数多且有错误」的。** 「有日志」是不够的：
+   *
+   *   · 有些 Pod 只写 18 行，而一屏能装 30 行 —— 内容不足一屏时滚动余地是
+   *     0，于是「按 j 应当往下滚」这类断言测的其实是「这个 Pod 恰好日志多」。
+   *   · 有些 Pod 有 200 行但**全是未识别级别** —— 于是「点 ERROR+ 只剩错误行」
+   *     那条用例点的是一个计数为 0 的芯片（芯片按 `v-show` 隐藏），测的其实
+   *     是「这个 Pod 恰好有错误行」。
+   *
+   * 所以这里用 API 先数行数与级别，够格才用。前 8 个候选逐个查，代价是几次
+   * 请求 —— 换来的是每条用例的前提都成立。
+   */
+  async function podWithLogs(
+    page: Page,
+    request: any,
+    opts: { minRows?: number; needSeverity?: string } = {},
+  ): Promise<{ namespace: string; name: string }> {
+    const minRows = opts.minRows ?? 80
+    const needSeverity = opts.needSeverity ?? 'error'
     const pods = await (await request.get('/api/v1/pods?namespace=_all&limit=100')).json() as any
     const items = (pods.items ?? pods) as any[]
-    for (const p of items.filter((x) => (x.containers || []).length > 0).slice(0, 8)) {
+    const candidates = items.filter((x) => (x.containers || []).length > 0).slice(0, 30)
+
+    const inspect = async (p: any): Promise<{ rows: number; hasSeverity: boolean }> => {
+      try {
+        const logs = await (await request.get(
+          `/api/v1/pods/${p.namespace}/${p.name}/logs?tail_lines=200`,
+        )).json() as any
+        const rows = (logs.items ?? []) as any[]
+        return {
+          rows: rows.length,
+          hasSeverity: rows.some((l) => (l.severity ?? '').toLowerCase() === needSeverity),
+        }
+      } catch {
+        return { rows: 0, hasSeverity: false }
+      }
+    }
+
+    for (const p of candidates) {
+      // 先数行数与级别 —— 不够格的不用白跑一趟页面。
+      const { rows, hasSeverity } = await inspect(p)
+      if (rows < minRows || !hasSeverity) continue
+      await page.goto(`/pods/${p.namespace}/${p.name}`)
+      await page.waitForTimeout(2500)
+      if ((await page.locator('.severity-row').count()) > 0) return { namespace: p.namespace, name: p.name }
+    }
+    // 没有完全够格的 —— 退而求其次，找一个有日志的（有些用例只要求有行）。
+    for (const p of candidates) {
       await page.goto(`/pods/${p.namespace}/${p.name}`)
       await page.waitForTimeout(2500)
       if ((await page.locator('.severity-row').count()) > 0) return { namespace: p.namespace, name: p.name }
@@ -133,14 +178,27 @@ test.describe('日志行内交互与键盘（真实集群）', () => {
   // ── 键盘：j / k 逐行 ───────────────────────────────────────────────
   test('键盘 j / k：焦点进日志区后逐行走，滚动跟着', async ({ page, request }) => {
     const errs = await watchErrors(page)
-    await podWithLogs(page, request)
+    // 一屏约 30 行；要能滚到中间再往下走，得有足够的行。
+    await podWithLogs(page, request, { minRows: 80 })
 
     const el = page.locator('#culprit-log-scroll')
+    // **前提：日志得多于一屏。**
+    //
+    // j / k 是「往下/往上走一行」，而滚动的余地来自内容比视口高。内容只有
+    // 半屏时 scrollTop 恒为 0 —— 按 j 之后它还是 0，于是断言「应当往下滚」
+    // 失败，而失败说的不是 j 坏了，是**这个 Pod 的日志不够滚**。
+    const room = await el.evaluate((e) => ({ scroll: e.scrollHeight, client: e.clientHeight }))
+    expect(
+      room.scroll,
+      `这个 Pod 的日志不足一屏（${room.scroll}px / ${room.client}px），滚不动`,
+    ).toBeGreaterThan(room.client + 20)
+
     // 先滚到中间 —— 在底部时 j 自然滚不动（到底了）。
     await el.evaluate((e) => { e.scrollTop = Math.max(0, Math.round(e.scrollHeight / 2)) })
     await page.waitForTimeout(500)
     await el.focus()
     const before = await el.evaluate((e) => e.scrollTop)
+    expect(before, '应当能滚到中间').toBeGreaterThan(0)
     await page.keyboard.press('j')
     await page.waitForTimeout(700)
     const afterJ = await el.evaluate((e) => e.scrollTop)
