@@ -227,7 +227,14 @@ async function toggleEnabled(p: AIProviderOut) {
           -->
           <span v-if="!nameCoversModel(p.name, p.model)" class="text-xs text-muted-foreground font-mono">{{ p.model }}</span>
           <div class="ml-auto flex items-center gap-1">
-            <span class="mr-2 text-xs text-muted-foreground font-mono">{{ p.api_key_masked }}</span>
+            <!--
+              密钥掩码。
+
+              **只有能管模型的人看得到它** —— 后端对没有 `ai.manage` 的调用方
+              不返这个字段（掩码也是凭证的两端，四个字符在每个头尾）。
+              空字符串不渲染：一个空白的框比没有这个框更让人以为「没配 key」。
+            -->
+            <span v-if="p.api_key_masked" class="mr-2 text-xs text-muted-foreground font-mono">{{ p.api_key_masked }}</span>
             <!--
               启用 / 停用。
 

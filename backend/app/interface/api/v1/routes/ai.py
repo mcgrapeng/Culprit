@@ -7,6 +7,7 @@ from threading import Lock
 from typing import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
+from sqlalchemy.exc import SQLAlchemyError
 from sse_starlette.sse import EventSourceResponse
 
 from app.application.dto import (
@@ -17,13 +18,20 @@ from app.application.dto import (
     AIProviderOut,
 )
 from app.application.use_cases.ai import AIUseCases, SingleActiveProviderError
+from app.application.use_cases.permissions import (
+    EffectivePermissions,
+    PermissionUseCases,
+)
 from app.domain.entities.ai import AIProviderConfig
+from app.domain.value_objects.permissions import FALLBACK_READ_ONLY
 from app.domain.value_objects.primitives import ResourceRef
 from app.infrastructure.ai.providers.litellm_provider import LLMTimeoutError
 from app.infrastructure.logging import get_logger
 from app.interface.api.v1.dependencies import (
     ai_uc,
     current_session,
+    current_username,
+    permission_uc,
     require_permission,
 )
 
@@ -133,12 +141,21 @@ def _mask_key(k: str) -> str:
     return f"{k[:4]}***{k[-4:]}"
 
 
-def _to_out(p: AIProviderConfig) -> AIProviderOut:
+def _to_out(p: AIProviderConfig, *, reveal_key: bool = True) -> AIProviderOut:
+    """The provider as the API hands it out.
+
+    `reveal_key` controls the masked key. It is False for a caller who may
+    USE the model but not MANAGE it: the AI panel needs the provider list to
+    find the active one, and the settings page needs the mask to show what
+    key is configured — but the mask is four characters of the operator's
+    credential on each end, and `ai.use` is a much weaker permission than
+    `ai.manage`.
+    """
     return AIProviderOut(
         id=p.id or 0, name=p.name, provider=p.provider, model=p.model,
         api_base=p.api_base, temperature=p.temperature, max_tokens=p.max_tokens,
         is_default=p.is_default, enabled=p.enabled, extra=p.extra,
-        api_key_masked=_mask_key(p.api_key),
+        api_key_masked=_mask_key(p.api_key) if reveal_key else "",
     )
 
 
@@ -150,9 +167,31 @@ def _to_out(p: AIProviderConfig) -> AIProviderOut:
     # `ai.manage`.
     dependencies=[Depends(require_permission("ai.use"))],
 )
-async def list_providers(uc: AIUseCases = Depends(ai_uc)):
-    """Return ALL providers (enabled + disabled) so the UI can manage them."""
-    return [_to_out(p) for p in await uc.list_providers()]
+async def list_providers(
+    request: Request,
+    uc: AIUseCases = Depends(ai_uc),
+    perm_uc: PermissionUseCases = Depends(permission_uc),
+):
+    """Return ALL providers (enabled + disabled) so the UI can manage them.
+
+    **The masked key is only there for a caller who may manage the
+    providers.** `ai.use` is enough to read the list — the AI panel needs it
+    to find the active model — but the mask is four characters of the
+    operator's credential at each end, and that is not something the
+    "call the model" permission should hand out. A caller with `ai.manage`
+    gets the mask, because the settings page shows which key is configured
+    and the edit form needs to recognise it.
+    """
+    username = current_username(request)
+    try:
+        effective = await perm_uc.effective_permissions(username)
+    except SQLAlchemyError:
+        # A database hiccup must not turn the list into a 500 — the panel
+        # still needs to know which model is active. The mask is simply
+        # withheld, which is the safe side of the failure.
+        effective = EffectivePermissions(username, (), tuple(FALLBACK_READ_ONLY))
+    reveal = "ai.manage" in effective.permissions
+    return [_to_out(p, reveal_key=reveal) for p in await uc.list_providers()]
 
 
 @router.post(
