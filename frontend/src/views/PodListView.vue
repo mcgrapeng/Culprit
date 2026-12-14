@@ -31,6 +31,7 @@ import type { ChipTone } from '@/lib/chip'
 import { restartTone } from '@/lib/restart'
 import { usePodList } from '@/composables/usePodList'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
+import { onOnline } from '@/composables/useOnline'
 import { haptic } from '@/domain/services/haptics'
 import { useClusterStore } from '@/stores/cluster'
 import { usePagination } from '@/composables/usePagination'
@@ -105,6 +106,9 @@ const { data, loading, error, errorStatus, errorPermission, stale, scopeOf, relo
 // 回来，表格还是 40 分钟前的，没有任何提示（03-P2-7）。reload 是静默
 // 形态（旧行留屏上、后台换），不会把一屏数据换成 loading。
 useRefreshOnVisible({ refresh: () => reload() })
+// 恢复在线也重拉（04-P3-7）：断网期间没触发过加载时 stale 横幅不出现，
+// 恢复后横幅消失、旧行留下 —— 没有任何东西会自愈。
+onOnline(() => reload())
 
 /**
  * 屏幕上的行不属于当前范围 —— 换集群 / 命名空间后读取失败时。

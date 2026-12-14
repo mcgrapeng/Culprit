@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { getCurrentScope, onScopeDispose, ref } from 'vue'
 
 /**
  * 浏览器是否在线。
@@ -24,6 +24,20 @@ const online = ref(
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => { online.value = true })
   window.addEventListener('offline', () => { online.value = false })
+}
+
+/**
+ * 恢复在线时调一次（04-P3-7）。
+ *
+ * 断网期间若没有触发过加载，`stale.visible()` 是 false（它要求上次刷新失败
+ * 过），恢复在线后横幅消失、旧行留下且无「多旧」提示 —— 读者把断网前的
+ * 20 行当成现在的。列表页没有轮询，没有任何东西会自愈。
+ */
+export function onOnline(cb: () => void): void {
+  if (typeof window === 'undefined') return
+  const handler = () => cb()
+  window.addEventListener('online', handler)
+  if (getCurrentScope()) onScopeDispose(() => window.removeEventListener('online', handler))
 }
 
 export function useOnline() {

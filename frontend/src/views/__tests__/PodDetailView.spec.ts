@@ -187,6 +187,47 @@ describe('PodDetailView', () => {
     expect(favoritesApi.remove).toHaveBeenCalledWith(42)
   })
 
+  // 04-P3-6：回滚必须只属于它自己那次操作。取消收藏挂起时读者点了「刷新」，
+  // watch(pod) 重置并重新同步成「已收藏」；随后旧请求失败回滚成「未收藏」，
+  // 而服务端事实是已收藏 —— 再点一次会重复创建。
+  it('过期的失败回滚不覆盖更新的同步结果', async () => {
+    const { favoritesApi } = await import('@/api/endpoints')
+    // Once —— 永久 mockResolvedValue 会泄漏到后面的用例（本文件靠
+    // vi.clearAllMocks 重置调用记录，但不重置实现）。
+    ;(favoritesApi.list as any).mockResolvedValueOnce([
+      { id: 42, resource_type: 'pod', name: 'cache-001', namespace: 'default', cluster: 'demo-cluster', note: '' },
+    ])
+    let rejectRemove: (e: unknown) => void = () => {}
+    ;(favoritesApi.remove as any).mockImplementationOnce(
+      () => new Promise((_r, rej) => { rejectRemove = rej }),
+    )
+
+    const wrapper = mount(PodDetailView, {
+      global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n, createPinia()] },
+    })
+    await flushPromises()
+    expect(wrapper.find('button[aria-label="取消收藏"]').exists()).toBe(true)
+
+    // 取消收藏（乐观变未收藏），请求挂起。
+    await wrapper.find('button[aria-label="取消收藏"]').trigger('click')
+    await flushPromises()
+
+    // 读者点了「刷新」：pod 重拉 → watch(pod) → syncFavorite 重新同步成已收藏。
+    ;(favoritesApi.list as any).mockResolvedValueOnce([
+      { id: 42, resource_type: 'pod', name: 'cache-001', namespace: 'default', cluster: 'demo-cluster', note: '' },
+    ])
+    await wrapper.find('button[aria-label="刷新"]').trigger('click')
+    await flushPromises()
+
+    // 旧请求现在才失败：回滚属于过期操作，不得覆盖同步结果。
+    rejectRemove(new Error('boom'))
+    await flushPromises()
+    expect(
+      wrapper.find('button[aria-label="取消收藏"]').exists(),
+      '过期的回滚把星标改回了未收藏',
+    ).toBe(true)
+  })
+
   // 权限拒绝时后端的 detail 是一个对象（{code, permission, message}）。
   // 直接把它塞进 toast，读者看到的是原始 JSON —— 这个文件里其他所有错误
   // 路径都走 readApiError，只有收藏这一处漏了。

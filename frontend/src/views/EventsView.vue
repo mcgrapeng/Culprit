@@ -8,6 +8,7 @@ import { eventsApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useResource } from '@/composables/useResource'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
+import { onOnline } from '@/composables/useOnline'
 import { useRelativeTime } from '@/composables/useRelativeTime'
 import { useDebouncer } from '@/composables/useDebouncer'
 import PageHeader from '@/components/common/PageHeader.vue'
@@ -81,6 +82,7 @@ const { data: events, loading, error, errorStatus, errorPermission, stale, reloa
 // 切回标签页补刷（03-P2-7）：后台标签页会停更，这一页没有轮询 —— 切走
 // 40 分钟回来，列表还是旧的且无提示。reload 是静默形态，旧行留屏上。
 useRefreshOnVisible({ refresh: () => load() })
+onOnline(() => load())
 
 /**
  * 没权限读事件列表，是一种状态，不是「这里是空的」。
