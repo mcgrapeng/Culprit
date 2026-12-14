@@ -310,6 +310,14 @@ export interface paths {
         /**
          * List Providers
          * @description Return ALL providers (enabled + disabled) so the UI can manage them.
+         *
+         *     **The masked key is only there for a caller who may manage the
+         *     providers.** `ai.use` is enough to read the list — the AI panel needs it
+         *     to find the active model — but the mask is four characters of the
+         *     operator's credential at each end, and that is not something the
+         *     "call the model" permission should hand out. A caller with `ai.manage`
+         *     gets the mask, because the settings page shows which key is configured
+         *     and the edit form needs to recognise it.
          */
         get: operations["list_providers_api_v1_ai_providers_get"];
         put?: never;
@@ -350,6 +358,50 @@ export interface paths {
         put?: never;
         /** Set Default */
         post: operations["set_default_api_v1_ai_providers__provider_id__default_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/providers/{provider_id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enable Provider
+         * @description 启用它，并停用其它。
+         *
+         *     **启用是单选，配置不是。** 读者可以配好多个模型，需要时切一个。
+         */
+        post: operations["enable_provider_api_v1_ai_providers__provider_id__enable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/providers/{provider_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disable Provider
+         * @description 停用它。
+         *
+         *     **停用最后一个启用的模型是允许的** —— 那样面板会说「还没配模型」。
+         */
+        post: operations["disable_provider_api_v1_ai_providers__provider_id__disable_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1886,6 +1938,82 @@ export interface operations {
         };
     };
     set_default_api_v1_ai_providers__provider_id__default_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIProviderOut"];
+                };
+            };
+            /** @description Provider not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enable_provider_api_v1_ai_providers__provider_id__enable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIProviderOut"];
+                };
+            };
+            /** @description Provider not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disable_provider_api_v1_ai_providers__provider_id__disable_post: {
         parameters: {
             query?: never;
             header?: never;
