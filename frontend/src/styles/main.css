@@ -488,11 +488,23 @@
    * 盒子，2% 的缩放会把 1400px 的行缩掉 28px，虚拟滚动的偏移表跟着抖。
    * 那些行有 `active:bg-muted/60`，颜色反馈已经够了。
    *
+   * **点按高亮**（01-P3-1）：Android / iOS 点一下会画一块系统灰闪，盖过上面
+   * 这套自绘的按下反馈 —— 「按下去立刻缩」被一块灰矩形糊掉。关掉它，只留
+   * 自己的反馈。禁令清单禁的是自定义鼠标光标，不是 tap-highlight。
+   *
+   * **不**给控件加 `user-select: none`（审查建议里的另一半，否决）：那会
+   * 砍掉触屏上长按复制 —— 而 Pod 名、reason、命令行串就是要被复制去敲
+   * kubectl 的字面量（Raw Term Rule），手机上长按是唯一途径。
+   *
    * 不加 transition：按下要**立刻**缩，60ms 的过渡在一次点击（60~100ms）里
    * 常常只跑一半，读者看到的是「按下去之后才慢慢缩回去」。
    */
   button:not(:disabled):active {
     scale: 0.98;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
   }
 
   /*
