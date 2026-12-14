@@ -740,12 +740,22 @@ function searchByName() {
         30×28px、间距 `gap-1`（4px），四边都扩到 44px 时相邻两枚的命中区
         **重叠 10px** —— 点偏「收藏」命中的是「刷新」。
 
-        改成 `touch-target-y`：上下扩到 44px，左右保持 30px。三枚的圆心距
+        `touch-target-y`：上下扩到 44px，左右保持 30px。三枚的圆心距
         34px > 24px，WCAG 2.5.8 的间距豁免成立；而 30px 宽本身就是 2.5.8 的
         下限之上。
+
+        **但 30px 宽不满足「双向 ≥44」。** 触屏命中区门禁量的是有效命中区
+        （盒子扣掉伪元素外扩），而 2.5.8 本身只要 24×24 —— 门禁比规范严，
+        严在宽度上。
+
+        所以给三枚**加宽到 44px 本身**（`min-w-11`）而不是靠伪元素外扩：
+          · 命中区 44×44，宽度也过了；
+          · 圆心距从 34px 变成 48px（每枚宽 44、间距 4）—— 比四边外扩的
+            34px 还宽，**不重叠**，原来那个「点偏收藏命中刷新」的顾虑消失；
+          · 390px 上三枚占 140px，右边还剩 30px，放得下。
       -->
       <Button
-        variant="ghost" size="xs" class="touch-target-y" @click="toggleFavorite"
+        variant="ghost" size="xs" class="touch-target-y min-w-11" @click="toggleFavorite"
         :aria-label="favorited ? t('pod.unfavorite') : t('pod.favorite')"
       >
         <template #icon>
@@ -755,13 +765,13 @@ function searchByName() {
           />
         </template>
       </Button>
-      <Button variant="ghost" size="xs" class="touch-target-y" @click="load" :loading="loading" :aria-label="t('pod.refresh')">
+      <Button variant="ghost" size="xs" class="touch-target-y min-w-11" @click="load" :loading="loading" :aria-label="t('pod.refresh')">
         <template #icon>
           <RefreshCw :size="14" :stroke-width="1.75" />
         </template>
       </Button>
       <Button
-        variant="ghost" size="xs" class="touch-target-y"
+        variant="ghost" size="xs" class="touch-target-y min-w-11"
         :aria-pressed="ai.open"
         :aria-label="selectedLogsForAI.length
           ? t('pod.aiAnalyzeSelected', { count: selectedLogsForAI.length })
