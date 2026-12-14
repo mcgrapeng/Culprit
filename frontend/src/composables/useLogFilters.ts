@@ -2,7 +2,7 @@ import { computed, type Ref } from 'vue'
 import type { LogLineOut } from '@/api/types'
 import { isUnknownSeverity } from '@/composables/useLogSeverityCounts'
 import { parseLogQuery, SEVERITY_RANK, compileText, type LogTerm, type MatchOptions } from '@/lib/logQuery'
-
+import { jsonFieldMatches, collectJsonFieldNames } from '@/lib/logJson'
 export { SEVERITY_RANK }
 
 const TRACE_ID_RE = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i
@@ -30,7 +30,12 @@ export function parseTraceQuery(q: string): string | null {
 }
 
 /** 一行对一个条件的命中判定。 */
-function termMatches(t: LogTerm, l: LogLineOut, o: MatchOptions): boolean {
+function termMatches(
+  t: LogTerm,
+  l: LogLineOut,
+  o: MatchOptions,
+  traceIdOf: ((line: LogLineOut) => string | null) | undefined,
+): boolean {
   switch (t.field) {
     case 'level':
       return t.unknownOnly
@@ -39,7 +44,13 @@ function termMatches(t: LogTerm, l: LogLineOut, o: MatchOptions): boolean {
     case 'container':
       return l.container.toLowerCase() === t.value
     case 'trace':
-      return cachedTraceId(l) === t.value
+      return (traceIdOf ? traceIdOf(l) : cachedTraceId(l)) === t.value
+    case 'json':
+      // `key=value` —— 字段的**值**精确匹配。
+      //
+      // 不区分大小写，且比的是解析后的值而不是原始文本：搜索 `result=success`
+      // 不会命中 `"result":"successful"`。
+      return jsonFieldMatches(l.content, t.key, t.value)
     case 'text': {
       // 老语义：content / container / severity 任一包含即命中 ——
       // 所以打 "error" 能找到 error 行（级别是搜索能命中的维度）。
@@ -66,9 +77,32 @@ export interface UseLogFiltersOpts {
   caseSensitive?: Ref<boolean>
   /** 正则模式（只作用于裸词/短语；非法正则回落字面量）。 */
   regexMode?: Ref<boolean>
+  /**
+   * 这一行的 trace id。
+   *
+   * **必须与面板画竖条时用的是同一份。** 不一致的后果是读者点了一行左缘的
+   * 竖条（那是 `applicationSessionId`），筛出来的却是 `httpRequestId` 那些
+   * 行 —— 点了竖条，列表几乎不动。
+   *
+   * 不传就退回「行里的第一个 UUID」—— 那是旧行为，也是这个选项的默认值。
+   */
+  traceIdOf?: (line: LogLineOut) => string | null
 }
 
 export function useLogFilters(opts: UseLogFiltersOpts) {
+  /**
+   * 这批日志里真实存在的 JSON 顶层字段名（小写）。
+   *
+   * 它回答一个问题：**`key=value` 里的 key 是不是一个字段**。
+   *
+   * 语法层看到 `a=b` 时无从判断那是 JSON 字段还是 base64 的一段；语义层
+   * 知道这批日志有哪些字段。`a` 不在里面，`a=b` 就不是字段条件 —— 回落
+   * 成子串匹配（旧语义，一个字都不变）。
+   */
+  const jsonFieldNames = computed(() =>
+    collectJsonFieldNames(opts.lines.value.map((l) => l.content)),
+  )
+
   // The lines the SEARCH kept, before the level filter is applied.
   //
   // The two chip rows are two dimensions of ONE filter, and each row's
@@ -82,8 +116,17 @@ export function useLogFilters(opts: UseLogFiltersOpts) {
       caseSensitive: opts.caseSensitive?.value ?? false,
       regex: opts.regexMode?.value ?? false,
     }
+    const fields = jsonFieldNames.value
     // 预编译：一个查询编一次谓词，不逐行编正则（10k 行 × 每行编译 = 长任务）。
-    const predicates = terms.map((t) => (l: LogLineOut) => termMatches(t, l, o))
+    const predicates = terms.map((t) => {
+      if (t.field === 'json' && !fields.has(t.key.toLowerCase())) {
+        // 这个 key 不是这批日志的字段 —— `a=b` 可能是 base64 的一段。
+        // 回落成子串条件：老语义。
+        const needle = t.key + '=' + t.value
+        return (l: LogLineOut) => l.content.includes(needle)
+      }
+      return (l: LogLineOut) => termMatches(t, l, o, opts.traceIdOf)
+    })
     const legacyHit = legacy !== null ? compileText(legacy, o) : null
 
     const out: LogLineOut[] = []

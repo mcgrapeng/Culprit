@@ -13,12 +13,14 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover
 import { Tooltip } from '@/components/ui/tooltip'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
-import { foldRuns, normalize } from '@/lib/logFold'
+import { foldRuns, normalize, insertDateSeparators } from '@/lib/logFold'
 import { virtualWindow } from '@/lib/logVirtual'
 import { chipClasses } from '@/lib/chip'
 import { useLogFilters } from '@/composables/useLogFilters'
 import { buildLogScope } from '@/lib/logScope'
 import { parseLogQuery, compileText, hasInvalidRegex, type MatchOptions } from '@/lib/logQuery'
+import { collectJsonFieldValues, fieldValueToString, buildJsonSummary, SUMMARY_SKIP_KEYS, type JsonSummary } from '@/lib/logJson'
+import { buildTraceIdMap } from '@/lib/logTrace'
 import { orderSelection, selectRange, toggleLines } from '@/lib/logSelection'
 import { summarizeTraces, traceIdColor } from '@/lib/traceList'
 import TraceList from '@/components/log/TraceList.vue'
@@ -249,9 +251,19 @@ function toggleWrap() {
 // ponytail: nowrap mode lets long lines trigger horizontal scroll on the
 // grid row (ts + badge stay sticky on the left via `position: sticky`), so
 // we drop text-ellipsis here. wrap mode still wraps inside col 3.
+//
+// **`break-words` 而不是 `break-all`。**
+//
+// `break-all`（word-break: break-all）在任何位置都能断 —— 于是
+// `applicationSessionId` 被断成 `applicationSe` / `ssionId`，`durationMs`
+// 被断成 `durationM` / `s`。读者认不出字段名，也没法复制那个字段名。
+//
+// `break-words`（overflow-wrap: break-word）只在**一个词自己就超出一行**
+// 时才断它 —— 于是结构化日志里那些没有空格的标识符（UUID、base64、路径）
+// 照旧会断，而英文单词与字段名不会从中间被切开。
 const wrapClass = computed(() =>
   wrapMode.value === 'wrap'
-    ? 'whitespace-pre-wrap break-all'
+    ? 'whitespace-pre-wrap break-words'
     : 'whitespace-nowrap',
 )
 const scrollEl = ref<HTMLElement | null>(null)
@@ -321,6 +333,31 @@ const minSeverity = ref(0)
 // 第五个 rank。
 const unknownOnly = ref(false)
 
+// === Trace_id extraction + hash → HSL hue (same UUID → same color) ===
+//
+// **取「跨行共享」的那个 UUID，不是行里的第一个。**
+//
+// 一行 JSON 里有好几个 UUID：`httpRequestId`（每请求唯一）、`requestId`、
+// `applicationSessionId`（跨行共享）。取第一个的后果：
+//   · 每行的 trace 竖条颜色都不同 —— 而颜色说的是「同一次请求」，
+//     于是「同色 = 同一请求」在屏幕上不成立。
+//   · trace 列表里 500 个「请求」，每个 1 行 —— 而真实的请求跨了 5 行。
+//
+// 判据是频次：一个 UUID 在这批日志里出现得越多次，它越是那个把行串起来
+// 的标识。详见 lib/logTrace.ts。
+//
+// **声明必须在 `useLogFilters` 之前** —— 过滤器在 setup 期间就会跑一遍，
+// 而它要调 `traceIdOf`；那时 `traceIdMap` 若还在 TDZ 就是一抛。
+//
+// traceIdColor 在 lib/traceList.ts：行竖条与 trace 列表的色块同一份 hash。
+const traceIdMap = computed(() =>
+  buildTraceIdMap(props.lines.map((l) => l.content)),
+)
+
+function traceIdOf(line: LogLineOut): string | null {
+  return traceIdMap.value.get(line.content)
+}
+
 const { filtered, searchMatched, traceFilterActive } = useLogFilters({
   lines: toRef(props, 'lines'),
   search: appliedSearch,
@@ -328,19 +365,14 @@ const { filtered, searchMatched, traceFilterActive } = useLogFilters({
   unknownOnly,
   caseSensitive,
   regexMode,
+  // 过滤器用的必须与画竖条用的是同一份 —— 否则点了竖条筛出来的不是那些行。
+  traceIdOf,
 })
 
 /** 恢复：把读者送回他离开的那个位置。 */
 defineExpose({ revealLine })
 
 // 折叠规则（normalize / foldRuns）在 lib/logFold.ts：纯函数，单独可测。
-
-// === Trace_id extraction + hash → HSL hue (same UUID → same color) ===
-const TRACE_ID_RE = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i
-function extractTraceId(content: string): string | null {
-  return content.match(TRACE_ID_RE)?.[1] ?? null
-}
-// traceIdColor 在 lib/traceList.ts：行竖条与 trace 列表的色块同一份 hash。
 
 // ponytail: JSON cache must live BEFORE the WeakMap helpers — they call parseJson at
 // decorate-time, and decorate runs when watch(displayedLines, {immediate:true}) tracks
@@ -376,7 +408,7 @@ const sigCache = new WeakMap<LogLineOut, string>()
 function cachedTraceId(line: LogLineOut): string | null {
   let v = traceIdCache.get(line)
   if (v === undefined) {
-    v = extractTraceId(line.content)
+    v = traceIdOf(line)
     traceIdCache.set(line, v)
   }
   return v
@@ -429,8 +461,15 @@ const decorated = computed<DecoratedLine[]>(() =>
   })),
 )
 
+/**
+ * 一组日志行。
+ *
+ * **与 `FoldGroup` 同形** —— 日期分隔条也是组（kind: 'date'），而它由
+ * `insertDateSeparators` 插进同一个数组。两者必须兼容，否则那个函数的
+ * 返回值接不进这里。
+ */
 interface Group {
-  kind: 'single' | 'run'
+  kind: 'single' | 'run' | 'date'
   /**
    * Stable identity of the group. It survives a prepend: a run's key is its
    * OLDEST line, and prepending only ever extends a run at its front.
@@ -439,6 +478,8 @@ interface Group {
   /** The group's lines, newest first. A 'single' group has exactly one. */
   lines: DecoratedLine[]
   expanded: boolean
+  /** 只有 kind === 'date' 时有值：分隔条上写的日期。 */
+  label?: string
 }
 
 const expanded = ref(new Set<string>())
@@ -460,17 +501,53 @@ function foldSig(line: DecoratedLine): string {
   return line.isJson ? '\u0000json\u0000' + lineId(line.raw) : cachedSig(line.raw)
 }
 
+/**
+ * 一行属于哪一天（**本地日**）。
+ *
+ * 必须与时间列同一个时区 —— 否则分隔条会落在读者以为的同一天中间。
+ *
+ * **声明在 `groups` 之前** —— `watch(groups, …, { immediate: true })` 在
+ * setup 期间就会读它一次，而 const 有 TDZ。
+ */
+const localDayFmt = new Intl.DateTimeFormat('en-CA', {
+  year: 'numeric', month: '2-digit', day: '2-digit',
+})
+/** 分隔条上写的日期（本地，与时间列一致）。 */
+const localDayLabelFmt = new Intl.DateTimeFormat(undefined, {
+  month: 'long', day: 'numeric',
+})
+function localDay(ts: string): string | null {
+  const d = toDate(ts)
+  return d ? localDayFmt.format(d) : null
+}
+function localDayLabel(day: string): string {
+  // `en-CA` 的格式是 YYYY-MM-DD。
+  const [y, m, d] = day.split('-')
+  if (!y || !m || !d) return day
+  const dt = new Date(Number(y), Number(m) - 1, Number(d))
+  return Number.isNaN(dt.getTime()) ? day : localDayLabelFmt.format(dt)
+}
+
 const groups = computed<Group[]>(() =>
   // ponytail: 日志按时间正序渲染，最新的在最后（`kubectl logs -f` 的约定，
   // 追 stack trace 时不会每来一行就整体下移）。props.lines 是最新在前，
   // 所以组在这里反一次。组内的行保持最新在前：折叠行显示的是这一组里
   // 最新一条的时间戳，那是「它还在发生吗」的信号。
-  foldRuns(
-    displayedLines.value,
-    foldSig,
-    (l) => lineId(l.raw),
-    (key) => expanded.value.has(key),
-  ).reverse(),
+  insertDateSeparators<Group>(
+    foldRuns(
+      displayedLines.value,
+      foldSig,
+      (l) => lineId(l.raw),
+      (key) => expanded.value.has(key),
+    ).reverse(),
+    // 一个组的「日」取它**最老**那行（组的首行）—— 组内的时间跨度极小，
+    // 而分隔条要落在这一段的起点上。
+    (g) => {
+      const l = g.lines[g.lines.length - 1]
+      return l ? localDay(l.raw.timestamp) : null
+    },
+    localDayLabel,
+  ),
 )
 
 // === Virtual scroll (NEWEST AT BOTTOM, the tail is the bottom) ===
@@ -592,7 +669,17 @@ const offsetsVersion = ref(0)
 const padTop = ref(0)
 const padBottom = ref(0)
 
+/**
+ * 日期分隔条的高度估算（px）。
+ *
+ * 分隔条是固定的一行（py-1 + 一行 12px 文字 + 1px 下边框 = 25px），而它
+ * 的数量极少（一屏最多一条）—— 所以估算值差几个像素无关紧要，而实测值
+ * 会把偏移表修正过来。
+ */
+const DATE_GROUP_HEIGHT = 25
+
 function heightOf(g: Group): number {
+  if (g.kind === 'date') return groupHeights.get(g.key) ?? DATE_GROUP_HEIGHT
   const h = groupHeights.get(g.key)
   if (h !== undefined) return h
   return g.kind === 'run' ? estRun : estSingle
@@ -691,7 +778,10 @@ const severityStrip = computed(() => {
   const bucketPx = total / STRIP_BUCKETS
   const ranks = new Int8Array(STRIP_BUCKETS)
   for (let i = 0; i < n; i++) {
-    const r = sevRank(gs[i].lines[0].raw.severity)
+    // 日期分隔条没有行 —— 它也不编码严重度。
+    const g = gs[i]!
+    if (g.kind === 'date') continue
+    const r = sevRank(g.lines[0].raw.severity)
     if (r === 0) continue
     const top = offsetsBuf[i]
     const bottom = offsetsBuf[i + 1]
@@ -913,7 +1003,10 @@ function measureRendered(): boolean {
     }
     // Only a collapsed group is a fair sample of its kind: an expanded one
     // carries a row per folded line and would poison the estimate.
-    if (!g.expanded) sampleForEstimate(key, h, g.kind === 'run')
+    //
+    // **日期分隔条不采样** —— 它的高度与日志行无关（那是一行标签 + 一条
+    // 分隔线），混进单行平均会把所有未测量行的估算带偏几个像素。
+    if (g.kind !== 'date' && !g.expanded) sampleForEstimate(key, h, g.kind === 'run')
   }
   const prevSingle = estSingle
   const prevRun = estRun
@@ -1526,7 +1619,23 @@ const selectedLines = ref<Set<LogLineOut>>(new Set())
 const selectionAnchor = ref<readonly LogLineOut[] | null>(null)
 
 function isSelected(group: Group): boolean {
+  // 日期分隔条没有行 —— `every` 对空数组返回 true，那会把分隔条画成选中态。
+  if (group.kind === 'date') return false
   return group.lines.every((l) => selectedLines.value.has(l.raw))
+}
+
+/**
+ * 某一行的「被选中」状态 —— 给 v-memo 用。
+ *
+ * **不能把整个 `selectedLines` Set 放进 memo 的依赖。** Set 的**引用**一变
+ * （选中任何一行都是新 Set），于是**可见的每一行**的 memo 全部失效 ——
+ * 500 行里选中一行就重渲染整屏。
+ *
+ * 这里返回的是**这一行自己的**布尔值：只有它的选中态真的变了，它才重渲染。
+ * 一行一个布尔，500 行各算各的 —— 选中一行的代价是 1 行，不是 500 行。
+ */
+function isLineSelected(l: DecoratedLine): boolean {
+  return selectedLines.value.has(l.raw)
 }
 
 function onRowClick(e: MouseEvent, group: Group): void {
@@ -2532,6 +2641,16 @@ interface JsonLineHtml { num: number; indent: number; html: string }
 // buffer. Map<string,> grew unboundedly across long sessions (audit T1).
 const jsonLinesCache = new WeakMap<LogLineOut, JsonLineHtml[]>()
 
+// === JSON 展开块的着色 ===
+//
+// **key 是结构，value 是数据。只有 key 染信息蓝。**
+//
+// 原来 key 蓝、字符串值绿、布尔红、数字琥珀 —— 四种颜色说四种事，而它们
+// 说的都不是这四件事。绿在这个产品里是「就绪」，于是每一个 `status` 的值
+// 都在说「就绪」；红是「坏了」，于是每一个 `false` 都在说「坏了」。
+//
+// Signal Rule：状态色只在表达状态时出现。JSON 的值是数据。
+// 唯一保留颜色的是 key —— 它是**结构**，读者靠它认出这是哪一层字段。
 function tokenizeJsonLine(line: string): string {
   return line
     .replace(/&/g, '&amp;')
@@ -2541,12 +2660,14 @@ function tokenizeJsonLine(line: string): string {
       /("(?:\\.|[^"\\])*")(\s*:)?|(\b(?:true|false|null)\b)|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
       (m, str, colon, bool, num) => {
         if (str !== undefined) {
+          // 带冒号的是 key（结构）→ 信息蓝；不带的是值（数据）→ 前景色。
           return colon !== undefined
             ? `<span class="text-info">${str}</span>${colon}`
-            : `<span class="text-success">${str}</span>`
+            : `<span class="text-foreground">${str}</span>`
         }
-        if (bool !== undefined) return `<span class="text-error">${bool}</span>`
-        if (num !== undefined) return `<span class="text-warning">${num}</span>`
+        // 布尔与数字都是数据，不是信号。
+        if (bool !== undefined) return `<span class="text-foreground">${bool}</span>`
+        if (num !== undefined) return `<span class="text-foreground">${num}</span>`
         return m
       },
     )
@@ -2619,40 +2740,173 @@ function toggleJson(key: string) {
   jsonExpanded.value = s
 }
 
-// === JSON field chips (top-level keys from the first JSON object line) ===
-const jsonFieldChips = computed<string[]>(() => {
+/**
+ * 一个字段的取值清单最多列多少个。
+ *
+ * 超过这个数就是高基数字段（每行一个 uuid），列出来是噪声 —— 那种字段用
+ * 搜索框手打更合适。
+ *
+ * **声明必须在 `jsonFieldStats` 之前** —— 那个 computed 的排序函数在 setup
+ * 期间就会跑（computed 是惰性的，但它被模板读时会同步求值），而 const 有
+ * TDZ。
+ */
+const MAX_FIELD_VALUES = 24
+
+// === JSON field chips (top-level keys across the JSON lines) ===
+//
+// **字段清单取并集，不是第一条 JSON 行的 key。** 原来只看第一行，于是那个
+// 批次恰好缺一个字段时，整枚芯片就不存在 —— 而屏幕上有 500 行带着那个
+// 字段的行，读者却找不到入口。
+//
+// **芯片上的数字是「值的种类数」，不是「覆盖多少行」。**
+//
+// 读者点开一枚芯片是为了**选一个值** —— 于是他要知道的是「这个字段有
+// 几种值」。而结构化日志里每个字段都覆盖全部 500 行，所以「覆盖行数」
+// 永远是 500：一个不动的数字说了等于没说，还白占位置。
+//
+// 排序同一条理由：**能筛的（种类数少）在前**，种类数少的更具体。
+const jsonFieldStats = computed<Array<{ key: string; rows: number; distinct: number }>>(() => {
+  const rows = new Map<string, number>()
+  const values = new Map<string, Set<string>>()
   for (const l of props.lines) {
     const parsed = parseJson(l)
-    if (parsed !== null && !Array.isArray(parsed)) {
-      return Object.keys(parsed as Record<string, unknown>)
+    if (parsed === null || Array.isArray(parsed)) continue
+    const obj = parsed as Record<string, unknown>
+    for (const [k, v] of Object.entries(obj)) {
+      rows.set(k, (rows.get(k) ?? 0) + 1)
+      let set = values.get(k)
+      if (!set) { set = new Set(); values.set(k, set) }
+      if (v === null || typeof v === 'object') continue
+      set.add(fieldValueToString(v))
     }
   }
-  return []
+  return [...rows.entries()]
+    .map(([key, n]) => ({ key, rows: n, distinct: values.get(key)?.size ?? 0 }))
+    // 惯例字段不进芯片：timestamp / level 已经在别的列里说过了，
+    // 而在这里再列一枚只能让读者多点一次得到同一个答案。
+    .filter((f) => !SUMMARY_SKIP_KEYS.has(f.key.toLowerCase()))
+    .sort((a, b) => {
+      // 能筛的（种类数少）在前 —— 那些是读者真的会用的。
+      const aFacet = a.distinct > 0 && a.distinct <= MAX_FIELD_VALUES ? 0 : 1
+      const bFacet = b.distinct > 0 && b.distinct <= MAX_FIELD_VALUES ? 0 : 1
+      // 组内：种类数少的更具体（result 2 种 → event 5 种 → durationMs 9 种）。
+      return aFacet - bFacet || a.distinct - b.distinct || a.key.localeCompare(b.key)
+    })
 })
 
-function applyFieldFilter(key: string) {
-  // ponytail: the query is a plain substring, so it has to be a substring
-  // that actually occurs in a JSON log line.
-  //
-  // It used to be `key=`. JSON lines spell the field `"level":"ERROR"` —
-  // never `level=` — so every field chip filtered to ZERO lines: the whole
-  // chip row was a dead control for exactly the case it exists to serve.
-  // `"level":` is in the line, and it works for numbers too (`"n":5000`).
-  //
-  // 追加而不是覆盖：一个字段条件不该吃掉读者已经写下的其他条件
-  //（原来直接 search.value = '"key":'，搜索框里的一切都被抹掉）。
-  const token = `"${key}":`
+/** 只有一条 JSON 行才有字段可筛。 */
+const jsonFieldChips = computed<string[]>(() => jsonFieldStats.value.map((f) => f.key))
+
+/**
+ * 字段的取值清单 —— 点开一枚字段芯片后列在这里。
+ *
+ * 只列**低基数**字段的值。高基数字段（每行一个 uuid）的值清单是 500 行
+ * 噪声，列出来读者也用不上 —— 那种字段用搜索框手打更合适。
+ */
+
+/** 当前展开的字段（null = 一枚都没展开）。 */
+const openField = ref<string | null>(null)
+
+const openFieldValues = computed<Array<{ value: string; count: number }>>(() => {
+  const key = openField.value
+  if (!key) return []
+  const stat = jsonFieldStats.value.find((f) => f.key === key)
+  if (!stat || stat.distinct > MAX_FIELD_VALUES) return []
+  return collectJsonFieldValues(props.lines.map((l) => l.content), key)
+})
+
+/** 这个字段是不是「高基数」—— 也就是值清单没有意义的那种。 */
+function isHighCardinality(key: string): boolean {
+  const stat = jsonFieldStats.value.find((f) => f.key === key)
+  return !!stat && stat.distinct > MAX_FIELD_VALUES
+}
+
+/** 某个字段值当前是否已经在筛选里。 */
+function isFieldValueActive(key: string, value: string): boolean {
+  const token = `${key}=${value}`
+  return search.value.trim().split(/\s+/).some((tok) => tok.toLowerCase() === token.toLowerCase())
+}
+
+/**
+ * 点一枚字段芯片。
+ *
+ * **低基数字段展开值清单**（`event` / `result` / `status` —— 那是真正能
+ * 收窄行数的选择）；**高基数字段**（每行一个 uuid）没有清单可列，点了就
+ * 把它写成一个「存在」条件（`"key":`），仍然是老语义。
+ *
+ * 追加而不是覆盖：一个字段条件不该吃掉读者已经写下的其他条件。
+ */
+function toggleFieldFilter(key: string) {
+  if (isHighCardinality(key)) {
+    // 高基数：没有值清单可列，退回「存在」条件。
+    const token = `"${key}":`
+    const q = search.value.trim()
+    if (q.split(/\s+/).includes(token)) return
+    search.value = q ? `${q} ${token}` : token
+    return
+  }
+  openField.value = openField.value === key ? null : key
+}
+
+/**
+ * 点一个字段值 —— 写进 `key=value`。
+ *
+ * 这是结构化日志真正要的那个条件（`result=success`），而它以前不存在：
+ * 芯片只能写「这个字段在」，于是一批每行都含全部字段的 JSON 日志筛完
+ * 还是全部 —— 整行芯片都是死控件。
+ */
+function applyFieldValueFilter(key: string, value: string) {
+  const token = `${key}=${value}`
   const q = search.value.trim()
-  if (q.split(/\s+/).includes(token)) return
+  const tokens = q ? q.split(/\s+/) : []
+  if (tokens.some((t) => t.toLowerCase() === token.toLowerCase())) {
+    // 再点一次 = 取消这一个条件（其余条件留着）。
+    search.value = tokens.filter((t) => t.toLowerCase() !== token.toLowerCase()).join(' ')
+    return
+  }
   search.value = q ? `${q} ${token}` : token
 }
-function clearFieldFilter() {
-  // 只摘掉字段 token（`"key":`），其余条件原样保留。
+
+/** 摘掉一个 `key=value` 条件，其余条件原样保留。 */
+function removeFieldValueFilter(key: string, value: string): void {
+  const token = `${key}=${value}`.toLowerCase()
   search.value = search.value
     .split(/\s+/)
-    .filter((tok) => tok && !/^"[^"]+":$/.test(tok))
+    .filter((tok) => tok && tok.toLowerCase() !== token)
     .join(' ')
 }
+
+function clearFieldFilter() {
+  // 摘掉字段 token（`"key":`）与字段值 token（`key=value`），其余条件原样保留。
+  search.value = search.value
+    .split(/\s+/)
+    .filter((tok) => tok && !/^"[^"]+":$/.test(tok) && !isJsonValueToken(tok))
+    .join(' ')
+}
+
+/** 这个 token 是不是 `key=value` 形态的字段条件。 */
+function isJsonValueToken(tok: string): boolean {
+  const eq = tok.indexOf('=')
+  if (eq <= 0) return false
+  return /^[A-Za-z_][A-Za-z0-9_.-]*=/.test(tok)
+}
+
+/** 当前生效的字段值条件（给状态栏与「清除」按钮用）。 */
+const activeFieldValues = computed<Array<{ key: string; value: string }>>(() => {
+  const out: Array<{ key: string; value: string }> = []
+  for (const tok of search.value.trim().split(/\s+/)) {
+    if (!isJsonValueToken(tok)) continue
+    const eq = tok.indexOf('=')
+    out.push({ key: tok.slice(0, eq), value: tok.slice(eq + 1) })
+  }
+  return out
+})
+
+/** 当前生效的「字段存在」条件（高基数字段芯片写的那种）。 */
+const hasFieldPresenceFilter = computed(() =>
+  search.value.trim().split(/\s+/).some((tok) => /^"[^"]+":$/.test(tok)),
+)
+
 
 // === Long line truncation (> TRUNCATE_LIMIT chars → show first N + expand) ===
 // ponytail: uses content as key so identical lines share expand state; tradeoff
@@ -2696,6 +2950,55 @@ function lineHtml(line: LogLineOut): string {
   const { html: cutHtml } = ansiToHtml(line.content.slice(0, cut))
   return applySearchHighlight(cutHtml) + '<span class="text-muted-foreground/60 select-none">…</span>'
 }
+
+/**
+ * 一行 JSON 的**摘要**行。
+ *
+ * 原来 JSON 行印的是整条原始载荷（`{"timestamp":"…","httpRequestId":"…",
+ * "applicationSessionId":"…","domain":"unknown",…}`）—— 十几个字段挤在一行，
+ * 被 `break-all` 折成三四行，而每行都不同的那三个 UUID 把真正有信号的
+ * `event` / `result` / `status` 挤出视线。
+ *
+ * 摘要只印**短值**字段（≤24 字符，且不是 UUID / 长 hex 这类读不出东西的
+ * 标识符），长的收进 JSON 按钮 —— 数据一个不少，只是默认不印。
+ *
+ * **摘要不是原文，所以它有另一条硬规则：读者搜的东西必须在摘要里能找
+ * 到。** 否则「搜到了却看不见」比「搜不到」更糟。所以摘要行末尾给一枚
+ * 「全文」按钮，点开就是完整载荷。
+ */
+function jsonSummaryHtml(line: LogLineOut): string {
+  const summary = cachedJsonSummary(line)
+  if (!summary) return lineHtml(line)
+  if (!summary.fields.length) {
+    // 没有短值字段 —— 这一行全是标识符，那还是印原文（不然行是空的）。
+    return lineHtml(line)
+  }
+  const parts = summary.fields.map((f) => {
+    const key = escapeHtml(f.key)
+    const value = escapeHtml(f.value)
+    // key 是信息蓝（与 JSON 展开块一致），值是前景色 —— 值才是信号。
+    return `<span class="text-info">${key}</span><span class="text-muted-foreground/70">=</span><span class="text-foreground">${value}</span>`
+  })
+  const sep = '<span class="text-muted-foreground"> · </span>'
+  return applySearchHighlight(parts.join(sep))
+}
+
+/** 摘要的缓存 —— 每行算一次，滚动时不重算。 */
+const jsonSummaryCache = new WeakMap<LogLineOut, JsonSummary | null>()
+function cachedJsonSummary(line: LogLineOut): JsonSummary | null {
+  let v = jsonSummaryCache.get(line)
+  if (v === undefined) {
+    v = buildJsonSummary(line.content)
+    jsonSummaryCache.set(line, v)
+  }
+  return v
+}
+
+/** 摘要藏起来的字段数（JSON 按钮上那个数字）。 */
+function jsonSummaryHidden(line: LogLineOut): number {
+  return cachedJsonSummary(line)?.hidden ?? 0
+}
+
 const MARK = '<mark class="bg-warning/30 text-foreground rounded-sm px-0.5">$1</mark>'
 function applySearchHighlight(html: string): string {
   const q = appliedSearch.value.trim()
@@ -3388,7 +3691,21 @@ const helpRows = computed(() => [
       </Popover>
     </div>
 
-    <!-- JSON field filter chips (top-level keys from the first JSON object line) -->
+    <!-- JSON field filter chips (top-level keys across the JSON lines) -->
+    <!--
+      ponytail: 字段行以前是一排「点了就等于没点」的芯片。
+
+      它写进搜索框的是 `"key":` —— 「这个字段存在」。而一批结构化日志每行都
+      含全部字段，于是点任何一枚，500 行还是 500 行。整行 12 枚芯片是 12 个
+      死控件，而读者以为它们能筛。
+
+      现在：**低基数字段**（`event` / `result` / `status` —— 值有几种）
+      点开列出它的取值，点一个值就写进 `key=value`，那是真正收窄行数的
+      条件；**高基数字段**（每行一个 uuid）没有清单可列，退回「存在」语义，
+      但芯片上写着它覆盖多少行，读者至少知道自己点下去会剩多少。
+
+      芯片按「值的基数」排序：能筛的在前，逐行唯一的在后。
+    -->
     <div
       v-if="jsonFieldChips.length > 0"
       class="flex items-center gap-1 px-3 py-1.5 border-b border-border bg-muted overflow-x-auto shrink-0 whitespace-nowrap"
@@ -3398,13 +3715,30 @@ const helpRows = computed(() => [
         v-for="key in jsonFieldChips"
         :key="key"
         type="button"
-        class="inline-flex items-center px-2 min-h-6 rounded-md border border-transparent text-xs text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20 transition-colors ease-app dur-fast"
-        :title="t('log.filterField', { field: key })"
-        @click="applyFieldFilter(key)"
+        :data-field-chip="key"
+        :aria-pressed="openField === key"
+        :class="cn(
+          'inline-flex items-center gap-1 px-2 min-h-6 rounded-md border text-xs transition-colors ease-app dur-fast',
+          openField === key
+            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
+            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20',
+        )"
+        :title="isHighCardinality(key) ? t('log.filterField', { field: key }) : t('log.pickFieldValue', { field: key })"
+        @click="toggleFieldFilter(key)"
       >
         {{ key }}
+        <!-- 芯片上的数字是「值的种类数」—— 读者点开这枚芯片是为了**选一个
+             值**，于是他要知道的正是「这个字段有几种值」。
+             **不是「覆盖多少行」**：结构化日志里每个字段都覆盖全部行，那个
+             数字永远不动，说了等于没说。 -->
+        <span class="tabular-nums font-normal">{{ jsonFieldStats.find((f) => f.key === key)?.distinct }}</span>
       </button>
+      <!--
+        清除只在真的有字段条件时出现。以前它常驻，而搜索框空着的时候它是
+        这一行唯一带文字的控件 —— 权重最高，却没什么可清。
+      -->
       <button
+        v-if="activeFieldValues.length || hasFieldPresenceFilter"
         type="button"
         class="inline-flex items-center gap-1 px-2 min-h-6 rounded-md border border-transparent text-xs text-muted-foreground hover:bg-accent hover:text-error hover:border-error/30 transition-colors ease-app dur-fast ml-auto"
         :title="t('log.clearFieldFilter')"
@@ -3413,6 +3747,41 @@ const helpRows = computed(() => [
       >
         <X :size="12" :stroke-width="1.75" />
         {{ t('log.clearFieldFilter') }}
+      </button>
+    </div>
+    <!--
+      字段值面板：点开一枚低基数字段芯片后展开在这里。
+
+      它是**面板**而不是下拉浮层 —— 筛选器就摆在筛选器下面，读者点开一个
+      字段就看到它有哪些值，不需要再点一次、也不需要在浮层里找路。
+    -->
+    <div
+      v-if="openField && openFieldValues.length"
+      class="flex flex-wrap items-center gap-1 px-3 py-1.5 border-b border-border bg-muted/40 shrink-0"
+    >
+      <span class="text-xs text-muted-foreground shrink-0 mr-1">
+        {{ openField }}
+      </span>
+      <button
+        v-for="v in openFieldValues"
+        :key="v.value"
+        type="button"
+        :aria-pressed="isFieldValueActive(openField!, v.value)"
+        :class="cn(
+          'inline-flex items-center gap-1 px-2 min-h-6 rounded-md border text-xs transition-colors ease-app dur-fast',
+          isFieldValueActive(openField!, v.value)
+            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
+            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20',
+        )"
+        :title="t('log.filterByFieldValue', { field: openField!, value: v.value, count: v.count })"
+        @click="applyFieldValueFilter(openField!, v.value)"
+      >
+        <span class="font-mono truncate max-w-[180px]">{{ v.value }}</span>
+        <!-- 计数是次要信息，但不能用 opacity 降权（DESIGN.md：透明度会把对比度
+             一起拉下去）。层级靠字重：值是 medium，计数是 normal。
+             **颜色继承按钮** —— 选中态是反色填充，计数字体若写死
+             text-muted-foreground 就成了暗底上的暗字。 -->
+        <span class="tabular-nums font-normal">{{ v.count.toLocaleString() }}</span>
       </button>
     </div>
 
@@ -3573,7 +3942,28 @@ const helpRows = computed(() => [
           :data-gkey="group.key"
           class="log-group"
         >
-          <template v-if="group.kind === 'single'">
+          <!--
+            日期分隔条。
+
+            时间列只有 HH:MM:SS —— 而一个存在了 3 天的 Pod，缓冲里跨了两天时，
+            两天的行长得一模一样。读者正要回答的常常是「这行是昨天还是今天」，
+            而日期以前只在 hover 的 title 里。
+
+            **它不占行高模型里的日志行位置** —— 它自己是独立的一组，高度
+            固定，所以虚拟滚动的偏移表仍然准确。
+
+            **不写 `data-gkey`** —— 外层那个 `.log-group` 已经带了它，而
+            `measureRendered` 按 `wrap.children` 的顺序把 DOM 与模型一一
+            对上；多一个带 gkey 的元素就错位一个。
+          -->
+          <div
+            v-if="group.kind === 'date'"
+            class="log-date-separator flex items-center gap-2 px-3 py-1 border-b border-border bg-muted/40 shrink-0"
+          >
+            <span class="text-xs font-medium text-muted-foreground label-caps">{{ group.label }}</span>
+            <span class="flex-1 h-px bg-border" aria-hidden="true" />
+          </div>
+          <template v-else-if="group.kind === 'single'">
             <!-- ponytail: 窄屏这一行只有两列：时间 + 内容。
 
                  级别徽章是第三列的占位，窄屏上没有第三列 —— 它必须整个
@@ -3598,7 +3988,7 @@ const helpRows = computed(() => [
                 focusing && group.key !== focusKey && 'opacity-50',
               )"
               @click="onRowClick($event, group)"
-              v-memo="[group.lines[0].raw.content, group.lines[0].raw.severity, jsonExpanded.has(`${group.key}`), group.lines[0].traceId, truncatedExpanded.has(group.lines[0].raw.content), wrapMode, locale, arrivalFlashClass(group), livePulse, focusKey, focusing, citedKey, selectedLines]"
+              v-memo="[group.lines[0].raw.content, group.lines[0].raw.severity, jsonExpanded.has(`${group.key}`), group.lines[0].traceId, truncatedExpanded.has(group.lines[0].raw.content), wrapMode, locale, arrivalFlashClass(group), livePulse, focusKey, focusing, citedKey, isSelected(group)]"
             >
               <!-- 「下一个」光标：常驻在当前视图第一个 ERROR 上。 -->
               <span v-if="group.key === focusKey" class="next-cursor" aria-hidden="true" />
@@ -3688,10 +4078,21 @@ const helpRows = computed(() => [
                   :aria-label="t('log.toggleJsonLabel')"
                 >
                   JSON
+                  <!-- 摘要藏起来的字段数。读者知道「这行不止这些字段」——
+                       而不用点开才知道。 -->
+                  <span
+                    v-if="jsonSummaryHidden(group.lines[0].raw) > 0"
+                    class="tabular-nums font-normal opacity-80"
+                  >{{ jsonSummaryHidden(group.lines[0].raw) }}</span>
                   <ChevronDown v-if="!jsonExpanded.has(`${group.key}`)" :size="12" :stroke-width="2" />
                   <ChevronUp v-else :size="12" :stroke-width="2" />
                 </button>
-                <span class="flex-1 min-w-0 font-mono text-foreground" :class="wrapClass" :title="wrapMode === 'nowrap' ? group.lines[0].raw.content : undefined" v-html="lineHtml(group.lines[0].raw)" />
+                <span
+                  class="flex-1 min-w-0 font-mono text-foreground"
+                  :class="wrapClass"
+                  :title="group.lines[0].isJson ? group.lines[0].raw.content : (wrapMode === 'nowrap' ? group.lines[0].raw.content : undefined)"
+                  v-html="group.lines[0].isJson ? jsonSummaryHtml(group.lines[0].raw) : lineHtml(group.lines[0].raw)"
+                />
                 <button
                   v-if="plainLength(group.lines[0].raw) > TRUNCATE_LIMIT"
                   type="button"
@@ -3706,9 +4107,18 @@ const helpRows = computed(() => [
                 </button>
               </div>
             </div>
+            <!--
+              `sm:ml-[11.5rem]` 而不是写死的 `ml-[11.5rem]`。
+
+              11.5rem 是**三列** grid 的缩进（5.5rem 时间 + 4.5rem 严重度 +
+              间距）。而窄屏的 grid 只有两列（5.5rem 时间 + 内容）—— 写死的
+              11.5rem 在 390px 上吃掉三分之一宽度，展开的 JSON 只剩一条缝。
+
+              窄屏用 3rem：跟时间列对齐，读者知道这段内容属于哪一行。
+            -->
             <div
               v-if="group.lines[0].isJson && jsonExpanded.has(`${group.key}`)"
-              class="ml-[11.5rem] mr-3 mb-1 mt-1 px-3 py-2 rounded-md bg-muted/40 border border-border text-xs overflow-x-auto font-mono"
+              class="ml-3 sm:ml-[11.5rem] mr-3 mb-1 mt-1 px-3 py-2 rounded-md bg-muted/40 border border-border text-xs overflow-x-auto font-mono"
             >
               <div
                 v-for="jl in formatJsonLines(group.lines[0].raw)"
@@ -3724,7 +4134,7 @@ const helpRows = computed(() => [
               </div>
             </div>
           </template>
-          <template v-else>
+          <template v-else-if="group.kind === 'run'">
             <div
               :class="cn(
                 'grid grid-cols-[5.5rem_1fr] sm:grid-cols-[5.5rem_4.5rem_1fr] gap-x-3 items-baseline px-3 leading-[1.375rem] min-h-[1.375rem] border-l-[3px] cursor-pointer select-none relative group/fold fold-row severity-row',
@@ -3736,7 +4146,7 @@ const helpRows = computed(() => [
                 isSelected(group) && 'sel-row',
                 focusing && group.key !== focusKey && 'opacity-50',
               )"
-              v-memo="[group.lines.length, group.expanded, group.lines[0].raw.content, group.lines[0].traceId, wrapMode, locale, arrivalFlashClass(group), livePulse, focusKey, focusing, citedKey, selectedLines]"
+              v-memo="[group.lines.length, group.expanded, group.lines[0].raw.content, group.lines[0].traceId, wrapMode, locale, arrivalFlashClass(group), livePulse, focusKey, focusing, citedKey, isSelected(group)]"
               role="button"
               tabindex="0"
               :aria-expanded="group.expanded"
@@ -3822,7 +4232,12 @@ const helpRows = computed(() => [
                   v-if="!group.expanded"
                   class="relative flex-1 min-w-0 font-mono truncate"
                 >
-                  <span v-html="lineHtml(group.lines[0].raw)" class="font-mono text-foreground" :class="wrapClass" :title="wrapMode === 'nowrap' ? group.lines[0].raw.content : undefined" />
+                  <span
+                    v-html="group.lines[0].isJson ? jsonSummaryHtml(group.lines[0].raw) : lineHtml(group.lines[0].raw)"
+                    class="font-mono text-foreground"
+                    :class="wrapClass"
+                    :title="group.lines[0].isJson ? group.lines[0].raw.content : (wrapMode === 'nowrap' ? group.lines[0].raw.content : undefined)"
+                  />
                   <!-- ponytail: hover preview — when a user hovers the collapsed
                        content cell, float a tooltip showing up to 3 distinct
                        timestamps.
@@ -3907,7 +4322,12 @@ const helpRows = computed(() => [
                   </span>
                   <span class="max-sm:hidden sticky left-[6.25rem] bg-background z-10" />
                   <div class="flex items-baseline gap-2 min-w-0">
-                    <span class="flex-1 min-w-0 font-mono text-foreground" :class="wrapClass" :title="wrapMode === 'nowrap' ? line.raw.content : undefined" v-html="lineHtml(line.raw)" />
+                    <span
+                      class="flex-1 min-w-0 font-mono text-foreground"
+                      :class="wrapClass"
+                      :title="line.isJson ? line.raw.content : (wrapMode === 'nowrap' ? line.raw.content : undefined)"
+                      v-html="line.isJson ? jsonSummaryHtml(line.raw) : lineHtml(line.raw)"
+                    />
                     <button
                       v-if="plainLength(line.raw) > TRUNCATE_LIMIT"
                       type="button"

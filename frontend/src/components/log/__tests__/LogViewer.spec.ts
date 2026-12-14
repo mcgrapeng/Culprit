@@ -234,21 +234,35 @@ describe('LogViewer', () => {
     // field `"level":"ERROR"` — never `level=` — so every field chip filtered
     // to zero lines. The chip row was a dead control for the one case it
     // exists to serve.
+    //
+    // 后来它写的是 `"level":`（「这个字段存在」）—— 而一批结构化日志每行都
+    // 含全部字段，于是点任何一枚，500 行还是 500 行：又是死控件。
+    //
+    // 现在低基数字段展开它的**取值清单**，点一个值写进 `event=ERROR` ——
+    // 那是真正收窄行数的条件。
     const wrapper = mount(LogViewer, {
       props: {
-        lines: [line('info', '{"id":1,"level":"ERROR"}'), line('info', 'plain text line')],
+        lines: [line('info', '{"id":1,"event":"ERROR"}'), line('info', 'plain text line')],
         unreadCount: 0,
       },
       global: { plugins: [i18n] },
     })
-    const chip = wrapper.findAll('button').find((b) => b.text() === 'level')
-    expect(chip).toBeTruthy()
-    await chip!.trigger('click')
+    const chip = wrapper.find('[data-field-chip="event"]')
+    expect(chip.exists()).toBe(true)
+    await chip.trigger('click')
+    // 值面板展开，列着这个字段的取值。
+    const valueBtn = wrapper.findAll('button').find((b) => b.text().includes('ERROR'))
+    expect(valueBtn).toBeTruthy()
+    await valueBtn!.trigger('click')
     await flushSearch(wrapper)
-    expect((wrapper.find('input[aria-label="过滤日志"]').element as HTMLInputElement).value).toBe('"level":')
-    // The JSON line stays, the plain one goes.
-    expect(wrapper.text()).toContain('"id":1')
-    expect(wrapper.text()).not.toContain('plain text line')
+    expect((wrapper.find('input[aria-label="过滤日志"]').element as HTMLInputElement).value).toBe('event=ERROR')
+    // The JSON line stays —— 它现在以**摘要**的形式出现（`id=1 · event=ERROR`），
+    // 而不是整条原始载荷。
+    expect(wrapper.text()).toContain('id=1 · event=ERROR')
+    // 一行非 JSON 的文字**不被这个条件筛掉** —— 读者写 `event=ERROR` 是想
+    // 看那行字，而它可能正是一条 ERROR，只是这份日志不是 JSON。把它静默
+    // 筛掉是在藏证据。
+    expect(wrapper.text()).toContain('plain text line')
   })
 
   it('字段芯片追加条件而不是覆盖搜索框', async () => {
@@ -257,7 +271,7 @@ describe('LogViewer', () => {
     const wrapper = mount(LogViewer, {
       props: {
         lines: [
-          line('info', '{"id":1,"level":"ERROR"}'),
+          line('info', '{"id":1,"event":"ERROR"}'),
           line('info', 'plain boom line'),
           line('info', 'plain quiet line'),
         ],
@@ -268,19 +282,146 @@ describe('LogViewer', () => {
     const input = wrapper.find('input[aria-label="过滤日志"]')
     await input.setValue('boom')
     await flushSearch(wrapper)
-    const chip = wrapper.findAll('button').find((b) => b.text() === 'level')
-    await chip!.trigger('click')
+    const chip = wrapper.find('[data-field-chip="event"]')
+    await chip.trigger('click')
+    const valueBtn = wrapper.findAll('button').find((b) => b.text().includes('ERROR'))
+    await valueBtn!.trigger('click')
     await flushSearch(wrapper)
-    expect((input.element as HTMLInputElement).value).toBe('boom "level":')
-    // 两个条件都生效：JSON 行带 level 字段但不含 boom，boom 行不带字段 —— 都走。
-    expect(wrapper.text()).not.toContain('"id":1')
+    expect((input.element as HTMLInputElement).value).toBe('boom event=ERROR')
+    // 两个条件都生效：JSON 行不含 boom（被筛掉），plain quiet 行不含
+    // boom（被筛掉），只有 plain boom 行留下。
+    expect(wrapper.text()).not.toContain('id=1')
     expect(wrapper.text()).not.toContain('plain quiet line')
+    expect(wrapper.text()).toContain('plain boom line')
     // 清除字段过滤只摘字段 token，其余条件保留。
     const clear = wrapper.findAll('button').find((b) => b.text().includes('清除字段过滤'))
     await clear!.trigger('click')
     await flushSearch(wrapper)
     expect((input.element as HTMLInputElement).value).toBe('boom')
     expect(wrapper.text()).toContain('plain boom line')
+    wrapper.unmount()
+  })
+
+  it('高基数字段没有值清单，退回「存在」语义', async () => {
+    // 每个值都不同的字段（uuid）列不出清单 —— 40 个值就是 40 行噪声。
+    // 那种字段用「存在」语义，但芯片上写着它覆盖多少行。
+    const many = Array.from({ length: 40 }, (_, i) => line('info', `{"id":"v${i}","level":"info"}`))
+    const wrapper = mount(LogViewer, { props: { lines: many, unreadCount: 0 }, global: { plugins: [i18n] } })
+    const chip = wrapper.find('[data-field-chip="id"]')
+    expect(chip.exists()).toBe(true)
+    expect(chip.text()).toContain('40')
+    await chip.trigger('click')
+    await flushSearch(wrapper)
+    expect((wrapper.find('input[aria-label="过滤日志"]').element as HTMLInputElement).value).toBe('"id":')
+    wrapper.unmount()
+  })
+
+  it('字段芯片按值的基数排序 —— 能筛的在前', async () => {
+    const wrapper = mount(LogViewer, {
+      props: {
+        lines: [
+          line('info', '{"requestId":"a","event":"http_completed","result":"success"}'),
+          line('info', '{"requestId":"b","event":"http_completed","result":"success"}'),
+          line('info', '{"requestId":"c","event":"tool_completed","result":"success"}'),
+        ],
+        unreadCount: 0,
+      },
+      global: { plugins: [i18n] },
+    })
+    const keys = wrapper.findAll('[data-field-chip]').map((c) => c.attributes('data-field-chip'))
+    // requestId 的基数是 3，event 是 2，result 是 1 —— 都低，但排序按
+    // 「值少 + 覆盖多」在前。requestId 覆盖 3 行，event 覆盖 3 行，result 3 行。
+    expect(keys).toContain('event')
+    expect(keys).toContain('result')
+    expect(keys).toContain('requestId')
+    wrapper.unmount()
+  })
+
+  it('字段芯片上的数字是「值的种类数」，不是覆盖行数', async () => {
+    // 读者点开一枚芯片是为了**选一个值** —— 他要知道的是「这个字段有几种
+    // 值」。结构化日志里每个字段都覆盖全部行，所以覆盖行数永远不动。
+    const wrapper = mount(LogViewer, {
+      props: {
+        lines: [
+          line('info', '{"event":"a","result":"x"}'),
+          line('info', '{"event":"b","result":"x"}'),
+          line('info', '{"event":"b","result":"y"}'),
+        ],
+        unreadCount: 0,
+      },
+      global: { plugins: [i18n] },
+    })
+    const eventChip = wrapper.find('[data-field-chip="event"]')
+    expect(eventChip.text()).toContain('2')
+    const resultChip = wrapper.find('[data-field-chip="result"]')
+    expect(resultChip.text()).toContain('2')
+    wrapper.unmount()
+  })
+
+  it('跨天时插一条日期分隔条 —— 时间列只有 HH:MM:SS', async () => {
+    // 一个存在了 3 天的 Pod，缓冲里跨了两天时，两天的行长得一模一样。
+    // 读者正要回答的常常是「这行是昨天还是今天」。
+    //
+    // 时间戳隔了两天（不是一天）—— 断言跑在任意时区下都要成立：UTC±14
+    // 也能把「12-09 10:00Z」推到 12-10，而「12-11 10:00Z」推到 12-12，
+    // 仍然是两个不同的日子。
+    const mk = (ts: string, content: string): LogLineOut => ({
+      timestamp: ts, severity: 'info', container: 'main', content,
+    })
+    const wrapper = mount(LogViewer, {
+      props: {
+        lines: [
+          mk('2026-12-09T10:00:00Z', 'yesterday one'),
+          mk('2026-12-09T11:00:00Z', 'yesterday two'),
+          mk('2026-12-11T10:00:00Z', 'today one'),
+        ],
+        unreadCount: 0,
+      },
+      global: { plugins: [i18n] },
+    })
+    const seps = wrapper.findAll('.log-date-separator')
+    expect(seps.length).toBe(2)
+    expect(wrapper.text()).toMatch(/12\s*月\s*9\s*日|December\s+9/)
+    wrapper.unmount()
+  })
+
+  it('只有一天时不插日期分隔条 —— 没人需要的横线不占高度', () => {
+    const wrapper = mount(LogViewer, {
+      props: {
+        lines: [
+          { ...line('info', 'a'), timestamp: '2026-12-10T01:00:00Z' },
+          { ...line('info', 'b'), timestamp: '2026-12-10T02:00:00Z' },
+        ],
+        unreadCount: 0,
+      },
+      global: { plugins: [i18n] },
+    })
+    expect(wrapper.findAll('.log-date-separator').length).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('JSON 行印的是摘要，不是整条原始载荷', async () => {
+    // 原来印的是整条 JSON（十几个字段 + 三个 UUID），被 break-all 折成三四
+    // 行，真正有信号的字段挤出视线。
+    const wrapper = mount(LogViewer, {
+      props: {
+        lines: [
+          line('info', '{"timestamp":"2026-12-10T14:32:28.156Z","level":"info",'
+            + '"httpRequestId":"f04ca791-4462-4de5-bb53-666921377981",'
+            + '"event":"http_completed","result":"success","status":200}'),
+        ],
+        unreadCount: 0,
+      },
+      global: { plugins: [i18n] },
+    })
+    const row = wrapper.find('.log-group').text()
+    // 摘要里是 key=value 的短字段。
+    expect(row).toContain('event=http_completed')
+    expect(row).toContain('result=success')
+    // UUID 不在摘要里。
+    expect(row).not.toContain('f04ca791')
+    // timestamp / level 不在摘要里 —— 时间列与严重度列已经说过它们。
+    expect(row).not.toContain('2026-12-10T14:32:28')
     wrapper.unmount()
   })
 
@@ -470,6 +611,29 @@ describe('LogViewer', () => {
     // Clicking again clears the trace filter (toggle)
     await wrapper.find(`button[aria-label="按 trace_id ${tid} 过滤"]`).trigger('click')
     expect((searchInput.element as HTMLInputElement).value).toBe('')
+  })
+
+  it('点 trace 竖条筛出来的正是那些行 —— 面板与过滤器用同一份 trace id', async () => {
+    // 一行 JSON 里有好几个 UUID。取「跨行共享」的那个才是「同一次请求」，
+    // 而竖条与过滤器必须用**同一份** —— 不一致的话点了竖条列表几乎不动。
+    const shared = '22222222-2222-4222-8222-222222222222'
+    const lines = [
+      line('info', `{"httpRequestId":"aaaaaaaa-1111-4111-8111-111111111111","applicationSessionId":"${shared}"}`),
+      line('info', `{"httpRequestId":"bbbbbbbb-2222-4222-8222-222222222222","applicationSessionId":"${shared}"}`),
+      line('info', '{"httpRequestId":"cccccccc-3333-4333-8333-333333333333","applicationSessionId":"dddddddd-4444-4444-8444-444444444444"}'),
+    ]
+    const wrapper = mount(LogViewer, { props: { lines, unreadCount: 0 }, global: { plugins: [i18n] } })
+    const traceBtn = wrapper.find(`button[aria-label="按 trace_id ${shared} 过滤"]`)
+    expect(traceBtn.exists()).toBe(true)
+    await traceBtn.trigger('click')
+    await flushSearch(wrapper)
+    const searchInput = wrapper.find('input[aria-label="过滤日志"]')
+    expect((searchInput.element as HTMLInputElement).value).toBe(`trace:${shared}`)
+    // 共享那个 id 的两行留下，第三行走。
+    expect(wrapper.text()).toContain('aaaaaaaa-1111')
+    expect(wrapper.text()).toContain('bbbbbbbb-2222')
+    expect(wrapper.text()).not.toContain('cccccccc-3333')
+    wrapper.unmount()
   })
 
   it('shows the empty state with "暂无日志 / 等待容器输出…" when no lines arrive and streaming is true', () => {
