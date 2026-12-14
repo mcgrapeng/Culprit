@@ -11,6 +11,16 @@ read the code.
 
 You need a Python (CI tests 3.13 and 3.14), Node 22 and pnpm 9.
 
+The pnpm version is pinned in `frontend/package.json` (`packageManager`), not
+just documented here: corepack reads that field and installs that version, and
+CI reads the same field. Nothing else needs to know the number.
+
+If your pnpm is newer than 9 and you hit
+`ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`, you are running the wrong one — pnpm 12
+stopped reading the `pnpm` field in `package.json` (where the security
+overrides live) and then decides the lockfile is out of sync, when it is not.
+Check what `pnpm --version` says from inside `frontend/`; it should be 9.x.
+
 ```bash
 git clone https://github.com/mcgrapeng/Culprit.git && cd Culprit
 
