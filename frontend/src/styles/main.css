@@ -617,7 +617,7 @@
   .skip-link {
     @apply sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4
            focus:z-50 focus:rounded-md focus:bg-foreground focus:px-4 focus:py-2
-           focus:text-sm focus:font-medium focus:text-background;
+           focus:text-base focus:font-medium focus:text-background;
   }
   /* ponytail: 统一的全局 transition token 类 (Audit §1.4) */
   .ease-app { transition-timing-function: var(--ease); }

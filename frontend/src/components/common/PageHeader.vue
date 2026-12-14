@@ -24,7 +24,7 @@ defineProps<{
           （DESIGN.md 的 Do 清单里唯一一条此前完全没落实的）。
         -->
         <h1 :class="cn('text-2xl font-bold tracking-tight break-words text-balance', titleClass)">{{ title }}</h1>
-        <p v-if="subtitle" class="mt-1 text-sm text-muted-foreground break-words">{{ subtitle }}</p>
+        <p v-if="subtitle" class="mt-1 text-base text-muted-foreground break-words">{{ subtitle }}</p>
       </div>
       <div v-if="$slots.actions" class="flex items-center gap-2 shrink-0">
         <slot name="actions" />

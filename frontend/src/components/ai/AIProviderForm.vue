@@ -90,12 +90,12 @@ function close() {
 
       <form class="grid gap-4 py-4" @submit.prevent="onSubmit">
         <div class="grid gap-1.5">
-          <label class="text-sm font-medium" for="provider-name">{{ t('ai.fieldName') }}</label>
+          <label class="text-base font-medium" for="provider-name">{{ t('ai.fieldName') }}</label>
           <Input id="provider-name" v-model="form.name" :placeholder="t('ai.fieldNamePlaceholder')" required />
         </div>
 
         <div class="grid gap-1.5">
-          <label class="text-sm font-medium" for="provider-provider">{{ t('ai.fieldProvider') }}</label>
+          <label class="text-base font-medium" for="provider-provider">{{ t('ai.fieldProvider') }}</label>
           <AppSelect
             id="provider-provider"
             v-model="form.provider"
@@ -105,21 +105,21 @@ function close() {
         </div>
 
         <div class="grid gap-1.5">
-          <label class="text-sm font-medium" for="provider-model">{{ t('ai.fieldModel') }}</label>
+          <label class="text-base font-medium" for="provider-model">{{ t('ai.fieldModel') }}</label>
           <Input id="provider-model" v-model="form.model" placeholder="gpt-4o-mini" required />
         </div>
 
         <div class="grid gap-1.5">
-          <label class="text-sm font-medium" for="provider-key">{{ t('ai.fieldApiKey') }}</label>
+          <label class="text-base font-medium" for="provider-key">{{ t('ai.fieldApiKey') }}</label>
           <Input id="provider-key" v-model="form.api_key" type="password" placeholder="sk-..." />
         </div>
 
         <div class="grid gap-1.5">
-          <label class="text-sm font-medium" for="provider-base">{{ t('ai.fieldBaseUrl') }}</label>
+          <label class="text-base font-medium" for="provider-base">{{ t('ai.fieldBaseUrl') }}</label>
           <Input id="provider-base" v-model="apiBaseInput" placeholder="https://api.openai.com/v1" />
         </div>
 
-        <label class="flex items-center gap-2 text-sm">
+        <label class="flex items-center gap-2 text-base">
           <input v-model="form.is_default" type="checkbox" class="h-4 w-4 rounded-sm border-input" />
           {{ t('ai.formSetDefault') }}
         </label>

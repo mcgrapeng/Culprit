@@ -274,7 +274,7 @@ const Body = defineComponent({
   name: 'MarkdownBody',
   props: { blocks: { type: Array as PropType<Block[]>, required: true } },
   setup(p) {
-    return () => h('div', { class: 'text-sm text-foreground' }, p.blocks.map(renderBlock))
+    return () => h('div', { class: 'text-base text-foreground' }, p.blocks.map(renderBlock))
   },
 })
 </script>

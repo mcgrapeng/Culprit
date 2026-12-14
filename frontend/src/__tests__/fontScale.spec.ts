@@ -54,6 +54,19 @@ describe('字号档：全 rem，最小 12px', () => {
     }
   })
 
+  // 决策 3-A：13px 中间档已删（12/13/14 相邻不到 2px，层级只能靠字重区分）。
+  // Tailwind 默认自带 sm（14px）—— fontSize 必须整体替换默认表，extend 会
+  // 把 sm 合并回来，于是 text-sm 与 text-base 又是同一个尺寸两个名字。
+  it('没有 13px 中间档，且 fontSize 不在 extend 里', () => {
+    const block = fontSizeBlock()
+    expect(block, '13px 档回来了').not.toMatch(/\bsm:\s*\[/)
+    expect(block).not.toContain('0.8125rem')
+    // extend 内部不能有第二个 fontSize 声明（那会是合并而非替换）。
+    const extendAt = tailwind.indexOf('extend: {')
+    expect(extendAt).toBeGreaterThan(-1)
+    expect(tailwind.slice(extendAt)).not.toContain('fontSize: {')
+  })
+
   it('最小一档 ≥ 0.75rem（12px，中文字笔画不粘连的下限）', () => {
     const block = fontSizeBlock()
     const sizes = [...block.matchAll(/:\s*\[\s*'([\d.]+)rem'/g)].map((m) => parseFloat(m[1]))

@@ -3489,7 +3489,7 @@ const helpRows = computed(() => [
         -->
         <template v-if="error">
           <CircleX :size="32" class="mb-3 opacity-40 text-error" :stroke-width="1.5" />
-          <p class="text-sm font-medium text-foreground mb-1">
+          <p class="text-base font-medium text-foreground mb-1">
             {{ error }}
           </p>
           <p v-if="errorPermission" class="text-xs text-muted-foreground mb-2">
@@ -3503,7 +3503,7 @@ const helpRows = computed(() => [
         </template>
         <template v-else-if="lines.length === 0">
           <Terminal :size="32" class="mb-3 opacity-30" :stroke-width="1.5" />
-          <p class="text-sm font-medium text-foreground mb-1">
+          <p class="text-base font-medium text-foreground mb-1">
             {{ t('log.emptyTitle') }}
           </p>
           <p class="text-xs text-muted-foreground">
@@ -3512,7 +3512,7 @@ const helpRows = computed(() => [
         </template>
         <template v-else>
           <Search :size="32" class="mb-3 opacity-30" :stroke-width="1.5" />
-          <p class="text-sm font-medium text-foreground mb-1">
+          <p class="text-base font-medium text-foreground mb-1">
             {{ t('log.emptyFilteredTitle') }}
           </p>
           <p class="text-xs text-muted-foreground mb-3">
@@ -4085,14 +4085,14 @@ const helpRows = computed(() => [
           :traces="traceSummaries"
           @select="onTraceSelect"
         />
-        <p v-else class="py-6 text-center text-sm text-muted-foreground">{{ t('log.traceListEmpty') }}</p>
+        <p v-else class="py-6 text-center text-base text-muted-foreground">{{ t('log.traceListEmpty') }}</p>
       </DialogContent>
     </Dialog>
 
     <Dialog :open="clearConfirmOpen" @update:open="(v) => (clearConfirmOpen = v)">
       <DialogContent class="sm:max-w-sm font-sans">
         <DialogTitle>{{ t('log.clearConfirmTitle') }}</DialogTitle>
-        <p class="text-sm text-muted-foreground">{{ t('log.clearConfirmBody') }}</p>
+        <p class="text-base text-muted-foreground">{{ t('log.clearConfirmBody') }}</p>
         <div class="mt-3 flex justify-end gap-2">
           <Button variant="outline" size="sm" @click="clearConfirmOpen = false">
             {{ t('log.clearConfirmCancel') }}

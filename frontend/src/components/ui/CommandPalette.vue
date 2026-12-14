@@ -373,7 +373,7 @@ defineExpose({
         {{ t('palette.shortcutsTitle') }}
       </DialogTitle>
       <dl class="space-y-2">
-        <div v-for="s in globalShortcuts" :key="s.combo" class="flex items-center gap-3 text-sm">
+        <div v-for="s in globalShortcuts" :key="s.combo" class="flex items-center gap-3 text-base">
           <dt class="font-mono text-xs bg-muted px-2 py-0.5 rounded-sm shrink-0 min-w-[140px] text-center">
             {{ s.combo }}
           </dt>
@@ -385,7 +385,7 @@ defineExpose({
         {{ t('palette.shortcuts.logPanelScope') }}
       </p>
       <dl class="space-y-2">
-        <div v-for="s in logShortcuts" :key="s.combo" class="flex items-center gap-3 text-sm">
+        <div v-for="s in logShortcuts" :key="s.combo" class="flex items-center gap-3 text-base">
           <dt class="font-mono text-xs bg-muted px-2 py-0.5 rounded-sm shrink-0 min-w-[140px] text-center">
             {{ s.combo }}
           </dt>

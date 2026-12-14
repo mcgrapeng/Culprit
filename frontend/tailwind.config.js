@@ -20,6 +20,43 @@ export default {
     './src/**/*.{vue,js,ts,jsx,tsx}',
   ],
   theme: {
+    // **整体替换默认表，不是 extend。** Tailwind 默认自带 `sm`（0.875rem =
+    // 14px）—— extend 是合并，删掉自定义的 13px 档之后默认档会回来，于是
+    // `text-sm` 和 `text-base` 又是同一个尺寸两个名字（这个项目为
+    // borderRadius 修过一模一样的反模式）。放在 theme 层，`sm` 才真的不存在。
+    fontSize: {
+      // ponytail: 2xs 这个档位没了。
+      //
+      // 它原来是 11px，全项目 76 处用到，其中大量是中文（「Running
+      // 258」「1 未就绪」「最近 1h」）—— 11px 中文字笔画粘连，抬到了
+      // 12px。抬完之后它和 xs 一模一样：两个名字，一个尺寸。
+      //
+      // 一个尺寸两个名字，代价是每个读到 `text-2xs` 的人都要查一次
+      // tailwind.config.js 才知道它多大 —— 而答案总是「跟 xs 一样」。
+      // 于是全项目 70 处改成 text-xs，配置里删掉这一档。改的是名字，
+      // 不是像素：两档都是 12px/16px，渲染结果一个像素都不动。
+      //
+      // **没有 13px 档（2026-12-12 决策 3-A）。** 实测分布：text-xs 205 处 /
+      // text-sm 89 处 / text-base 20 处 —— 12 / 13 / 14 相邻不到 2px，低于可
+      // 觉察阈限，层级只能靠字重 + 颜色勉强区分。删掉中间档后 12 → 14 是一个
+      // 看得见的台阶：元数据 12px，正文与身份 14px。
+      //
+      // rem 而非 px：用户在浏览器里把默认字号调大（「大」= 20px）时，
+      // 这里的字必须跟着大。实测之前全是 px 硬值，root 从 16px 改到 32px
+      // 时 12/13/14px 一个像素都不动 —— 用户的字号偏好对整个应用零效果
+      // （WCAG 1.4.4）。rem 在 root=16px 时渲染出完全相同的像素值，
+      // 默认观感不变。
+      //
+      // line-height 用 rem 而不是倍数：倍数会跟着 font-size 等比放大，
+      // 而固定行高能让大字号下表格仍然扫得动。
+      xs: ['0.75rem', '1rem'],            // 12px / 16px @ root 16
+      base: ['0.875rem', '1.25rem'],      // 14px / 20px
+      lg: ['1rem', '1.5rem'],             // 16px / 24px
+      xl: ['1.25rem', '1.75rem'],         // 20px / 28px
+      '2xl': ['1.625rem', '2rem'],        // 26px / 32px
+      '3xl': ['2.125rem', '2.5rem'],      // 34px / 40px
+      '4xl': ['2.75rem', '3rem'],         // 44px / 48px
+    },
     container: {
       center: true,
       padding: '1rem',
@@ -147,35 +184,6 @@ export default {
       fontFamily: {
         sans: ['Geist', '-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', 'sans-serif'],
         mono: ['Geist Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
-      },
-      fontSize: {
-        // ponytail: 2xs 这个档位没了。
-        //
-        // 它原来是 11px，全项目 76 处用到，其中大量是中文（「Running
-        // 258」「1 未就绪」「最近 1h」）—— 11px 中文字笔画粘连，抬到了
-        // 12px。抬完之后它和 xs 一模一样：两个名字，一个尺寸。
-        //
-        // 一个尺寸两个名字，代价是每个读到 `text-2xs` 的人都要查一次
-        // tailwind.config.js 才知道它多大 —— 而答案总是「跟 xs 一样」。
-        // 于是全项目 70 处改成 text-xs，配置里删掉这一档。改的是名字，
-        // 不是像素：两档都是 12px/16px，渲染结果一个像素都不动。
-        //
-        // rem 而非 px：用户在浏览器里把默认字号调大（「大」= 20px）时，
-        // 这里的字必须跟着大。实测之前全是 px 硬值，root 从 16px 改到 32px
-        // 时 12/13/14px 一个像素都不动 —— 用户的字号偏好对整个应用零效果
-        // （WCAG 1.4.4）。rem 在 root=16px 时渲染出完全相同的像素值，
-        // 默认观感不变。
-        //
-        // line-height 用 rem 而不是倍数：倍数会跟着 font-size 等比放大，
-        // 而固定行高能让大字号下表格仍然扫得动。
-        xs: ['0.75rem', '1rem'],            // 12px / 16px @ root 16
-        sm: ['0.8125rem', '1.125rem'],      // 13px / 18px
-        base: ['0.875rem', '1.25rem'],      // 14px / 20px
-        lg: ['1rem', '1.5rem'],             // 16px / 24px
-        xl: ['1.25rem', '1.75rem'],         // 20px / 28px
-        '2xl': ['1.625rem', '2rem'],        // 26px / 32px
-        '3xl': ['2.125rem', '2.5rem'],      // 34px / 40px
-        '4xl': ['2.75rem', '3rem'],         // 44px / 48px
       },
       boxShadow: {
         xs: '0 1px 2px 0 rgba(0, 0, 0, 0.04)',

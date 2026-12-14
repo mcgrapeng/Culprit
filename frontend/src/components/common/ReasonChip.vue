@@ -160,8 +160,8 @@ const chipClass = computed(() =>
     <PopoverContent class="w-80">
       <template v-if="explanation.term">
         <p class="font-mono text-xs text-foreground">{{ term }}</p>
-        <p class="mt-2 text-sm text-foreground">{{ explanation.term.what }}</p>
-        <p class="mt-2 text-sm text-muted-foreground">{{ explanation.term.next }}</p>
+        <p class="mt-2 text-base text-foreground">{{ explanation.term.what }}</p>
+        <p class="mt-2 text-base text-muted-foreground">{{ explanation.term.next }}</p>
       </template>
       <!--
         正文那句话的解释。正文本身在事件行里保持可选中复制（鼠标按下是
@@ -173,16 +173,16 @@ const chipClass = computed(() =>
           class="font-mono text-xs text-foreground"
           :class="explanation.term || explanation.message ? 'mt-3 pt-3 border-t border-border' : ''"
         >{{ term }}</p>
-        <p class="mt-2 text-sm text-foreground">{{ explanation.inline.what }}</p>
-        <p v-if="explanation.inline.next" class="mt-2 text-sm text-muted-foreground">{{ explanation.inline.next }}</p>
+        <p class="mt-2 text-base text-foreground">{{ explanation.inline.what }}</p>
+        <p v-if="explanation.inline.next" class="mt-2 text-base text-muted-foreground">{{ explanation.inline.next }}</p>
       </template>
       <template v-if="explanation.message">
         <p
           class="font-mono text-xs text-muted-foreground line-clamp-2"
           :class="explanation.term ? 'mt-3 pt-3 border-t border-border' : ''"
         >{{ message }}</p>
-        <p class="mt-2 text-sm text-foreground">{{ explanation.message.what }}</p>
-        <p class="mt-2 text-sm text-muted-foreground">{{ explanation.message.next }}</p>
+        <p class="mt-2 text-base text-foreground">{{ explanation.message.what }}</p>
+        <p class="mt-2 text-base text-muted-foreground">{{ explanation.message.next }}</p>
       </template>
     </PopoverContent>
   </Popover>

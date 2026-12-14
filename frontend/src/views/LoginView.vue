@@ -169,7 +169,7 @@ async function onRetryClusters() {
             <LogoMark :size="36" />
           </div>
           <h1 class="text-2xl font-bold tracking-tight">Culprit</h1>
-          <p class="text-sm text-muted-foreground mt-1">{{ t('nav.tagline') }}</p>
+          <p class="text-base text-muted-foreground mt-1">{{ t('nav.tagline') }}</p>
           <p
             v-if="auth.status?.session?.username"
             class="mt-2 text-xs text-muted-foreground font-mono break-all"
@@ -181,7 +181,7 @@ async function onRetryClusters() {
         <!-- Open deployment: nothing to log in with, and the app lets the
              reader straight in. -->
         <div v-if="openDeployment" class="space-y-3">
-          <p class="text-sm text-muted-foreground">{{ t('login.openHint') }}</p>
+          <p class="text-base text-muted-foreground">{{ t('login.openHint') }}</p>
           <Button class="w-full" @click="router.push('/dashboard')">
             {{ t('login.openEnter') }}
             <LogIn :size="14" class="ml-1.5" />
@@ -191,7 +191,7 @@ async function onRetryClusters() {
         <!-- Step 1: plugin auth. Empty `fields` means the server accepts an
              API_TOKEN but has no login plugin — nothing to type here. -->
         <div v-else-if="availableClusters.length === 0 && fields.length === 0" class="space-y-3">
-          <p class="text-sm text-muted-foreground">{{ t('login.bearerOnly') }}</p>
+          <p class="text-base text-muted-foreground">{{ t('login.bearerOnly') }}</p>
           <p class="text-xs text-muted-foreground font-mono break-all bg-muted/40 border border-border rounded-md px-3 py-2">
             Authorization: Bearer &lt;API_TOKEN&gt;
           </p>
@@ -206,7 +206,7 @@ async function onRetryClusters() {
              login form would swallow it — the user would be invited to log in
              again, which is exactly the loop that looks like a wrong password. -->
         <div v-else-if="auth.clustersError" class="space-y-3">
-          <p class="text-sm text-error" role="alert">{{ auth.clustersError }}</p>
+          <p class="text-base text-error" role="alert">{{ auth.clustersError }}</p>
           <p class="text-xs text-muted-foreground">{{ t('login.clustersUnavailableHint') }}</p>
           <Button
             class="w-full"
@@ -226,7 +226,7 @@ async function onRetryClusters() {
           @submit.prevent="submitAuth"
         >
           <div>
-            <label class="text-sm font-medium mb-1.5 block" for="login-user">
+            <label class="text-base font-medium mb-1.5 block" for="login-user">
               {{ t('login.username') }}
             </label>
             <Input
@@ -248,7 +248,7 @@ async function onRetryClusters() {
             <!-- A checkbox carries its own label; a label above it would say
                  the same thing twice. -->
             <template v-if="f.type === 'checkbox'">
-              <label class="flex items-center gap-2 text-sm" :for="`login-${f.name}`">
+              <label class="flex items-center gap-2 text-base" :for="`login-${f.name}`">
                 <input
                   :id="`login-${f.name}`"
                   v-model="fieldValues[f.name]"
@@ -270,7 +270,7 @@ async function onRetryClusters() {
             </template>
 
             <template v-else>
-              <label class="text-sm font-medium mb-1.5 block" :for="`login-${f.name}`">
+              <label class="text-base font-medium mb-1.5 block" :for="`login-${f.name}`">
                 {{ fieldLabel(f) }}
                 <span
                   v-if="!f.required"
@@ -316,7 +316,7 @@ async function onRetryClusters() {
             </template>
           </div>
 
-          <p v-if="auth.error" class="text-sm text-error" role="alert">
+          <p v-if="auth.error" class="text-base text-error" role="alert">
             {{ auth.error }}
           </p>
           <Button type="submit" class="w-full" :loading="auth.busy">
@@ -343,7 +343,7 @@ async function onRetryClusters() {
             </template>
           </i18n-t>
           <div>
-            <label class="text-sm font-medium mb-1.5 block" for="login-cluster">
+            <label class="text-base font-medium mb-1.5 block" for="login-cluster">
               {{ t('login.clusterLabel') }}
               <span class="text-xs font-normal text-muted-foreground ml-1">
                 {{ t('login.clusterCount', { count: availableClusters.length }) }}
@@ -359,7 +359,7 @@ async function onRetryClusters() {
               class="w-full"
             />
           </div>
-          <p v-if="auth.error" class="text-sm text-error" role="alert">
+          <p v-if="auth.error" class="text-base text-error" role="alert">
             {{ auth.error }}
           </p>
           <Button type="submit" class="w-full" :loading="auth.busy" :disabled="!cluster">

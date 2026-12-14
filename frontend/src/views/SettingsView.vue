@@ -51,13 +51,13 @@ function confirmLogout() {
   <div class="space-y-5">
     <header class="border-b border-border pb-4">
       <h1 class="text-2xl font-bold tracking-tight">{{ t('route.settings') }}</h1>
-      <p class="mt-1 text-sm text-muted-foreground">{{ t('settings.subtitle') }}</p>
+      <p class="mt-1 text-base text-muted-foreground">{{ t('settings.subtitle') }}</p>
     </header>
 
     <!-- 配置项：AI 模型。AI 是配置页不是工作面，导航里已经没有它了，
          这里就是它的正门（/ai 路径不动，老书签不失效）。 -->
     <section aria-labelledby="settings-config-heading">
-      <h2 id="settings-config-heading" class="text-sm font-semibold text-muted-foreground tracking-wide mb-3">
+      <h2 id="settings-config-heading" class="text-base font-semibold text-muted-foreground tracking-wide mb-3">
         {{ t('settings.configHeading') }}
       </h2>
       <Card class="p-0">
@@ -89,7 +89,7 @@ function confirmLogout() {
 
     <!-- 当前集群上下文：只读展示，让用户确认自己的上下文 -->
     <section aria-labelledby="settings-context-heading">
-      <h2 id="settings-context-heading" class="text-sm font-semibold text-muted-foreground tracking-wide mb-3">
+      <h2 id="settings-context-heading" class="text-base font-semibold text-muted-foreground tracking-wide mb-3">
         {{ t('settings.contextHeading') }}
       </h2>
       <Card class="p-0">
@@ -98,7 +98,7 @@ function confirmLogout() {
             <Server :size="16" :stroke-width="1.75" class="text-muted-foreground mt-0.5 shrink-0" aria-hidden="true" />
             <div class="min-w-0 flex-1">
               <div class="text-xs text-muted-foreground tracking-wide">{{ t('settings.clusterLabel') }}</div>
-              <div class="mt-0.5 font-mono text-sm text-foreground truncate">
+              <div class="mt-0.5 font-mono text-base text-foreground truncate">
                 {{ cluster.activeCluster ?? t('settings.notSelected') }}
               </div>
               <div v-if="currentCluster" class="mt-0.5 text-xs text-muted-foreground font-mono truncate">
@@ -110,7 +110,7 @@ function confirmLogout() {
             <Layers :size="16" :stroke-width="1.75" class="text-muted-foreground mt-0.5 shrink-0" aria-hidden="true" />
             <div class="min-w-0 flex-1">
               <div class="text-xs text-muted-foreground tracking-wide">Namespace</div>
-              <div class="mt-0.5 text-sm text-foreground" :class="isAllNamespaces(cluster.activeNamespace) ? '' : 'font-mono'">
+              <div class="mt-0.5 text-base text-foreground" :class="isAllNamespaces(cluster.activeNamespace) ? '' : 'font-mono'">
                 {{ isAllNamespaces(cluster.activeNamespace) ? t('namespace.all') : cluster.activeNamespace }}
               </div>
             </div>
@@ -124,7 +124,7 @@ function confirmLogout() {
 
     <!-- 账号：登出入口 (对应 Audit §11.2 缺失) -->
     <section aria-labelledby="settings-account-heading">
-      <h2 id="settings-account-heading" class="text-sm font-semibold text-muted-foreground tracking-wide mb-3">
+      <h2 id="settings-account-heading" class="text-base font-semibold text-muted-foreground tracking-wide mb-3">
         {{ t('settings.accountHeading') }}
       </h2>
       <Card class="p-0">
@@ -150,7 +150,7 @@ function confirmLogout() {
 
     <!-- 关于 -->
     <section aria-labelledby="settings-about-heading">
-      <h2 id="settings-about-heading" class="text-sm font-semibold text-muted-foreground tracking-wide mb-3">
+      <h2 id="settings-about-heading" class="text-base font-semibold text-muted-foreground tracking-wide mb-3">
         {{ t('settings.aboutHeading') }}
       </h2>
       <Card class="p-0">
@@ -166,12 +166,12 @@ function confirmLogout() {
             <Info :size="14" :stroke-width="1.75" class="text-muted-foreground shrink-0" aria-hidden="true" />
             <!-- 标签 12px、值 13px：值是这一行要读的东西，不该比标签小。 -->
             <span class="text-xs text-muted-foreground w-16 shrink-0">{{ item.label }}</span>
-            <span class="text-foreground font-mono text-sm">{{ item.value }}</span>
+            <span class="text-foreground font-mono text-base">{{ item.value }}</span>
           </div>
           <div class="flex items-center gap-3 px-4 py-3 border-t border-border">
             <Info :size="14" :stroke-width="1.75" class="text-muted-foreground shrink-0" aria-hidden="true" />
             <span class="text-xs text-muted-foreground w-16 shrink-0">{{ t('settings.aboutTheme') }}</span>
-            <span class="text-foreground text-sm mr-2">{{ t(`theme.${themeMode}`) }}</span>
+            <span class="text-foreground text-base mr-2">{{ t(`theme.${themeMode}`) }}</span>
             <ThemeToggle />
             <!-- ponytail: 语言切换器从顶栏搬到这里（顶栏只留「范围」）。
                  切换器自带 aria-label（Language / 语言），不需要额外文案。 -->
@@ -185,7 +185,7 @@ function confirmLogout() {
     <Dialog :open="showLogoutConfirm" @update:open="(v) => (showLogoutConfirm = v)">
       <DialogContent class="sm:max-w-sm">
         <DialogTitle>{{ t('settings.logoutConfirmTitle') }}</DialogTitle>
-        <p class="text-sm text-muted-foreground">
+        <p class="text-base text-muted-foreground">
           {{ t('settings.logoutConfirmBody') }}
         </p>
         <div class="mt-3 flex justify-end gap-2">

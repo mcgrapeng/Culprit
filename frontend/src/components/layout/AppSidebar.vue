@@ -219,7 +219,7 @@ const isActive = (path: string) =>
       <button
         type="button"
         :class="cn(
-          'mb-2 flex items-center gap-2.5 rounded-md text-sm font-medium transition-colors ease-app dur-fast',
+          'mb-2 flex items-center gap-2.5 rounded-md text-base font-medium transition-colors ease-app dur-fast',
           'bg-sidebar-accent/40 hover:bg-sidebar-accent text-sidebar-foreground',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           props.collapsed ? 'justify-center size-10 mx-auto rail-hover:w-full rail-hover:justify-start rail-hover:px-2.5 rail-hover:mx-0' : 'px-2.5 h-8 touch-target',
@@ -248,7 +248,7 @@ const isActive = (path: string) =>
       <button
         v-if="!props.collapsed"
         type="button"
-        class="mb-2 flex items-center gap-2.5 rounded-md px-2.5 h-8 text-sm transition-colors ease-app dur-fast hover:bg-sidebar-accent/60 text-muted-foreground hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        class="mb-2 flex items-center gap-2.5 rounded-md px-2.5 h-8 text-base transition-colors ease-app dur-fast hover:bg-sidebar-accent/60 text-muted-foreground hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         :aria-label="t('nav.search')"
         @click="openPalette"
       >
@@ -261,7 +261,7 @@ const isActive = (path: string) =>
         :key="item.path"
         :to="{ path: item.path, query: item.query }"
         :class="cn(
-          'relative flex items-center gap-2.5 rounded-md text-sm transition-colors ease-app dur-fast',
+          'relative flex items-center gap-2.5 rounded-md text-base transition-colors ease-app dur-fast',
           'hover:bg-sidebar-accent/60',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           // ponytail: 当前项是一枚填充药丸 + 左缘一道灯。
@@ -322,7 +322,7 @@ const isActive = (path: string) =>
       <router-link
         to="/settings"
         :class="cn(
-          'relative flex items-center gap-2.5 rounded-md text-sm transition-colors ease-app dur-fast',
+          'relative flex items-center gap-2.5 rounded-md text-base transition-colors ease-app dur-fast',
           'hover:bg-sidebar-accent/60',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           isActive('/settings')

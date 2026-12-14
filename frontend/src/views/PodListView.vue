@@ -1060,7 +1060,7 @@ const emptyDescription = computed(() => {
                 <div class="flex flex-col gap-0.5 min-w-0">
                   <router-link
                     :to="{ name: 'pod-detail', params: { namespace: row.namespace, name: row.name } }"
-                    class="inline-flex items-center min-h-6 font-mono text-sm font-medium text-foreground truncate max-w-[320px] rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    class="inline-flex items-center min-h-6 font-mono text-base font-medium text-foreground truncate max-w-[320px] rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                     :title="row.name"
                     :aria-label="detailAriaLabel(row)"
                     @click.stop
@@ -1176,7 +1176,7 @@ const emptyDescription = computed(() => {
               <td class="text-right" :class="densityClass.cell">
                 <div
                   v-if="row.restart_count > 0"
-                  class="flex items-center justify-end gap-1 tabular-nums text-sm"
+                  class="flex items-center justify-end gap-1 tabular-nums text-base"
                   role="img"
                   :aria-label="t('pods.restartsCount', { count: row.restart_count })"
                 >
@@ -1192,7 +1192,7 @@ const emptyDescription = computed(() => {
                     {{ row.restart_count.toLocaleString() }}
                   </span>
                 </div>
-                <span v-else class="text-muted-foreground tabular-nums text-sm">0</span>
+                <span v-else class="text-muted-foreground tabular-nums text-base">0</span>
               </td>
               <td class=" max-w-[140px] hidden lg:table-cell" :class="densityClass.cell">
                 <span
@@ -1244,7 +1244,7 @@ const emptyDescription = computed(() => {
             <div class="min-w-0 flex-1">
               <button
                 type="button"
-                class="block w-full text-left font-mono text-sm text-foreground truncate rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                class="block w-full text-left font-mono text-base text-foreground truncate rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 :aria-label="detailAriaLabel(row)"
                 @click.stop="open(row)"
               >{{ row.name }}</button>

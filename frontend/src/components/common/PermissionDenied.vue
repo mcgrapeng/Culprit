@@ -49,7 +49,7 @@ const { t } = useI18n()
     <h2 class="text-base font-semibold text-foreground mb-1">
       {{ title ?? (subject ? t('permission.titleWith', { subject }) : t('permission.title')) }}
     </h2>
-    <p class="text-sm text-muted-foreground max-w-md mb-2">
+    <p class="text-base text-muted-foreground max-w-md mb-2">
       {{ description ?? t('permission.description') }}
     </p>
     <p class="text-xs text-muted-foreground max-w-md">
