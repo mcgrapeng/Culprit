@@ -86,12 +86,52 @@ class SQLAIProviderRepository:
         await self._session.refresh(row)
         return self._to_entity(row)
 
+    async def enable_provider(self, provider_id: int) -> AIProviderConfig:
+        """启用它，并停用其余的。
+
+        **启用是单选，但配置不是。** 同时只能有一个模型接得上 AI 面板
+        （面板要发日志原文出去，多个启用会让「发给了谁」这个问题没有
+        答案）—— 但读者可以配好十个模型，需要时切一个。
+
+        所以「切换」的动作是：启用这个 + 停用其它。与 `set_default` 同构。
+        """
+        row = await self._session.get(AIProviderRow, provider_id)
+        if not row:
+            raise LookupError(f"ai provider {provider_id} not found")
+        await self._unset_enabled()
+        row.enabled = True
+        await self._session.commit()
+        await self._session.refresh(row)
+        return self._to_entity(row)
+
+    async def disable_provider(self, provider_id: int) -> AIProviderConfig:
+        """停用它。
+
+        **停用最后一个启用的模型是允许的** —— 那样面板会说「还没配模型」，
+        而那比「配了一个连不上的模型」诚实。
+        """
+        row = await self._session.get(AIProviderRow, provider_id)
+        if not row:
+            raise LookupError(f"ai provider {provider_id} not found")
+        row.enabled = False
+        await self._session.commit()
+        await self._session.refresh(row)
+        return self._to_entity(row)
+
     async def _unset_defaults(self) -> None:
         rows = (await self._session.execute(
             select(AIProviderRow).where(AIProviderRow.is_default.is_(True))
         )).scalars().all()
         for r in rows:
             r.is_default = False
+
+    async def _unset_enabled(self) -> None:
+        """停用除 `exclude_id` 外的全部 —— 启用是单选。"""
+        rows = (await self._session.execute(
+            select(AIProviderRow).where(AIProviderRow.enabled.is_(True))
+        )).scalars().all()
+        for r in rows:
+            r.enabled = False
 
     @staticmethod
     def _to_entity(row: AIProviderRow) -> AIProviderConfig:

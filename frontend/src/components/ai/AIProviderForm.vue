@@ -20,6 +20,13 @@ const { t } = useI18n()
 const props = defineProps<{
   open: boolean
   initial?: Partial<AIProviderIn>
+  /**
+   * 当前有别的模型在用吗？
+   *
+   * **勾「启用」会接管它** —— 而「接管」是一件读者该知道的事，不是一个
+   * 静默的副作用。所以表单得说清楚「勾上会停用现在那个」。
+   */
+  hasEnabledOther?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -37,7 +44,10 @@ function buildForm(v?: Partial<AIProviderIn>): AIProviderIn {
     temperature: v?.temperature ?? 0.7,
     max_tokens: v?.max_tokens ?? 2048,
     is_default: v?.is_default ?? false,
-    enabled: v?.enabled ?? true,
+    // **新建时默认不启用。** 启用是单选，而读者配一个新模型常常只是想
+    // 「先存着」—— 或者只是想把它配好，稍后再切过去。默认就抢走「启用」
+    // 的名额会让配置这件事有副作用。
+    enabled: v?.enabled ?? false,
     extra: v?.extra ?? {},
   }
 }
@@ -123,6 +133,26 @@ function close() {
           <input v-model="form.is_default" type="checkbox" class="h-4 w-4 rounded-sm border-input" />
           {{ t('ai.formSetDefault') }}
         </label>
+
+        <!--
+          启用 / 停用。
+
+          **这个开关以前不在界面上** —— `enabled` 在表单里默认为 true，而
+          读者看不见也改不了。于是「添加模型」总是带着 enabled=true 去，
+          后端一看已有启用的就回 409：「系统限制同时只能启用一个模型」。
+          读者被告知的是「系统限制」，却不知道自己本来就可以先配好、
+          再切过去。
+
+          现在它是一个显式的开关，而且**默认关**（新建时不抢名额），
+          勾上它才会接管当前启用的那个 —— 而接管这件事得说在明面上。
+        -->
+        <label class="flex items-center gap-2 text-base">
+          <input v-model="form.enabled" type="checkbox" class="h-4 w-4 rounded-sm border-input" />
+          {{ t('ai.formEnabled') }}
+        </label>
+        <p v-if="form.enabled && hasEnabledOther" class="-mt-2 text-xs text-muted-foreground">
+          {{ t('ai.formEnableTakesOver') }}
+        </p>
       </form>
 
       <DialogFooter>

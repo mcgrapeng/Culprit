@@ -17,6 +17,8 @@ vi.mock('@/api/endpoints', () => ({
     updateProvider: vi.fn(),
     deleteProvider: vi.fn(),
     setDefault: vi.fn(),
+    enableProvider: vi.fn(),
+    disableProvider: vi.fn(),
   },
 }))
 
@@ -165,5 +167,75 @@ describe('AISettingsView', () => {
     await flushPromises()
 
     expect(toast.error).toHaveBeenCalledWith('provider not found')
+  })
+
+  it('已启用的那行给「停用」，未启用的给「启用」', async () => {
+    // 按钮的名字跟着**当前状态**走，而不是永远叫「启用」—— 后者读起来
+    // 像「点了就能启用」，而它其实会把当前那个停掉。
+    ;(aiApi.listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([
+      provider,
+      { ...provider, id: 8, name: '远端', enabled: false, is_default: false },
+    ])
+    const wrapper = mountView()
+    await flushPromises()
+
+    const labels = wrapper.findAll('button').map((b) => b.text().trim())
+    expect(labels.filter((l) => l === '停用')).toHaveLength(1)
+    expect(labels.filter((l) => l === '启用')).toHaveLength(1)
+  })
+
+  it('点「启用」调 enableProvider，点「停用」调 disableProvider', async () => {
+    ;(aiApi.listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([
+      provider,
+      { ...provider, id: 8, name: '远端', enabled: false, is_default: false },
+    ])
+    const wrapper = mountView()
+    await flushPromises()
+
+    const enable = wrapper.findAll('button').find((b) => b.text().trim() === '启用')
+    await enable!.trigger('click')
+    await flushPromises()
+    expect(aiApi.enableProvider).toHaveBeenCalledWith(8)
+
+    const disable = wrapper.findAll('button').find((b) => b.text().trim() === '停用')
+    await disable!.trigger('click')
+    await flushPromises()
+    expect(aiApi.disableProvider).toHaveBeenCalledWith(7)
+  })
+
+  it('新建时默认**不**启用 —— 配置新模型不该抢走「启用」的名额', async () => {
+    // 以前表单里 enabled 默认 true 而界面上看不见也改不了，于是「添加
+    // 模型」总是带着 enabled=true 去，后端一看已有启用的就回 409。
+    ;(aiApi.listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([provider])
+    const wrapper = mountView()
+    await flushPromises()
+
+    wrapper.findAll('button').find((b) => b.text().includes('添加'))!.trigger('click')
+    await flushPromises()
+
+    buttonByText('保存').click()
+    await flushPromises()
+
+    expect(aiApi.addProvider).toHaveBeenCalledWith(
+      expect.objectContaining({ enabled: false }),
+    )
+  })
+
+  it('勾上「启用」会说清它会接管现在那个', async () => {
+    // 接管是一件读者该知道的事，不是一个静默的副作用。
+    ;(aiApi.listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([provider])
+    const wrapper = mountView()
+    await flushPromises()
+
+    wrapper.findAll('button').find((b) => b.text().includes('添加'))!.trigger('click')
+    await flushPromises()
+
+    const checkbox = Array.from(document.querySelectorAll('input[type=checkbox]'))
+      .find((el) => el.closest('label')?.textContent?.includes('启用这个模型')) as HTMLInputElement
+    expect(checkbox).toBeTruthy()
+    checkbox.click()
+    await flushPromises()
+
+    expect(document.body.textContent).toContain('启用它会停用现在正在用的那个模型')
   })
 })

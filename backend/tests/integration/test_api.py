@@ -98,6 +98,14 @@ class FakeAIProviderRepo:
     async def set_default(self, pid):
         self._store[pid] = replace(self._store[pid], is_default=True)
         return self._store[pid]
+    async def enable_provider(self, pid):
+        for row in self._store.values():
+            self._store[row.id] = replace(row, enabled=False)
+        self._store[pid] = replace(self._store[pid], enabled=True)
+        return self._store[pid]
+    async def disable_provider(self, pid):
+        self._store[pid] = replace(self._store[pid], enabled=False)
+        return self._store[pid]
 
     async def analyze(self, cfg, req):
         return AIAnalysisResult(
@@ -344,6 +352,11 @@ def test_ai_ask_rejects_an_empty_context(client):
 
 
 def test_ai_single_active_enforced(client):
+    """启用是单选，配置不是。
+
+    第二个启用的模型**能存下**，并接管启用 —— 以前的 409 把「配好一个新
+    模型」变成一道坎，而配模型的人显然是想用它。
+    """
     r1 = client.post("/api/v1/ai/providers", json={
         "name": "A", "provider": "openai", "model": "m", "api_key": "k", "enabled": True,
     })
@@ -351,7 +364,13 @@ def test_ai_single_active_enforced(client):
     r2 = client.post("/api/v1/ai/providers", json={
         "name": "B", "provider": "openai", "model": "m", "api_key": "k", "enabled": True,
     })
-    assert r2.status_code == 409
+    assert r2.status_code == 201
+
+    listed = client.get("/api/v1/ai/providers").json()
+    assert {p["name"] for p in listed} == {"A", "B"}
+    # 只有一个在用 —— B 接管了。
+    enabled = [p["name"] for p in listed if p["enabled"]]
+    assert enabled == ["B"]
 
 
 def test_favorites_are_scoped_to_their_owner(client):
