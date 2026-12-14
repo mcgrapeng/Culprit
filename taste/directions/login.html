@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spotlight · 登录页预览 v3</title>
+<!-- 预览用，不进产品。字体引用项目自托管的那两份。 -->
+<style>
+  @font-face { font-family: 'Geist'; font-weight: 100 900; font-display: swap;
+    src: url('../../frontend/public/fonts/geist-variable.woff2') format('woff2'); }
+  @font-face { font-family: 'Geist Mono'; font-weight: 100 900; font-display: swap;
+    src: url('../../frontend/public/fonts/geist-mono-variable.woff2') format('woff2'); }
+
+  :root {
+    /* 产品自己的 token（main.css 的 .dark） */
+    --ground: #0b0e13;
+    --panel: #151a23;
+    --ink: #eef1f6;
+    --ink-soft: #a6adb9;
+    --line: #2b323b;
+    --edge: #657286;
+    --ok: #4acf7b;
+    --warn: #f5b13d;
+    --bad: #ef6161;
+    --vermillion: #e5482c;   /* LogoMark 的朱红 —— 产品唯一的品牌色 */
+
+    --sans: 'Geist', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    --mono: 'Geist Mono', ui-monospace, Menlo, monospace;
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+    --rail: 52px;            /* 导航轨，和 AppLayout 一致 */
+    --signin: 420px;         /* 登录区宽度 */
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--ground);
+    color: var(--ink);
+    font: 400 14px/20px var(--sans);
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  /* 布局和登录后的产品一致：一条 52px 的轨 + 内容区。
+     这样登录进去不是「换了一个世界」，轨一直在那里。
+
+     **外壳锁在视口高度**，日志舞台自己裁 —— 否则 120 行的日志流会把
+     .main 撑到 2684px，登录区的 `align-content: center` 就把表单放到了
+     屏幕外面（实测：h1 在 y=1342，视口只有 900）。 */
+  .shell { display: grid; grid-template-columns: var(--rail) 1fr; height: 100dvh; position: relative; }
+
+  .rail {
+    border-right: 1px solid #242c38;
+    background: #10151e;            /* --sidebar-background，外壳的承诺色 */
+    display: grid; grid-template-rows: 1fr auto; justify-items: center; padding: 12px 0;
+  }
+  .rail .mark { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; }
+  /* 偏好住在轨底，挨着设置 —— 与 AppSidebar 的做法一致。
+     轨只有 52px，主题切换本身 78px 塞不下（产品里也是这么处理的：轨态不给它，
+     去设置页改）。所以登录页这里把它们展开放在轨底下的一个浮出条里，
+     而不是塞进登录区。 */
+  .rail-foot { display: grid; justify-items: center; gap: 8px; }
+  .rail .gear { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; color: var(--ink-soft); }
+
+  /* 偏好：与产品的 ThemeToggle / LocaleSwitcher 同一套分段控件 ——
+     28px 高、8px 圆角、p-0.5 内边距、选中态暗色下是 --accent（不是反白）。
+     预览里不可点；真的接进去时用那两个组件。
+
+     **位置：登录区的右下角，不在表单里，也不在轨里。**
+     - 放登录按钮下面会读成「还有两个字段没填」，而它们是设置、不是凭据 ——
+       LoginView 自己的注释就写过这条（“它们不属于登录这件事，也不该在一张窄卡里
+       和凭据字段抢位置”）。
+     - 塞进 52px 的轨里读不成样子：三个图标竖着叠、下面又是一个竖排的
+       「中文 / EN」，而产品里轨态本来就不给它（注释：“轨只有 52px，主题切换
+       本身 78px 塞不下”）。
+     - 产品里它们在侧栏最底下、挨着「设置」；登录页没有侧栏，所以放右下角 ——
+       同一个位置（页面的边角），不挡任何东西。 */
+  .corner {
+    position: absolute; right: clamp(16px, 2.5vw, 32px); bottom: clamp(16px, 2.5vw, 28px);
+    z-index: 2; display: flex; gap: 8px;
+  }
+  .seg { display: inline-flex; align-items: center; gap: 0; border: 1px solid var(--line); border-radius: 8px; padding: 2px; background: var(--panel); }
+
+  .main { display: grid; grid-template-columns: var(--signin) 1fr; min-width: 0; height: 100dvh; }
+
+  /* ── 左：登录区。整块板面色，与右侧日志之间是一道线 ───────────── */
+  .signin {
+    border-right: 1px solid var(--line);
+    background: var(--panel);
+    display: grid; align-content: center; gap: 28px;
+    padding: clamp(32px, 5vw, 64px) clamp(28px, 4vw, 56px);
+  }
+  .head { display: grid; gap: 6px; }
+  h1 { margin: 0; font: 700 30px/36px var(--sans); letter-spacing: -0.025em; }
+  .tag { margin: 0; font-size: 14px; line-height: 20px; color: var(--ink-soft); }
+
+  /* 朱红线：LogoMark 里那一条。全页唯一的品牌色，只出现一次，
+     压在标题上沿——它是「指认」的那一笔。 */
+  .strike { display: block; width: 34px; height: 3px; border-radius: 2px; background: var(--vermillion); margin-bottom: 18px; }
+
+  form { display: grid; gap: 14px; }
+  label { display: grid; gap: 6px; font-weight: 500; }
+  input {
+    height: 40px; padding: 0 12px;
+    border: 1px solid var(--edge); border-radius: 8px;
+    background: var(--ground); color: var(--ink);
+    font: 400 14px/20px var(--sans);
+  }
+  input::placeholder { color: var(--ink-soft); }
+  input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  button {
+    height: 40px; margin-top: 4px; padding: 0 16px;
+    border: 1px solid transparent; border-radius: 8px;
+    background: #f5f5f5; color: #18181b;
+    font: 500 14px/20px var(--sans); cursor: pointer;
+    transition: background-color 120ms var(--ease);
+  }
+  button:hover { background: rgba(245, 245, 245, 0.9); }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  /* .seg 里的按钮不是提交按钮，不吃上面那套主按钮样式 */
+  form button.submit { height: 40px; margin-top: 4px; padding: 0 16px; border: 1px solid transparent; border-radius: 8px; background: #f5f5f5; color: #18181b; font: 500 14px/20px var(--sans); cursor: pointer; transition: background-color 120ms var(--ease); }
+  form button.submit:hover { background: rgba(245, 245, 245, 0.9); }
+
+  /* 偏好：与产品的 ThemeToggle / LocaleSwitcher 同一套分段控件 ——
+     28px 高、8px 圆角、p-0.5 内边距、选中态暗色下是 --accent（不是反白）。
+     预览里不可点；真的接进去时用那两个组件。
+
+     **它们在轨底，不在登录区。** 放在登录按钮下面会读成「还有两个字段没填」，
+     而它们是设置、不是凭据 —— LoginView 自己的注释就写过这条
+     （“它们不属于登录这件事，也不该在一张窄卡里和凭据字段抢位置”）。
+     产品里它们也在侧栏最底下、挨着「设置」。 */
+  .seg button {
+    height: 28px; margin: 0; padding: 0 8px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft);
+    font: 500 12px/16px var(--sans); cursor: pointer;
+    transition: color 120ms var(--ease), background-color 120ms var(--ease);
+  }
+  .seg button.icon { width: 28px; padding: 0; }
+  .seg button:hover { color: var(--ink); }
+  .seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .seg button[aria-pressed='true'] { background: #29313d; color: var(--ink); }
+
+  /* ── 右：日志舞台。规格与 LogViewer 一致（88 / 72 / 1fr，22px）── */
+  .stage { position: relative; overflow: hidden; min-width: 0; font: 400 12px/22px var(--mono); }
+  /* 靠左那道渐隐：日志从登录区后面「出来」，不是硬切 */
+  .stage::after {
+    content: ''; position: absolute; inset: 0 auto 0 0; width: 120px; z-index: 1;
+    background: linear-gradient(to right, var(--panel), transparent);
+    pointer-events: none;
+  }
+  .rows { animation: flow 120s linear infinite; padding: 22px 0; }
+  .row {
+    display: grid; grid-template-columns: 88px 72px 1fr; gap: 12px;
+    align-items: baseline; padding: 0 12px 0 15px;
+    border-left: 3px solid transparent; white-space: nowrap;
+  }
+  .row .t { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+  .row .lv { display: inline-flex; align-items: center; gap: 6px; letter-spacing: 0.025em; }
+  .row .cell { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+  .row .msg { overflow: hidden; text-overflow: ellipsis; }
+  .row .dim { color: var(--ink-soft); }
+  .row.bad { border-left-color: rgba(239, 97, 97, 0.7); }
+  .row.bad .cell { background: var(--bad); }
+  .row.bad .lv { color: var(--bad); }
+  .row.warn { border-left-color: rgba(245, 177, 61, 0.6); }
+  .row.warn .cell { background: var(--warn); }
+  .row.warn .lv { color: var(--warn); }
+  .row.ok { border-left-color: rgba(74, 207, 123, 0.3); }
+  .row.ok .cell { background: var(--ok); }
+  .row.ok .lv { color: var(--ink-soft); }
+  @keyframes flow { to { transform: translateY(-50%); } }
+
+  /* 窄屏：登录区按内容高，剩下的全给日志舞台（不让它只是底部露一截） */
+  @media (max-width: 900px) {
+    body { overflow: auto; height: auto; }
+    .shell { grid-template-columns: 1fr; height: 100dvh; }
+    .rail { display: none; }
+    .main { grid-template-columns: 1fr; grid-template-rows: auto minmax(160px, 1fr); height: 100dvh; }
+    .signin { border-right: 0; border-bottom: 1px solid var(--line); align-content: start; padding: 32px 24px; }
+    .stage::after { width: 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .rows { animation: none; }
+    button { transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<div class="shell">
+  <nav class="rail" aria-label="主导航（登录后可用）">
+    <span class="mark">
+      <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
+        <rect width="24" height="24" rx="5" fill="#222831" stroke="#F4F1EA" stroke-opacity=".22" stroke-width=".8"/>
+        <rect x="4.4" y="6.4" width="10.2" height="2.7" rx=".8" fill="#F4F1EA" opacity=".55"/>
+        <rect x="3" y="10.65" width="18" height="2.7" rx=".8" fill="#E5482C"/>
+        <rect x="4.4" y="14.9" width="7.6" height="2.7" rx=".8" fill="#F4F1EA" opacity=".55"/>
+      </svg>
+    </span>
+    <span class="gear" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="2.2"/><path d="M9 2.5v1.8M9 13.7v1.8M2.5 9h1.8M13.7 9h1.8M4.4 4.4l1.3 1.3M12.3 12.3l1.3 1.3M4.4 13.6l1.3-1.3M12.3 5.7l1.3-1.3"/></svg>
+    </span>
+  </nav>
+
+  <div class="main">
+    <main class="signin">
+      <div class="head">
+        <i class="strike" aria-hidden="true"></i>
+        <h1>Culprit</h1>
+        <p class="tag">集群驾驶舱</p>
+      </div>
+
+      <form onsubmit="return false">
+        <label>用户名
+          <input type="text" autocomplete="username" placeholder="sre@team">
+        </label>
+        <label>访问令牌
+          <input type="password" autocomplete="current-password" placeholder="••••••••">
+        </label>
+        <button class="submit" type="submit">登录</button>
+      </form>
+    </main>
+
+    <div class="stage" aria-hidden="true"><div class="rows" id="rows"></div></div>
+  </div>
+
+  <!-- 偏好：页面的右下角。登录区里没有它们，轨里也没有。 -->
+  <div class="corner">
+    <div class="seg" role="group" aria-label="主题">
+      <button class="icon" type="button" aria-pressed="false" aria-label="亮色">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="2.4"/><path d="M7 1.5v1.3M7 11.2v1.3M1.5 7h1.3M11.2 7h1.3M3.1 3.1l.9.9M10 10l.9.9M3.1 10.9l.9-.9M10 4l.9-.9"/></svg>
+      </button>
+      <button class="icon" type="button" aria-pressed="true" aria-label="暗色">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.6 8.4A5 5 0 0 1 5.6 2.4a5 5 0 1 0 6 6z"/></svg>
+      </button>
+      <button class="icon" type="button" aria-pressed="false" aria-label="跟随系统">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.6" width="10" height="7" rx="1.2"/><path d="M5 12h4"/></svg>
+      </button>
+    </div>
+    <div class="seg" role="group" aria-label="Language / 语言">
+      <button type="button" aria-pressed="true">中文</button>
+      <button type="button" aria-pressed="false">EN</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  // 编的日志，格式与 LogViewer 完全一致。渲染两遍让循环无缝。
+  const lines = [
+    ['ok', 'INFO', 'service ready', ''],
+    ['ok', 'INFO', 'heartbeat ok', 'seq=412'],
+    ['bad', 'ERROR', 'connection refused', '10.4.2.17:5432'],
+    ['ok', 'INFO', 'retry scheduled', 'in 2s'],
+    ['warn', 'WARN', 'readiness probe failed', 'attempt 3/5'],
+    ['ok', 'INFO', 'recovered', ''],
+    ['ok', 'INFO', 'span done', '7943b18c'],
+    ['bad', 'ERROR', 'OOMKilled', 'container=web'],
+    ['ok', 'INFO', 'container restarted', ''],
+    ['ok', 'INFO', 'cache warm', 'keys=2048'],
+  ]
+  const html = []
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < 6; i++) {
+      lines.forEach((l, n) => {
+        const sec = String((n + i * 10) % 60).padStart(2, '0')
+        html.push(`<div class="row ${l[0]}"><span class="t">08:14:${sec}</span><span class="lv"><i class="cell"></i>${l[1]}</span><span class="msg">${l[2]}${l[3] ? ` <span class="dim">${l[3]}</span>` : ''}</span></div>`)
+      })
+    }
+  }
+  document.getElementById('rows').innerHTML = html.join('')
+</script>
+
+</body>
+</html>

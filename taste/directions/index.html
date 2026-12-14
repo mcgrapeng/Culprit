@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spotlight · 登录页三个方向</title>
+<!-- 只为预览，不进产品。字体引用项目自托管的那两份，不复制。 -->
+<style>
+  @font-face { font-family: 'Geist'; font-weight: 100 900; font-display: swap;
+    src: url('../../frontend/public/fonts/geist-variable.woff2') format('woff2'); }
+  @font-face { font-family: 'Geist Mono'; font-weight: 100 900; font-display: swap;
+    src: url('../../frontend/public/fonts/geist-mono-variable.woff2') format('woff2'); }
+
+  :root {
+    --ground: #0b0e13; --panel: #151a23; --inset: #222830;
+    --ink: #eef1f6; --ink-soft: #a6adb9; --line: #2b323b; --edge: #657286;
+    --lamp: #ffd8a8; --ok: #4acf7b; --warn: #f5b13d; --bad: #ef6161;
+    --vermillion: #e5482c;
+    --sans: 'Geist', -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    --mono: 'Geist Mono', ui-monospace, Menlo, monospace;
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: #05070a; color: var(--ink); font: 400 14px/20px var(--sans); }
+
+  .sheet { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr; border-bottom: 1px solid #1a1f27; }
+  .caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; padding: 14px 24px;
+             background: #0d1118; border-bottom: 1px solid #1a1f27; font-size: 12px; line-height: 18px; color: var(--ink-soft); }
+  .caption b { color: var(--ink); font-weight: 600; font-size: 13px; }
+  .caption .tag { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid #2b323b; }
+  .caption .tag.keep { color: var(--ok); border-color: #2b6440; }
+  .caption .tag.break { color: var(--bad); border-color: #723131; }
+
+  /* ── A · 现状 ───────────────────────────────────────────────── */
+  .a { background: var(--ground); display: grid; place-items: center; padding: 32px; }
+  .a .card { width: 100%; max-width: 384px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 32px; }
+  .a .head { text-align: center; margin-bottom: 24px; }
+  .a .logo { display: inline-grid; place-items: center; width: 48px; height: 48px; margin-bottom: 12px; }
+  .a h1 { margin: 0; font: 700 26px/32px var(--sans); letter-spacing: -0.025em; }
+  .a .tag-line { margin: 4px 0 0; font-size: 14px; color: var(--ink-soft); }
+  .field { display: block; margin-bottom: 12px; }
+  .field span { display: block; margin-bottom: 6px; font-weight: 500; }
+  .input { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 8px;
+           background: var(--ground); color: var(--ink); font: 400 14px/20px var(--sans); }
+  .input::placeholder { color: var(--ink-soft); }
+  .input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .btn { width: 100%; height: 40px; border: 1px solid transparent; border-radius: 8px; background: #f5f5f5; color: #18181b;
+         font: 500 14px/20px var(--sans); cursor: pointer; transition: background-color 120ms var(--ease); }
+  .btn:hover { background: rgba(245, 245, 245, .9); }
+  .btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .a .prefs { display: flex; gap: 8px; justify-content: center; margin-top: 24px; }
+  .a .prefs span { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--ink-soft); }
+
+  /* ── B · 系统内加码 ─────────────────────────────────────────── */
+  .b { background: var(--ground); display: grid; grid-template-columns: minmax(320px, 38%) 1fr; }
+  .b .left { display: grid; align-content: center; gap: 24px; padding: 48px clamp(24px, 5vw, 72px); border-right: 1px solid var(--line); }
+  .b .mark { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; background: var(--inset); border: 1px solid rgba(244, 241, 234, .22); }
+  .b h1 { margin: 0; font: 700 44px/48px var(--sans); letter-spacing: -0.03em; }
+  .b .sub { margin: -12px 0 0; font-size: 16px; line-height: 24px; color: var(--ink-soft); max-width: 34ch; }
+  .b .form { display: grid; gap: 12px; max-width: 320px; }
+  .b .right { position: relative; overflow: hidden; display: grid; align-content: center; gap: 40px; padding: 48px clamp(24px, 5vw, 72px); }
+  .b .bars { display: grid; gap: 14px; }
+  .b .bars i { display: block; height: 26px; border-radius: 8px; background: rgba(244, 241, 234, .16); }
+  .b .bars i:nth-child(1) { width: 46%; }
+  .b .bars i:nth-child(2) { width: 100%; margin-left: -4%; background: var(--vermillion); }
+  .b .bars i:nth-child(3) { width: 34%; }
+  .b .stream { position: relative; height: 264px; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+               font: 400 12px/22px var(--mono); }
+  .b .stream::after { content: ''; position: absolute; inset: auto 0 0 0; height: 88px; background: linear-gradient(to top, var(--panel), transparent); pointer-events: none; }
+  .b .rows { animation: stream 26s linear infinite; }
+  .b .stream:hover .rows { animation-play-state: paused; }
+  .b .row { display: grid; grid-template-columns: 64px 56px 1fr; gap: 12px; padding: 0 12px 0 15px; border-left: 3px solid transparent; white-space: nowrap; }
+  .b .row .t { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+  .b .row .lv { display: inline-flex; align-items: center; gap: 6px; }
+  .b .row .cell { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+  .b .row .msg { overflow: hidden; text-overflow: ellipsis; }
+  .b .row.bad { border-left-color: rgba(239, 97, 97, .7); background: rgba(255, 216, 168, .07); }
+  .b .row.bad .cell { background: var(--bad); }
+  .b .row.bad .msg { color: var(--lamp); }
+  .b .row.warn { border-left-color: rgba(245, 177, 61, .6); }
+  .b .row.warn .cell { background: var(--warn); }
+  .b .row.ok { border-left-color: rgba(74, 207, 123, .3); }
+  .b .row.ok .cell { background: var(--ok); }
+  .b .cursor { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--lamp); box-shadow: 0 0 10px rgba(255, 216, 168, .55); }
+  @keyframes stream { to { transform: translateY(-50%); } }
+
+  /* ── C · 高冲击（破系统）───────────────────────────────────── */
+  .c { background: var(--vermillion); color: #141414; display: grid; grid-template-rows: 1fr auto; padding: clamp(24px, 5vw, 72px); overflow: hidden; }
+  .c .top { display: grid; align-content: space-between; }
+  .c h1 { margin: 0; font: 700 clamp(4rem, 15vw, 13rem)/0.84 var(--sans); letter-spacing: -0.055em; }
+  .c h1 span { display: block; animation: rise 700ms var(--ease) both; }
+  .c h1 span:nth-child(2) { animation-delay: 90ms; }
+  .c .rule { display: block; height: clamp(14px, 2.2vw, 30px); margin: clamp(16px, 2vw, 28px) 0; background: #141414; animation: wipe 800ms var(--ease) both 180ms; transform-origin: left; }
+  .c .rule.short { width: 34%; }
+  .c .copy { font: 500 clamp(16px, 1.6vw, 22px)/1.4 var(--sans); max-width: 30ch; animation: rise 700ms var(--ease) both 260ms; }
+  .c .form { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: end; padding-top: 28px; border-top: 2px solid #141414; animation: rise 700ms var(--ease) both 340ms; }
+  .c label { display: block; font: 500 13px/18px var(--sans); margin-bottom: 8px; }
+  .c .input { height: 52px; border: 0; border-bottom: 2px solid #141414; border-radius: 0; background: transparent; color: #141414;
+              font: 500 20px/28px var(--sans); padding: 0; }
+  .c .input::placeholder { color: rgba(20, 20, 20, .55); }
+  .c .input:focus-visible { outline: 0; border-bottom-width: 4px; }
+  .c .go { height: 52px; padding: 0 28px; border: 2px solid #141414; border-radius: 0; background: #141414; color: var(--vermillion);
+           font: 600 16px/24px var(--sans); cursor: pointer; transition: transform 160ms var(--ease); }
+  .c .go:hover { transform: translateX(4px); }
+  .c .go:focus-visible { outline: 3px solid #141414; outline-offset: 3px; }
+  @keyframes rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+  @keyframes wipe { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+  @media (max-width: 860px) {
+    .b { grid-template-columns: 1fr; }
+    .b .right { border-top: 1px solid var(--line); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .b .rows { animation: none; }
+    .c h1 span, .c .rule, .c .copy, .c .form { animation: none; }
+    .c .go { transition: none; }
+    .c .go:hover { transform: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- A ─────────────────────────────────────────────────────────── -->
+<section class="sheet">
+  <div class="caption">
+    <b>A · 现状</b>
+    <span>今天实现的样子：居中一张卡，标识 36px，标题 26px。</span>
+    <span class="tag keep">守全部规则</span>
+  </div>
+  <div class="a">
+    <div>
+      <div class="card">
+        <div class="head">
+          <span class="logo">
+            <svg width="36" height="36" viewBox="0 0 24 24" aria-hidden="true">
+              <rect width="24" height="24" rx="5" fill="#222831" stroke="#F4F1EA" stroke-opacity=".22" stroke-width=".8"/>
+              <rect x="4.4" y="6.4" width="10.2" height="2.7" rx=".8" fill="#F4F1EA" opacity=".55"/>
+              <rect x="3" y="10.65" width="18" height="2.7" rx=".8" fill="#E5482C"/>
+              <rect x="4.4" y="14.9" width="7.6" height="2.7" rx=".8" fill="#F4F1EA" opacity=".55"/>
+            </svg>
+          </span>
+          <h1>Culprit</h1>
+          <p class="tag-line">集群驾驶舱</p>
+        </div>
+        <label class="field"><span>用户名</span><input class="input" type="text" placeholder="sre@team"></label>
+        <label class="field"><span>访问令牌</span><input class="input" type="password" placeholder="••••••••"></label>
+        <button class="btn" type="button">登录</button>
+      </div>
+      <div class="prefs"><span>主题</span><span>语言</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- B ─────────────────────────────────────────────────────────── -->
+<section class="sheet">
+  <div class="caption">
+    <b>B · 系统内加码</b>
+    <span>同一套 token，一处改动：把品牌标志那三道涂黑条放大成主角，右侧接一条真的日志流。动效只有「数据在流动」一种，悬停即停。</span>
+    <span class="tag keep">守全部规则</span>
+    <span class="tag keep">登录页不在值班路径上</span>
+  </div>
+  <div class="b">
+    <div class="left">
+      <span class="mark">
+        <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="4.4" y="6.4" width="10.2" height="2.7" rx=".8" fill="#F4F1EA" opacity=".55"/>
+          <rect x="3" y="10.65" width="18" height="2.7" rx=".8" fill="#E5482C"/>
+          <rect x="4.4" y="14.9" width="7.6" height="2.7" rx=".8" fill="#F4F1EA" opacity=".55"/>
+        </svg>
+      </span>
+      <h1>Culprit</h1>
+      <p class="sub">集群驾驶舱。它不告诉你哪里忙，它告诉你先看谁。</p>
+      <div class="form">
+        <label class="field"><span>用户名</span><input class="input" type="text" placeholder="sre@team"></label>
+        <label class="field"><span>访问令牌</span><input class="input" type="password" placeholder="••••••••"></label>
+        <button class="btn" type="button">登录</button>
+      </div>
+    </div>
+    <div class="right">
+      <div class="bars" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div class="stream" role="img" aria-label="一条正在流动的日志，其中一条错误被灯照亮">
+        <div class="rows">
+          <div class="row ok"><span class="t">08:14:02</span><span class="lv"><i class="cell"></i>INFO</span><span class="msg">service ready</span></div>
+          <div class="row bad"><span class="cursor"></span><span class="t">08:14:04</span><span class="lv"><i class="cell"></i>ERROR</span><span class="msg">connection refused 10.4.2.17:5432</span></div>
+          <div class="row ok"><span class="t">08:14:05</span><span class="lv"><i class="cell"></i>INFO</span><span class="msg">retry scheduled in 2s</span></div>
+          <div class="row warn"><span class="t">08:14:06</span><span class="lv"><i class="cell"></i>WARN</span><span class="msg">readiness probe failed</span></div>
+          <div class="row ok"><span class="t">08:14:08</span><span class="lv"><i class="cell"></i>INFO</span><span class="msg">recovered</span></div>
+          <div class="row ok"><span class="t">08:14:09</span><span class="lv"><i class="cell"></i>INFO</span><span class="msg">span=7943b18c done</span></div>
+          <!-- 第二遍：让循环无缝 -->
+          <div class="row ok"><span class="t">08:14:02</span><span class="lv"><i class="cell"></i>INFO</span><span class="msg">service ready</span></div>
+          <div class="row bad"><span class="t">08:14:04</span><span class="lv"><i class="cell"></i>ERROR</span><span class="msg">connection refused 10.4.2.17:5432</span></div>
+          <div class="row ok"><span class="t">08:14:05</span><span class="lv"><i class="cell"></i>INFO</span><span class="msg">retry scheduled in 2s</span></div>
+          <div class="row warn"><span class="t">08:14:06</span><span class="lv"><i class="cell"></i>WARN</span><span class="msg">readiness probe failed</span></div>
+          <div class="row ok"><span class="t">08:14:08</span><span class="lv"><i class="cell"></i>INFO</span><span class="msg">recovered</span></div>
+          <div class="row ok"><span class="t">08:14:09</span><span class="lv"><i class="cell"></i>INFO</span><span class="msg">span=7943b18c done</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- C ─────────────────────────────────────────────────────────── -->
+<section class="sheet">
+  <div class="caption">
+    <b>C · 高冲击（破系统）</b>
+    <span>满屏朱红、巨型字、入场编排。冲击力最大，代价是它不再和其余页面是同一个产品。</span>
+    <span class="tag break">破 5 条规则</span>
+    <span class="tag break">颜色不再是信号</span>
+    <span class="tag break">入场编排</span>
+    <span class="tag break">渐变</span>
+    <span class="tag break">无圆角 / 粗边</span>
+  </div>
+  <div class="c">
+    <div class="top">
+      <div>
+        <h1><span>Culprit</span><span>names it.</span></h1>
+        <i class="rule"></i>
+        <i class="rule short"></i>
+      </div>
+      <p class="copy">它不告诉你哪里忙，它告诉你先看谁。</p>
+    </div>
+    <div class="form">
+      <label>用户名
+        <input class="input" type="text" placeholder="sre@team">
+      </label>
+      <button class="go" type="button">登录 →</button>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>

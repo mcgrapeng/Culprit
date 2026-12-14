@@ -212,6 +212,30 @@
        用 info 色相：它不是状态色，选中不是一种状态，是一个选择。 */
     --sel-row-bg: hsl(var(--info) / 0.14);
 
+    /*
+     * 交互态的深浅（Material 3 的 state layer）。
+     *
+     * **原来是写死颜色降透明度**：`hover:bg-muted/40` 在 18 处、`active:bg-muted/60`
+     * 在 9 处。实测那两个值在暗色板面上是 **1.06:1 / 1.35:1**，亮色板面上是
+     * **1.03:1** —— 311 行的 Pod 列表里鼠标划过，底色几乎不变。
+     *
+     * 根因不是数值小，是**它不相对底色**：`bg-muted/40` 是把一个写死的颜色降到
+     * 40%，落在地上、板上、内嵌区上得到三个不同的深浅（暗色 1.09 / 1.06 / 1.02）。
+     * 而交互态要回答的是「比它下面那一层亮多少」，不是「比某个固定颜色暗多少」。
+     *
+     * 现在换成**前景色叠加**（M3 的 state layer 做法）：叠 8% / 12% 的 --foreground，
+     * 落在哪个表面上都是同一个相对深浅（暗色 1.18–1.23 / 1.32–1.39，亮色 1.17 / 1.28），
+     * 而它确实比 1.06 看得见。
+     *
+     * 两个主题共用同一个 alpha：暗色下 --foreground 是近白（叠上去变亮），亮色下是
+     * 近黑（叠上去变深）—— 两者都是「离开底色一档」，不需要各写一套。
+     *
+     * 存完整颜色值而不是 alpha，所以提高对比度那一档能抬它（见下面 prefers-contrast
+     * 的覆盖），而 tailwind.config.js 里可以直接引用。
+     */
+    --state-hover-bg: hsl(var(--foreground) / 0.08);
+    --state-press-bg: hsl(var(--foreground) / 0.12);
+
     /* === Radius (统一) === */
     /* ponytail: 主半径 8px，Card 单独 12px，按钮/Badge 6px，Audit §1.3 */
     --radius: 0.5rem;                      /* 8px base — Button/Pill/Badge */
@@ -383,6 +407,11 @@
     --lamp-row-bg: hsl(var(--lamp) / 0.07);
     --lamp-glow: 0 0 10px hsl(var(--lamp) / 0.55);
     --sel-row-bg: hsl(var(--info) / 0.16);
+
+    /* 与亮色同一套 alpha：暗色下 --foreground 是近白，叠上去变亮；亮色下是近黑，
+       叠上去变深。两个主题都是「离开底色一档」。 */
+    --state-hover-bg: hsl(var(--foreground) / 0.08);
+    --state-press-bg: hsl(var(--foreground) / 0.12);
 
     color-scheme: dark;
   }
@@ -576,6 +605,9 @@
          现在在 token 层抬（见 --lamp-row-bg 的注释），组件里不再有覆盖。 */
       --lamp-row-bg: hsl(var(--warning) / 0.18);
       --sel-row-bg: hsl(var(--info) / 0.22);
+      /* 悬停/按下在默认下是 1.17 / 1.28 —— 读者明确要更高对比度时抬到 1.39 / 1.56。 */
+      --state-hover-bg: hsl(var(--foreground) / 0.14);
+      --state-press-bg: hsl(var(--foreground) / 0.2);
     }
     .dark {
       --border: var(--muted-foreground);
@@ -583,6 +615,8 @@
       --muted-foreground: 216 14% 78%;
       --lamp-row-bg: hsl(var(--lamp) / 0.14);
       --sel-row-bg: hsl(var(--info) / 0.2);
+      --state-hover-bg: hsl(var(--foreground) / 0.14);
+      --state-press-bg: hsl(var(--foreground) / 0.2);
     }
   }
 
@@ -727,7 +761,26 @@
     background-color: var(--lamp-row-bg);
   }
 
-  /* 「下一个」光标：贴在那一行左缘的一道暖光。 */
+  /*
+   * 「下一个」光标：贴在那一行左缘的一道暖光。
+   *
+   * **它点亮，而不是出现。** 原来它是 `v-if` 挂载的裸盒子 —— 光标从一行跳到
+   * 另一行时，旧行那根瞬间消失、新行那根瞬间出现，两次硬切。那道光是全产品
+   * 唯一的签名动作，而它跳过去的时候没有任何过程。
+   *
+   * 展开动画**不在这里**，而在 LogViewer 的 `flashFocus` 里用 Web Animations
+   * API 触发。写在 CSS 里会在每次挂载时重播 —— 而日志行是虚拟滚动的，光标
+   * 指向的那一行滚出缓冲区再滚回来就要重新挂载一次，于是每次滚回来灯都再亮
+   * 一遍。那不是动效，那是闪烁。
+   *
+   * 为什么不做真的位移（FLIP：旧行那根滑到新行那根的位置）：光标跳过去的同时
+   * 视口在滚动飞行中，两段动画叠在一起，起点终点都在变，反而是抖的。原地展开
+   * 不依赖任何位置，谁也带不歪它。
+   *
+   * `scaleY` 而不是 `height`：一屏 500 行、每行一个可能的实例，走 transform 只在
+   * 合成层，走 height 要每帧重排 —— 与 trace 竖条同一条理由（见 DESIGN.md 的
+   * Transform-Only Rule）。
+   */
   .next-cursor {
     position: absolute;
     left: 0;
@@ -736,6 +789,7 @@
     width: 3px;
     background-color: var(--lamp-ink);
     box-shadow: var(--lamp-glow);
+    transform-origin: center;
   }
 
   /* 同一道光标在严重度分布条上的刻度（那一行可能不在屏幕里）。 */

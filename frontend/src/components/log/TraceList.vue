@@ -26,7 +26,7 @@ function hhmm(ts: string): string {
     <li v-for="tr in traces" :key="tr.traceId">
       <button
         type="button"
-        class="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-sm text-left hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors ease-app dur-fast"
+        class="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-sm text-left hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors ease-app dur-fast"
         :title="tr.traceId"
         @click="emit('select', tr.traceId)"
       >
