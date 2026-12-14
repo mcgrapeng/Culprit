@@ -385,6 +385,19 @@ export function usePodLogs(opts: UsePodLogsOptions) {
       name0,
       null, tail,
     )
+    // 特性检测（04-P3-5）：构造器缺失 / 被企业策略禁用时 `new EventSource`
+    // 抛 ReferenceError —— unhandled rejection 弹一句 toast，而
+    // streaming=false + error=null 让状态机判成「已暂停」：面板在说「读者自己
+    // 按了暂停」的假话，读者去点「继续」，每点一次抛一次。
+    // 这类环境（嵌入式 webview、严格 CSP）仍能看历史回填 —— 那本身就是合理
+    // 的降级：能看历史，不能跟尾。
+    if (typeof EventSource === 'undefined') {
+      if (!alive || myGen !== gen) return
+      if (opts.streaming) opts.streaming.value = false
+      streaming.value = false
+      error.value = t('pod.logsDisconnected')
+      return
+    }
     es = new EventSource(url)
     streaming.value = true
     // 握手尚未确认 —— 见 `connected` 的注释。

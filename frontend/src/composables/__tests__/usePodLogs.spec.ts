@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { defineComponent, h, nextTick, ref, type Ref } from 'vue'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { normalizeStreamPayload, usePodLogs } from '../usePodLogs'
 import { getI18n } from '@/i18n'
 import { podsApi, logsApi } from '@/api/endpoints'
@@ -688,5 +688,27 @@ describe('usePodLogs — 硬断后的自动重连', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     await tick()
     expect(FakeES.instances, '终态被重连了').toHaveLength(1)
+  })
+})
+
+// 04-P3-5：EventSource 缺失时 `new EventSource` 抛 ReferenceError ——
+// unhandled rejection 弹 toast，而 streaming=false + error=null 让状态机
+// 判成「已暂停」：面板在说「读者自己按了暂停」的假话。
+describe('usePodLogs — 没有 EventSource', () => {
+  beforeEach(() => {
+    vi.stubGlobal('EventSource', undefined)
+    vi.spyOn(podsApi, 'historyLogs').mockResolvedValue(lines(3))
+  })
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  it('降级成「连接已断开」，不抛、不说「已暂停」', async () => {
+    const { api } = mountLogs(ref<string | null>('c1'), ref('ns'), ref('pod'))
+    await flushPromises()
+    await Promise.resolve()
+    expect(api.error.value, '没有 EventSource 时该说断开，不是「已暂停」').not.toBeNull()
+    expect(api.error.value).toContain('disconnected')
+    expect(api.streaming.value).toBe(false)
+    // 历史回填仍然可用 —— 这类环境（webview / 严格 CSP）能看历史。
+    expect(api.lines.value.length).toBeGreaterThan(0)
   })
 })

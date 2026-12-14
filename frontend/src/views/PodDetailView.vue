@@ -428,6 +428,11 @@ async function syncFavorite() {
 async function toggleFavorite() {
   const p = pod.value
   if (!p || favBusy.value) return
+  // 这次操作也占一个序号（04-P3-6）：syncFavorite 有守卫而这里没有 ——
+  // 取消收藏的请求挂起时读者点了「刷新」，watch(pod) 重置并重新同步成
+  // 「已收藏」，随后旧请求失败回滚成「未收藏」，而服务端事实是已收藏；
+  // 再点一次会重复创建。回滚必须只属于它自己那次操作。
+  const mySeq = ++favSeq
   const wasFavorited = favorited.value
   const previousId = favoriteId.value
   // 先变，再发请求。
@@ -436,6 +441,7 @@ async function toggleFavorite() {
   try {
     if (wasFavorited) {
       await favoritesApi.remove(previousId as number)
+      if (mySeq !== favSeq) return
       favoriteId.value = null
       toast.success(t('toast.favoriteDeleted'))
     } else {
@@ -443,20 +449,23 @@ async function toggleFavorite() {
         resource_type: 'pod', name: p.name, namespace: p.namespace,
         cluster: cluster.activeCluster ?? '', note: '',
       })
+      if (mySeq !== favSeq) return
       favoriteId.value = created.id
       toast.success(t('toast.favoriteAdded', { name: p.name }))
     }
   } catch (e: any) {
-    // 回滚到点击前的真实状态。
-    favorited.value = wasFavorited
-    favoriteId.value = previousId
+    if (mySeq === favSeq) {
+      // 回滚到点击前的真实状态。
+      favorited.value = wasFavorited
+      favoriteId.value = previousId
+    }
     // 走 readApiError，不直接读 `response.data.detail`：403 时后端给的是一个
     // 对象（{code, permission, message}），塞进 toast 会渲染出原始 JSON。
     // 这个文件里其他所有错误路径（useResource / useCachedFetch）都是这么做的，
     // 只有这一处漏了。
     toast.error(readApiError(e).message ?? t('state.error'))
   } finally {
-    favBusy.value = false
+    if (mySeq === favSeq) favBusy.value = false
   }
 }
 

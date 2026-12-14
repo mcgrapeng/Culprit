@@ -18,6 +18,7 @@ import { nodesApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useCachedFetch } from '@/composables/useCachedFetch'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
+import { onOnline } from '@/composables/useOnline'
 import { useStaleNotice } from '@/composables/useStaleNotice'
 import type { NodeOut } from '@/api/types'
 
@@ -80,6 +81,7 @@ async function load() {
 // 切回标签页补刷（03-P2-7）：这一页没有轮询，后台标签页会停更 —— 切走
 // 再回来，节点容量还是旧的且无提示。load 是静默形态（hydrate + 后台换）。
 useRefreshOnVisible({ refresh: () => load() })
+onOnline(() => load())
 
 onMounted(load)
 watch(() => cluster.activeCluster, load)
