@@ -116,10 +116,28 @@ test.describe('全功能走查（真实集群）', () => {
    *
    * 不能只等 `tbody tr`：加载骨架也是一行 tr（占位行有 200 多 px 高），
    * 量它会得出「密度没生效」这种假结论。等真数据行出现，或页面离开加载态。
+   *
+   * **还要等「不在重拉中」。** 服务端分页之后，点筛选 / 翻页是一次网络往返，
+   * 而重拉期间旧行**刻意留在屏上**（`usePodList` 的防闪屏设计，`table.stale-dim`
+   * 就是它的标记）。原来的「有行就过 + 固定 300ms」量到的是**上一页** ——
+   * 实测：点「只看待处理」后 0ms 是 `rows=20 stale=true`（旧行），50ms 才变成
+   * 3 行；给请求加 1500ms 延迟时旧行留到 1200ms。客户端过滤时代这个 300ms
+   * 成立（过滤是同步的），换成服务端往返后它不再成立。
+   *
+   * 先让两个 rAF：点击引发的 watcher 链（router.replace → computed →
+   * usePodList.load()）落地，`stale-dim` 才有机会出现 —— 否则「不在重拉中」
+   * 会在 watcher 触发**之前**就被判真，读到的还是旧行。
    */
   async function podRows(page: import('@playwright/test').Page) {
+    await page.evaluate(() => new Promise<void>((r) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => r()))
+    }))
+    await page.waitForFunction(
+      () => !document.querySelector('table.stale-dim'),
+      null,
+      { timeout: 8000 },
+    ).catch(() => {})
     await waitForPods(page)
-    await page.waitForTimeout(300)
     return page.locator('tbody tr').count()
   }
 
