@@ -80,7 +80,7 @@ function open(f: FavoriteOut) {
           >
             <ExternalLink :size="12" :stroke-width="1.75" />
           </Button>
-          <Button variant="ghost" size="sm" @click="remove(f.id)" :aria-label="t('favorites.delete')">
+          <Button variant="ghost" size="sm" @click="remove(f.id)" :aria-label="t('favorites.delete', { name: f.name })">
             <Trash2 :size="12" :stroke-width="1.75" />
           </Button>
         </div>

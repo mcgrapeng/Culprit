@@ -8,9 +8,15 @@
  * 后端提示词已经要求模型「List the most suspicious log lines verbatim」，所以
  * 答案里本来就有原文，而发出去的那份片段在客户端已知 —— 行号是客户端索引。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import MarkdownAnswer from '../MarkdownAnswer.vue'
+import { getI18n } from '@/i18n'
+
+const i18n = getI18n()
+
+beforeEach(() => { i18n.global.locale.value = 'zh-CN' })
+afterEach(() => { i18n.global.locale.value = 'zh-CN' })
 
 const EXCERPT = [
   '2026-01-01 00:00:01 INFO starting up',
@@ -21,7 +27,7 @@ const EXCERPT = [
 function render(text: string, excerpt = '') {
   return mount(MarkdownAnswer, {
     props: { text, excerpt },
-    global: { stubs: { RouterLink: RouterLinkStub } },
+    global: { stubs: { RouterLink: RouterLinkStub }, plugins: [getI18n()] },
   })
 }
 
@@ -102,6 +108,19 @@ describe('MarkdownAnswer — 引用角标可以点', () => {
     const w = render('`2026-01-01 00:00:02 ERROR OOMKilled container web`', EXCERPT)
     const badge = w.findAll('button').find((b) => b.text() === 'L2')!
     expect(badge.attributes('aria-label')).toContain('第 2 行')
+  })
+
+  // 08-P3-3：角标的 title / aria-label 曾经硬编码中文 —— 英文界面与读屏用户
+  // 拿到的是外语串（DESIGN.md 为术语解释立的同一条规矩）。
+  it('英文界面下角标的名字是英文，且带行号', () => {
+    // 注册的 locale 码是 'en-US'（i18n/index.ts 的 messages），不是 'en'。
+    i18n.global.locale.value = 'en-US'
+    const w = render('`2026-01-01 00:00:02 ERROR OOMKilled container web`', EXCERPT)
+    const badge = w.findAll('button').find((b) => b.text() === 'L2')!
+    const label = badge.attributes('aria-label') ?? ''
+    expect(label).toContain('line 2')
+    expect(label).not.toContain('第')
+    expect(badge.attributes('title')).toContain('Line 2')
   })
 
   // 10px 抬到 12px：DESIGN.md 的底线是「中文不使用 12px 以下的字号」，而它
