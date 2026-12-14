@@ -760,6 +760,11 @@ let stripDownY: number | null = null
 let stripMoved = false
 /** 越过阈值那一刻的 scrollTop —— 增量拖拽的基准。 */
 let dragStartTop = 0
+/**
+ * 当前拖拽的指针。整条链路（move / up）只认它 —— 第二根手指的 down 拦住了
+ * 还不够，它的 move 照样会驱动拖拽（实测；P2-12 的测试抓到的正是这一处）。
+ */
+let stripPointerId: number | null = null
 
 /**
  * 拖拽中。
@@ -798,7 +803,12 @@ function dragFromStrip(e: PointerEvent): void {
 }
 
 function onStripPointerDown(e: PointerEvent): void {
+  // 多指保护：拖拽中（或非主指针）再落指不重置基线 —— 分布条紧贴屏幕右缘，
+  // 390px 上另一根手指擦过它就会把滚动位置跳走（emil-design-eng 的
+  // multi-touch protection；01-P2-12）。
+  if (stripDragging.value || !e.isPrimary) return
   stripDragging.value = true
+  stripPointerId = e.pointerId
   stripDownY = e.clientY
   stripMoved = false
   dragStartTop = scrollEl.value?.scrollTop ?? 0
@@ -807,6 +817,9 @@ function onStripPointerDown(e: PointerEvent): void {
 }
 function onStripPointerMove(e: PointerEvent): void {
   if (!stripDragging.value || stripDownY === null) return
+  // 第二根手指的移动不驱动拖拽（按 pointerId 认主，不是按 isPrimary ——
+  // 后者只出现在 down 事件上）。
+  if (stripPointerId !== null && e.pointerId !== stripPointerId) return
   if (!stripMoved) {
     if (Math.abs(e.clientY - stripDownY) < STRIP_DRAG_THRESHOLD) return
     stripMoved = true
@@ -825,7 +838,10 @@ function onStripPointerUp(e: PointerEvent): void {
   const isRealUp = e.type === 'pointerup'
   const wasDragging = stripDragging.value
   const moved = stripMoved
+  // 第二根手指抬起不结束拖拽（主指针还按着）。
+  if (wasDragging && stripPointerId !== null && e.pointerId !== stripPointerId) return
   stripDragging.value = false
+  stripPointerId = null
   stripDownY = null
   stripMoved = false
   // 没越过阈值就松手 = 点击：跳到手指落点（点一下仍然立即到位）。
@@ -2070,7 +2086,10 @@ function flashFocus(key: string): void {
 // TDZ（实测：`ReferenceError: Cannot access 'focusKey' before initialization`，
 // 35 个用例全红）。和本文件里 `jsonCache` / `SEV_*` 那两处是同一个坑。
 watch(showStrip, (v) => {
-  if (!v) stripDragging.value = false
+  if (!v) {
+    stripDragging.value = false
+    stripPointerId = null
+  }
 })
 
 watch(groups, (gs) => {

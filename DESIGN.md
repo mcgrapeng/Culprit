@@ -328,6 +328,8 @@ components:
 
 **The No-Entrance-Choreography Rule.** 列表、卡片、页面都不做入场动画。日志面板的折叠行展开**没有动画**，而这是实测的结果：那里原来有一套 `.fade-fast-*`（opacity + max-height + transform），而它包的那个元素是 `class="contents"`，而 `display: contents` 不生成盒子 —— 三个声明全部无效（`max-height: 0` 下包装器高度不变、`transform` 解析成 `none`、`opacity: 0` 下子行照旧画出）。它从来没生效过，所以连同 `<Transition>` 一起删了，而不是留一套不生效的声明。
 
+**浮层打断的已知代价（登记，不修）。** `tailwindcss-animate` 的 `enter` 只有 `from`、`exit` 只有 `to`，另一端取 underlying 值 —— 所以在 200ms 进场 / 150ms 退场的窗口内打断（打开中按 Esc、退场中再打开）会先跳到完全态再走。键盘路径不受影响（`instant` 面板零动画）。这是 keyframes 的代价，只影响鼠标路径；真修要动四个基座换成 `transition` + `@starting-style`，而 200ms 窗口内的一次跳变不值得那份改动量。
+
 **The Reduced-Motion Rule.** `prefers-reduced-motion: reduce` 下做**三件事**（`main.css` 的实现）：① 过渡白名单只保留颜色与透明度（位移 / 缩放 / 变形一律去掉）；② 浮层的 `enter` / `exit` 与 `value-in` 在这个媒体查询里重定义为 opacity-only（状态反馈不消失，只去掉动的部分）；③ `animation-iteration-count` 压到 1 —— 只压时长不压迭代次数的话，无限动画会变成一圈的空转：画面不动，CPU 照转。**曾经的方案是全局压到 0.01ms**，它把新 ERROR 行的到达闪光这类状态反馈一起砍没了（回归过一次）；「更少、更温和、不是零」才是这条规则要的。JS 侧也有对应判断：日志滚动与 ERROR 行闪烁在 reduced motion 下改走瞬时 / 静态底色。
 
 ## Shapes

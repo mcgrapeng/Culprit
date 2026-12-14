@@ -46,3 +46,21 @@ describe('触屏输入框字号 16px', () => {
     expect(nodesView).toMatch(/pl-8 pr-8 h-8 text-xs coarse:h-9/)
   })
 })
+
+describe('根层不把下拉让给浏览器（01-P2-13）', () => {
+  it('html/body 是 overscroll-behavior: none', () => {
+    // Android Chrome 在文档根部下拉会触发整页刷新：正在看的事故现场没了。
+    // 内层滚动容器的 contain 管不到根部。
+    const code = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    const at = code.indexOf('overscroll-behavior: none')
+    expect(at, '根层没有封 overscroll').toBeGreaterThan(-1)
+    // 声明必须落在 html, body 选择器上（不是某个容器里）。
+    const before = code.slice(Math.max(0, at - 80), at)
+    expect(before).toMatch(/html,\s*body\s*\{/)
+  })
+
+  it('内层滚动容器照旧 contain（iOS 内层回弹是「到头了」的信号）', () => {
+    const code = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(code).toContain('overscroll-behavior: contain')
+  })
+})
