@@ -191,6 +191,23 @@ _RESERVED_EXTRA_KEYS = (
     # 把本该发到内网模型的内容发到厂商那边去 —— 而界面上那个地址
     # 仍然显示着内网地址。model 是 provider 自己的设置，不是透传项。
     "model",
+    # `custom_llm_provider` 同样决定目的地，而且比 `model` 更彻底。
+    #
+    # LiteLLM 用它选**哪个后端**（"openai" / "bedrock" / "vertex_ai" …），
+    # 而不同后端自己算端点：bedrock 的 URL 是
+    # `https://bedrock.<region>.amazonaws.com`，**根本不看 api_base**。
+    #
+    # 所以 extra={"custom_llm_provider": "bedrock"} 能把本该发到内网模型
+    # 的内容（连同 API key 和日志原文）发到 AWS 去 —— 而界面上那个地址
+    # 仍然显示着内网地址。它和 `model` 是同一类东西：目的地的一部分。
+    "custom_llm_provider",
+    # `mock_response` 让 litellm 直接返回一个假答案，不发请求。
+    # 它不是「provider 的设置」，是一条**测试用的旁路**：把它放进 extra，
+    # 面板上就会显示一个模型编出来的答案，而读者以为是模型说的。
+    "mock_response",
+    # `model_list` 是 litellm 的 router 配置——一整串端点的列表，等于
+    # 另一个 api_base。
+    "model_list",
     # The timeout is the guard that stops the server calling (and paying for)
     # a model long after the browser gave up. A passthrough may not set it
     # or widen it.

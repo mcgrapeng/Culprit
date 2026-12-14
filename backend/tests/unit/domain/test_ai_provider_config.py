@@ -89,8 +89,30 @@ def test_extra_may_not_override_the_validated_fields():
             _cfg(extra={key: "x"}).validate()
 
 
+def test_extra_may_not_choose_a_different_backend():
+    """`custom_llm_provider` 决定**哪个后端**，比 `model` 更彻底。
+
+    LiteLLM 用它选后端（"openai" / "bedrock" / "vertex_ai" …），而不同后端
+    自己算端点：bedrock 的 URL 是 `https://bedrock.<region>.amazonaws.com`，
+    **根本不看 api_base**。
+
+    所以 extra={"custom_llm_provider": "bedrock"} 能把本该发到内网模型的内容
+    （连同 API key 和日志原文）发到 AWS 去 —— 而界面上那个地址仍然显示着
+    内网地址。它和 `model` 是同一类东西：目的地的一部分。
+    """
+    for key in ("custom_llm_provider", "model_list", "mock_response"):
+        with pytest.raises(ValueError):
+            _cfg(extra={key: "x"}).validate()
+
+
 def test_extra_may_carry_provider_specific_settings():
     # The passthrough is still a passthrough for everything else.
+    #
+    # `api_version` is allowed on purpose: Azure builds its URL as
+    # api_base + "?api-version=…", so it changes a QUERY PARAMETER, not
+    # the host. Blocking it would break every Azure deployment for no
+    # security gain — the destination check is about where the request
+    # goes, and this does not move it.
     _cfg(extra={"api_version": "2024-02-01"}).validate()
 
 
@@ -98,3 +120,25 @@ def test_max_tokens_has_a_ceiling():
     _cfg(max_tokens=2048).validate()
     with pytest.raises(ValueError):
         _cfg(max_tokens=100_000).validate()
+
+
+def test_the_extra_guard_would_catch_a_real_violation():
+    """把保留名单改短，确认它真的会拦。
+
+    不靠「我读了一遍名单觉得它对」—— 让它面对一个已知的坏样本。
+    """
+    from app.domain import entities
+
+    original = entities.ai._RESERVED_EXTRA_KEYS
+    try:
+        entities.ai._RESERVED_EXTRA_KEYS = tuple(
+            k for k in original if k != "custom_llm_provider"
+        )
+        # 名字被放开了 → 不再报错。
+        _cfg(extra={"custom_llm_provider": "bedrock"}).validate()
+    finally:
+        entities.ai._RESERVED_EXTRA_KEYS = original
+
+    # 名单恢复后 → 又开始拦。
+    with pytest.raises(ValueError):
+        _cfg(extra={"custom_llm_provider": "bedrock"}).validate()
