@@ -11,7 +11,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.infrastructure.auth import session as session_store
-from app.infrastructure.config.settings import REMOVED_HOST_IDENTITY, get_settings
+from app.infrastructure.config.settings import REMOVED_HOST_IDENTITY, get_settings, is_open_mode
 from app.infrastructure.k8s.client.pool import (
     CredentialUnavailableError,
     UnknownContextError,
@@ -32,10 +32,39 @@ log = get_logger("main")
 _removed_host_identity = REMOVED_HOST_IDENTITY
 _settings = get_settings()
 
-if not _settings.teleport_configured and not _settings.api_token:
+# ponytail: 告警条件就是 `is_open_mode()`，不是「Teleport 没配」。
+#
+# 之前这里写的是 `not teleport_configured and not api_token` —— 于是
+# `TELEPORT_PROXY` 设了、`AUTH_PROVIDER` 留空的时候**不告警**，而那正是
+# API 真正无鉴权的部署：is_open_mode() 看的是 `auth_provider or api_token`，
+# 两者一个都没有 = 开放模式。
+#
+# 这个错位的后果不是「多了一条日志」：设了 TELEPORT_PROXY 的运维看到的是
+# 「认证配好了」，实际跑的是裸奔的 API —— 任何人都能列 Pod、读日志、连自己
+# 指定的模型端点。告警必须跟着真正的开关走。
+#
+# 顺带一句：开放模式的 dev 身份解析成 `user` 角色（有 ai.manage / pods.logs，
+# 没有 roles.manage / users.manage），不是 admin —— 见 dependencies.py。
+def open_mode_warning_needed() -> bool:
+    """Whether the "the API is unauthenticated" warning must be emitted.
+
+    **The single source of truth is `is_open_mode()`** — the same function
+    the auth guard reads. A warning that disagrees with the guard is worse
+    than no warning: it tells the operator the opposite of the truth.
+
+    The condition used to be `not teleport_configured and not api_token`,
+    which looked at Teleport and ignored `AUTH_PROVIDER` entirely. So a
+    deployment with `TELEPORT_PROXY` set and `AUTH_PROVIDER` empty — which
+    is exactly the open-mode deployment — said nothing, while the API
+    answered every anonymous caller.
+    """
+    return is_open_mode()
+
+
+if is_open_mode():
     log.warning(
         "auth.open_mode",
-        hint="API is unauthenticated: set API_TOKEN or TELEPORT_* to require login",
+        hint="API is unauthenticated: set AUTH_PROVIDER or API_TOKEN to require login",
     )
 
 # How often expired login sessions are reaped. Each one holds a private
