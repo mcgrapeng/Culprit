@@ -78,3 +78,40 @@ describe('刷新时的整块降透明度用的是 .stale-dim', () => {
     expect(podListView).toContain('stale-dim')
   })
 })
+
+// 02-P2-14：日志面板的两处 hover 反馈要包在 hover 能力查询里。
+//
+// tailwind 的 `future.hoverOnlyWhenSupported` 不覆盖 `group-hover:` 变体
+// （它是 `.group:hover &`，不走 pseudoVariants 表）—— iOS 把点一下当 sticky
+// hover：点折叠行，250ms 后 320–640px 的预览浮层出现并粘着不走；点 trace
+// 竖条，1.5 倍宽常驻。
+describe('日志面板的 hover 门禁', () => {
+  const logViewer = readFileSync(resolve('src/components/log/LogViewer.vue'), 'utf8')
+
+  it('fold-tip 的 hover 规则在 (hover: hover) 块内', () => {
+    // 带花括号 —— 源码里有注释也在提这个名字（`.fold-row:hover .fold-tip`），
+    // 裸 indexOf 会先撞上注释而不是规则。
+    const at = logViewer.indexOf('.fold-row:hover .fold-tip {')
+    expect(at, 'fold-tip 的 hover 规则不见了').toBeGreaterThan(-1)
+    const before = logViewer.slice(Math.max(0, at - 400), at)
+    // 最近的一个媒体查询必须是 hover 能力查询，且它还没闭合。
+    const lastMedia = before.lastIndexOf('@media (hover: hover) and (pointer: fine)')
+    expect(lastMedia, 'hover 规则没包在能力查询里').toBeGreaterThan(-1)
+    expect(before.slice(lastMedia)).not.toContain('\n}')
+  })
+
+  it('trace 竖条的 hover 反馈走 CSS 门禁，类名里不再有 group-hover:', () => {
+    expect(logViewer).not.toContain('group-hover:scale-x-150')
+    expect(logViewer).not.toContain('group-hover:opacity-100')
+    const at = logViewer.indexOf('.group:hover .trace-visual {')
+    expect(at, 'trace 的 hover 规则不见了').toBeGreaterThan(-1)
+    const before = logViewer.slice(Math.max(0, at - 400), at)
+    expect(before.lastIndexOf('@media (hover: hover) and (pointer: fine)')).toBeGreaterThan(-1)
+  })
+
+  it('键盘 focus-visible 的路径不受门禁影响（Tab 是完成的动作）', () => {
+    // 门禁不能误伤键盘：两条 focus-visible 规则都还在门外。
+    expect(logViewer).toContain('.fold-row:focus-visible .fold-tip')
+    expect(logViewer).toContain('group-focus-visible:scale-x-150')
+  })
+})

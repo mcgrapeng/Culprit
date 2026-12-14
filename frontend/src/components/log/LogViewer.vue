@@ -2534,10 +2534,15 @@ function formatJsonLines(line: LogLineOut): JsonLineHtml[] {
 //
 // 这根竖条在一屏 500 行里最多有 500 个实例，所以它每帧的代价不是一次，
 // 是五百次。
+//
+// hover 反馈不走 `group-hover:` 类（02-P2-14）：tailwind 的
+// `hoverOnlyWhenSupported` 门禁不覆盖 `group-hover:` 变体（它是 `.group:hover &`，
+// 不走 pseudoVariants 表）—— iOS 的 sticky hover 会让点过的竖条常驻 1.5 倍宽。
+// 规则改写在 <style> 里、包进 `(hover: hover) and (pointer: fine)`。
 const TRACE_HIT_CLASS =
   'group absolute left-0 top-1/2 -translate-y-1/2 h-6 w-6 z-10 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background'
 const TRACE_VISUAL_CLASS =
-  'absolute left-[3px] top-0 bottom-0 w-1 origin-left group-hover:scale-x-150 group-focus-visible:scale-x-150 opacity-50 dark:opacity-40 group-hover:opacity-100 group-focus-visible:opacity-100 transition-[transform,opacity] ease-app dur-fast rounded-full'
+  'trace-visual absolute left-[3px] top-0 bottom-0 w-1 origin-left group-focus-visible:scale-x-150 opacity-50 dark:opacity-40 group-focus-visible:opacity-100 transition-[transform,opacity] ease-app dur-fast rounded-full'
 
 // ponytail: 1.2em = 2 monospace chars at our font; gradient draws a 1px line
 // at the right edge of each tile, visually marking indent boundaries without
@@ -4124,9 +4129,18 @@ const helpRows = computed(() => [
 .fold-tip {
   display: none;
 }
-.fold-row:hover .fold-tip {
-  display: flex;
-  animation: fold-tip-reveal 1ms 250ms both;
+/*
+  触屏门禁（02-P2-14）：iOS 把点一下当成 sticky hover —— 点一个折叠行，
+  行展开的同时 250ms 后 320–640px 的预览浮层出现并粘着不走，正好盖住刚
+  展开要读的那几行，直到再点别处。而 iPad（>=768px）走的是桌面布局，这条
+  规则在它上面同样会中招。键盘 `:focus-visible` 留在门外：Tab 是完成的
+  动作，不是 hover。
+*/
+@media (hover: hover) and (pointer: fine) {
+  .fold-row:hover .fold-tip {
+    display: flex;
+    animation: fold-tip-reveal 1ms 250ms both;
+  }
 }
 .fold-row:focus-visible .fold-tip {
   display: flex;
@@ -4134,6 +4148,19 @@ const helpRows = computed(() => [
 @keyframes fold-tip-reveal {
   from { visibility: hidden; }
   to { visibility: visible; }
+}
+
+/*
+  trace 竖条的 hover 反馈（02-P2-14）：包在 `(hover: hover) and (pointer: fine)`
+  里。tailwind 的 `hoverOnlyWhenSupported` 不覆盖 `group-hover:` 变体（它是
+  `.group:hover &`，不走 pseudoVariants 表），所以类名里写不了门禁 —— iOS 的
+  sticky hover 会让点过的竖条常驻 1.5 倍宽。
+*/
+@media (hover: hover) and (pointer: fine) {
+  .group:hover .trace-visual {
+    transform: scaleX(1.5);
+    opacity: 1;
+  }
 }
 
 /* ponytail: 折叠行的展开 / 收起 —— **没有动画，而这是实测的结果**。
