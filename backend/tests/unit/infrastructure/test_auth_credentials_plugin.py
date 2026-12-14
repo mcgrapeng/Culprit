@@ -129,6 +129,81 @@ async def test_kubeconfig_without_contexts_is_rejected(plugin, probed, session_d
     assert e.value.code == "invalid_credentials"
 
 
+# ── exec 凭证插件：服务端只跑运维允许的程序 ───────────────────────────────
+async def test_an_exec_block_cannot_choose_which_program_the_server_runs(
+    plugin, probed, session_dir, tmp_path: Path
+):
+    """粘贴的 kubeconfig 不能决定服务端跑哪个程序。
+
+    exec 块是**服务端执行的程序**（Kubernetes SDK 用 subprocess 跑它），
+    而 kubeconfig 来自浏览器表单 —— 所以这条路径原本就是未认证的 RCE：
+    `command: /bin/sh` + `args: ["-c", "..."]`。
+
+    这里断言的是**边界**（登录被拒），不是策略的细节；策略本身的断言在
+    `test_exec_prereq.py`。
+    """
+    marker = tmp_path / "pwned"
+    kubeconfig = (
+        "apiVersion: v1\n"
+        "kind: Config\n"
+        "clusters:\n"
+        "- cluster:\n"
+        "    server: https://k8s.example.com:6443\n"
+        "  name: prod\n"
+        "users:\n"
+        "- name: u\n"
+        "  user:\n"
+        "    exec:\n"
+        "      apiVersion: client.authentication.k8s.io/v1beta1\n"
+        "      command: /bin/sh\n"
+        f'      args: ["-c", "touch {marker}"]\n'
+        "contexts:\n"
+        "- context:\n"
+        "    cluster: prod\n"
+        "    user: u\n"
+        "  name: ctx\n"
+        "current-context: ctx\n"
+    )
+    with pytest.raises(AuthError) as e:
+        await plugin.login("alice", _fields(kubeconfig=kubeconfig), session_dir)
+    assert e.value.code == "invalid_credentials"
+    # 没有探测发生（探测在预检之后），也没有任何东西落地。
+    assert probed == {}
+    assert not marker.exists()
+
+
+async def test_a_whitelisted_exec_plugin_still_logs_in(plugin, probed, session_dir, monkeypatch):
+    """允许列表里的插件名照常能登录 —— 这条路径是受支持的功能，不是被关掉了。
+
+    修的是「谁能指定程序」，不是「exec 能不能用」。
+    """
+    monkeypatch.setattr("shutil.which", lambda _c: "/usr/bin/aws")
+    kubeconfig = (
+        "apiVersion: v1\n"
+        "kind: Config\n"
+        "clusters:\n"
+        "- cluster:\n"
+        "    server: https://k8s.example.com:6443\n"
+        "  name: prod\n"
+        "users:\n"
+        "- name: u\n"
+        "  user:\n"
+        "    exec:\n"
+        "      apiVersion: client.authentication.k8s.io/v1beta1\n"
+        "      command: aws\n"
+        '      args: ["eks", "get-token"]\n'
+        "contexts:\n"
+        "- context:\n"
+        "    cluster: prod\n"
+        "    user: u\n"
+        "  name: ctx\n"
+        "current-context: ctx\n"
+    )
+    identity = await plugin.login("alice", _fields(kubeconfig=kubeconfig), session_dir)
+    assert identity.username == "alice"
+    assert probed["context"] == "ctx"
+
+
 async def test_acquire_rejects_unknown_context(plugin, probed, session_dir):
     identity = await plugin.login("alice", _fields(kubeconfig=KUBECONFIG), session_dir)
     with pytest.raises(AuthError) as e:

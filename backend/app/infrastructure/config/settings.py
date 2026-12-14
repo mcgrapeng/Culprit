@@ -62,6 +62,19 @@ class Settings(BaseSettings):
     # 才显式打开。
     credentials_allow_http: bool = False
 
+    # `credentials` 插件：kubeconfig 里 exec 凭证插件的**绝对路径**允许落在
+    # 哪些目录里（逗号分隔）。
+    #
+    # kubeconfig 里的 exec 块是服务端要执行的程序 —— 而 kubeconfig 通常来自
+    # 浏览器表单，所以「谁决定服务端跑什么」必须收在运维手里。插件**名**由
+    # 内置白名单管（aws / gke-gcloud-auth-plugin / kubelogin / tsh …），这里
+    # 管的是**位置**：绝对路径只有在这些目录里才放行，否则 `/tmp/...`、`/bin/sh`
+    # 这类路径就绕开了 PATH 的约束。
+    #
+    # 留空 = 只接受插件名（服务端从 PATH 找）。装了插件但路径不在白名单目录
+    # 的部署，把目录加进来即可。
+    credentials_exec_bin_dirs: str = ""
+
     # AI provider 的 api_base 默认必须是 https（loopback 除外）。打开这个开关
     # 等于接受「API key 和日志原文明文过网」—— 只在模型前面确实没有 TLS 监听
     # 的实验环境用。
@@ -121,6 +134,11 @@ class Settings(BaseSettings):
     def admin_user_list(self) -> list[str]:
         """Usernames that are always granted the admin role."""
         return [u.strip() for u in self.admin_users.split(",") if u.strip()]
+
+    @property
+    def credentials_exec_bin_dir_list(self) -> list[str]:
+        """Directories an absolute exec-plugin path may live in."""
+        return [d.strip() for d in self.credentials_exec_bin_dirs.split(",") if d.strip()]
 
     @property
     def teleport_configured(self) -> bool:
