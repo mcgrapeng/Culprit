@@ -635,7 +635,7 @@ const recentActivity = computed(() => {
       <div v-if="heroAction" class="relative flex items-stretch border-b border-border lamp-row">
         <router-link
           :to="heroAction.link"
-          class="relative flex flex-1 min-w-0 items-center gap-3 px-4 py-3 transition-colors ease-app dur-fast hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring after:absolute after:inset-0 after:content-[''] max-sm:flex-wrap"
+          class="relative flex flex-1 min-w-0 items-center gap-3 px-4 py-4 transition-colors ease-app dur-fast hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring after:absolute after:inset-0 after:content-[''] max-sm:flex-wrap"
         >
           <!--
             窄屏两行，不是挤成一团。
@@ -694,7 +694,7 @@ const recentActivity = computed(() => {
         v-for="(item, i) in restItems"
         :key="i"
         :to="item.link"
-        class="flex items-center gap-3 px-4 py-2.5 border-b border-border transition-colors ease-app dur-fast hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        class="flex items-center gap-3 px-4 py-2 border-b border-border transition-colors ease-app dur-fast hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span
           class="acuity-cell"

@@ -777,7 +777,7 @@ function searchByName() {
 
     <!-- 事实条：重启次数 / 存在时间 / IP 这些关键事实之前全被收在默认折叠的
          「元数据」面板里，标题区只有 namespace · node。现在常驻一行。 -->
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1 border-b border-border shrink-0 text-xs">
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5 border-b border-border shrink-0 text-xs">
       <div class="flex items-baseline gap-1.5">
         <span class="text-muted-foreground">{{ t('pod.metaRestarts') }}</span>
         <!--
