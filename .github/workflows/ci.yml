@@ -24,7 +24,9 @@ env:
   # pnpm, not npm: package.json's own `build` script shells out to
   # `pnpm run types:check`, and pnpm-lock.yaml is the lockfile still being
   # maintained. `npm ci` would fail on that inner call.
-  PNPM_VERSION: '9'
+  #
+  # The pnpm *version* is not here — it lives in `frontend/package.json`'s
+  # `packageManager` field, and the action below reads it from there.
 
 jobs:
   # ── backend: unit + integration, including the ones that fork real servers ──
@@ -62,7 +64,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
-          version: ${{ env.PNPM_VERSION }}
+          # The version comes from `frontend/package.json`'s `packageManager`
+          # field — one source of truth, shared with every developer's
+          # corepack (which reads the same field).
+          #
+          # It used to be a hardcoded `9` here while the field did not exist.
+          # Then a developer on pnpm 12 got `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`
+          # on every `pnpm run`: pnpm 12 stopped reading the `pnpm` field in
+          # package.json (where the security overrides live), so it decided
+          # the lockfile was out of sync — when it was not.
+          #
+          # Pinning the version in the field rather than here means the local
+          # toolchain and CI cannot drift apart.
+          package_json_file: frontend/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -97,7 +111,8 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: ${{ env.PNPM_VERSION }}
+          # Same source as the frontend job above — see the comment there.
+          package_json_file: frontend/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
