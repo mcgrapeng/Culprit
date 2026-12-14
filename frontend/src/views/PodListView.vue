@@ -1214,9 +1214,22 @@ const emptyDescription = computed(() => {
         >
           <div class="flex items-start justify-between gap-2 mb-1">
             <div class="min-w-0 flex-1">
+              <!--
+                `min-h-6` —— 命中区。
+
+                这个按钮的名字是 `text-base`（16px），行高 20px，而 WCAG 2.5.8
+                的下限是 24px。它是**手机上进 Pod 详情的主要入口**，而 20px 的
+                命中区在拇指下是难点。
+
+                **`min-h-6` 而不是伪元素外扩** —— 命中区门禁量的是
+                `getBoundingClientRect()`，而伪元素不计入（CSS 里那条注释
+                记着这个坑）。要过门禁，盒子本身得够高。
+
+                名字文字仍是 16px，只是行盒高一点。
+              -->
               <button
                 type="button"
-                class="block w-full text-left font-mono text-base text-foreground truncate rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                class="block w-full min-h-6 text-left font-mono text-base text-foreground truncate rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 :aria-label="detailAriaLabel(row)"
                 @click.stop="open(row)"
               >{{ row.name }}</button>
