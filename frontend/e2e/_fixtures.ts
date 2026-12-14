@@ -67,11 +67,24 @@ export async function installApiMocks(page: Page) {
   // ── Pods LIST (exact: /api/v1/pods, not /pods/stats or /pods/{ns}/{name}) ──
   // The frontend sends to /api/v1/pods for listing. We pin this to the exact
   // path so it doesn't shadow /pods/stats or /pods/{ns}/{name}.
+  //
+  // **`scope_total` 与 `facets` 不是可选的。** 后端把这两个字段加进契约
+  // （`PodListOut`）之后，`PodListView` 的副标题直接读
+  // `data.scope_total.toLocaleString()` —— 少一个字段就是一次渲染崩溃，
+  // 而整个 Pods 页（连同它的行）就没了。
+  //
+  // 这里的数字按后端的 `_facets` 口径：两个 Pod 都健康（重启 3 次 < 提的
+  // 门槛 10），所以 `ok: 2`、其余 0、attention 0。
   await page.route(/\/api\/v1\/pods(\?.*)?$/, (route) =>
     route.fulfill({
       status: 200, contentType: 'application/json',
       body: JSON.stringify({
         total: 2,
+        scope_total: 2,
+        facets: {
+          status: { all: 2, error: 0, warning: 0, ok: 2 },
+          attention: 0,
+        },
         items: [
           { name: 'webapp-001', namespace: 'default', node: 'node-a',
             pod_ip: '10.0.0.1', phase: 'Running', reason: null, message: null,

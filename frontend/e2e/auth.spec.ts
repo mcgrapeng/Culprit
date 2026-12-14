@@ -35,8 +35,16 @@ async function installLoginRequiredMocks(page: Page) {
   await page.route('**/api/v1/namespaces**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
   )
+  // `scope_total` 与 `facets` 是契约的一部分（`PodListOut`）—— 少一个就是
+  // 一次渲染崩溃（副标题直接读 `scope_total.toLocaleString()`）。
   await page.route('**/api/v1/pods**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '{"total":0,"items":[]}' }),
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        total: 0, scope_total: 0, items: [],
+        facets: { status: { all: 0, error: 0, warning: 0, ok: 0 }, attention: 0 },
+      }),
+    }),
   )
   await page.route('**/api/v1/pods/stats**', (route) =>
     route.fulfill({
