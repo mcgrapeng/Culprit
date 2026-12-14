@@ -31,15 +31,15 @@ from app.infrastructure.auth.plugins.base import (
 from app.infrastructure.auth.exec_prereq import check_exec_prereqs
 from app.infrastructure.config.settings import get_settings
 from app.infrastructure.logging import get_logger
+from app.infrastructure.net.target_guard import (
+    TargetPolicy,
+    UnsafeTargetError,
+    check_target,
+)
 
 log = get_logger("auth.credentials")
 
 _KUBECONFIG_FILE = "kubeconfig.yaml"
-
-#: 云 metadata 就在 link-local 段里（169.254.169.254），IPv6 是 fe80::/10。
-_LINK_LOCAL_V4 = re.compile(r"^169\.254\.")
-_LINK_LOCAL_V6 = re.compile(r"^fe[89ab]", re.IGNORECASE)
-_METADATA_HOSTS = frozenset({"metadata.google.internal", "metadata", "instance-data"})
 
 #: ClusterSelectIn 允许的字符集；合成 context 名时把其余字符换成 '-'。
 _UNSAFE_CONTEXT_CHARS = re.compile(r"[^A-Za-z0-9._@:/-]")
@@ -62,7 +62,28 @@ def _context_name(raw: str) -> str:
     return out[:120]
 
 
-def _validate_server(raw: str) -> str:
+def _validate_server(raw: str, *, allow_private: bool | None = None) -> str:
+    """The API Server address from the login form.
+
+    Three gates, in order:
+
+    1. it must be an http(s) URL (a bare host gets `https://`),
+    2. plain http needs the operator's explicit opt-in — the Bearer Token
+       or password would otherwise cross the wire in cleartext,
+    3. the shared address gate: no cloud metadata, no link-local, and (by
+       default) no private address ranges either.
+
+    Gate 3 lives in `app.infrastructure.net.target_guard` because the same
+    three questions apply to the AI provider's `api_base` and to the
+    `server:` inside a pasted kubeconfig — and they were being answered
+    three different ways, which is how the pasted-kubeconfig path ended up
+    with no gate at all.
+
+    `allow_private` defaults to the operator's setting. The SSH-tunnel
+    plugin passes True: its target is an internal API server reached
+    *through* the bastion, so a private address is the normal case there
+    (and the tunnel's own encryption is what protects it).
+    """
     url = raw.strip()
     if "://" not in url:
         url = f"https://{url}"
@@ -71,15 +92,66 @@ def _validate_server(raw: str) -> str:
         raise AuthError("invalid_credentials", "API Server 地址必须是 http(s) 地址")
     if parsed.scheme == "http" and not get_settings().credentials_allow_http:
         raise AuthError("invalid_credentials", "服务端不允许明文 http，请改用 https")
-    host = (parsed.hostname or "").lower()
-    if not host:
-        raise AuthError("invalid_credentials", "API Server 地址缺少主机名")
-    # shortcut: literal addresses only — a hostname that resolves to
-    # 169.254.169.254 still passes. Upgrade to a resolve-then-check (and accept
-    # the TOCTOU window) if this ever fronts an untrusted user base.
-    if _LINK_LOCAL_V4.match(host) or _LINK_LOCAL_V6.match(host) or host in _METADATA_HOSTS:
-        raise AuthError("invalid_credentials", "该地址不允许连接")
+    if allow_private is None:
+        allow_private = get_settings().credentials_allow_private_network
+    try:
+        check_target(
+            url,
+            policy=TargetPolicy(
+                allow_private=allow_private,
+                label="API Server 地址",
+            ),
+        )
+    except UnsafeTargetError as e:
+        raise AuthError("invalid_credentials", str(e)) from None
     return url.rstrip("/")
+
+
+def _validate_kubeconfig_servers(kubeconfig_text: str) -> None:
+    """Check every `server:` in a pasted kubeconfig.
+
+    The pasted kubeconfig used to skip the address gate entirely — the
+    form path was checked and the paste path was not, so pasting a
+    kubeconfig was the easy way around. A kubeconfig is a list of
+    clusters, and the SDK will contact whichever one the session selects,
+    so every one of them has to pass.
+
+    The text is parsed the same way the SDK parses it (see
+    `app.infrastructure.auth.exec_policy` for why that matters), and the
+    raw file is still written verbatim — this only decides whether the
+    login is allowed to proceed.
+    """
+    import yaml
+
+    try:
+        doc = yaml.safe_load(kubeconfig_text)
+    except Exception:  # noqa: BLE001 — an unparsable kubeconfig is rejected later
+        return
+    if not isinstance(doc, dict):
+        return
+
+    servers: list[str] = []
+    for cluster in doc.get("clusters") or []:
+        if not isinstance(cluster, dict):
+            continue
+        body = cluster.get("cluster")
+        if not isinstance(body, dict):
+            continue
+        server = body.get("server")
+        if isinstance(server, str) and server.strip():
+            servers.append(server.strip())
+
+    for server in servers:
+        try:
+            check_target(
+                server,
+                policy=TargetPolicy(
+                    allow_private=get_settings().credentials_allow_private_network,
+                    label="kubeconfig 里的 API Server 地址",
+                ),
+            )
+        except UnsafeTargetError as e:
+            raise AuthError("invalid_credentials", str(e)) from None
 
 
 def _synth_kubeconfig(
@@ -217,6 +289,12 @@ class CredentialsPlugin:
 
         path = session_dir / _KUBECONFIG_FILE
         if kubeconfig:
+            # The pasted kubeconfig's `server:` entries are checked BEFORE it
+            # is written: the SDK will contact whichever cluster the session
+            # selects, so a kubeconfig pointing at a metadata endpoint is the
+            # same attack as typing that endpoint into the form — and the
+            # form path is gated. Both paths now go through the same gate.
+            _validate_kubeconfig_servers(raw_kubeconfig)
             # Written verbatim: the user's YAML is the credential, and rewriting
             # it (even just whitespace) is a way to get it subtly wrong.
             _write_private(path, raw_kubeconfig.encode())

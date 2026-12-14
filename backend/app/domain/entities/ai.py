@@ -5,6 +5,12 @@ from datetime import datetime
 from typing import Literal
 from urllib.parse import urlparse
 
+from app.domain.value_objects.target_address import (
+    TargetPolicy,
+    UnsafeTargetError,
+    check_literal,
+)
+
 ResourceType = Literal["pod", "node", "namespace"]
 
 # The one place plain HTTP is legitimate: a model server on this machine.
@@ -131,21 +137,40 @@ def _validate_api_base(api_base: str, *, allow_insecure: bool = False) -> None:
     `allow_insecure` is an operator's explicit opt-in for a model that has
     no TLS listener at all (a vLLM on a lab IP). It is deliberately not the
     default: the key and the log content then travel in cleartext.
+
+    **And the address itself is gated.** An api_base that points at a cloud
+    metadata endpoint is the same attack as one that points at a public
+    host: the server posts the API key and the cluster's log excerpts to
+    whatever address it is given. The shared address gate
+    (`app.domain.value_objects.target_address`) refuses metadata and
+    link-local targets unconditionally.
+
+    **Private address ranges stay allowed here on purpose.** The model
+    server is normally on the operator's own network — that is the whole
+    point of a self-hosted console. Unlike the credential plugin's API
+    server address (which arrives on an unauthenticated login form), this
+    one is set by someone who already holds `ai.manage`.
     """
     parsed = urlparse(api_base)
     host = (parsed.hostname or "").lower()
     if not host:
         raise ValueError("api_base must be an absolute https:// URL")
     if parsed.scheme == "https":
-        return
-    if parsed.scheme == "http" and host in _LOOPBACK_HOSTS:
-        return
-    if parsed.scheme == "http" and allow_insecure:
-        return
-    raise ValueError(
-        "api_base must use https:// (http:// is allowed only for "
-        "127.0.0.1, localhost or ::1)"
-    )
+        pass
+    elif parsed.scheme == "http" and host in _LOOPBACK_HOSTS:
+        pass
+    elif parsed.scheme == "http" and allow_insecure:
+        pass
+    else:
+        raise ValueError(
+            "api_base must use https:// (http:// is allowed only for "
+            "127.0.0.1, localhost or ::1)"
+        )
+    # The address gate: metadata and link-local are never a model server.
+    try:
+        check_literal(api_base, policy=TargetPolicy(allow_private=True, label="api_base"))
+    except UnsafeTargetError as e:
+        raise ValueError(str(e)) from None
 
 
 # `extra` is merged into the call kwargs LAST, so a key here can override
