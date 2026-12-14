@@ -168,6 +168,13 @@ async def test_filter_narrows_total_not_just_the_window():
     assert r.total == 1
 
 
+async def test_scope_total_is_the_range_not_the_filtered_set():
+    """副标题「筛后 N / 共 M」：M 是范围内总数，不受 status / attention 约束。"""
+    r = await uc().list_pods(None, None, "error", None, None, attention=True)
+    assert r.total == 1
+    assert r.scope_total == 5
+
+
 # ── 分面计数 ──────────────────────────────────────────────────────────────
 
 async def test_facets_count_within_the_other_facet():
