@@ -179,6 +179,10 @@ export default {
     densityLabel: 'Row density',
     largeListHint: '{count} pods loaded at once (the list is currently fetched whole and sorted/filtered in the browser)',
     viewDetail: 'View details for {name}',
+    // The verdict joins the accessible name — twenty buttons that all read
+    // 'View details for X' cannot tell a screen reader which pod needs a look
+    // (07-P2-21).
+    viewDetailWithVerdict: 'View details for {name}, {verdict}',
     containersReady: '{ready} of {total} containers ready',
     containerNotReady: 'running, but not ready',
     containerReady: 'ready',
