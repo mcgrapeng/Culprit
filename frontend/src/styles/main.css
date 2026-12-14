@@ -77,7 +77,7 @@
 
     /* === Muted (二级) === */
     --muted: 240 5% 96%;                   /* #F4F4F5 */
-    --muted-foreground: 240 5% 32%;        /* #52525B — 8.6:1 on bg, AA */
+    --muted-foreground: 240 5% 32%;        /* #4E4E56 — 8.6:1 on bg, AA */
 
     /* === Borders === */
     --border: 240 6% 90%;                  /* #E4E4E7 */
@@ -125,8 +125,8 @@
        （30% 时只有 4.39:1）。白底与 success-bg 上更宽裕。 */
     --success: 142 71% 29%;               /* #157E3C — 在 muted 上 4.68:1 */
     --success-foreground: 0 0% 100%;
-    --success-bg: 138 76% 97%;             /* #F0FDF4 */
-    --success-border: 142 86% 83%;         /* #BBF7D0 */
+    --success-bg: 138 76% 97%;             /* #F2FDF5 */
+    --success-border: 142 86% 83%;         /* #AEF9CA */
 
     /* ponytail: warning 降饱和度 + 改色相到琥珀 (从橙红 26°90% 改到 38°92%)，
        让 warning 不再撞 error 的红橙区。Audit §1.1。L=32% 保证
@@ -138,18 +138,18 @@
     --warning: 38 92% 31%;                 /* #986206 — 在 muted 上也 ≥4.5:1 */
     --warning-foreground: 0 0% 100%;
     --warning-bg: 48 100% 96%;             /* #FFFBEB */
-    --warning-border: 40 100% 80%;         /* #FED7AA */
+    --warning-border: 40 100% 80%;         /* #FFDD99 */
 
     /* 同理：#DC2626 在 muted 上只有 4.36:1。48% 亮度在 muted 上 4.77:1。 */
-    --error: 0 72% 48%;                    /* #D22222 — 在 muted 上也 ≥4.5:1 */
+    --error: 0 72% 48%;                    /* #D32222 — 在 muted 上也 ≥4.5:1 */
     --error-foreground: 0 0% 100%;
-    --error-bg: 0 86% 97%;                 /* #FEF2F2 */
-    --error-border: 0 86% 90%;             /* #FECACA */
+    --error-bg: 0 86% 97%;                 /* #FEF1F1 */
+    --error-border: 0 86% 90%;             /* #FBD0D0 */
 
-    --info: 217 91% 48%;                   /* #3066C4 — AA on white & info-bg (JSON keys) */
+    --info: 217 91% 48%;                   /* #0B60EA — AA on white & info-bg (JSON keys) */
     --info-foreground: 0 0% 100%;
-    --info-bg: 214 100% 97%;               /* #EFF6FF */
-    --info-border: 214 95% 93%;            /* #DBEAFE */
+    --info-bg: 214 100% 97%;               /* #F0F6FF */
+    --info-border: 214 95% 93%;            /* #DCEBFE */
 
     /* === ANSI 前景色（pod 日志里自带的颜色）===
        utils/ansiToHtml.ts 把 ANSI SGR 映射成 `text-ansi-*`，值在这里。
@@ -400,7 +400,7 @@
     --sidebar-ring: 210 20% 96%;
 
     /* 被灯照亮的那一行：分诊板上「现在该处理的那一个」。 */
-    --lamp: 33 100% 83%;                 /* #FFD9A8 */
+    --lamp: 33 100% 83%;                 /* #FFD8A8 */
     /* 暗色下灯条用 --lamp 本身（它足够亮），光晕才有「一道光」的读法。
        见亮色下那三个变量的注释。 */
     --lamp-ink: hsl(var(--lamp));

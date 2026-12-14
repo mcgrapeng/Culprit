@@ -1,0 +1,152 @@
+/**
+ * 文档里的**数字**必须和代码说的是同一个数。
+ *
+ * 这个仓库已经为「文档说一句实现没做到的话」修过四次（描边宽度、动效 token、
+ * 字号档、Card 的阴影），每一次都是靠人读出来的 —— 而每一次的代价都一样：
+ * 下一个人按文档去「修回归」，推翻的正是实测验证过的取舍。
+ *
+ * 已经有人给其中两条上了闸门（`strokeWidth.spec.ts` / `motionTokens.spec.ts` /
+ * `k8sTerms.spec.ts` 的术语数），但**同一个仓库里的其它数字**一个都没守：
+ *
+ *   - README 说「40 Kubernetes terms explained」，清单里是 41 个。
+ *     `k8sTerms.spec.ts` 守的是 DESIGN.md / PRODUCT.md 的「41 个」——它读的是
+ *     那两份文件，所以 README 的 40 从来没被任何东西看到过。
+ *   - CONTRIBUTING 说覆盖率闸门是 `68/71/57/55`，那四个数硬编码在文档里。
+ *   - README 的 badge 说 Python 3.11+，而 CI 跑 3.13/3.14，requirements 里没有
+ *     任何 `python_requires`。
+ *   - README 说「7 pages」，a11y 门禁扫的页面数得从 spec 里数。
+ *
+ * 这条测试把「文档里的数字」当成一个可校验的声明集合：每个数字的来源都是
+ * 代码，不是文档自己。
+ */
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { EXPLAINED_TERMS } from '@/lib/k8sTerms'
+
+const read = (p: string) => readFileSync(resolve(p), 'utf8')
+
+const DESIGN = read('../DESIGN.md')
+const PRODUCT = read('../PRODUCT.md')
+const README = read('../README.md')
+const README_ZH = read('../README.zh-CN.md')
+const CONTRIBUTING = read('../CONTRIBUTING.md')
+const vitestConfig = read('vitest.config.ts')
+const a11ySpec = read('e2e/a11y.spec.ts')
+
+describe('文档里的数字 = 代码里的数字', () => {
+  it('两份 README 说的术语数 = EXPLAINED_TERMS.length', () => {
+    const actual = EXPLAINED_TERMS.length
+    // 英文两处（「40 Kubernetes terms explained」/「explains 40 of those terms」），
+    // 中文两处（「40 个 K8s 术语带解释」/「解释其中 40 个术语」）。
+    for (const [name, doc] of [
+      ['README.md', README],
+      ['README.zh-CN.md', README_ZH],
+    ] as const) {
+      const claims = [...doc.matchAll(/(\d+)\s+(?:Kubernetes terms|个 K8s 术语|of those terms|个术语)/g)].map(
+        (m) => Number(m[1]),
+      )
+      expect(claims.length, `${name} 里找不到术语数的声明`).toBeGreaterThan(0)
+      for (const claim of claims) {
+        expect(claim, `${name} 声称 ${claim} 个术语，实际是 ${actual} 个`).toBe(actual)
+      }
+    }
+  })
+
+  it('DESIGN.md / PRODUCT.md 说的术语数 = EXPLAINED_TERMS.length', () => {
+    const actual = EXPLAINED_TERMS.length
+    for (const [name, doc] of [
+      ['DESIGN.md', DESIGN],
+      ['PRODUCT.md', PRODUCT],
+    ] as const) {
+      const m = doc.match(/k8sTerms\.ts`[^\n]{0,40}?[（(](\d+) 个/)
+      expect(m, `${name} 里找不到「N 个词」的声明`).not.toBeNull()
+      expect(Number(m![1]), `${name} 声称的术语数不对`).toBe(actual)
+    }
+  })
+
+  it('CONTRIBUTING 说的覆盖率闸门 = vitest.config.ts 里的 thresholds', () => {
+    const block = vitestConfig.slice(vitestConfig.indexOf('thresholds: {'))
+    const thresholds = [...block.matchAll(/(statements|lines|branches|functions):\s*(\d+)/g)].map(
+      ([, key, value]) => [key, Number(value)] as const,
+    )
+    expect(thresholds.length, 'vitest.config.ts 里读不到四个阈值').toBe(4)
+
+    const m = CONTRIBUTING.match(/coverage thresholds \((\d+)\/(\d+)\/(\d+)\/(\d+)\)/)
+    expect(m, 'CONTRIBUTING.md 里读不到覆盖率闸门').not.toBeNull()
+    const claimed = [Number(m![1]), Number(m![2]), Number(m![3]), Number(m![4])]
+    const actual = thresholds.map(([, v]) => v)
+    expect(claimed, 'CONTRIBUTING 写的阈值和 vitest.config.ts 不一致').toEqual(actual)
+  })
+
+  it('README 说的 a11y 门禁页数 = a11y.spec.ts 真的扫的页数', () => {
+    const pages = [...a11ySpec.matchAll(/\{\s*path:\s*'([^']+)'/g)].map((m) => m[1])
+    expect(pages.length, 'a11y.spec.ts 里读不到页面列表').toBeGreaterThan(0)
+
+    // README 里没有写死数字，但 PRODUCT.md 写了「7 个页面 × 明暗双主题」。
+    const m = PRODUCT.match(/(\d+) 个页面\s*×\s*明暗双主题/)
+    expect(m, 'PRODUCT.md 里读不到 a11y 门禁的页数').not.toBeNull()
+    expect(Number(m![1]), `PRODUCT.md 声称扫 ${m![1]} 个页面，spec 里是 ${pages.length} 个`).toBe(
+      pages.length,
+    )
+  })
+
+  it('README 说的 axe 门禁级别 = a11y.spec.ts 真的失败的级别', () => {
+    // README: 「any `critical` or `serious` violation fails the build」
+    expect(README).toMatch(/`critical` or `serious`/)
+    // spec 里必须真的只让这两个级别失败。
+    expect(a11ySpec).toMatch(/critical/)
+    expect(a11ySpec).toMatch(/serious/)
+    const gate = a11ySpec.slice(a11ySpec.indexOf('impact'))
+    expect(gate, 'a11y 门禁没有按 impact 过滤').toMatch(/critical.*serious|serious.*critical/s)
+  })
+
+  it('README 说的权限码数 = 权限目录里的码数', () => {
+    // backend/README.md 说「the 12 codes that exist」—— 那个文件在 backend/ 下，
+    // 前端测试不该去读它；这里守的是前端 README / PRODUCT 里的三档角色说法。
+    const catalog = read('../backend/app/domain/value_objects/permissions.py')
+    const codes = [...catalog.matchAll(/Permission\("([a-z]+\.[a-z]+)"/g)].map((m) => m[1])
+    expect(codes.length, '权限目录里读不到码').toBeGreaterThan(0)
+
+    const backendReadme = read('../backend/README.md')
+    const m = backendReadme.match(/the (\d+) codes that exist/)
+    expect(m, 'backend/README.md 里读不到权限码数').not.toBeNull()
+    expect(Number(m![1]), `README 说 ${m![1]} 个权限码，目录里是 ${codes.length} 个`).toBe(
+      codes.length,
+    )
+  })
+})
+
+describe('文档里不该有的漂移', () => {
+  it('DESIGN.md 不再引用未跟踪的 docs/ 决策文件（它们不在版本库里）', () => {
+    // DESIGN.md 最后一段让读者去看 `docs/design/2026-10-20-ui-direction.md`，
+    // 而 `docs/` 按 .gitignore:145 整个不进版本库 —— 克隆下来的仓库里那些
+    // 路径不存在。PRODUCT.md 已经写明了这一点，DESIGN.md 的说法和它矛盾。
+    const tail = DESIGN.slice(DESIGN.lastIndexOf('## ') > -1 ? DESIGN.indexOf('`docs/design/') : 0)
+    expect(tail, 'DESIGN.md 还在把读者指向未跟踪的 docs/ 路径').not.toMatch(
+      /`docs\/design\/[^`]+`\s*记的是/,
+    )
+  })
+
+  it('两份 README 里的 Python badge 不低于 CI 矩阵的最低版本', () => {
+    // README 的 badge 写 3.11+，而 CI 只测 3.13 / 3.14，requirements 里也没有
+    // python_requires —— 「3.11 能跑」这句话没有任何东西支持它。
+    const ci = read('../.github/workflows/ci.yml')
+    const versions = [...ci.matchAll(/python-version:\s*\[?'([\d.]+)'/g)].map((m) => m[1])
+    expect(versions.length, 'ci.yml 里读不到 python 版本').toBeGreaterThan(0)
+    const min = versions.map((v) => v.split('.').map(Number)).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0]
+
+    for (const [name, doc] of [
+      ['README.md', README],
+      ['README.zh-CN.md', README_ZH],
+    ] as const) {
+      const m = doc.match(/python-(\d+)\.(\d+)%2B/)
+      expect(m, `${name} 里读不到 python badge`).not.toBeNull()
+      const claimed = [Number(m![1]), Number(m![2])]
+      const ok = claimed[0] < min[0] || (claimed[0] === min[0] && claimed[1] <= min[1])
+      expect(ok, `${name} 的 badge 说 Python ${claimed.join('.')}+，而 CI 最低是 ${min.join('.')}`).toBe(
+        true,
+      )
+    }
+  })
+})

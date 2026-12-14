@@ -1,0 +1,338 @@
+/**
+ * 文档里那些「实测零命中」的禁令 —— 每一条都变成一条会红的断言。
+ *
+ * DESIGN.md 的 Anti-Patterns 一节自己写着「下面标『实测零命中』的都是扫过一遍
+ * 确认不存在的」。那句话是 2026-11 写的，而此后没有任何东西再扫一遍。文档里
+ * 的「零命中」是**一次快照**，不是一条规则：下一个人加一个 emoji，CI 全绿，
+ * 文档继续说零命中。
+ *
+ * 这里把快照变成闸门。形状和 `strokeWidth.spec.ts` / `fontScale.spec.ts` /
+ * `motionTokens.spec.ts` 一样（都是「文档说了 X，实现必须真的是 X」），区别是
+ * 这几条守的是**禁令**而不是 token。
+ *
+ * ## 扫描器必须先能分辨代码与注释
+ *
+ * 第一版直接按行 grep，七条全红 —— 而每一条红都是扫描器自己的错：注释里
+ * 解释「为什么不用 #000」被判成用了纯黑、`sans-serif` 被 `serif` 命中、
+ * 一枚图标的 `opacity-40` 被判成「用 opacity 做文字层级」。一个永远红的守卫
+ * 等于没有守卫（而且会把真正的违规淹掉）。所以每个扫描器都先剥掉注释，再
+ * 按它要守的东西收窄模式，并且每条都配一组「已知会误报」的样本。
+ */
+import { describe, expect, it } from 'vitest'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import ts from 'typescript'
+
+function sourceFiles(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    if (name === '__tests__' || name === 'node_modules') continue
+    const p = join(dir, name)
+    if (statSync(p).isDirectory()) sourceFiles(p, out)
+    else if (/\.(vue|ts|css)$/.test(name) && !name.endsWith('.d.ts')) out.push(p)
+  }
+  return out
+}
+
+const SOURCES = sourceFiles(resolve('src')).map((file) => ({
+  /** 相对 frontend/ 的路径，报错时能直接打开 */
+  file: file.slice(resolve('.').length + 1),
+  text: readFileSync(file, 'utf8'),
+}))
+
+const css = readFileSync(resolve('src/styles/main.css'), 'utf8')
+
+/**
+ * 剥掉注释，保留行号与列数。
+ *
+ * 注释是合法的：解释「为什么不用 #000」是这个仓库的写作习惯，而那句话正是
+ * 禁令存在的原因。所以扫的是**声明**，不是文本。
+ *
+ * ## 为什么用 TypeScript 的 scanner 而不是手写正则
+ *
+ * 手写那版（先逐行正则，再试字符状态机）连着错了两次，每次都把整个文件判成
+ * 违规：
+ *
+ *   1. 逐行正则看不到跨十几行的 `/* … *\/`，于是块注释**中间**那些行原样留下
+ *      —— 「100vh 在 iOS Safari 上是…」和「card #FFFFFF」都成了违规。
+ *   2. 字符状态机不认字符串，于是 `"http://127.0.0.1:8002"` 里的 `//` 开了个
+ *      注释，把后面半个文件全吃掉了 —— `v-html` 和 `FG` 表都「消失」了。
+ *
+ * `typescript` 已经是 devDependency，它的 scanner 知道字符串与注释的分别。
+ * 模板注释 `<!-- -->` 它不认（那是 HTML 不是 TS），单独补一道。
+ *
+ * 扫描器自身在 `describe('扫描器')` 里用已知样本验过：字符串里的 `//` 不开
+ * 注释、跨行块注释被整段剥掉、行号不变。
+ */
+function codeOnly(text: string): string {
+  const ranges: Array<[number, number]> = []
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    /* skipTrivia */ false,
+    ts.LanguageVariant.Standard,
+    text,
+  )
+  let tok: ts.SyntaxKind
+  while ((tok = scanner.scan()) !== ts.SyntaxKind.EndOfFileToken) {
+    if (
+      tok === ts.SyntaxKind.SingleLineCommentTrivia ||
+      tok === ts.SyntaxKind.MultiLineCommentTrivia
+    ) {
+      ranges.push([scanner.getTokenPos(), scanner.getTextPos()])
+    }
+  }
+  // 模板注释：TS scanner 不处理 HTML。
+  for (const m of text.matchAll(/<!--[\s\S]*?-->/g)) {
+    ranges.push([m.index!, m.index! + m[0].length])
+  }
+  // 保留换行（行号对得上），其余字符换成空格（列数也对得上）。
+  const out = text.split('')
+  for (const [a, b] of ranges) {
+    for (let i = a; i < b; i++) if (out[i] !== '\n') out[i] = ' '
+  }
+  return out.join('')
+}
+
+const CODE = SOURCES.map(({ file, text }) => ({ file, lines: codeOnly(text).split('\n') }))
+
+/** Lucide 图标：PascalCase 标签或带 `:size=`。图标上的 opacity 不是文字层级。 */
+const ICON_SIGNAL_RE = /<[A-Z]\w*|:size=/
+
+/** 命中时给出 `文件:行号 — 那行`，而不是一句「found N」。 */
+function hits(pattern: RegExp): string[] {
+  const out: string[] = []
+  for (const { file, lines } of CODE) {
+    lines.forEach((line, i) => {
+      if (pattern.test(line)) out.push(`${file}:${i + 1} — ${line.trim().slice(0, 110)}`)
+    })
+  }
+  return out
+}
+
+/** 断言一条禁令，并附上「扫描器没有误报」的证据。 */
+function expectBan(pattern: RegExp, label: string, falsePositives: string[] = []) {
+  const found = hits(pattern)
+  expect(found, `${label}：\n  ${found.join('\n  ')}`).toEqual([])
+  // 扫描器要认得真违规：把一条已知的坏样本喂进去，它必须命中。
+  expect(pattern.test(falsePositives[0] ?? ''), `扫描器认不出「${label}」的坏样本`).toBe(
+    falsePositives.length > 0,
+  )
+}
+
+describe('扫描器：先证明它没瞎，再让它守东西', () => {
+  // 这个 describe 里的每一条都对应上面某条禁令曾经的一次误报或漏报。
+  it('字符串里的 // 不开注释', () => {
+    const src = 'const u = "http://127.0.0.1:8002" // 真注释\nconst v = 1\n'
+    const code = codeOnly(src)
+    expect(code.split('\n')[0]).toContain('http://127.0.0.1:8002')
+    expect(code.split('\n')[0]).not.toContain('真注释')
+    expect(code.split('\n')[1]).toContain('const v = 1')
+  })
+
+  it('跨行块注释整段剥掉', () => {
+    const src = 'a(); /* 头\n中间 100vh\n尾 */ b();\n'
+    const code = codeOnly(src)
+    expect(code).not.toContain('100vh')
+    expect(code).toContain('a();')
+    expect(code).toContain('b();')
+  })
+
+  it('模板注释也剥掉', () => {
+    const src = '<div>\n<!-- v-html="x" -->\n<span />\n</div>\n'
+    expect(codeOnly(src)).not.toContain('v-html')
+  })
+
+  it('行号与列数不变', () => {
+    const src = 'a(); // c1\n/* c2\n c3 */ b();\n'
+    const code = codeOnly(src)
+    expect(code.split('\n').length).toBe(src.split('\n').length)
+    expect(code.indexOf('b();')).toBe(src.indexOf('b();'))
+  })
+
+  it('它真的在扫真实文件（而不是空数组）', () => {
+    expect(CODE.length, '源码文件列表是空的').toBeGreaterThan(100)
+    const logViewer = CODE.find(({ file }) => file.endsWith('components/log/LogViewer.vue'))
+    expect(logViewer, '找不到 LogViewer.vue').toBeDefined()
+    // 剥完注释之后，LogViewer 里仍然应该有 5 处 v-html 绑定 —— 如果是 0，
+    // 说明扫描器把半个文件吃掉了（第二版就是这么坏的）。
+    expect(logViewer!.lines.filter((l) => /v-html=/.test(l)).length).toBeGreaterThan(0)
+  })
+})
+
+describe('DESIGN.md 的禁令：实现里真的零命中', () => {
+  it('没有 emoji', () => {
+    // 只查源码，不查日志内容 —— pod 自己吐出来的 emoji 是原文，不是我们的。
+    // 注释已剥掉，所以「真实的 MCP 日志是 ℹ️ emoji 风格」那句说明不算。
+    expectBan(/[\p{Extended_Pictographic}\u{FE0F}]/u, '源码里出现了 emoji', ['const x = "🚀"'])
+  })
+
+  it('没有衬线体', () => {
+    // `sans-serif` 里的 `serif` 不算 —— 用否定回顾把 `sans-` 排除掉。
+    const pattern = /(?<!sans-)\bserif\b|Times New Roman|Georgia|Garamond|Palatino/
+    const found = hits(pattern)
+    expect(found, `出现了衬线体：\n  ${found.join('\n  ')}`).toEqual([])
+    expect(pattern.test('font-family: Georgia'), '认不出 Georgia').toBe(true)
+    expect(pattern.test('font-family: sans-serif'), 'sans-serif 被误判').toBe(false)
+  })
+
+  it('没有纯黑或纯白做表面与前景', () => {
+    expectBan(/#(?:000000|ffffff|000|fff)\b/i, '纯黑/纯白做表面或前景', ['color: #000000'])
+  })
+
+  it('没有霓虹 / 外发光阴影（--lamp-glow 是登记的例外）', () => {
+    expectBan(/drop-shadow\(|box-shadow:[^;]*\b0 0 \d+px (?!hsl\(var\(--lamp\))/, '装饰性发光', [
+      'box-shadow: 0 0 12px #ff00ff',
+    ])
+    // 例外必须真的存在，否则这条禁令会因为「唯一的例外也没了」而失去意义。
+    expect(css).toContain('--lamp-glow')
+  })
+
+  it('没有渐变文字', () => {
+    expectBan(/bg-clip-text|text-transparent/, '渐变文字', ['class="bg-clip-text text-transparent"'])
+  })
+
+  it('没有自定义鼠标光标', () => {
+    expectBan(/cursor:\s*url\(/, '自定义光标', ['cursor: url(/c.cur) 4 4'])
+  })
+
+  it('没有 AI 套话', () => {
+    expectBan(/\b(Elevate|Seamless|Unleash|Next-Gen)\b|无缝|赋能|下一代/, 'AI 套话', ['无缝体验'])
+  })
+
+  it('没有通用占位名', () => {
+    // `gpt-4o-mini` / `sk-...` / `https://api.openai.com/v1` 是真实格式示例，不是占位名。
+    expectBan(/John Doe|\bAcme\b|\bNexus\b/, '通用占位名', ['name: "John Doe"'])
+  })
+
+  it('没有假圆整数字', () => {
+    expectBan(/99\.99%/, '假圆整数字', ['uptime 99.99%'])
+  })
+
+  it('没有填充 UI 文案', () => {
+    expectBan(/Scroll to explore|Swipe down|向下滚动/, '填充文案', ['Scroll to explore'])
+  })
+
+  it('没有 <img>（唯一的图形是手绘 SVG 与 Lucide 图标）', () => {
+    expectBan(/<img\b/, '<img>', ['<img src="/x.png">'])
+  })
+
+  it('没有 >1px 的彩色左边框做卡片装饰', () => {
+    // 日志行的 severity 轨是登记的例外：它编码每一行的严重度，而行不是圆角卡片。
+    // 它在 LogViewer.vue 里，写成 `border-l-[3px]`。所以这条只扫其它文件。
+    const found: string[] = []
+    for (const { file, lines } of CODE) {
+      if (file.endsWith('components/log/LogViewer.vue')) continue
+      lines.forEach((line, i) => {
+        if (/border-l-\[(?:[2-9]|\d{2,})px\]/.test(line)) {
+          found.push(`${file}:${i + 1} — ${line.trim().slice(0, 110)}`)
+        }
+      })
+    }
+    expect(found, `出现了 >1px 的彩色左边框：\n  ${found.join('\n  ')}`).toEqual([])
+    // 而例外必须真的还在 LogViewer 里 —— 否则它就成了「没人用的例外」。
+    const logViewer = CODE.find(({ file }) => file.endsWith('components/log/LogViewer.vue'))
+    expect(logViewer!.lines.some((l) => /border-l-\[3px\]/.test(l))).toBe(true)
+  })
+})
+
+describe('DESIGN.md 的布局禁令', () => {
+  it('不用 100vh / h-screen（用 100dvh）', () => {
+    expectBan(/\b100vh\b|\bh-screen\b|\bmin-h-screen\b/, '100vh / h-screen', ['min-h-screen'])
+    // 而 dvh 必须真的在用，否则这条禁令的正面（用什么）没有落地。
+    expect(css).toContain('dvh')
+  })
+
+  it('没有 2xl: 响应式变体（2xl 只作为 container 的 screens 生效）', () => {
+    expectBan(/\b2xl:/, '2xl: 变体', ['class="2xl:grid-cols-3"'])
+  })
+
+  it('没有 13px 档，也没有低于 12px 的字号', () => {
+    expectBan(/text-\[(?:1[01](?:\.\d+)?|13)px\]/, '13px 档或低于 12px 的字号', ['text-[11px]'])
+  })
+
+  it('圆角只有 sm / md / card 三个名字', () => {
+    expectBan(/\brounded-(?:lg|xl|2xl|3xl)\b/, '配置里不存在的圆角名', ['rounded-lg'])
+  })
+
+  it('没有用 opacity 做文字层级', () => {
+    // 文档点名的反例是「`opacity-60` 的『×4 次』在暗色下只有 3.2:1」。禁令针对
+    // **文字**，而实现里 opacity 用在图标、禁用态、hover 过渡上都是合法的。
+    //
+    // 三个条件一起成立才算违规（缺一个都会误报）：
+    //   1. 载体是**文字元素**（span / p / div / td / li / h1–h6 / a / label …），
+    //      不是 PascalCase 组件、也没有 `:size=`（那是 Lucide 图标）。
+    //   2. 同一组里有**裸** `opacity-N` —— 带变体前缀（`disabled:` / `hover:` /
+    //      `group-hover:` / `data-*:`）的放行。
+    //   3. 同一组里有 `text-*` 颜色类（它是文字，且颜色类说明作者在表达层级）。
+    //
+    // 拿掉第一条就会把 `<CircleX class="mb-3 opacity-40 text-error" />` 判成
+    // 违规 —— 而那是一枚图标的淡出，不是文字层级。
+    const VARIANT = /(?:disabled|hover|focus|group-[\w-]+|data-\[[^\]]*\]|peer-[\w-]+):opacity-/
+    const TEXT_ELEMENT = /<(?:span|p|div|td|th|li|h[1-6]|a|label|button|small|strong|em|dd|dt)\b/
+    const ICON_SIGNAL = /<[A-Z]\w*|:size=/
+    const found: string[] = []
+    for (const { file, lines } of CODE) {
+      lines.forEach((line, i) => {
+        const chunks = line.match(/(?:class|:class)="[^"]*"/g) ?? []
+        for (const chunk of chunks) {
+          if (!TEXT_ELEMENT.test(line) || ICON_SIGNAL.test(line)) continue
+          const bare = chunk.replace(VARIANT, '').match(/(?<![\w:-])opacity-\d+/g) ?? []
+          if (bare.length === 0) continue
+          const hasText = /(?<![\w:-])text-(?:foreground|muted-foreground|error|warning|success|info|primary)(?![\w-])/.test(
+            chunk,
+          )
+          if (hasText) found.push(`${file}:${i + 1} — ${line.trim().slice(0, 110)}`)
+        }
+      })
+    }
+    expect(found, `用 opacity 做文字层级：\n  ${found.join('\n  ')}`).toEqual([])
+  })
+
+  it('扫描器认得出文档点名的那个反例（文字 + 裸 opacity）', () => {
+    // 不靠「我读了一遍扫描器觉得它对」：把文档里点名的形状直接喂进去。
+    const VARIANT = /(?:disabled|hover|focus|group-[\w-]+|data-\[[^\]]*\]|peer-[\w-]+):opacity-/
+    const bad = '<span class="text-muted-foreground opacity-60">×4 次</span>'
+    const bare = bad.replace(VARIANT, '').match(/(?<![\w:-])opacity-\d+/g) ?? []
+    expect(bare.length, '扫描器认不出裸 opacity').toBeGreaterThan(0)
+    // 而一枚图标不是违规。
+    const icon = '<CircleX :size="32" class="mb-3 opacity-40 text-error" />'
+    expect(ICON_SIGNAL_RE.test(icon), '图标没被识别出来').toBe(true)
+  })
+})
+
+describe('不可信文本：结构上不可能，而不是「大概没事」', () => {
+  it('v-html 只出现在 LogViewer（ANSI 颜色是产品）', () => {
+    const users = CODE.filter(({ lines }) => lines.some((l) => /v-html=/.test(l))).map(({ file }) => file)
+    expect(users, 'v-html 出现在 LogViewer 之外').toEqual(['src/components/log/LogViewer.vue'])
+  })
+
+  it('AI 答案这条路径上没有 v-html', () => {
+    const aiFiles = CODE.filter(
+      ({ file }) => file.includes('/ai/') || file.includes('utils/markdown'),
+    )
+    expect(aiFiles.length, '找不到 AI 答案相关的文件').toBeGreaterThan(0)
+    for (const { file, lines } of aiFiles) {
+      expect(lines.some((l) => /v-html=/.test(l)), `${file} 里出现了 v-html 绑定`).toBe(false)
+    }
+  })
+
+  it('AI 答案渲染器不构造 HTML 字符串', () => {
+    // MarkdownAnswer.vue 从解析树建元素。出现 innerHTML / outerHTML 就是路径
+    // 变了 —— 那时要重新审计，而不是等一个 XSS。
+    const answer = CODE.find(({ file }) => file.endsWith('components/ai/MarkdownAnswer.vue'))
+    expect(answer, '找不到 MarkdownAnswer.vue').toBeDefined()
+    expect(answer!.lines.join('\n')).not.toMatch(/\.(innerHTML|outerHTML)\s*=/)
+  })
+
+  it('ANSI 渲染的类名来自固定表，不来自输入', () => {
+    // 这是 v-html 那条路径唯一的安全依据。`ansiToHtml.spec.ts` 已经守了
+    // 「只吐语义类名」；这里守的是反方向：那张表本身没有变成从输入拼出来的。
+    const ansi = CODE.find(({ file }) => file.endsWith('utils/ansiToHtml.ts'))
+    expect(ansi, '找不到 ansiToHtml.ts').toBeDefined()
+    const text = ansi!.lines.join('\n')
+    expect(text, 'FG 表不是字面量对象').toMatch(/const FG: Record<number, string> = \{/)
+    // 类名只能是 `text-ansi-*`。
+    for (const m of text.matchAll(/'(text-[a-z-]+)'/g)) {
+      expect(m[1], `出现了表外的类名 ${m[1]}`).toMatch(/^text-ansi-(black|red|green|yellow|blue|magenta|cyan|white)$/)
+    }
+  })
+})
