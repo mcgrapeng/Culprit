@@ -87,7 +87,7 @@
           The interface did not finish loading. A reload usually fixes it; if it keeps
           happening, a deploy may be in progress or something is blocking the request.
         </p>
-        <button type="button" onclick="window.location.reload()">
+        <button type="button" data-reload>
           重新载入 · Reload
         </button>
         <!--
@@ -117,6 +117,16 @@
         </p>
       </div>
     </noscript>
+    <!--
+      降级界面的「重新载入」按钮。
+
+      这个脚本是**同源的独立文件**而不是内联属性：后端的 CSP 是
+      `script-src 'self'`，不给 'unsafe-inline' —— 内联的事件处理器属性
+      会被策略挡住，而那正是界面没加载起来时读者唯一能按的按钮。
+
+      `public/` 下的文件由 vite 原样拷到 dist 根目录，所以它是同源的。
+    -->
+    <script src="/boot-reload.js"></script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -1,0 +1,5 @@
+Contact: https://github.com/mcgrapeng/Culprit/security/advisories/new
+Expires: 2027-12-31T00:00:00.000Z
+Preferred-Languages: en, zh-CN
+Canonical: https://github.com/mcgrapeng/Culprit/blob/master/SECURITY.md
+Policy: https://github.com/mcgrapeng/Culprit/blob/master/SECURITY.md
