@@ -59,10 +59,12 @@ def _isolate_env(monkeypatch):
     from app.interface.api.v1.routes import ai as ai_routes
 
     ai_routes._ai_calls.clear()
+    ai_routes._provider_calls.clear()
     yield
     get_settings.cache_clear()
     sess._sessions.clear()
     ai_routes._ai_calls.clear()
+    ai_routes._provider_calls.clear()
 
 
 @pytest.fixture(scope="session", autouse=True)
