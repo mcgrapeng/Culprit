@@ -44,9 +44,21 @@ hold:
   rest and only ever returned masked. A leak through any of those is in scope.
 - **Server-side request forgery through the credentials plugin.** A user
   supplies an API server address and the backend connects to it. The address is
-  validated — `http`/`https` only, link-local and cloud metadata targets
-  refused, plaintext `http` behind an explicit operator opt-in. A bypass is in
-  scope.
+  validated — `http`/`https` only, cloud metadata and link-local targets
+  refused (including the spellings that get past a naive check: IPv4-mapped
+  IPv6, a trailing-dot hostname, the decimal/hex/octal forms of an IP, and a
+  name that resolves to one), plaintext `http` behind an explicit operator
+  opt-in. A bypass is in scope. The same gate covers the `server:` entries
+  inside a pasted kubeconfig and the AI provider's `api_base` — the latter
+  carries the model's API key and the cluster's log text, so it matters most.
+- **Choosing which program the server runs.** A kubeconfig's `exec` block is
+  executed by the server, and the kubeconfig arrives from a browser form, so
+  the submitter must not be able to name an arbitrary program. The plugin
+  name must be on the built-in list (the cloud credential plugins) and an
+  absolute path must sit under a directory the operator opened
+  (`CREDENTIALS_EXEC_BIN_DIRS`). A way to run a program the operator did not
+  choose is in scope — this includes the deprecated
+  `auth-provider.config.cmd-path` block, which the SDK still executes.
 - **Injection through untrusted content.** Log lines and AI answers are untrusted
   text, and the two render differently, so the property to attack differs with
   them. Log lines go through `v-html` on purpose — ANSI colour is the product —
@@ -54,6 +66,13 @@ hold:
   it come from a fixed map, never from the input. AI answers are parsed into a
   node tree and built as elements; there is no HTML string on that path. A way to
   get script to execute through either one is in scope.
+- **A model provider that talks somewhere other than where it says.** The
+  provider's `api_base` is where the API key and the log excerpts go, and the
+  interface shows that address. A provider setting that changes the
+  destination behind it — `model`'s provider prefix, `custom_llm_provider`
+  (which picks a backend that computes its own endpoint), `model_list`,
+  `mock_response` (which makes the panel show an answer no model wrote) — is in
+  scope.
 - **Rate-limiter bypass.** The login limiter identifies callers by client IP and
   trusts `X-Forwarded-For` only from `TRUSTED_PROXY_IPS`. A way to evade it, or
   to forge a forwarded address, is in scope.
@@ -61,7 +80,8 @@ hold:
 ## Deliberately out of scope
 
 - **Anything that requires operator misconfiguration**, such as `TRUSTED_PROXY_IPS=*`,
-  `CREDENTIALS_ALLOW_HTTP=true`, `AI_ALLOW_INSECURE_API_BASE=true`, or running in
+  `CREDENTIALS_ALLOW_HTTP=true`, `AI_ALLOW_INSECURE_API_BASE=true`,
+  `CREDENTIALS_EXEC_BIN_DIRS` pointing at a writable directory, or running in
   open mode on a reachable network. These are documented trade-offs. Two of them
   warn loudly at startup — open mode logs `auth.open_mode`, an unset
   `TRUSTED_PROXY_IPS` logs `proxy.headers.disabled` — while
@@ -69,6 +89,12 @@ hold:
   in `backend/.env.example` and start quietly. If a setting's warning is missing
   when it should be there, or the setting does something other than its
   documentation says, that part is in scope.
+- **Reaching a private address range.** An internal cluster is what the
+  credentials plugin is for, and a model server is normally on the operator's
+  own network, so RFC1918 / loopback targets are allowed by default
+  (`CREDENTIALS_ALLOW_PRIVATE_NETWORK=false` closes them). Cloud metadata and
+  link-local targets are refused under every setting — there is no cluster
+  there, only instance credentials.
 - **A reader using Culprit to do what their own Kubernetes RBAC already
   allows.** The console is read-only: it has no code path that calls a mutating
   Kubernetes API, and the cluster's own RBAC governs what each credential can

@@ -20,6 +20,7 @@ from app.infrastructure.k8s.client.pool import (
 from app.infrastructure.logging import configure_logging, get_logger
 from app.infrastructure.persistence.db import init_db, session_scope
 from app.infrastructure.persistence.repositories.permission_repo import seed_builtin_roles
+from app.infrastructure.web.security_headers import SecurityHeadersMiddleware
 from app.interface.api.v1.router import v1_router
 
 configure_logging()
@@ -185,6 +186,10 @@ def create_app() -> FastAPI:
         )
 
     app.add_middleware(GZipMiddleware, minimum_size=1024)
+    # Security headers go on FIRST, so they are the outermost layer: they
+    # must reach the static file mount and the SSE stream too, not just the
+    # API routes.
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_settings.cors_list,
