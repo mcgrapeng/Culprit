@@ -10,7 +10,7 @@ Business rules (single source of truth):
 """
 from __future__ import annotations
 from dataclasses import replace
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable
 
 from app.application.dto import AIAnalyzeOut
 from app.application.ports.outbound import AIRepositoryPort
@@ -33,12 +33,31 @@ def _is_placeholder_key(key: str) -> bool:
 
 
 class AIUseCases:
-    def __init__(self, repo: AIRepositoryPort, *, allow_insecure_api_base: bool = False):
+    def __init__(
+        self,
+        repo: AIRepositoryPort,
+        *,
+        allow_insecure_api_base: bool = False,
+        address_checker: Callable[[str], None] | None = None,
+    ):
         self._repo = repo
         # An operator's explicit opt-in for a model with no TLS listener. The
         # policy lives in the composition root, not here: the use case only
         # carries it to the entity, which owns the rule.
         self._allow_insecure_api_base = allow_insecure_api_base
+        # The DNS half of the address gate. The entity already refuses
+        # metadata and link-local targets from the address alone; this one
+        # catches a NAME that points at one ("internal.example" resolving to
+        # 169.254.169.254). It is injected so the application layer does not
+        # reach into the network — the composition root passes the
+        # implementation that does the resolving.
+        self._address_checker = address_checker
+
+    def _check_address(self, api_base: str | None) -> None:
+        """Run the address gate on an api_base, when one is set."""
+        if not api_base or self._address_checker is None:
+            return
+        self._address_checker(api_base)
 
     async def list_providers(self) -> list[AIProviderConfig]:
         """Return ALL providers (including disabled) so the UI can manage them."""
@@ -77,6 +96,9 @@ class AIUseCases:
                 elif stored.provider == cfg.provider:
                     cfg = replace(cfg, api_key=stored.api_key)
         cfg.validate(allow_insecure_api_base=self._allow_insecure_api_base)
+        # The DNS half of the address gate: a name that resolves to a
+        # metadata endpoint is the same attack as writing the address out.
+        self._check_address(cfg.api_base)
         # **启用是单选，配置不是。**
         #
         # 读者可以配好十个模型（远端一套、本地一套、便宜的一套贵的一套），

@@ -274,4 +274,29 @@ def favorite_uc(session: AsyncSession = Depends(get_session)) -> FavoriteUseCase
 
 
 def ai_uc(ai: LiteLLMAIRepository = Depends(ai_repo)) -> AIUseCases:
-    return AIUseCases(ai, allow_insecure_api_base=get_settings().ai_allow_insecure_api_base)
+    return AIUseCases(
+        ai,
+        allow_insecure_api_base=get_settings().ai_allow_insecure_api_base,
+        address_checker=_check_ai_address,
+    )
+
+
+def _check_ai_address(api_base: str) -> None:
+    """The address gate for an AI provider's `api_base`.
+
+    `api_base` is where the model's API key and the cluster's log excerpts
+    are posted — so an unchecked address is a way to have the server mail
+    both to somewhere the reader chose. The gate refuses cloud metadata and
+    link-local targets unconditionally; private ranges stay allowed because
+    the model server is normally on the operator's own network.
+    """
+    from app.infrastructure.net.target_guard import (
+        TargetPolicy,
+        UnsafeTargetError,
+        check_target,
+    )
+
+    try:
+        check_target(api_base, policy=TargetPolicy(allow_private=True, label="api_base"))
+    except UnsafeTargetError as e:
+        raise ValueError(str(e)) from None

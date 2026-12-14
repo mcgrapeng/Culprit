@@ -62,6 +62,22 @@ class Settings(BaseSettings):
     # 才显式打开。
     credentials_allow_http: bool = False
 
+    # `credentials` 插件：**私网地址段**（RFC1918 / loopback / CGNAT）允许连吗。
+    #
+    # 默认 true。这个插件的**正常用法就是连内网集群** —— 文档里那个例子是
+    # `https://10.0.0.5:6443`，SSH 隧道插件的隧道另一端也在内网。把私网段
+    # 默认关掉等于把产品的主要用法关掉。
+    #
+    # 那么登录页未认证这件事靠什么兜？靠**云 metadata 与 link-local 无条件挡**
+    # （见 `app/infrastructure/net/target_guard.py`）：那些地址上没有集群，
+    # 它们的全部意义就是拿实例凭证。真正要防的是「拿凭证」，不是「连内网」。
+    #
+    # 想收紧的部署可以设成 false：那时只有公网地址能作为 API Server。
+    #
+    # 注意 AI provider 的 api_base 不受这个开关管 —— 它的目标本来就是内网
+    # 模型服务（见 `ai_allow_insecure_api_base` 那一段）。
+    credentials_allow_private_network: bool = True
+
     # `credentials` 插件：kubeconfig 里 exec 凭证插件的**绝对路径**允许落在
     # 哪些目录里（逗号分隔）。
     #

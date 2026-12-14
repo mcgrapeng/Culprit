@@ -175,7 +175,12 @@ class SshTunnelPlugin:
 
 def _validate_target(server: str) -> str:
     # 同 credentials 的 SSRF 闸：link-local / 云 metadata 不许进隧道。
-    return _validate_server(server)
+    #
+    # 隧道的另一端就是集群的 API Server，它在内网（10.x / 192.168.x），
+    # 而且流量由 SSH 隧道本身加密。所以这一处显式放行私网段，不依赖
+    # CREDENTIALS_ALLOW_PRIVATE_NETWORK —— 隧道插件的用途就是内网集群，
+    # 拿全局开关去管它会让运维多一个要记住的例外。
+    return _validate_server(server, allow_private=True)
 
 
 async def _open_tunnel(
