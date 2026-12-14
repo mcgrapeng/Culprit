@@ -87,10 +87,11 @@ function stubStripRect(strip: HTMLElement): void {
   } as DOMRect)
 }
 
-/** 指针事件：happy-dom 没有 PointerEvent，按 handler 读的字段给就够。 */
-function pointer(type: string, clientY: number): Event {
+/** 指针事件：happy-dom 没有 PointerEvent，按 handler 读的字段给就够。
+ *  isPrimary 默认 true —— 真实的主指针恒为 true；多指用例显式传 false。 */
+function pointer(type: string, clientY: number, opts: { pointerId?: number; isPrimary?: boolean } = {}): Event {
   const ev = new Event(type)
-  Object.assign(ev, { clientY, pointerId: 1 })
+  Object.assign(ev, { clientY, pointerId: opts.pointerId ?? 1, isPrimary: opts.isPrimary ?? true })
   return ev
 }
 
@@ -136,6 +137,28 @@ describe('LogViewer 分布条 — tap / drag / cancel 状态机', () => {
     expect(calls[2] - calls[1]).toBeCloseTo(calls[1] - calls[0], 5)
     // 真的动了，不是守卫把它变成 0 === 0 的假绿。
     expect(calls[2]).toBeGreaterThan(calls[1])
+  })
+
+  it('拖拽中第二根手指落下不重置基线', () => {
+    // 分布条紧贴屏幕右缘，390px 上另一根手指擦过它就会把滚动位置跳走
+    // （01-P2-12）。
+    const h = mountViewer()
+    h.reset()
+    down(h.strip, 100)
+    h.strip.dispatchEvent(pointer('pointermove', 112)) // 主指针越过阈值，对齐
+    const base = h.scrollTopOf()
+    expect(h.calls()).toHaveLength(1)
+
+    // 第二根手指（非主指针）落在条上：不得重置 stripDownY / dragStartTop。
+    h.strip.dispatchEvent(pointer('pointerdown', 300, { pointerId: 2, isPrimary: false }))
+    h.strip.dispatchEvent(pointer('pointermove', 320, { pointerId: 2, isPrimary: false }))
+    // 主指针继续拖：增量仍以原来的基线算，没有被第二根手指带跑。
+    h.strip.dispatchEvent(pointer('pointermove', 132))
+    const calls = h.calls()
+    expect(calls).toHaveLength(2)
+    // 第二根手指没有产生任何跳转。
+    expect(calls[1]).not.toBe(calls[0])
+    expect(base).toBe(calls[0])
   })
 
   it('pointercancel 不算点击，也不留拖拽残态', () => {
