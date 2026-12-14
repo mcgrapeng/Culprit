@@ -109,3 +109,20 @@ export function modelEndpoint(
   }
   return { host, local: looksInternal(hostname), defaultRoute: false }
 }
+
+/**
+ * 名字里已经带了模型名吗？
+ *
+ * 「本地 Ollama (qwen3:8b)」这种命名很常见 —— 那是区分几个 provider
+ * 最快的办法（同一个端点配好几个模型时尤其如此）。于是模型名不必再说
+ * 一遍：面板那句会读成「本地 Ollama (qwen3:8b) qwen3:8b」，同一个串说了
+ * 两遍。
+ *
+ * 忽略大小写：`Qwen3.8-Flash-Next` 与 `qwen3.8-flash-next` 是同一个。
+ */
+export function nameCoversModel(name: string | null | undefined, model: string | null | undefined): boolean {
+  if (!name || !model) return false
+  const m = model.trim().toLowerCase()
+  if (!m) return false
+  return name.toLowerCase().includes(m)
+}

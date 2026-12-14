@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { Plus, Star, Trash2, Pencil, AlertTriangle } from '@lucide/vue'
 import { aiApi } from '@/api/endpoints'
+import { nameCoversModel } from '@/lib/modelEndpoint'
 import { useResource } from '@/composables/useResource'
 import PageHeader from '@/components/common/PageHeader.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
@@ -217,7 +218,14 @@ async function toggleEnabled(p: AIProviderOut) {
           </span>
           <span class="font-mono text-base font-semibold">{{ p.name }}</span>
           <span class="text-xs px-1.5 py-0.5 rounded-sm bg-muted text-muted-foreground font-mono">{{ p.provider }}</span>
-          <span class="text-xs text-muted-foreground font-mono">{{ p.model }}</span>
+          <!--
+            模型名只在名字没提它的时候显示。
+
+            「本地 Ollama (qwen3:8b)」这种命名很常见（区分几个 provider
+            最快的办法），而名字里已经带了模型名 —— 再列一次是同一个串说
+            两遍。
+          -->
+          <span v-if="!nameCoversModel(p.name, p.model)" class="text-xs text-muted-foreground font-mono">{{ p.model }}</span>
           <div class="ml-auto flex items-center gap-1">
             <span class="mr-2 text-xs text-muted-foreground font-mono">{{ p.api_key_masked }}</span>
             <!--

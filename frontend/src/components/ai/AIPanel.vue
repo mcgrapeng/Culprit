@@ -18,7 +18,7 @@ import MarkdownAnswer from './MarkdownAnswer.vue'
 import { useClusterStore } from '@/stores/cluster'
 import { aiApi, podsApi } from '@/api/endpoints'
 import { cn, formatNumber } from '@/lib/utils'
-import { modelEndpoint } from '@/lib/modelEndpoint'
+import { modelEndpoint, nameCoversModel } from '@/lib/modelEndpoint'
 import { readApiError, isFetchNetworkError } from '@/lib/apiError'
 import { readItem, writeItem } from '@/lib/safeStorage'
 import { STORAGE_KEYS } from '@/storage-keys'
@@ -88,6 +88,18 @@ const provider = ref<{ id: number; name: string; provider: string; model: string
  * 会被判成「走厂商公开 API」。
  */
 const endpoint = computed(() => modelEndpoint(provider.value?.api_base, provider.value?.provider))
+
+/**
+ * 名字里已经带了模型名吗？
+ *
+ * 「本地 Ollama (qwen3:8b)」这种命名很常见 —— 那是区分几个 provider
+ * 最快的办法。于是模型名不必再说一遍。
+ */
+const modelNotInName = computed(() => {
+  const p = provider.value
+  if (!p) return false
+  return !nameCoversModel(p.name, p.model)
+})
 /** analyze 模式发的是日志原文；ask 模式发的是集群快照。两者敏感度不同。 */
 const sendsRawContent = computed(() => ai.mode === 'analyze')
 
@@ -804,10 +816,19 @@ const citedExcerpt = computed<string>(() => {
           <template v-if="sendsRawContent">{{ t('ai.sendsLogsTo') }}</template>
           <template v-else-if="ai.askContext">{{ t('ai.sendsEventsTo') }}</template>
           <template v-else>{{ t('ai.sendsContextTo') }}</template>
-          <!-- &nbsp;：Vue 会把模板里换行之间的纯空白节点删掉，
-               名字和模型名会粘成一坨「我的内网模型qwen2.5-72b」。 -->
+          <!--
+            &nbsp;：Vue 会把模板里换行之间的纯空白节点删掉，
+            名字和模型名会粘成一坨「我的内网模型qwen2.5-72b」。
+
+            **模型名只在名字没提它的时候显示。** 常见的命名是「本地
+            Ollama (qwen3:8b)」—— 名字里已经带了模型名，于是这一句读成
+            「本地 Ollama (qwen3:8b) qwen3:8b」，同一个串说了两遍。
+
+            读者起名字时把模型名写进去是自然的事（那是区分几个 provider
+            的最快办法），界面不该因此把它念两遍。
+          -->
           <span class="font-medium text-foreground">{{ provider.name }}&nbsp;</span>
-          <span class="font-mono">{{ provider.model }}</span>
+          <span v-if="modelNotInName" class="font-mono">{{ provider.model }}</span>
           <template v-if="endpoint.local">
             <template v-if="endpoint.host">
               {{ t('ai.endpointLocal', { host: endpoint.host }) }}

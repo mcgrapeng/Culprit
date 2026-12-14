@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { modelEndpoint } from '../modelEndpoint'
+import { modelEndpoint, nameCoversModel } from '../modelEndpoint'
 
 describe('model endpoint classification', () => {
   it('recognises a loopback address as local', () => {
@@ -70,5 +70,27 @@ describe('model endpoint classification', () => {
     // 判定用类型（provider.provider），不是名字（provider.name）。
     expect(modelEndpoint(null, 'openai').local).toBe(false)
     expect(modelEndpoint(null, 'ollama').local).toBe(true)
+  })
+})
+
+describe('nameCoversModel', () => {
+  it('名字里带了模型名 → 不必再说一遍', () => {
+    expect(nameCoversModel('本地 Ollama (qwen3:8b)', 'qwen3:8b')).toBe(true)
+    expect(nameCoversModel('Qwen3.8-Flash-Next', 'Qwen3.8-Flash-Next')).toBe(true)
+  })
+
+  it('忽略大小写 —— 模型名的大小写不该决定它算不算同一个', () => {
+    expect(nameCoversModel('本地 (QWEN3:8B)', 'qwen3:8b')).toBe(true)
+  })
+
+  it('名字没提模型名 → 要显示', () => {
+    expect(nameCoversModel('远端模型', 'Qwen3.8-Flash-Next')).toBe(false)
+    expect(nameCoversModel('便宜那套', 'gpt-4o-mini')).toBe(false)
+  })
+
+  it('缺一边不算覆盖', () => {
+    expect(nameCoversModel('', 'm')).toBe(false)
+    expect(nameCoversModel('n', '')).toBe(false)
+    expect(nameCoversModel(null, null)).toBe(false)
   })
 })
