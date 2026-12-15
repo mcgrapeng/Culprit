@@ -295,6 +295,114 @@ test.describe('全量功能回归（真点击，跨页面连续走查）', () =>
     expect(errs, `页面报错：${errs.join(' / ')}`).toEqual([])
   })
 
+  test('搜索高亮：命中的字真的被标出来，清掉就没了', async ({ page, request }) => {
+    const errs = watchErrors(page)
+
+    const pod = await podWithLogs(page, request, 1)
+    expect(pod, '集群里应当有在写日志的 Pod').not.toBeNull()
+    await page.waitForTimeout(800)
+
+    const input = page.locator('input[aria-label="过滤日志"]').first()
+    expect(await input.count(), '日志面板应当有过滤框').toBeGreaterThan(0)
+
+    // **搜一个正文里真有的词。** 假集群的日志正文是
+    // 「upstream unreachable」「slow response 1200ms」这类 ——
+    // 级别词（ERROR / WARN）不在正文里，因为后端把应用自己的
+    // `<时间戳> <级别>` 前缀剥掉了（级别已经在徽标上）。
+    await input.fill('unreachable')
+    await page.waitForTimeout(1200)
+
+    // **高亮是真的落到 DOM 里的 <mark>。** 这不是装饰：命中处要能被眼睛
+    // 找到。而它曾经没有任何 e2e 断言 —— 只有一条单测检查 <mark> 没有被
+    // 塞进 class 属性里（那是修一个别的 bug 时的副产品）。
+    const marks = page.locator('.severity-row mark')
+    const count = await marks.count()
+    expect(count, '命中的字应当被标成 <mark>').toBeGreaterThan(0)
+
+    const texts = await marks.allInnerTexts()
+    expect(
+      texts.every((t) => t.toLowerCase().includes('unreachable')),
+      `每个 <mark> 都应当是被搜的那个词（实际：${texts.join(' / ')}）`,
+    ).toBe(true)
+
+    // 高亮在**内容里**，不在 class 属性里 —— 否则搜「text」会把
+    // `text-red-600` 里的 class 名也标上（那是个修过的 bug）。
+    const insideClass = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.severity-row mark')).some((m) =>
+        (m.getAttribute('class') ?? '').includes('<mark'),
+      ),
+    )
+    expect(insideClass, '<mark> 不该出现在 class 属性里').toBe(false)
+
+    // 清掉搜索词，高亮就没了。
+    await page.locator('button[aria-label="清除过滤"]').first().click()
+    await page.waitForTimeout(900)
+    expect(await page.locator('.severity-row mark').count(), '清掉搜索后高亮应当消失').toBe(0)
+
+    expect(errs, `页面报错：${errs.join(' / ')}`).toEqual([])
+  })
+
+  test('AI 流式：答案是一段段长出来的，不是一次性出现', async ({ page, request }) => {
+    const errs = watchErrors(page)
+
+    await page.goto('/pods')
+    await page.waitForTimeout(1500)
+    await podWithLogs(page, request, 1)
+    await page.waitForTimeout(800)
+
+    const aiBtn = page.locator('button[aria-label*="AI"]').first()
+    expect(await aiBtn.count(), '应当有 AI 入口').toBeGreaterThan(0)
+    await aiBtn.click()
+    await page.waitForTimeout(1200)
+
+    const dialog = page.locator('[role="dialog"]').first()
+    await expect(dialog, 'AI 面板应当打开').toBeVisible()
+
+    const box = page.locator('textarea[aria-label="问题"], textarea').first()
+    await box.fill('哪个 Pod 在反复重启？')
+    await page.keyboard.press('Meta+Enter')
+
+    // **在请求还在飞的时候，答案就已经在长了。**
+    //
+    // 这才是「流式」的可观测证据：一次性返回的接口，答案在请求结束之前
+    // 一片空白。而假模型服务在 e2e 里被放慢到每帧 200ms（默认 ~100ms 全部
+    // 到齐，谁也观察不到），所以这里能连续采样。
+    //
+    // 答案容器带 `aria-live`，而且它整个在 `v-if="result"` 里 —— 也就是
+    // **答案还没开始到达时它不在 DOM 里**。所以「等它出现」本身就是
+    // 第一条证据：请求还在飞，答案已经有了一部分。
+    const live = dialog.locator('[aria-live="polite"]').first()
+    await live.waitFor({ state: 'attached', timeout: 20_000 })
+    expect(
+      await live.getAttribute('aria-busy'),
+      '答案刚开始到达时请求还应当是「忙」的',
+    ).toBe('true')
+
+    const samples: number[] = []
+    for (let i = 0; i < 8; i++) {
+      await page.waitForTimeout(250)
+      samples.push((await live.innerText()).trim().length)
+    }
+
+    expect(
+      Math.max(...samples),
+      `流式期间答案应当已经有内容（采样：${samples.join(',')}）`,
+    ).toBeGreaterThan(0)
+    expect(
+      Math.max(...samples) > Math.min(...samples),
+      `答案应当**逐字增长**，不是一次到位（采样：${samples.join(',')}）`,
+    ).toBe(true)
+
+    // 等它写完：答案完整，且不再「忙」。
+    await expect(live).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 })
+    const final = (await live.innerText()).trim()
+    expect(final, '答案应当写完了').toContain('Fake model answer')
+    // 模型回引了它收到的上下文 —— 说明集群内容真的发出去了。
+    expect(final, '模型应当回引它收到的上下文').toMatch(/context-seen|context-length/)
+
+    expect(errs, `页面报错：${errs.join(' / ')}`).toEqual([])
+  })
+
   test('设置页与只读立场：设置页有内容，全站没有改集群的动作', async ({ page }) => {
     const errs = watchErrors(page)
 
