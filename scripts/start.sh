@@ -36,6 +36,11 @@ if [ "$MODE" = "--prod" ]; then
   echo "==> pnpm install && pnpm build (frontend)"
   (cd "$FRONTEND_DIR" && pnpm install && pnpm build)
   echo "==> backend (single process, serving frontend/dist) on http://127.0.0.1:${PORT}"
+  # cd 到 backend 再起：`app` 是后端的包，从仓库根跑 python -m app.server
+  # 找不到它（ModuleNotFoundError: No module named 'app'）。开发形态那行
+  # 本来就 cd 了，只有这个分支漏了 —— 于是 README 里「一条命令起单进程」
+  # 那条路是断的。
+  cd "$BACKEND_DIR"
   exec python -m app.server --port "$PORT"
 fi
 
