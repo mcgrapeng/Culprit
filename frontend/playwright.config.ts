@@ -1,7 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 import { loadEnv } from 'vite'
 import {
-  BACKEND_DIR, BACKEND_PY, E2E_DB_PATH, FAKE_APISERVER, KUBECONFIG_PATH,
+  BACKEND_DIR, BACKEND_PY, E2E_DB_PATH, FAKE_APISERVER, FAKE_MODEL,
+  FAKE_MODEL_PORT, KUBECONFIG_PATH,
   ensureKubeconfig, FAKE_PROD_PORT, FAKE_STAGING_PORT, BACKEND_PORT,
   backendInterpreterAvailable,
 } from './e2e/_cluster-env'
@@ -68,6 +69,16 @@ if (hasBackend) {
   servers.push(
     fakeApi('prod', FAKE_PROD_PORT),
     fakeApi('staging', FAKE_STAGING_PORT),
+    // The model server: an OpenAI-compatible endpoint the AI provider in the
+    // e2e database points at. Without it the AI panel renders its
+    // "no model configured" state and the disclosure it promises never
+    // appears — so the spec could not check the one thing it is named for.
+    {
+      command: `node ${FAKE_MODEL} ${FAKE_MODEL_PORT}`,
+      url: `http://127.0.0.1:${FAKE_MODEL_PORT}/v1/models`,
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
     {
       command: `"${BACKEND_PY}" -m app.server --port ${BACKEND_PORT} --host 127.0.0.1 --log-level warning`,
       cwd: BACKEND_DIR,
@@ -113,6 +124,10 @@ if (hasBackend) {
 
 export default defineConfig({
   testDir: './e2e',
+  // Seeds the AI provider (see e2e/global-setup.ts). Runs AFTER the
+  // webServer entries — so the backend is up and the provider can be
+  // created through the product's own API.
+  globalSetup: './e2e/global-setup.ts',
   // These target a live dev stack against a real cluster (a real pod, real log
   // lines) and so cannot run here. `logs.spec.ts` has its own config
   // (playwright.dev.config.ts); `auth-live.spec.ts` needs the developer's

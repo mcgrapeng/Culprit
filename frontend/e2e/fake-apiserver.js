@@ -147,7 +147,7 @@ const EVENTS = [
   event(
     `${shortName}-event-long`,
     'Pulled',
-    'Container image "harbor.example.internal/team/eval-alert-monitor:basic-20260910-1@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" already present on machine',
+    'Container image "harbor.example.internal/team/eval-alert-monitor:basic-20260910-1@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789" already present on machine. The registry mirror was refreshed 4 minutes ago and the manifest digest for this tag has not changed since, so the pull was resolved from the local content store instead of the remote registry. No admission controller rejected the image and no signature verification error was reported for this reference. The kubelet kept the previous container rootfs in place while the new image was staged, so the restart counter did not increment during the pull and the readiness probe continued to succeed against the old process until the new entrypoint completed its own initialisation and began serving traffic on the configured port.',
     'Normal',
     2,
     `${shortName}-pod-a`,
@@ -167,31 +167,104 @@ function list(kind, items) {
   return { apiVersion: 'v1', kind, metadata: { resourceVersion: '1' }, items }
 }
 
-// 日志序号：每轮 /log 请求都往前推一点，模拟真实应用持续产出新内容。
-let logSeq = 0
+// 日志行的固定时间戳与内容池。
+//
+// **为什么每一行都要带固定时间戳。** 真实 apiserver 在 `timestamps=True`
+// 时给每行加 RFC3339 戳，后端靠它区分「这一行」和「那一行」—— 它的流式
+// 去重键是 `hash((ts, container, line))`。没有戳时后端回退到「现在」，于是
+// 同一段内容每轮都算新行，**去重形同虚设**，面板无限增长。
+//
+// 那个增长不是「更真实的实时流」，而是一个 bug 的症状：读者看到的是同一
+// 几行反复堆叠，而「相邻两行内容相同」那条断言本来就是为了抓它。
+//
+// 固定戳 + 固定内容 = 同一行，于是轮询之间不会重复。想测「新的内容进来」
+// 是另一件事，不需要靠「每轮重发同样的几行」来模拟。
+/**
+ * 日志正文。
+ *
+ * **三类行，各有各的前提。**
+ *
+ * 1. **开头几行内容各不相同** —— 面板第一行是一条普通行（有真正能搜的词）。
+ * 2. **一段 5 行内容字面相同、时间戳不同** —— 这是折叠组的前提：折叠规则把
+ *    连续 ≥3 行**签名相同**的行并成一组，而签名只取内容（不含时间戳）。
+ *    所以同一组里的内容必须字面相同，而时间戳必须不同 —— 不然后端的去重
+ *    会把它们吃掉，折叠组就永远只有一行。
+ * 3. **其余各行内容都不同** —— 让面板有足够高度可滚。
+ *
+ * **所有行的时间戳都固定。** 真实 apiserver 在 `timestamps=True` 时给每行加
+ * RFC3339 戳，后端靠它区分「这一行」和「那一行」—— 它的流式去重键是
+ * `hash((ts, container, line))`。没有戳时后端回退到「现在」，于是同一段内容
+ * 每轮都算新行，**去重形同虚设**，面板无限增长。
+ *
+ * 那个增长不是「更真实的实时流」，而是一个 bug 的症状：读者看到的是同一
+ * 几行反复堆叠，而「相邻两行内容相同」那条断言本来就是为了抓它。
+ */
 
-const ROUTES = [  {
+// 一屏约 30 行，而「按 j 往下走一行」需要日志**比一屏高**才滚得动。
+// 所以这里给足一屏多的量 —— 不是 3 行，是 120 行。
+const LOG_LINES_PER_RESPONSE = 120
+
+// 折叠组的那一段：5 行同样的内容，各自不同的时间戳。
+const REPEAT_BODY = 'INFO healthcheck ok'
+const REPEAT_COUNT = 5
+
+// 其余各行的内容池。带 ANSI 的两行让「着色渲染」有真东西可测；
+// 「serving on :8080」这类带词的行让搜索有真东西可命中。
+const UNIQUE_BODIES = [
+  '\u001b[31mERROR\u001b[0m upstream unreachable',
+  '\u001b[33mWARN\u001b[0m slow response 1200ms',
+  'INFO serving on :8080',
+  'INFO request completed status=200',
+  'INFO connected to database',
+  '\u001b[31mERROR\u001b[0m connection refused',
+  'INFO retrying in 1s',
+  'INFO cache warmed',
+]
+
+/** 第 i 行的时间戳：每一行都不同，且跨轮次不变。 */
+function logTimestamp(i) {
+  const mm = String(Math.floor(i / 60)).padStart(2, '0')
+  const ss = String(i % 60).padStart(2, '0')
+  return `2026-01-01T00:${mm}:${ss}.000Z`
+}
+
+function logBody() {
+  const out = []
+  for (let i = 0; i < LOG_LINES_PER_RESPONSE; i++) {
+    let body
+    if (i < 4) {
+      // 开头几行各不相同。
+      body = UNIQUE_BODIES[i]
+    } else if (i < 4 + REPEAT_COUNT) {
+      // 折叠组：内容相同、时间戳不同。
+      body = REPEAT_BODY
+    } else {
+      const k = i - 4 - REPEAT_COUNT
+      const base = UNIQUE_BODIES[k % UNIQUE_BODIES.length]
+      // 同一个池子里的内容会重复出现，于是加个序号把它们区分开 ——
+      // 否则整段里到处是「看起来一样」的行，搜索结果会全是噪声。
+      const n = Math.floor(k / UNIQUE_BODIES.length)
+      body = n > 0 ? `${base} #${n}` : base
+    }
+    out.push(`${logTimestamp(i)} ${body}`)
+  }
+  return out.join('\n') + '\n'
+}
+
+const ROUTES = [
+  {
     // 带 ANSI 的多行日志：严重度词在 ANSI 之后（后端的 level 正则允许
     // ANSI 前缀），于是「着色」「只看错误」「去重」「下载」这些功能点
     // 在 CI 里也有真东西可测。
     //
-    // 每轮多带一个序号：真实应用每轮都会打新内容，固定内容会让日志流
-    // 攒下一堆重复行，把「去重」这类断言测成假阳性。
+    // 每行带 RFC3339 时间戳（真实 apiserver 在 timestamps=True 时就是
+    // 这样），后端靠它去重 —— 见上面 LOG_LINES 的注释。
+    //
+    // 行的**数量**给足一屏多：面板一屏约 30 行，「按 j 往下走一行」要
+    // 日志比视口高才滚得动 —— 内容只有半屏时 scrollTop 恒为 0，于是那条
+    // 断言测的其实是「这个 Pod 的日志不够滚」。
     match: (p) => p.endsWith('/log'),
-    send: (res) => {
-      const n = ++logSeq
-      return send(
-        res,
-        200,
-        [
-          `[31mERROR[0m ${shortName} something failed #${n}`,
-          `[33mWARN[0m ${shortName} something is off #${n}`,
-          `INFO ${shortName} everything else is fine #${n}`,
-          '',
-        ].join('\n'),
-        'text/plain',
-      )
-    },
+    send: (res) => send(res, 200, logBody(), 'text/plain'),
   },
   {
     match: (p) => p.endsWith('/namespaces'),

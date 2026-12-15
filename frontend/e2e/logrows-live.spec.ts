@@ -127,17 +127,29 @@ test.describe('日志行内交互与键盘（真实集群）', () => {
     const fold = page.locator('.severity-row [role="button"], [role="button"]').filter({ hasText: /条|lines|×/ }).first()
     if (await fold.count() === 0) test.skip(true, '当前日志没有折叠组（没有重复行）')
 
-    const before = await page.locator('.severity-row').count()
+    // **量折叠组自己，不量整个面板。**
+    //
+    // 面板是虚拟滚动的：DOM 里始终只有视口附近那几十行（实测 120 行的
+    // 日志，DOM 里只有 32 行）。展开一个折叠组多出 4 行，同时把视口外的
+    // 4 行挤出窗口 —— 于是**整个面板的行数不变**。原来那条断言
+    // 「展开后行数应当变多」量的是全局 DOM 行数，在虚拟滚动下它测的不是
+    // 折叠组，而是「视口里有没有恰好多出几行」。
+    //
+    // 折叠组自己不受虚拟滚动影响：它展开时组内多出真实的行。
+    const group = fold.locator('xpath=ancestor::div[contains(@class,"log-group")][1]')
+    const before = await group.locator('.severity-row').count()
+    expect(before, '折叠组应当是折起来的一行').toBe(1)
+
     await fold.click()
     await page.waitForTimeout(600)
-    const expanded = await page.locator('.severity-row').count()
-    expect(expanded, `展开后行数应当变多（之前 ${before}）`).toBeGreaterThan(before)
+    const expanded = await group.locator('.severity-row').count()
+    expect(expanded, `展开后组内行数应当变多（之前 ${before}）`).toBeGreaterThan(before)
 
     // 再点收起。
     await fold.click()
     await page.waitForTimeout(600)
-    const collapsed = await page.locator('.severity-row').count()
-    expect(collapsed, '收起后行数应当回到原来的量级').toBeLessThanOrEqual(before + 1)
+    const collapsed = await group.locator('.severity-row').count()
+    expect(collapsed, '收起后组内行数应当回到 1').toBe(1)
 
     expect(errs, `页面报错：${errs.join(' / ')}`).toEqual([])
   })
@@ -217,28 +229,69 @@ test.describe('日志行内交互与键盘（真实集群）', () => {
     const errs = await watchErrors(page)
     await podWithLogs(page, request)
 
-    // 找一个在日志里真出现的词。
-    const sample = await page.locator('.severity-row').first().innerText()
+    // 找一个在日志**正文**里真出现的词。
+    //
+    // **不能取整行的 innerText。** 那一段是「时间 + 严重度徽标 + 容器名 +
+    // 正文」，第一个够长的词会是严重度徽标里的 "ERROR" —— 那是**徽标**，
+    // 不是正文。于是搜的是徽标上的字，而徽标不在搜索的范围里（搜索比对的是
+    // 行的 content），命中数为 0，用例直接被跳过 —— 看着像「没配好」，其实
+    // 是取错了词。
+    const body = page.locator('.severity-row .font-mono.text-foreground').first()
+    const sample = await body.innerText()
     const word = sample.split(/\s+/).find((w) => w.length > 3 && /[a-z]/i.test(w))
-    if (!word) test.skip(true, '日志里没有可搜的词')
+    if (!word) test.skip(true, '日志正文里没有可搜的词')
 
     const input = page.locator('input[aria-label="过滤日志"]').first()
     await input.fill(word)
     await page.waitForTimeout(900)
 
-    const counter = page.locator('[role="status"]').filter({ hasText: /\d+\/\d+/ }).first()
+    // **把焦点移出输入框，再按 n。**
+    //
+    // 焦点在输入框里时，单字母快捷键**不生效**（`isTyping(e)` 让它直接
+    // return）—— 这是对的设计：搜「web」时那个 `e` 是拼音，不是「只看待
+    // 处理」。于是 `n` 会被**打进搜索框**，查询从 `word` 变成 `wordn` →
+    // 命中数变 0 → 计数器（`v-if="hitTargets.length"`）整个消失。
+    //
+    // 读者真实的做法也是移开焦点再按 n —— 所以这里就那么做：聚焦日志区
+    // （焦点既离开了输入框，也在面板内，n 才生效）。
+    await page.locator('#culprit-log-scroll').focus()
+    await page.waitForTimeout(200)
+
+    // 计数器按 **aria-label** 找，不按文字。
+    //
+    // 它的文字是 `n/N`，而 n 在「还没选中任何命中」时是**破折号**（`–/29`），
+    // 不是数字 —— 所以 `/\d+\/\d+/` 那种文字匹配找不到它（`–` 不是 \d）。
+    // aria-label 里始终是数字（"命中 0/29"），与文字形态无关。
+    const counter = page.locator('[role="status"][aria-label]').first()
     if (await counter.count() === 0) test.skip(true, '没有命中（词只出现在被过滤掉的行里）')
-    const before = (await counter.innerText()).trim()
+
+    /** 「命中 6/29」→ 6。 */
+    const hitNo = async (): Promise<number> => {
+      const label = (await counter.getAttribute('aria-label')) ?? ''
+      const m = label.match(/(\d+)\s*\/\s*(\d+)/)
+      if (!m) throw new Error(`计数器读不出编号：${label}`)
+      return Number(m[1])
+    }
+
+    // 未选中态是 0 —— 它**不是「第 1 处命中」**，而是没有选中任何一处。
+    const before = await hitNo()
+    expect(before, '刚搜完还没有选中任何一处').toBe(0)
 
     await page.keyboard.press('n')
-    await page.waitForTimeout(500)
-    const after = (await counter.innerText()).trim()
-    expect(after, `按 n 之后命中计数应当前进（之前「${before}」）`).not.toBe(before)
+    await page.waitForTimeout(700)
+    const afterN = await hitNo()
+    expect(afterN, `按 n 之后应当跳到某一处命中（之前 ${before}）`).toBeGreaterThan(before)
 
     await page.keyboard.press('Shift+N')
-    await page.waitForTimeout(500)
-    const back = (await counter.innerText()).trim()
-    expect(back, '按 N 之后应当退回上一个命中').toBe(before)
+    await page.waitForTimeout(700)
+    const afterShiftN = await hitNo()
+    // `N` 是**上一处**：退回到恰好一处之前 —— 不是回到「未选中」。
+    //
+    // 之前这条断言写的是「回到 before」，而 before 是 0（未选中态）。那个
+    // 期望在产品语义上不成立：`n` 从未选中态跳到**当前视口下方第一处**
+    // 命中（不一定是第 1 处 —— 面板可能已经滚到中间），`N` 从那里退回
+    // **一处**。要退到未选中态得连按 N，而 wrap 之后又会绕回末尾。
+    expect(afterShiftN, `按 N 之后应当退回一处（n 之后是 ${afterN}）`).toBe(afterN - 1)
 
     expect(errs, `页面报错：${errs.join(' / ')}`).toEqual([])
   })
@@ -382,6 +435,19 @@ test.describe('日志行内交互与键盘（真实集群）', () => {
     const errs = await watchErrors(page)
     await page.goto('/events')
     await page.waitForTimeout(2000)
+
+    // **先切到「全部」档。**
+    //
+    // 默认档位是由数据决定的：当前有告警时，事件页就落在「告警 Warning」
+    // 那一档（EventsView 的 typeFilter）。而「长消息」那个样本是 Normal 的
+    // —— 于是它压根没渲染，页面上没有「展开」按钮，用例直接被跳过。
+    //
+    // 看着像「没有超长消息」，其实是被筛选档位藏起来了。
+    const allTab = page.locator('button').filter({ hasText: /全部/ }).first()
+    if (await allTab.count() > 0) {
+      await allTab.click()
+      await page.waitForTimeout(800)
+    }
 
     const expand = page.locator('button').filter({ hasText: /展开|expand/i }).first()
     if (await expand.count() === 0) test.skip(true, '当前没有超长消息')
