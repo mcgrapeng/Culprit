@@ -21,6 +21,15 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 export const FAKE_PROD_PORT = 18081
 export const FAKE_STAGING_PORT = 18082
 export const BACKEND_PORT = 18080
+/**
+ * The fake model server.
+ *
+ * AI 的面板承诺「这会把日志片段发给 <模型>」—— 那个披露在**没有配模型时
+ * 根本不渲染**（面板走的是 noProvider 分支）。所以要验那条承诺，栈里就得
+ * 真有一个能用的模型：一个说 OpenAI 协议的 HTTP 服务，LiteLLM 用真 TCP
+ * 连它。
+ */
+export const FAKE_MODEL_PORT = 18083
 
 export const PROD_CONTEXT = 'prod-cluster'
 export const STAGING_CONTEXT = 'staging-cluster'
@@ -73,6 +82,9 @@ export function ensureKubeconfig(): string {
 
 /** Fake apiserver source, run as a standalone process by webServer. */
 export const FAKE_APISERVER = resolve(HERE, 'fake-apiserver.js')
+
+/** Fake model server source (OpenAI wire format). */
+export const FAKE_MODEL = resolve(HERE, 'fake-model.js')
 
 /** Backend location — spawned with the generated kubeconfig in its env. */
 export const BACKEND_DIR = resolve(HERE, '..', '..', 'backend')
