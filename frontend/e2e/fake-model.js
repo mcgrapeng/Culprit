@@ -28,6 +28,23 @@ if (!port) {
   process.exit(2)
 }
 
+/**
+ * The stream's pace and chunk size.
+ *
+ * **Why they're configurable.** The AI panel renders the answer as the model
+ * writes it — that is the point of streaming it (a cluster question takes
+ * tens of seconds, and a spinner for that long looks like a hang). But
+ * "the answer grows while the request is in flight" is only observable if
+ * the stream lasts long enough to watch.
+ *
+ * At the default pace the whole answer arrives in ~100ms, which no poll can
+ * catch. So the e2e stack slows it down: the frames are still real SSE
+ * frames over a real socket, they just arrive far enough apart that a
+ * reader (or a test) can see the answer being written.
+ */
+const STREAM_DELAY_MS = Number(process.env.FAKE_MODEL_STREAM_DELAY_MS || 15)
+const STREAM_CHUNK_SIZE = Number(process.env.FAKE_MODEL_CHUNK_SIZE || 24)
+
 /** Every request that arrived, so a spec can look at what was sent. */
 const received = []
 
@@ -104,7 +121,7 @@ const server = http.createServer(async (req, res) => {
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     })
-    const pieces = answer.match(/.{1,24}/gs) ?? [answer]
+    const pieces = answer.match(new RegExp(`.{1,${STREAM_CHUNK_SIZE}}`, 'gs')) ?? [answer]
     let i = 0
     const timer = setInterval(() => {
       if (i >= pieces.length) {
@@ -122,7 +139,7 @@ const server = http.createServer(async (req, res) => {
       }
       res.write(`data: ${JSON.stringify(chunk)}\n\n`)
       i++
-    }, 15)
+    }, STREAM_DELAY_MS)
     return
   }
 

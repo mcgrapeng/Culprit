@@ -78,6 +78,13 @@ if (hasBackend) {
       url: `http://127.0.0.1:${FAKE_MODEL_PORT}/v1/models`,
       reuseExistingServer: false,
       timeout: 30_000,
+      // The stream is slowed down on purpose. The AI panel renders the answer
+      // as the model writes it — that is the point of streaming it — but at
+      // the default pace the whole answer arrives in ~100ms, and "the answer
+      // grows while the request is in flight" is then unobservable. The
+      // frames are still real SSE frames over a real socket; they just
+      // arrive far enough apart to be watched.
+      env: { FAKE_MODEL_STREAM_DELAY_MS: '200' },
     },
     {
       command: `"${BACKEND_PY}" -m app.server --port ${BACKEND_PORT} --host 127.0.0.1 --log-level warning`,
