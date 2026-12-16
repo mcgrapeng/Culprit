@@ -9,6 +9,22 @@ import { provideCommandContext } from "."
 
 const props = withDefaults(defineProps<ListboxRootProps & { class?: HTMLAttributes["class"] }>(), {
   modelValue: "",
+  // **鼠标悬停要跟得上高亮。**
+  //
+  // reka-ui 的 `ListboxRoot` 默认 `highlightOnHover: false` —— 那个开关关着
+  // 时，鼠标移到某一项上不会改高亮，于是那一项**什么反应都没有**：没有底
+  // 色、没有 `data-highlighted`。而 `CommandItem` 的高亮样式只写了
+  // `data-[highlighted]:bg-accent`（键盘高亮态），整个下拉层没有一条
+  // `:hover` 规则 —— 于是「鼠标移动没反应」是真的没反应，不是反应太弱。
+  //
+  // 实测（命名空间下拉，54 个选项）：首项因为键盘高亮落在它上面而带着底色，
+  // 其余项底色全透明；把鼠标移到第 3 项上，底色不变、`data-highlighted`
+  // 仍是 null。
+  //
+  // 打开它之后，悬停会改高亮，于是 `data-[highlighted]:bg-accent` 那条
+  // 样式自然也就跟着生效了 —— 键盘高亮仍然是同一套样式，两条输入路径
+  // 指向同一个视觉结果。
+  highlightOnHover: true,
 })
 
 const emits = defineEmits<ListboxRootEmits>()
