@@ -82,6 +82,73 @@ test.describe('下拉框与菜单的实际点击（真实集群）', () => {
   })
 
   // ── 命名空间下拉 ────────────────────────────────────────────────────
+  test('下拉框：鼠标悬停要高亮，键盘方向键也要能用', async ({ page }) => {
+    const errs = await watchErrors(page)
+    await page.goto('/pods')
+    await page.waitForTimeout(1200)
+
+    const trigger = page.locator('button[role="combobox"]').nth(1)
+    await trigger.click()
+    await expect(page.locator('[cmdk-list], [role="listbox"]').first()).toBeVisible()
+
+    const opts = page.locator('[role="option"]')
+    const n = await opts.count()
+    // fake 集群只有两个命名空间（加上「所有命名空间」共 3 项）—— 索引得
+    // 按实际数量取，写死 nth(4) 在这儿会直接超时。
+    expect(n, '下拉里应当有选项').toBeGreaterThanOrEqual(3)
+
+    // **鼠标悬停要改高亮。**
+    //
+    // reka-ui 的 `ListboxRoot` 默认 `highlightOnHover: false`，而
+    // `CommandItem` 的高亮样式只写了 `data-[highlighted]:bg-accent`
+    // （键盘高亮态）—— 于是「鼠标移动没反应」是真的没反应：底色不变、
+    // `data-highlighted` 也不出现。实测悬停前后都是
+    // `rgba(0, 0, 0, 0)`。
+    const bgOf = async (i: number) => page.evaluate((idx) => {
+      const el = document.querySelectorAll('[role="option"]')[idx]
+      if (!el) return null
+      return {
+        bg: getComputedStyle(el).backgroundColor,
+        highlighted: el.getAttribute('data-highlighted') !== null,
+      }
+    }, i)
+
+    const second = 1
+    const third = 2
+    const before = await bgOf(second)
+    expect(before, '应当能读到第 2 项的样式').not.toBeNull()
+
+    await opts.nth(second).hover()
+    await page.waitForTimeout(400)
+    const hovered = await bgOf(second)
+    expect(hovered!.highlighted, '悬停的那一项应当是高亮的').toBe(true)
+    expect(hovered!.bg, '悬停的那一项应当有底色').not.toBe(before!.bg)
+
+    // 高亮跟着鼠标走 —— 不是停在原处。
+    await opts.nth(third).hover()
+    await page.waitForTimeout(300)
+    const moved = await bgOf(third)
+    expect(moved!.highlighted, '高亮应当跟着鼠标走到第 3 项').toBe(true)
+    expect((await bgOf(second))!.highlighted, '第 2 项不该还高亮着').toBe(false)
+
+    // **键盘那条路没被改坏。** 悬停开着的时候方向键照样移动高亮。
+    await page.keyboard.press('ArrowDown')
+    await page.waitForTimeout(250)
+    const kbd = await page.evaluate(() => {
+      const els = Array.from(document.querySelectorAll('[role="option"]'))
+      const i = els.findIndex(e => e.getAttribute('data-highlighted') !== null)
+      return { idx: i, text: i >= 0 ? (els[i]!.textContent || '').trim().slice(0, 20) : null }
+    })
+    expect(kbd.idx, '方向键应当把高亮移到某一项').toBeGreaterThanOrEqual(0)
+
+    // 回车选中高亮的那一项。
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(1000)
+    await expect(trigger, '回车应当选中高亮的那一项').toContainText(kbd.text!.split(' ')[0]!)
+
+    expect(errs, `页面报错：${errs.join(' / ')}`).toEqual([])
+  })
+
   test('命名空间下拉：点开、选项来自 API、选一个真的换掉列表', async ({ page, request }) => {
     const errs = await watchErrors(page)
     await page.goto('/pods')
