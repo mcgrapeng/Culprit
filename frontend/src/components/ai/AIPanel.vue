@@ -13,10 +13,11 @@ import {
 } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
-import { useAiStore, type AiMode } from '@/stores/ai'
+import { useAiStore } from '@/stores/ai'
 import MarkdownAnswer from './MarkdownAnswer.vue'
 import { useClusterStore } from '@/stores/cluster'
-import { aiApi, podsApi } from '@/api/endpoints'
+import { aiApi } from '@/api/endpoints'
+import { useNodeTarget } from '@/composables/useNodeTarget'
 import { cn, formatNumber } from '@/lib/utils'
 import { modelEndpoint, nameCoversModel } from '@/lib/modelEndpoint'
 import { readApiError, isFetchNetworkError } from '@/lib/apiError'
@@ -36,17 +37,20 @@ defineProps<{ inline?: boolean }>()
 /**
  * The AI panel.
  *
- * Two modes, one component, one result view:
+ * One job: **带着证据问一个 Pod 的问题**。
  *
- *   ask     — a cluster-level question ("which pod is restarting in a
- *             loop?"). The panel assembles a compact context snapshot and
- *             the model answers from it. This is the question an on-call
- *             engineer has BEFORE they know which pod to open.
- *   analyze — a pod's log excerpt, answered with the log-analysis prompt.
- *             The pod detail page opens this same panel.
+ * 以前有两种：集群级提问（对着仪表盘快照问「哪个 Pod 在反复重启」）和
+ * Pod 日志分析。前者已下线 —— 仪表盘自己就把「谁坏了、坏在哪、下一步
+ * 做什么」说清楚了，让模型对着同一份数据再答一遍，只是在一个已经回答
+ * 过的问题上多花一次钱、多给一个可能更差的答案。AI 真正不可替代的是
+ * **读非结构化文本**。
  *
- * The old LogAnalyzerDrawer was the second mode with its own chrome and its
- * own result markup; it is gone.
+ * 于是证据有两种形态，走同一条通路：
+ *   - 日志行（`ai.pod.logContent`）—— Pod 详情页的日志面板
+ *   - 事件原文（`ai.pod.context`）—— Pod 详情页的事件页签
+ *
+ * 两者不能混：事件记录不是日志行，模型按日志的读法去读它，会把
+ * `Warning OOMKilled` 当成一行应用输出。
  */
 const { t } = useI18n()
 const route = useRoute()
@@ -58,7 +62,6 @@ const context = ref('')
 const result = ref('')
 const error = ref('')
 const loading = ref(false)
-const loadingContext = ref(false)
 const noProvider = ref(false)
 const showRawContext = ref(false)
 const copied = ref(false)
@@ -100,21 +103,58 @@ const modelNotInName = computed(() => {
   if (!p) return false
   return !nameCoversModel(p.name, p.model)
 })
-/** analyze 模式发的是日志原文；ask 模式发的是集群快照。两者敏感度不同。 */
-const sendsRawContent = computed(() => ai.mode === 'analyze')
+/**
+ * 分析对象是**节点**吗？
+ *
+ * 节点的事实是**结构化**的（状态、原因、余量、Pod 密度），不是日志。走
+ * 节点那条路时：没有日志片段、没有摘录档位，证据由后端组装。
+ *
+ * 细节在 `useNodeTarget` 里 —— 面板只问它「是不是节点」与「怎么提交」。
+ */
+const { isNode: isNodeTarget, submitNode } = useNodeTarget(() => ai.pod)
+
+/**
+ * 发出去的是**日志原文**吗？
+ *
+ * 日志原文和事件原文都是原始内容（可能带镜像名、内部对象名），敏感度不
+ * 同，披露的措辞也不同。
+ */
+const sendsRawContent = computed(() =>
+  !!ai.pod?.logContent,
+)
+
+/**
+ * 发出去的是**事件原文**吗？
+ *
+ * 事件原文和日志原文的敏感度不同：事件的 message 里可能带镜像名、内部
+ * 对象名（08-P1-2）。披露的措辞要跟着实际发出去的东西走 —— 披露说「日志」
+ * 而实发事件原文，是关于数据流向的假话。
+ */
+const sendsEventContent = computed(() =>
+  !!(ai.pod?.context && !ai.pod?.logContent),
+)
+
+/**
+ * 发出去的是**两份证据**吗？（日志片段 + 非日志证据）
+ *
+ * 后端支持两份都在（`log_lines` 与 `context` 各一段），而披露只说一种
+ * 就是关于数据流向的假话 —— 读者以为只发了日志，实际事件原文也出去了。
+ *
+ * 现在的界面不会造出这个状态（事件提问那条路有独立的证据），但披露
+ * 必须**按实际发出去的东西**走 —— 后端支持什么，披露就得说什么。
+ */
+const sendsBothKinds = computed(() =>
+  !!(ai.pod?.context && ai.pod?.logContent),
+)
 
 /**
  * 面板开着时换了范围（顶栏的集群 / 命名空间）。
  *
- * ask 的快照按「集群 + 命名空间」取的，analyze 的请求按当前集群发出去 ——
- * 两种都会把旧证据配上新范围。所以不重载（那会清掉正在写的答案），
- * 而是停掉提交并说清原因，让读者自己重开。
+ * 证据是按**打开面板时**的集群取的，而请求按当前集群发出去 —— 换了集群
+ * 就是把旧证据配上新范围。所以不重载（那会清掉正在写的答案），而是停掉
+ * 提交并说清原因，让读者自己重开。
  */
-const scopeKey = computed(() =>
-  ai.mode === 'analyze'
-    ? cluster.activeCluster
-    : `${cluster.activeCluster}\u0000${cluster.activeNamespace}`,
-)
+const scopeKey = computed(() => cluster.activeCluster)
 const scopeStale = ref(false)
 watch(scopeKey, () => {
   if (ai.open) scopeStale.value = true
@@ -122,128 +162,16 @@ watch(scopeKey, () => {
 
 const canSubmit = computed(() => {
   if (loading.value || !provider.value || scopeStale.value) return false
-  if (ai.mode === 'ask') {
-    // The context IS the question's grounding. Submitting before it has
-    // loaded would ask the model with nothing to read.
-    return question.value.trim().length > 0 && !loadingContext.value && context.value !== ''
-  }
   // 没权限读日志时 logContent 是空的，按钮必须禁用 —— 但界面要说是权限，
   // 不是「这个 Pod 没有日志」。
-  return !!(ai.pod?.logContent) && !ai.pod?.logPermission
+  if (ai.pod?.logPermission) return false
+  // 至少要有一段证据 —— 没有证据的提问只会让模型编。
+  return !!(ai.pod?.logContent || ai.pod?.context)
 })
-
-/**
- * A compact snapshot of the cluster.
- *
- * Machine-facing, so the raw form stays in English: the model reads it, not
- * the reader. It is a summary rather than raw logs on purpose — the whole
- * value of a cluster-level question is that nobody has to read 287 pods
- * to answer it.
- *
- * The reader gets the human version: the panel used to paste the raw
- * markdown into a <pre> that filled 40% of the sheet, all of it addressed
- * to the model. What the reader needs is "which cluster, which namespace,
- * how big, how many broken" — that is now the first thing on the panel,
- * and the raw snapshot is one click away.
- */
-interface ClusterSnapshot {
-  cluster: string
-  namespace: string
-  view: string
-  total: number
-  running: number
-  failed: number
-  // null = 读不到。这句话既显示在面板上，也发给模型：把读不到写成 0，
-  // 模型就会据此说「集群有 0 个节点」。
-  nodesReady: number | null
-  nodesTotal: number | null
-  warningEvents: number | null
-  /**
-   * 这份快照里点过名的 Pod（`namespace/name`）。
-   *
-   * 答案里的 Pod 名会被链接化，但只链接**这份列表里有的**名字 ——
-   * 它们是模型真正读到的东西，所以链接一定指向真实存在的 Pod。见
-   * `MarkdownAnswer.vue` 里为什么不能拿正则猜 Pod 名。
-   */
-  pods: string[]
-}
-
-const snapshot = ref<ClusterSnapshot | null>(null)
-/** 事件入口自带上下文时的一句话摘要（不走集群快照）。 */
-const presetSummary = ref('')
-
-async function buildContext(): Promise<{ raw: string; summary: ClusterSnapshot }> {
-  if (!cluster.activeCluster) throw new Error(t('ai.askNoActiveCluster'))
-  // ponytail: 快照按命名空间取，和顶栏的选择器一致。
-  //
-  // 之前这里取的是全集群的统计，却把「命名空间」写成了当前选择的那个 ——
-  // 于是「命名空间 kube-system · 287 个 Pod」里那 287 个是全集群的数。
-  // 给模型看的那份上下文也一样：模型拿到「Namespace: kube-system」和一份
-  // 全集群的 pod 清单，答案从一开始就建立在错的前提上。
-  const stats = await podsApi.stats(cluster.activeCluster, cluster.activeNamespace)
-  const ns = cluster.activeNamespace === '_all' ? 'all' : cluster.activeNamespace
-  const lines: string[] = [
-    `# Cluster: ${cluster.activeCluster || 'default'}`,
-    `# Namespace: ${ns}`,
-    `# View: ${String(route.name ?? 'unknown')}`,
-    '',
-    '## Pod phases',
-    `total=${stats.total_pods} running=${stats.running} pending=${stats.pending} failed=${stats.failed} succeeded=${stats.succeeded}`,
-    '',
-    '## Nodes',
-    `ready=${stats.nodes_ready}/${stats.nodes_total}`,
-    '',
-    '## Warning events',
-    String(stats.warning_events),
-  ]
-  const noisy = (stats.restart_top ?? []).slice(0, 5)
-  if (noisy.length) {
-    lines.push('', '## Pods restarting most')
-    for (const p of noisy) lines.push(`- ${p.pod} restarts=${p.restarts}`)
-  }
-  const warns = (stats.recent_warns ?? []).slice(0, 5)
-  if (warns.length) {
-    lines.push('', '## Recent warning events')
-    for (const w of warns) lines.push(`- [${w.reason}] ${w.involved_kind}/${w.involved_name}: ${w.message}`)
-  }
-  // 快照里出现过的 Pod —— 答案里只有这些名字会被链接化。
-  const namedPods = new Set<string>()
-  for (const p of noisy) namedPods.add(p.pod)
-  for (const w of warns) {
-    if (w.involved_kind === 'Pod' && w.involved_name) {
-      namedPods.add(`${w.namespace}/${w.involved_name}`)
-    }
-  }
-  return {
-    raw: lines.join('\n'),
-    summary: {
-      cluster: cluster.activeCluster || 'default',
-      // ponytail: 给人看的那一句不能用 API 层的哨兵。
-      //
-      // 机器上下文（上面那份 markdown）用 "all" 是对的 —— 模型读的是
-      // "Namespace: all"。但这一份 summary 是画在面板上给人看的，
-      // 之前它把同一个 ns 拿来用，于是中文界面上写着「命名空间 all」。
-      // utils/namespace.ts 里那条规矩早就写好了：哨兵值永远不该出现在
-      // 界面上。Events 页和 Settings 页修过，AI 面板漏了。
-      namespace: cluster.activeNamespace === '_all'
-        ? t('namespace.all')
-        : (cluster.activeNamespace ?? ns),
-      view: String(route.name ?? 'unknown'),
-      total: stats.total_pods,
-      running: stats.running,
-      failed: stats.failed,
-      nodesReady: stats.nodes_ready ?? null,
-      nodesTotal: stats.nodes_total ?? null,
-      warningEvents: stats.warning_events ?? null,
-      pods: [...namedPods],
-    },
-  }
-}
 
 // A sequence token: the panel can be opened again before the previous
 // load resolves, and a stale answer must not overwrite a newer one.
 let providerSeq = 0
-let contextSeq = 0
 let answerSeq = 0
 /**
  * The in-flight stream, so closing the panel (or opening a new question)
@@ -325,33 +253,6 @@ async function loadProvider(): Promise<void> {
   }
 }
 
-async function loadContext(): Promise<void> {
-  const mine = ++contextSeq
-  loadingContext.value = true
-  try {
-    // 事件入口自带上下文（Pod 的事件原文）：不再抓集群快照 —— 两份上下文
-    // 不能混，模型回答的必须是读者带着来的那一份。
-    const preset = ai.askContext
-    if (preset) {
-      if (mine !== contextSeq) return
-      context.value = preset.raw
-      snapshot.value = null
-      presetSummary.value = preset.summary
-      return
-    }
-    presetSummary.value = ''
-    const { raw, summary } = await buildContext()
-    if (mine !== contextSeq) return
-    context.value = raw
-    snapshot.value = summary
-  } catch (e: any) {
-    if (mine !== contextSeq) return
-    error.value = e?.message ?? t('ai.askContextFailed')
-  } finally {
-    if (mine === contextSeq) loadingContext.value = false
-  }
-}
-
 // The panel is opened by the command palette, by the pod detail page, or by
 // the keyboard. Each of those arrives with a different mode, and the mode
 // decides what has to be loaded before the reader can ask anything.
@@ -374,7 +275,6 @@ async function loadContext(): Promise<void> {
  * 带 mode。
  */
 interface LastExchange {
-  mode: AiMode
   question: string
   result: string
   answerModel: string
@@ -394,7 +294,6 @@ const restored = ref(false)
 function rememberExchange(): void {
   if (!result.value) return
   lastExchange.value = {
-    mode: ai.mode,
     question: question.value,
     result: result.value,
     answerModel: answerModel.value,
@@ -402,10 +301,10 @@ function rememberExchange(): void {
   }
 }
 
-/** 还回上一条——只在模式相同时。 */
+/** 还回上一条。 */
 function restoreExchange(): void {
   const last = lastExchange.value
-  if (!last || last.mode !== ai.mode) return
+  if (!last) return
   question.value = last.question
   result.value = last.result
   answerModel.value = last.answerModel
@@ -424,7 +323,6 @@ function startNewQuestion(): void {
   answerModel.value = ''
   elapsedMs.value = null
   copied.value = false
-  if (ai.mode === 'ask') void loadContext()
 }
 
 watch(
@@ -452,7 +350,6 @@ watch(
     errorPermission.value = null
     question.value = ''
     context.value = ''
-    snapshot.value = null
     provider.value = null
     noProvider.value = false
     providerPermission.value = null
@@ -461,7 +358,6 @@ watch(
     elapsedMs.value = null
     answerModel.value = ''
     void loadProvider()
-    if (ai.mode === 'ask') void loadContext()
     // 预填优先于「还回上一条」：一个带着问题进来的入口，它带来的问题是
     // 读者此刻想问的，而上一条是他上一次问的。两者只能留一个。
     if (ai.prefill) {
@@ -550,42 +446,56 @@ async function runRequest(): Promise<void> {
   truncated.value = false
   const started = Date.now()
   try {
-    if (ai.mode === 'analyze' && ai.pod) {
-      // 分析也流式：几百行日志的分析经常跑过 45s 的后端硬超时，整包 JSON
-      // 意味着超时即全丢；流式至少保住已写出的部分（同 ask 的理由）。
-      await aiApi.analyzeStream(
-        cluster.activeCluster,
-        ai.pod.namespace,
-        ai.pod.name,
-        p.id,
-        logExcerpt.value.text.split('\n'),
-        question.value.trim() || t('ai.analyzePrompt'),
-        ai.pod.scope ?? '',
-        (text) => onDelta(text, mine),
-        controller.signal,
-      )
-      // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。
-      flushDeltas(mine)
-      if (mine !== answerSeq) return
-      answerModel.value = p.model
-      elapsedMs.value = Date.now() - started
-    } else {
-      // Streamed: the answer is rendered as the model writes it. A cluster
-      // question takes tens of seconds, and a spinner for that long is
-      // indistinguishable from a hang.
-      await aiApi.askStream(
-        p.id,
-        question.value.trim(),
-        context.value,
-        (text) => onDelta(text, mine),
-        controller.signal,
-      )
-      // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。
-      flushDeltas(mine)
-      if (mine !== answerSeq) return
-      answerModel.value = p.model
-      elapsedMs.value = Date.now() - started
+    // 证据有两种形态，走**同一条**通路：日志行进 log_lines，非日志的证据
+    // （事件原文、节点快照）进 context。后端按「有没有 context」选提示词，
+    // 而两份证据都在时以日志为主体、context 为附加段落。
+    //
+    // 流式：几百行日志的分析经常跑过 45s 的后端硬超时，整包 JSON 意味着
+    // 超时即全丢；流式至少保住已写出的部分。
+    const podReq = ai.pod
+    if (!podReq) {
+      error.value = t('ai.analyzeFailed')
+      return
     }
+    // 节点走**另一条路**：证据由后端组装（节点事实清单），前端不拼。
+    //
+    // 前端拼的那份会与节点页看到的判定对不上 —— 而节点级提问的全部意义
+    // 就是「模型看到的与读者看到的是同一件事」。
+    if (isNodeTarget.value) {
+      const res = await submitNode({
+        cluster: cluster.activeCluster,
+        name: podReq.name,
+        providerId: p.id,
+        question: question.value.trim() || t('ai.nodeAnalyzePrompt'),
+        signal: controller.signal,
+      })
+      if (mine !== answerSeq) return
+      // 节点这条不是流式的 —— 一次拿回完整答案，直接写进结果。
+      result.value = res.answer
+      answerModel.value = res.model
+      elapsedMs.value = Date.now() - started
+      return
+    }
+    await aiApi.analyzeStream(
+      cluster.activeCluster,
+      podReq.namespace,
+      podReq.name,
+      p.id,
+      // 空日志时不能发 `['']` —— 那是给模型的一句「有一行日志，内容是空
+      // 的」。事件提问的证据在 context 里，log_lines 要真的为空。
+      logExcerpt.value.text ? logExcerpt.value.text.split('\n') : [],
+      question.value.trim() || t('ai.analyzePrompt'),
+      podReq.scope ?? '',
+      (text) => onDelta(text, mine),
+      controller.signal,
+      podReq.context,
+      podReq.contextIsUserSupplied ?? true,
+    )
+    // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。
+    flushDeltas(mine)
+    if (mine !== answerSeq) return
+    answerModel.value = p.model
+    elapsedMs.value = Date.now() - started
   } catch (e: any) {
     if (mine !== answerSeq) return
     // fetch 断掉是 AbortError，axios 断掉是 CanceledError —— 同一个动作。
@@ -691,26 +601,14 @@ async function copyAnswer() {
   }
 }
 
-const contextSummary = computed(() => {
-  if (presetSummary.value) return presetSummary.value
-  const s = snapshot.value
-  if (!s) return ''
-  return t('ai.askContextSummary', {
-    cluster: s.cluster,
-    namespace: s.namespace,
-    nodes:
-      s.nodesReady === null || s.nodesTotal === null
-        ? t('dashboard.nodesUnreadable')
-        : t('dashboard.nodesReadyCount', { ready: s.nodesReady, total: s.nodesTotal }),
-    warnings:
-      s.warningEvents === null
-        ? t('ai.warningsUnreadable')
-        : t('ai.warningsCount', { count: formatNumber(s.warningEvents) }),
-    total: formatNumber(s.total),
-    running: formatNumber(s.running),
-    failed: formatNumber(s.failed),
-  })
-})
+/**
+ * 证据摘要（面板上那一句人话）。
+ *
+ * 由**调用方**给 —— 它知道自己的证据是什么（事件原文？某个 Pod 的日志？）。
+ * 面板不猜：猜出来的那句十有八九与实际发出去的东西对不上，而那正是关于
+ * 「发了什么」的假话。
+ */
+const contextSummary = computed(() => ai.pod?.contextSummary ?? '')
 
 const answerMeta = computed(() => {
   if (!answerModel.value && elapsedMs.value === null) return ''
@@ -732,7 +630,6 @@ const answerMeta = computed(() => {
  */
 const linkablePods = computed<string[]>(() => {
   if (restored.value) return []
-  if (ai.mode === 'ask') return snapshot.value?.pods ?? []
   return []
 })
 
@@ -746,7 +643,6 @@ const linkablePods = computed<string[]>(() => {
  */
 const citedExcerpt = computed<string>(() => {
   if (restored.value) return ''
-  if (ai.mode !== 'analyze') return ''
   return sentExcerpt.value
 })
 </script>
@@ -779,14 +675,18 @@ const citedExcerpt = computed<string>(() => {
       <SheetHeader class="px-4 py-3 border-b border-border">
         <SheetTitle class="flex items-center gap-2">
           <Bot :size="18" :stroke-width="1.75" />
-          {{ ai.mode === 'analyze' ? t('ai.logAnalysisTitle') : t('ai.askTitle') }}
+          {{ isNodeTarget
+            ? t('ai.nodeAnalysisTitle')
+            : (ai.pod?.context && !ai.pod?.logContent
+              ? t('ai.eventsTitle')
+              : t('ai.logAnalysisTitle')) }}
         </SheetTitle>
         <SheetDescription>
-          {{ ai.mode === 'analyze'
-            ? t('ai.logAnalysisDescription')
-            : ai.askContext
+          {{ isNodeTarget
+            ? t('ai.nodeAnalysisDescription')
+            : (ai.pod?.context && !ai.pod?.logContent
               ? t('ai.eventsDescription')
-              : t('ai.askDescription') }}
+              : t('ai.logAnalysisDescription')) }}
         </SheetDescription>
       </SheetHeader>
 
@@ -806,15 +706,17 @@ const citedExcerpt = computed<string>(() => {
         <ArrowRightLeft :size="13" :stroke-width="1.75" class="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <p class="text-muted-foreground">
           <!--
-            内容源是**三**种，不是两种：事件入口（「问 AI：这些事件」）走的
-            是 ask 模式 + 预置上下文，发出去的是 Pod 事件原文
-            （reason / message / 次数 / 时间），不是「集群概况」——
-            事件 message 里可能带镜像名、内部对象名（2026-12-12 八维度
-            审查 08-P1-2：披露说「集群概况」，实发事件原文，是关于数据
-            流向的假话）。
+            内容源是**两种**：日志片段与事件原文。
+
+            事件入口（「问 AI：这些事件」）发出去的是 Pod 事件原文
+            （reason / message / 次数 / 时间）—— 事件 message 里可能带镜像
+            名、内部对象名（2026-12-12 八维度审查 08-P1-2：披露说「集群概
+            况」，实发事件原文，是关于数据流向的假话）。
           -->
-          <template v-if="sendsRawContent">{{ t('ai.sendsLogsTo') }}</template>
-          <template v-else-if="ai.askContext">{{ t('ai.sendsEventsTo') }}</template>
+          <template v-if="isNodeTarget">{{ t('ai.sendsNodeFactsTo') }}</template>
+          <template v-else-if="sendsBothKinds">{{ t('ai.sendsBothTo') }}</template>
+          <template v-else-if="sendsEventContent">{{ t('ai.sendsEventsTo') }}</template>
+          <template v-else-if="sendsRawContent">{{ t('ai.sendsLogsTo') }}</template>
           <template v-else>{{ t('ai.sendsContextTo') }}</template>
           <!--
             &nbsp;：Vue 会把模板里换行之间的纯空白节点删掉，
@@ -884,7 +786,7 @@ const citedExcerpt = computed<string>(() => {
           <span>{{ t('ai.askAdmin', { permission: providerPermission }) }}</span>
         </div>
 
-        <template v-if="ai.mode === 'analyze' && ai.pod">
+        <template v-if="ai.pod">
           <!--
             没权限读这个 Pod 的日志：说「没权限」，不说「最近 0 行」。
             后者是关于这个 Pod 的一句假事实，而读者会据此去做别的检查。
@@ -897,7 +799,7 @@ const citedExcerpt = computed<string>(() => {
             <AlertTriangle :size="14" :stroke-width="1.75" class="mt-px shrink-0" />
             <span>{{ t('ai.askAdmin', { permission: ai.pod.logPermission }) }}</span>
           </div>
-          <div v-else>
+          <div v-else-if="!isNodeTarget">
             <!--
               发出去多少 —— 读者自己选。
 
@@ -937,6 +839,31 @@ const citedExcerpt = computed<string>(() => {
             <pre class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap">{{ logExcerpt.text }}</pre>
           </div>
           <!--
+            非日志的证据（事件原文、节点快照）。
+
+            **它不能塞进日志片段那一栏。** 事件记录带 reason/message/次数/
+            时间，不是「一行一条日志」—— 塞进去会让模型按日志的读法去读它，
+            把 `Warning OOMKilled` 当成一行应用输出。
+          -->
+          <div v-if="isNodeTarget">
+            <h4 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
+              {{ t('ai.nodeFactsLabel') }}
+            </h4>
+            <p v-if="contextSummary" class="text-base text-foreground mb-1.5">
+              {{ contextSummary }}
+            </p>
+            <pre class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap">{{ ai.pod.context }}</pre>
+          </div>
+          <div v-else-if="ai.pod?.context">
+            <h4 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
+              {{ t('ai.contextEvidenceLabel') }}
+            </h4>
+            <p v-if="contextSummary" class="text-base text-foreground mb-1.5">
+              {{ contextSummary }}
+            </p>
+            <pre class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap">{{ ai.pod.context }}</pre>
+          </div>
+          <!--
             分析什么 —— 读者也可以自己定。
             默认问题（根因/异常/建议）只是 placeholder：时间段、级别、
             trace 这些“分析任意片段”的另一半，最快就是先用问题表达
@@ -955,55 +882,6 @@ const citedExcerpt = computed<string>(() => {
               @keydown="onQuestionKeydown"
             />
             <p class="mt-1 text-xs text-muted-foreground">{{ t('ai.analyzeQuestionHint') }}</p>
-          </div>
-        </template>
-
-        <template v-else>
-          <div>
-            <h4 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
-              {{ t('ai.askContextLabel') }}
-            </h4>
-            <p v-if="loadingContext" class="text-xs text-muted-foreground">
-              {{ t('ai.askContextLoading') }}
-            </p>
-            <template v-else>
-              <!-- ponytail: 人话摘要。原来的面板把整份机器快照（英文
-                   markdown，给模型看的）直接糊在面板上，占掉四成高度，
-                   读者一句都用不上。先给一句「哪个集群、多少 Pod、多少
-                   告警」，原始快照收进一个折叠里。 -->
-              <p class="text-base text-foreground">{{ contextSummary }}</p>
-              <button
-                type="button"
-                class="mt-1.5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-sm"
-                :aria-expanded="showRawContext"
-                @click="showRawContext = !showRawContext"
-              >
-                <ChevronDown v-if="showRawContext" :size="12" :stroke-width="2" aria-hidden="true" />
-                <ChevronRight v-else :size="12" :stroke-width="2" aria-hidden="true" />
-                {{ showRawContext ? t('ai.askContextHide') : t('ai.askContextShow') }}
-              </button>
-              <pre
-                v-if="showRawContext"
-                class="mt-2 text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[200px] whitespace-pre-wrap"
-              >{{ context }}</pre>
-            </template>
-          </div>
-          <div>
-            <label for="ai-question" class="text-xs font-semibold text-muted-foreground mb-2 block label-caps">
-              {{ t('ai.askQuestionLabel') }}
-            </label>
-            <!-- ponytail: 多行。回车换行，⌘/Ctrl+回车提交 ——
-                 凌晨三点要打的多半是带从句的问题，一行输入框装不下。
-                 Esc 留给 Sheet（关面板），面板关掉时在飞的请求会被 abort。 -->
-            <Textarea
-              id="ai-question"
-              v-model="question"
-              :rows="3"
-              :placeholder="t('ai.askQuestionPlaceholder')"
-              :aria-label="t('ai.askQuestionLabel')"
-              @keydown="onQuestionKeydown"
-            />
-            <p class="mt-1 text-xs text-muted-foreground">{{ t('ai.askSubmitHint') }}</p>
           </div>
         </template>
 
@@ -1143,7 +1021,7 @@ const citedExcerpt = computed<string>(() => {
           <template #icon>
             <Send :size="14" :stroke-width="1.75" />
           </template>
-          {{ ai.mode === 'analyze' ? t('ai.analyze') : t('ai.askSubmit') }}
+          {{ t('ai.analyze') }}
         </Button>
       </div>
     </SheetContent>

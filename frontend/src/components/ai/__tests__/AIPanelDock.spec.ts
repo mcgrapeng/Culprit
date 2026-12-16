@@ -31,7 +31,6 @@ vi.mock('@/api/endpoints', () => ({
     listProviders: vi.fn(async () => [
       { id: 1, name: 'OpenAI', provider: 'openai', model: 'gpt-4o-mini', enabled: true },
     ]),
-    askStream: vi.fn(),
     analyze: vi.fn(),
     analyzeStream: vi.fn(),
   },
@@ -123,7 +122,7 @@ describe('AIPanel — 停靠时点日志区不关面板', () => {
 
   it('停靠时外部 pointerdown 不关面板', async () => {
     const store = useAiStore()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'line-1\nline-2' })
     const w = mountDocked()
     await flushPromises()
     await tick()
@@ -139,7 +138,7 @@ describe('AIPanel — 停靠时点日志区不关面板', () => {
   // 另一条独立分支。两条路径都发 interact-outside，拦那一个就够。
   it('停靠时外部 focus 不关面板（点按钮会让它获得焦点）', async () => {
     const store = useAiStore()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'line-1\nline-2' })
     const w = mountDocked()
     await flushPromises()
     await tick()
@@ -156,7 +155,7 @@ describe('AIPanel — 停靠时点日志区不关面板', () => {
   // 开着时弹层收不掉，只剩 Esc。逐层拦截下别的层的事件根本走不到本面板。
   it('停靠面板开着时，别的浮层照旧能点外面关掉', async () => {
     const store = useAiStore()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'line-1\nline-2' })
     const w = mountDocked()
     await flushPromises()
     await tick()
@@ -185,7 +184,7 @@ describe('AIPanel — 停靠时点日志区不关面板', () => {
   // 非停靠（模态）时照旧可被外部点击关闭。
   it('非停靠（模态）时照旧可被外部点击关闭', async () => {
     const store = useAiStore()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'line-1\nline-2' })
     const w = mountModal()
     await flushPromises()
     await tick()
@@ -200,7 +199,7 @@ describe('AIPanel — 停靠时点日志区不关面板', () => {
   // Esc 仍然要能关（否则面板关不掉了）。
   it('停靠时 Esc 照旧能关闭', async () => {
     const store = useAiStore()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'line-1\nline-2' })
     const w = mountDocked()
     await flushPromises()
     expect(store.open).toBe(true)

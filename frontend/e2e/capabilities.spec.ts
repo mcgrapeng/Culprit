@@ -105,6 +105,20 @@ test.describe('行多选与 AI', () => {
     await expect(page.getByText(/已选 \d+ 行/)).toBeVisible()
   })
 
+  test('历史页签：没配后端时说「不可用」，不给一个空表格', async ({ page }) => {
+    await openLogs(page)
+    await page.getByRole('tab', { name: '历史' }).click()
+    await page.getByRole('button', { name: '检索' }).click()
+
+    // **不可用 ≠ 零条。**
+    //
+    // 默认安装没有历史日志后端。界面上如果显示一个空表格，读者会读成
+    // 「这个命名空间从来没出过事」—— 而值班的人会据此认定「没问题」。
+    await expect(page.getByText(/历史检索不可用/)).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText(/没有配置历史日志后端/)).toBeVisible()
+    await expect(page.getByText('查过了，这个范围内没有匹配的日志')).toHaveCount(0)
+  })
+
   test('事件页签有 AI 入口，点击真的问 AI', async ({ page }) => {
     await openLogs(page)
     await page.getByRole('tab', { name: '事件' }).click()
@@ -112,5 +126,61 @@ test.describe('行多选与 AI', () => {
     await expect(page.getByRole('dialog')).toBeVisible()
     // 预填问题在 Textarea 的 value 里（不是 textContent）——用 inputValue 断言。
     await expect(page.locator('textarea').first()).toHaveValue(/这些事件说明了什么/)
+
+    // 集群级提问下线后，事件提问走的是「带证据提问」那条路（与日志分析
+    // 同一条）：面板的标题说「事件分析」，证据栏里是事件原文。
+    await expect(page.getByRole('heading', { name: 'AI 事件分析' })).toBeVisible()
+    await expect(page.getByText('证据')).toBeVisible()
+  })
+})
+
+test.describe('节点级 AI', () => {
+  async function openNodes(page: import('@playwright/test').Page) {
+    await installApiMocks(page)
+    await page.goto('/nodes')
+    await expect(page.getByText('node-b')).toBeVisible({ timeout: 10_000 })
+  }
+
+  test('节点卡上显示没就绪的原因', async ({ page }) => {
+    await openNodes(page)
+    // 判定只看 Ready condition 时这一句是没有的 —— 而它恰恰是读者最想
+    // 知道的。
+    await expect(page.getByText('KubeletNotReady')).toBeVisible()
+    await expect(page.getByText(/container runtime network not ready/)).toBeVisible()
+  })
+
+  test('读不到的维度说「读不到」，不说「正常」', async ({ page }) => {
+    await openNodes(page)
+    // memory_pressure 读不到（None）。界面上不能把它读成「没有压力」。
+    //
+    // 用 `.first()` —— 两个节点都各有 3 项读不到，页面上有两处这句话。
+    await expect(page.getByText(/3 项读不到/).first()).toBeVisible()
+  })
+
+  test('点「问 AI」打开的是节点面板，披露的是节点事实', async ({ page }) => {
+    await openNodes(page)
+    await page.getByRole('button', { name: /问 AI：node-b 怎么了/ }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(page.getByText(/AI 节点分析/)).toBeVisible()
+    // 披露说的是**节点事实**，不是日志 —— 节点这条路没有日志发出去。
+    //
+    // 断言的是**数据流向那一行**（`这会把这个节点的事实清单…`），不是
+    // 标题里的那句 —— 两者都含「节点的事实清单」，用 `getByText` 会命中
+    // 两个。
+    await expect(page.getByText(/这会把这个节点的事实清单/)).toBeVisible()
+    await expect(page.getByText(/这会把 Pod 的日志片段发给/)).toHaveCount(0)
+  })
+
+  test('提交节点提问真的走到节点那条路', async ({ page }) => {
+    await openNodes(page)
+    const nodeReq = page.waitForRequest(
+      (req) => req.url().includes('/api/v1/ai/nodes/') && !req.url().includes('/context'),
+      { timeout: 10_000 },
+    )
+    await page.getByRole('button', { name: /问 AI：node-b 怎么了/ }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.getByRole('button', { name: '分析' }).click()
+    await nodeReq
+    await expect(page.getByText(/node-b 的 kubelet 网络没就绪/)).toBeVisible({ timeout: 10_000 })
   })
 })

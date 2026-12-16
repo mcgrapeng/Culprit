@@ -25,7 +25,6 @@ vi.mock('@/api/endpoints', () => ({
     listProviders: vi.fn(async () => [
       { id: 1, name: 'OpenAI', provider: 'openai', model: 'gpt-4o-mini', enabled: true },
     ]),
-    askStream: vi.fn(),
     analyze: vi.fn(),
     // 答案里带一段**整行**逐字引用 —— 触发客户端的行号索引。
     analyzeStream: vi.fn(async (...args: unknown[]) => {

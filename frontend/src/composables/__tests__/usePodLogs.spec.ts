@@ -46,6 +46,7 @@ function mountLogs(
   name: Ref<string>,
   streaming?: Ref<boolean>,
   since?: Ref<string | null>,
+  previous?: Ref<boolean>,
 ) {
   let api!: ReturnType<typeof usePodLogs>
   const cluster = { get activeCluster() { return clusterRef.value } }
@@ -57,14 +58,14 @@ function mountLogs(
   const autoFollow = ref(true)
   const C = defineComponent({
     setup() {
-      api = usePodLogs({ cluster, namespace, name, enabled, autoFollow, tailLines: 500, streaming, since })
+      api = usePodLogs({ cluster, namespace, name, enabled, autoFollow, tailLines: 500, streaming, since, previous })
       return () => h('div')
     },
   })
   mount(C, { global: { plugins: [getI18n()] } })
   // `autoFollow` is returned so a test can simulate the user scrolling into
   // history and back — the switch that decides prepend-vs-defer in flush().
-  return { api, enabled, autoFollow, streaming }
+  return { api, enabled, autoFollow, streaming, since, previous }
 }
 
 describe('usePodLogs — no flash on the pod page', () => {
@@ -590,7 +591,8 @@ describe('usePodLogs — 时间窗口', () => {
     const since = ref<string | null>('1h')
     mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, since)
     await new Promise((r) => setTimeout(r, 10))
-    expect(history).toHaveBeenCalledWith('prod', 'ns', 'a', null, 500, '1h')
+    // 末位是 `previous` —— 读当前实例时它是 false。
+    expect(history).toHaveBeenCalledWith('prod', 'ns', 'a', null, 500, '1h', false)
   })
 
   it('换时间窗口重新回填 —— 旧行整体换掉，不插两遍', async () => {
@@ -710,5 +712,122 @@ describe('usePodLogs — 没有 EventSource', () => {
     expect(api.streaming.value).toBe(false)
     // 历史回填仍然可用 —— 这类环境（webview / 严格 CSP）能看历史。
     expect(api.lines.value.length).toBeGreaterThan(0)
+  })
+})
+
+// 「上一个实例」—— 崩溃前那一轮的日志。
+//
+// 这是**另一份**证据，不是一份更早的证据：上一个实例已经死了，它的输出
+// 是死的。所以两个行为必须成立：
+//   1. 切换会重新回填，且请求带上 `previous=true`；
+//   2. 切过去之后**不开流** —— 跟着一份不会再更新的证据，面板会一直说
+//      「实时」，而实际上什么都不会再来。
+describe('usePodLogs — 上一个实例', () => {
+  beforeEach(() => {
+    FakeES.instances = []
+    vi.stubGlobal('EventSource', FakeES as unknown as typeof EventSource)
+  })
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+  it('切到上一个实例会重新回填，并带上 previous=true', async () => {
+    const history = vi.spyOn(podsApi, 'historyLogs')
+      .mockResolvedValue(lines(3, 'CUR'))
+    const previous = ref(false)
+    mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, undefined, previous)
+    await flushPromises()
+    expect(history).toHaveBeenCalledWith('prod', 'ns', 'a', null, 500, undefined, false)
+
+    history.mockResolvedValue(lines(2, 'PREV'))
+    previous.value = true
+    await flushPromises()
+    expect(history).toHaveBeenLastCalledWith('prod', 'ns', 'a', null, 500, undefined, true)
+  })
+
+  it('切到上一个实例后不开流 —— 那一轮的输出不会再更新', async () => {
+    vi.spyOn(podsApi, 'historyLogs').mockResolvedValue(lines(3))
+    const previous = ref(true)
+    const { api } = mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, undefined, previous)
+    await flushPromises()
+    expect(FakeES.instances, '跟着一份死掉的证据，面板会一直说「实时」').toHaveLength(0)
+    expect(api.streaming.value).toBe(false)
+  })
+
+  it('切回当前实例会重新开流', async () => {
+    vi.spyOn(podsApi, 'historyLogs').mockResolvedValue(lines(3))
+    const previous = ref(true)
+    mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, undefined, previous)
+    await flushPromises()
+    expect(FakeES.instances).toHaveLength(0)
+
+    previous.value = false
+    await flushPromises()
+    expect(FakeES.instances).toHaveLength(1)
+  })
+
+  it('两轮的日志不混在一起 —— 切过去时面板整体换掉', async () => {
+    const history = vi.spyOn(podsApi, 'historyLogs')
+      .mockResolvedValueOnce(lines(3, 'CUR'))
+      .mockResolvedValueOnce(lines(2, 'PREV'))
+    const previous = ref(false)
+    const { api } = mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, undefined, previous)
+    await flushPromises()
+    expect(api.lines.value.map((l) => l.content)).toEqual(['CUR-2', 'CUR-1', 'CUR-0'])
+
+    previous.value = true
+    await flushPromises()
+    // 目标身份里带着「哪一个实例」，所以这不是「同一目标」，面板要清空
+    // 再回填 —— 否则上一轮的行会叠在当前轮的行上面，两份证据混成一份。
+    expect(api.lines.value.map((l) => l.content)).toEqual(['PREV-1', 'PREV-0'])
+  })
+
+  it('「没有上一轮」被当成事实，不当成断流', async () => {
+    vi.spyOn(podsApi, 'historyLogs').mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 404, data: { detail: { code: 'no_previous_instance', message: 'x' } } },
+    })
+    const previous = ref(true)
+    const { api } = mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, undefined, previous)
+    await flushPromises()
+    expect(api.noPreviousInstance.value).toBe(true)
+    // 用本地化 key 的存在来断言，而不是断言某句中文/英文 —— 测试 i18n 的
+    // 默认语言是英文，断言中文会把这个测试绑死在一种语言上。
+    expect(api.error.value).toBeTruthy()
+    expect(api.error.value).not.toContain('HTTP ')
+    // 权限/断流是「工具坏了」，而这一条是「它没崩过」—— 读者该做的动作
+    // 完全不同，所以它不能被混进同一个状态里。
+    expect(api.errorPermission.value).toBeNull()
+  })
+})
+
+// 端到端的一环：前端发出去的请求**真的带** previous=true。
+//
+// 上面的用例断言的是 composable 调用 API 层时的参数；而这里断言的是
+// API 层发出去的 HTTP 请求。中间隔着 axios 的 params 序列化 —— 参数名
+// 写错（比如写成 prev）的话，参数会静默丢失，而后端看到的是「没带这个
+// 开关」，于是读的是当前实例的日志，而读者以为自己在看崩溃前那一轮。
+describe('historyLogs — previous 参数真的上了线', () => {
+  it('previous=true 时请求带上 previous=true', async () => {
+    const { podsApi } = await import('@/api/endpoints')
+    const req = vi.fn(async (_config: { params: Record<string, unknown> }) => ({
+      total: 0, items: [],
+    }))
+    // axios 的请求适配层：只看它最终传出去的 config。
+    const { http } = await import('@/api/client')
+    const spy = vi.spyOn(http, 'get').mockImplementation((async (
+      _url: string, config: { params: Record<string, unknown> },
+    ) => {
+      req(config)
+      return { data: { total: 0, items: [] } }
+    }) as never)
+
+    await podsApi.historyLogs('prod', 'ns', 'pod', null, 500, undefined, true)
+    expect(req).toHaveBeenCalled()
+    const config = req.mock.calls[0][0]
+    expect(config.params.previous).toBe(true)
+
+    await podsApi.historyLogs('prod', 'ns', 'pod', null, 500, undefined, false)
+    expect(req.mock.calls[1][0].params.previous).toBeFalsy()
+
+    spy.mockRestore()
   })
 })

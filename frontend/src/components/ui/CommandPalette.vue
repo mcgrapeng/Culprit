@@ -11,20 +11,18 @@ import {
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import {
   LayoutDashboard, Box, Server, Activity, Star, Sparkles, Settings,
-  RefreshCw, Bot, Keyboard,
+  RefreshCw, Keyboard,
 } from '@lucide/vue'
 import { isComposingEvent, isTypingTarget, keyboardRegionClaimed } from '@/composables/useKeyboardShortcuts'
 import { useDebouncer } from '@/composables/useDebouncer'
 import { haptic } from '@/domain/services/haptics'
 import { podsApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
-import { useAiStore } from '@/stores/ai'
 import type { PodOut } from '@/api/types'
 
 const { t } = useI18n()
 const router = useRouter()
 const cluster = useClusterStore()
-const aiStore = useAiStore()
 const open = ref(false)
 const shortcutsOpen = ref(false)
 /**
@@ -94,13 +92,6 @@ const actions = computed(() => [
     icon: RefreshCw,
     action: () => window.location.reload(),
     keywords: ['refresh', 'reload', '刷新', '重载'],
-  },
-  {
-    id: 'ai',
-    label: t('palette.actions.ai'),
-    icon: Bot,
-    action: () => { aiStore.openAsk(); open.value = false },
-    keywords: ['ai', 'assistant', '助手', '分析', 'ask', '问'],
   },
   {
     id: 'shortcuts',

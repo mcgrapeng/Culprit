@@ -29,7 +29,7 @@ class _Repo:
     def __init__(self, entries: list[LogEntry]) -> None:
         self.entries = entries
 
-    async def read_logs(self, ref, container, tail, since=None):
+    async def read_logs(self, ref, container, tail, since=None, previous=False):
         return list(self.entries)
 
     def stream_logs(self, ref, container, tail, stop_event=None):

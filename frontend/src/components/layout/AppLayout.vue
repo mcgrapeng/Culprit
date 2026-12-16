@@ -191,12 +191,13 @@ watch(
 )
 
 useKeyboardShortcuts(() => [
-  // ⌘J: 问 Culprit。AI 不是一个要你「先找到再打开」的页面，
-  // 它是随时能叫出来的一个面板 —— 凌晨三点你在任何页面上都能问。
+  // ponytail: ⌘J「问 Culprit」去掉了。
   //
-  // `instant`：键盘唤起不播滑入。⌘J 属于「每天上百次」那一档，动画让动作
-  // 显得慢、跟手断开；鼠标点「问 AI」照旧滑入（见 ai store 的 `instant`）。
-  { combo: 'mod+j', handler: () => ai.openAsk(undefined, undefined, { instant: true }) },
+  // 集群级提问已下线 —— 那个面板问的是仪表盘快照，而仪表盘自己就把
+  // 「谁坏了、坏在哪、下一步做什么」说清楚了。现在 AI 只在**有证据**的
+  // 地方有意义（Pod 的日志、Pod 的事件、某个节点），而那些地方本来就有
+  // 自己的入口。一个在任何页面都能唤起、却什么证据都没有的面板，只能
+  // 让模型凭问题里的字编答案 —— 那正是这个产品要避免的。
   { combo: 'g d', handler: () => router.push({ name: 'dashboard' }) },
   { combo: 'g p', handler: () => router.push({ name: 'pods' }) },
   { combo: 'g n', handler: () => router.push({ name: 'nodes' }) },

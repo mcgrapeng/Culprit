@@ -28,6 +28,14 @@ export interface UsePodLogsOptions {
    *（adapter 翻成 since_seconds）。变化 = 换一段证据，重新回填。
    */
   since?: Ref<string | null>
+  /**
+   * 读**上一个实例**的日志（崩溃前那一轮）。
+   *
+   * 这是另一份证据，不是一份更早的证据：上一个实例已经死了，它的输出是
+   * 死的，不会再有新行。所以这个模式下**不跟随尾部** —— 跟着一个不会再
+   * 输出的实例，只会让面板一直等。
+   */
+  previous?: Ref<boolean>
 }
 
 const MAX_BUFFERED_DEFAULT = 10000
@@ -108,6 +116,13 @@ export function usePodLogs(opts: UsePodLogsOptions) {
   const errorStatus = ref<number | null>(null)
   const errorPermission = ref<string | null>(null)
   const error = ref<string | null>(null)
+  /**
+   * 这次读不到的是**上一个实例**，而它不存在 —— 容器从没重启过。
+   *
+   * 这不是「读失败了」，是「它没崩过」。区别在于读者该做什么：前者去查
+   * 权限/网络，后者接受「这个 Pod 一直好好的」，然后回去看当前实例。
+   */
+  const noPreviousInstance = ref(false)
   const unreadCount = ref(0)
 
   // Lives in the composable scope (not inside start()) so the autoFollow
@@ -221,6 +236,13 @@ export function usePodLogs(opts: UsePodLogsOptions) {
     void start()
   })
 
+  // 切到/切离上一个实例：换的是**哪一份**证据，走同一条重拉路径。
+  watch(() => opts.previous?.value, () => {
+    if (!alive || !opts.name.value) return
+    historyLoaded = false
+    void start()
+  })
+
   async function start(startOpts?: { reconnect?: boolean }) {
     if (!alive || !opts.name.value) return
     // 手动重试 / 目标切换：挂起的退避重连作废，这一次就是那次重连。
@@ -256,7 +278,15 @@ export function usePodLogs(opts: UsePodLogsOptions) {
     const cluster0 = opts.cluster.activeCluster
     const ns0 = opts.namespace.value
     const name0 = opts.name.value
-    const target = JSON.stringify([cluster0, ns0, name0])
+    // 读哪一个实例 —— 当前实例，还是上一个（崩溃前那一轮）。
+    const previousMode = opts.previous?.value === true
+    // 目标身份里带着「哪一个实例」。
+    //
+    // 集群/命名空间/Pod 都不变，但证据**不是同一份**：当前实例的输出和上一个
+    // 实例的输出是两批不同的行。如果身份里不带上它，切到 previous 时
+    // sameTarget 为真，面板不清空 —— 于是上一个实例的行会叠在当前实例的行
+    // 上面，两份证据混成一份，读者无从知道屏幕上哪行属于哪一轮。
+    const target = JSON.stringify([cluster0, ns0, name0, previousMode])
     const sameTarget = target === lastTarget
     lastTarget = target
     closeStream()
@@ -340,6 +370,7 @@ export function usePodLogs(opts: UsePodLogsOptions) {
           name0,
           null, tail,
           opts.since?.value ?? undefined,
+          previousMode,
         )
         if (!alive || myGen !== gen) return
         const flat: LogLineOut[] = []
@@ -370,14 +401,35 @@ export function usePodLogs(opts: UsePodLogsOptions) {
         // 没有 detail 的（网络断了之类）用本地文案。
         // detail 在权限拒绝时是一个对象
       // （{code, permission, message}）——直接塞进界面会渲染出 JSON。
-      const { status, message, permission, network } = readApiError(e)
+      const { status, message, permission, code, network } = readApiError(e)
       errorStatus.value = status
       errorPermission.value = permission
-      error.value = message ?? (status ? `HTTP ${status}` : network ? t('state.networkError') : t('pod.logsLoadFailed'))
+      // 「没有上一轮」有自己的说法：不是「读失败了」，而是「它没崩过」。
+      // 后端给的这句话是中文，而界面要支持英文 —— 所以这里用代码去本地化，
+      // 后端那句中文只在没有对应本地化文案时兜底。
+      if (code === 'no_previous_instance') {
+        noPreviousInstance.value = true
+        error.value = t('log.noPreviousInstance')
+      } else {
+        noPreviousInstance.value = false
+        error.value = message ?? (status ? `HTTP ${status}` : network ? t('state.networkError') : t('pod.logsLoadFailed'))
+      }
       }
     }
 
     if (!alive || myGen !== gen) return
+
+    // 上一个实例的输出是**死的** —— 它不会再有新行。
+    //
+    // 跟着一份不会再更新的证据，面板会一直显示「实时」，而实际上什么都
+    // 不会再来。这比不跟更糟：读者以为还在看着一个活着的实例的日志。
+    // 所以这个模式只回填，不开流。
+    if (previousMode) {
+      if (opts.streaming) opts.streaming.value = false
+      streaming.value = false
+      connected.value = false
+      return
+    }
 
     const url = logsApi.streamUrl(
       cluster0,
@@ -592,5 +644,5 @@ export function usePodLogs(opts: UsePodLogsOptions) {
 
   function clear() { lines.value = []; unreadCount.value = 0; deferred.length = 0 }
 
-  return { lines, streaming, connected, error, errorStatus, errorPermission, unreadCount, start, loadEarlier, close: closeStream, clear }
+  return { lines, streaming, connected, error, errorStatus, errorPermission, noPreviousInstance, unreadCount, start, loadEarlier, close: closeStream, clear }
 }

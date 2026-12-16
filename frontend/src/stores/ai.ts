@@ -1,17 +1,45 @@
 /**
  * State for the AI panel.
  *
- * One panel serves two questions: "which pod is broken" (a cluster-level
- * question, answered from a context snapshot) and "why is this pod broken"
- * (answered from its log excerpt). The pod detail page opens the same panel
- * the rest of the app uses, so there is one result view and one way in.
+ * One panel, one job: **带着证据问一个 Pod 的问题**。
+ *
+ * 以前还有第二种：「哪个 Pod 坏了」—— 那问的是仪表盘那份快照，而仪表盘
+ * 自己就把「谁坏了、坏在哪、下一步做什么」说清楚了。让模型对着同一份
+ * 数据再答一遍，只会在一个已经回答过的问题上多花一次钱、多给一个可能
+ * 更差的答案。AI 真正不可替代的是**读非结构化文本**：日志、事件原文。
+ *
+ * 所以证据有两种形态，界面只有一条通路：
+ *   - `logContent` —— 日志行（Pod 详情页的日志面板）
+ *   - `context`   —— 事件原文等**非日志**的证据（Pod 详情页的事件页签）
+ *
+ * 两者不能混：事件记录不是日志行，让模型按日志的读法去读它，它会把
+ * `Warning OOMKilled` 当成一行应用输出。
  */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-export type AiMode = 'ask' | 'analyze'
+
+/**
+ * 面板在分析的**对象**。
+ *
+ * `pod` 是 Pod（日志/事件），`node` 是节点（结构化事实）。
+ *
+ * 两者走**同一个面板**，但证据形态完全不同：Pod 的是**非结构化文本**
+ * （日志行、事件原文），节点的是**结构化事实**（状态、原因、余量）。
+ * 把节点事实塞进 `logContent` 会让模型按日志的读法去读它；把日志塞进
+ * 节点的事实清单里也一样会错。
+ *
+ * 所以这里是**两个字段**，不是一个加了标志位的字符串。
+ */
+export type AiTargetKind = 'pod' | 'node'
 
 export interface AiPodRequest {
+  /**
+   * 分析对象是 Pod 还是节点。
+ *
+   * 缺省是 `pod` —— 之前只有 Pod，而绝大多数调用点不需要改。
+   */
+  kind?: AiTargetKind
   namespace: string
   name: string
   /**
@@ -43,6 +71,34 @@ export interface AiPodRequest {
    */
   logPermission?: string | null
   /**
+   * 一段**非日志**的证据：Pod 事件原文、节点快照等。
+   *
+   * 它和 logContent 是两条不同的证据形态，所以分成两个字段而不是塞进
+   * logContent：logContent 是「一行一条日志」，而事件原文是带
+   * reason/message/次数/时间的记录，塞进去会被当成日志行解析，模型会
+   * 按日志的读法去读它。
+   */
+  context?: string
+  /**
+   * 给人看的证据摘要（面板上显示的那一句）。
+   *
+   * 与发给模型的原文分开：摘要是给读者的一句话，原文是模型的证据。
+   */
+  contextSummary?: string
+  /**
+   * 这段 context 是调用者自己带的（事件原文）还是后端读出来的（节点快照）。
+   *
+   * 自带的那段是**数据**，不是核实过的集群状态 —— 提示里要说清，否则
+   * 读者写一句「这个集群昨天 OOM 了」，模型会当成事实顺着编。
+   */
+  contextIsUserSupplied?: boolean
+  /**
+   * 节点级提问时**不要**日志片段控件。
+   *
+   * 节点的事实是结构化的，没有「发多少行」这个决定要做 —— 显示一个空的
+   * 摘录器只会让读者以为节点上没有日志。
+   */
+  /**
    * 证据窗口：这些日志来自哪个实例（容器的 `started_at` + 重启次数）。
    *
    * 一个重启 284 次的 Pod 只留着最后一次运行的输出，而答案里的 `L12` 指向的
@@ -57,7 +113,6 @@ export interface AiPodRequest {
 
 export const useAiStore = defineStore('ai', () => {
   const open = ref(false)
-  const mode = ref<AiMode>('ask')
   const pod = ref<AiPodRequest | null>(null)
   /**
    * 这一次打开是不是键盘唤起的 —— 键盘唤起时不播滑入动画。
@@ -71,9 +126,8 @@ export const useAiStore = defineStore('ai', () => {
   const instant = ref(false)
   /**
    * Bumped on every open. The panel watches this instead of `open`, because
-   * asking for a cluster question while the panel is already open on a pod
-   * changes the mode without changing `open` — and the panel has to
-   * reload its context for the new mode.
+   * opening a different pod's question while the panel is already open does
+   * not change `open` — and the panel has to swap its evidence.
    */
   const requestId = ref(0)
   /**
@@ -88,12 +142,6 @@ export const useAiStore = defineStore('ai', () => {
    * 进来提问框里还留着一句别人的问题。
    */
   const prefill = ref<string | null>(null)
-
-  /**
-   * 预置的 ask 上下文（事件入口）：问题关于的是这份事件原文，不是集群快照。
-   * 面板拿它就不再去抓 stats —— 两份上下文不能混（同 buildContext 的教训）。
-   */
-  const askContext = ref<{ raw: string; summary: string } | null>(null)
 
   /**
    * 读者点了答案里的引用角标 —— 请日志面板跳到那一行。
@@ -119,28 +167,19 @@ export const useAiStore = defineStore('ai', () => {
     citeLine.value = null
   }
 
-  /** Open the panel for a cluster-level question. */
-  function openAsk(
-    question?: string,
-    preset?: { context: string; summary: string },
-    opts?: { instant?: boolean },
-  ) {
-    mode.value = 'ask'
-    pod.value = null
-    askContext.value = preset ? { raw: preset.context, summary: preset.summary } : null
-    prefill.value = question?.trim() ? question.trim() : null
-    requestId.value++
-    instant.value = opts?.instant === true
-    open.value = true
-  }
-
-  /** Open the panel on a pod's log excerpt. */
+  /**
+   * 打开面板，问一个 Pod 的问题。
+   *
+   * 证据有两种：`request.logContent`（日志行）与 `request.context`（事件
+   * 原文等非日志证据）。至少要有一份 —— 没有证据的提问只会让模型编。
+   *
+   * `request.contextSummary` 是给人看的那一句摘要（面板上显示），与发给
+   * 模型的原文分开：摘要是给读者的一句话，原文是模型的证据。
+   */
   function openAnalyze(request: AiPodRequest, opts?: { instant?: boolean }) {
-    mode.value = 'analyze'
     pod.value = request
-    askContext.value = null
-    // 预填判定问出来的那个问题，读者可以改。和 openAsk 的 prefill 同一个
-    // 通道、同一个消费点（AIPanel 把它放进提问框然后清掉）。
+    // 预填判定问出来的那个问题，读者可以改（AIPanel 把它放进提问框然后
+    // 清掉）。
     prefill.value = request.question?.trim() ? request.question.trim() : null
     requestId.value++
     instant.value = opts?.instant === true
@@ -156,10 +195,36 @@ export const useAiStore = defineStore('ai', () => {
    */
   function refreshAnalyzeSource(namespace: string, name: string, logContent: string, scope: string) {
     const p = pod.value
-    if (!open.value || mode.value !== 'analyze' || !p) return
+    if (!open.value || !p) return
     if (p.namespace !== namespace || p.name !== name) return
+    // **节点那条路不能被日志覆盖。** 节点的事实是后端组装的，证据形态
+    // 与日志完全不同 —— 把日志塞进去会让模型按日志的读法去读结构化事实。
+    if (p.kind === 'node') return
+    // 事件那条路也不能被日志覆盖。
+    //
+    // 事件提问的证据是**事件原文**（context），不是日志行。日志筛选一变
+    // 就把它换成日志，于是发出去的变成「日志 + 事件原文」两份证据 ——
+    // 而面板上的披露只说了一种，读者不知道自己发出去的是两份。
+    //
+    // 而且那不是读者要的：他是**看着事件**问的。
+    if (p.context && !p.logContent) return
     p.logContent = logContent
     p.scope = scope
+  }
+
+  /**
+   * 打开面板，问一个**节点**的问题。
+   *
+   * 证据由**后端**组装（节点事实清单），前端不拼 —— 拼出来的那份会与
+   * 节点页看到的判定对不上，而那正是这次改动要消除的东西。
+   *
+   * `request.context` 是后端读出来的事实清单（`/ai/nodes/context` 的
+   * `prompt` 字段），它**不是**调用者自带的证据 —— 所以
+   * `contextIsUserSupplied` 必须是 false：那是核实过的集群状态，不是
+   * 一段待验证的文本。
+   */
+  function openNode(request: AiPodRequest, opts?: { instant?: boolean }) {
+    openAnalyze({ ...request, kind: 'node' }, opts)
   }
 
   function close() {
@@ -167,12 +232,11 @@ export const useAiStore = defineStore('ai', () => {
     // The excerpt can be hundreds of lines; it does not outlive the panel.
     pod.value = null
     prefill.value = null
-    askContext.value = null
   }
 
   return {
-    open, mode, pod, requestId, prefill, askContext, instant,
+    open, pod, requestId, prefill, instant,
     citeLine, citeSeq, requestCite, clearCite,
-    openAsk, openAnalyze, close, refreshAnalyzeSource,
+    openAnalyze, openNode, close, refreshAnalyzeSource,
   }
 })

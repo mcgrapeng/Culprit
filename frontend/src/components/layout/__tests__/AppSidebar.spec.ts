@@ -177,31 +177,18 @@ describe('AppSidebar preferences', () => {
 })
 
 describe('AppSidebar AI entry', () => {
-  it('exposes a visible "问 AI" button that opens the AI panel', async () => {
-    // 这个面板之前只有 ⌘J 和 ⌘K 两个入口，两个都是键盘和弦：新用户
-    // 看不到，手机上根本没有和弦键。产品最该被看见的能力，在手机上
-    // 是结构性不可达的。
+  it('不再有集群级「问 AI」入口', async () => {
+    // 集群级提问下线了：那个按钮唤起的面板没有任何证据，只能让模型凭
+    // 问题里的字编答案。证据在 Pod 的日志、Pod 的事件、节点上 —— 那些
+    // 地方有自己的入口。
     vi.mocked(eventsApi.list).mockResolvedValue([])
     const wrapper = mountSidebar()
     await vi.waitFor(() => expect(eventsApi.list).toHaveBeenCalled())
 
     const btn = wrapper.find(`button[aria-label="${i18n.global.t('nav.askAi')}"]`)
-    expect(btn.exists()).toBe(true)
-    // It must carry a visible label, not just an icon.
-    expect(btn.text()).toContain(i18n.global.t('nav.askAi'))
-
-    const { useAiStore } = await import('@/stores/ai')
-    const ai = useAiStore()
-    expect(ai.open).toBe(false)
-    await btn.trigger('click')
-    expect(ai.open).toBe(true)
-  })
-
-  it('keeps the button reachable when the sidebar is collapsed', async () => {
-    // 折叠态只有 48px 内容盒，文字标签放不下 —— 但按钮不能因此消失，
-    // 只收成图标，靠 aria-label 保留名字。
-    vi.mocked(eventsApi.list).mockResolvedValue([])
-    const wrapper = mount(AppSidebar, {
+    expect(btn.exists()).toBe(false)
+    // 折叠态同样没有。
+    const collapsed = mount(AppSidebar, {
       props: { collapsed: true },
       global: {
         plugins: [i18n, createPinia()],
@@ -209,7 +196,8 @@ describe('AppSidebar AI entry', () => {
       },
     })
     await vi.waitFor(() => expect(eventsApi.list).toHaveBeenCalled())
-    const btn = wrapper.find(`button[aria-label="${i18n.global.t('nav.askAi')}"]`)
-    expect(btn.exists()).toBe(true)
+    expect(
+      collapsed.find(`button[aria-label="${i18n.global.t('nav.askAi')}"]`).exists(),
+    ).toBe(false)
   })
 })

@@ -14,7 +14,7 @@ from app.domain.entities.ai import AIAnalysisRequest, AIAnalysisResult, AIProvid
 from app.infrastructure.ai.prompts.templates import (
     ASK_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
-    build_ask_prompt,
+    build_context_prompt,
     build_user_prompt,
 )
 from app.infrastructure.ai.providers.sql_provider import SQLAIProviderRepository
@@ -25,8 +25,8 @@ if TYPE_CHECKING:
 
 log = get_logger("ai.litellm")
 
-# The browser gives up on the request at 60s (/ai/ask) or 90s (/ai/analyze
-# and the streaming panel). Without an explicit timeout litellm keeps its own
+# The browser gives up on the request at 90s (/ai/analyze and the
+# streaming panel). Without an explicit timeout litellm keeps its own
 # default of 600s, so the server would keep calling (and paying) for ten
 # minutes after the user has already walked away. 45s leaves the browser
 # time to receive the error.
@@ -173,11 +173,30 @@ class LiteLLMAIRepository(AIRepositoryPort):
     @staticmethod
     def _build_messages(req: AIAnalysisRequest) -> list[dict]:
         if req.context:
-            # A cluster-level question: different system rules, and the
-            # context replaces the log excerpt.
+            # 证据是**另一种形态**（事件原文、节点快照），不是日志行。
+            #
+            # 用它自己的系统规则：日志分析要的是「根因 + 引用行 + 下一步」，
+            # 而对着事件原文问「为什么这个 Pod 坏了」要的是「这些事件说了
+            # 什么」。两套规则，两套回答结构。
+            #
+            # 两份证据都在时（行 + context）：context 是**补充**，日志行才是
+            # 主体 —— 所以主体规则用日志那套，context 作为附加段落附在后面。
+            if req.log_lines:
+                body = build_user_prompt(
+                    req.question, req.pod_ref, req.log_lines, req.scope,
+                )
+                body += "\n\n" + build_context_prompt(
+                    req.question, req.context, req.context_is_user_supplied, req.scope,
+                ).split("\n\n", 1)[-1]
+                return [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": body},
+                ]
             return [
                 {"role": "system", "content": ASK_SYSTEM_PROMPT},
-                {"role": "user", "content": build_ask_prompt(req.question, req.context)},
+                {"role": "user", "content": build_context_prompt(
+                    req.question, req.context, req.context_is_user_supplied, req.scope,
+                )},
             ]
         return [
             {"role": "system", "content": SYSTEM_PROMPT},

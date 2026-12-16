@@ -1,0 +1,233 @@
+"""历史检索用例 —— 「不可用」与「零条」的分野。
+
+这是本片最要紧的一条保证：
+
+- **零条**：后端说「查过了，没有匹配的」。关于集群的事实。
+- **不可用**：后端没配 / 连不上 / 超时。关于**我们与后端之间那条链路**
+  的事实。
+
+把后者说成前者，一个配错的历史后端就会让整个集群看起来「从来没出过
+事」—— 值班的人会据此认定「没问题」。
+"""
+from __future__ import annotations
+
+from app.application.ports.historical_logs import (
+    HistoryBackendUnavailable,
+    HistoryQuery,
+)
+from app.application.use_cases.history_logs import HistoryUseCases
+from app.domain.entities.resources import LogEntry
+from app.domain.value_objects.primitives import ResourceRef
+
+
+class _FakeBackend:
+    name = "fake"
+
+    def __init__(self, entries=None, error: Exception | None = None, available=True):
+        self._entries = entries or []
+        self._error = error
+        self._available = available
+        self.queries: list[HistoryQuery] = []
+
+    async def available(self) -> bool:
+        return self._available
+
+    async def search(self, query: HistoryQuery) -> list[LogEntry]:
+        self.queries.append(query)
+        if self._error is not None:
+            raise self._error
+        return self._entries
+
+
+def _entry(content: str = "boom", ts: str = "2026-12-12T10:00:00.000Z") -> LogEntry:
+    return LogEntry(timestamp=ts, content=content, container="app")
+
+
+# ── 没配置后端 ─────────────────────────────────────────────────────────
+
+
+async def test_without_a_backend_it_says_so_rather_than_returning_zero_rows():
+    """没配后端 ≠ 查过了没有。"""
+    uc = HistoryUseCases(None)
+    out = await uc.search(namespace="prod")
+    assert out.available is False
+    assert out.total == 0
+    # 原因要说清楚 —— 读者得知道是自己没配，而不是「这个 Pod 干净」。
+    assert "没有配置" in out.unavailable_reason
+    assert out.backend == ""
+
+
+# ── 后端可用 ───────────────────────────────────────────────────────────
+
+
+async def test_returns_the_rows_when_the_backend_answers():
+    backend = _FakeBackend([_entry("first"), _entry("second")])
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod")
+    assert out.available is True
+    assert out.total == 2
+    assert out.backend == "fake"
+    assert out.items[0].content == "first"
+
+
+async def test_an_empty_result_is_available_and_zero():
+    """查过了，确实没有 —— 这是可用状态下的零条。"""
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod")
+    assert out.available is True
+    assert out.total == 0
+    assert out.unavailable_reason == ""
+
+
+async def test_the_query_reaches_the_backend_verbatim():
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    await uc.search(
+        namespace="prod", pod="web-0", container="app",
+        since="1h", until="2h", keyword="boom", limit=42,
+    )
+    q = backend.queries[0]
+    assert q.namespace == "prod"
+    assert q.pod == "web-0"
+    assert q.container == "app"
+    assert q.since == "1h"
+    assert q.until == "2h"
+    assert q.keyword == "boom"
+    assert q.limit == 42
+
+
+async def test_blank_optionals_become_none_not_empty_strings():
+    """空串不是「一个叫空串的 Pod」—— 是「不筛 Pod」。"""
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    await uc.search(namespace="prod", pod="", container="", since="", keyword="")
+    q = backend.queries[0]
+    assert q.pod is None
+    assert q.container is None
+    assert q.since is None
+    assert q.keyword is None
+
+
+# ── 后端不可用 ─────────────────────────────────────────────────────────
+
+
+async def test_a_backend_failure_is_unavailable_not_zero_rows():
+    """读不到就说读不到。"""
+    backend = _FakeBackend(error=HistoryBackendUnavailable("connection refused"))
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod")
+    assert out.available is False
+    assert out.total == 0
+    assert "connection refused" in out.unavailable_reason
+    # 后端名仍然要给 —— 读者要知道是哪条路不通。
+    assert out.backend == "fake"
+
+
+async def test_an_unavailable_backend_is_not_the_same_as_an_empty_one():
+    """两条路的结果必须能分辨。"""
+    down = await HistoryUseCases(
+        _FakeBackend(error=HistoryBackendUnavailable("down")),
+    ).search(namespace="prod")
+    empty = await HistoryUseCases(_FakeBackend([])).search(namespace="prod")
+    assert down.available != empty.available
+    assert down.unavailable_reason != empty.unavailable_reason
+
+
+# ── 分类与清洗 ─────────────────────────────────────────────────────────
+
+
+async def test_rows_are_classified_and_stripped_like_the_live_path():
+    """历史行与当前行的处理必须一样 —— 否则同一个词在两个面板里级别不同。"""
+    backend = _FakeBackend([
+        LogEntry(
+            timestamp="2026-12-12T10:00:00.000Z",
+            content="2026-12-12 10:00:00 ERROR something broke",
+            container="app",
+        ),
+    ])
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod")
+    assert out.items[0].severity == "error"
+    # 应用自己的 `<timestamp> <LEVEL>` 前缀被去掉（面板自己显示时间和级别）。
+    assert not out.items[0].content.startswith("2026-12-12 10:00:00 ERROR")
+    assert "something broke" in out.items[0].content
+
+
+# ── 默认路径不受影响 ───────────────────────────────────────────────────
+
+
+async def test_the_live_log_path_is_untouched_by_the_history_backend():
+    """历史后端的存在**不改变**读当前实例的那条路。
+
+    这是「可选」的底线：装了/配了历史后端，读当前实例的日志必须还是
+    原来那个样子 —— 同一个结果、同一套分类、同一份时间戳。
+    """
+    from app.application.use_cases.logs import LogUseCases
+
+    class _Repo:
+        def __init__(self, entries):
+            self.entries = entries
+            self.previous_flags = []
+
+        async def read_logs(self, ref, container, tail, since=None, previous=False):
+            self.previous_flags.append(previous)
+            return list(self.entries)
+
+        def stream_logs(self, ref, container, tail, stop_event=None):
+            yield from self.entries
+
+    entries = [
+        LogEntry(
+            timestamp="2026-12-12T10:00:00.000Z",
+            content="2026-12-12 10:00:00 ERROR boom",
+            container="app",
+        ),
+    ]
+
+    # 没有历史后端时。
+    repo_without = _Repo(entries)
+    plain = await LogUseCases(repo_without).read_history(
+        ResourceRef(cluster="c", namespace="ns", kind="Pod", name="p"),
+        None, 10,
+    )
+
+    # 配了历史后端时 —— 那条路**一点也不能变**。
+    repo_with = _Repo(entries)
+    HistoryUseCases(_FakeBackend())
+    with_backend = await LogUseCases(repo_with).read_history(
+        ResourceRef(cluster="c", namespace="ns", kind="Pod", name="p"),
+        None, 10,
+    )
+
+    assert plain == with_backend
+    assert plain[0].severity == "error"
+    assert plain[0].timestamp == "2026-12-12T10:00:00.000Z"
+
+
+async def test_the_previous_flag_still_reaches_the_apiserver_path():
+    """`--previous` 走的是 apiserver，与历史后端无关。
+
+    它读的是**上一个实例**（崩溃前那一轮）；历史后端读的是**所有历史**。
+    两者不能混 —— 所以历史后端开着也不该影响 `--previous` 的读法。
+    """
+    from app.application.use_cases.logs import LogUseCases
+
+    class _Repo:
+        def __init__(self):
+            self.previous_flags = []
+
+        async def read_logs(self, ref, container, tail, since=None, previous=False):
+            self.previous_flags.append(previous)
+            return []
+
+        def stream_logs(self, ref, container, tail, stop_event=None):
+            return iter([])
+
+    repo = _Repo()
+    await LogUseCases(repo).read_history(
+        ResourceRef(cluster="c", namespace="ns", kind="Pod", name="p"),
+        None, 10, previous=True,
+    )
+    assert repo.previous_flags == [True]
+

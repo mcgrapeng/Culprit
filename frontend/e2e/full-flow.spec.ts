@@ -77,44 +77,35 @@ test('AppHeader renders cluster + namespace comboboxes and no AI button', async 
 })
 
 // ─────────────────────────────────────────────────────────────────────────
-// 1b. The AI panel has a visible entry point
+// 1b. Cluster-level asking is gone
 // ─────────────────────────────────────────────────────────────────────────
-test('the sidebar exposes a visible "问 AI" button that opens the AI panel', async ({ page }) => {
+test('the sidebar no longer exposes a cluster-level "问 AI" button', async ({ page }) => {
   const errors = attachErrorRecorder(page)
   await installApiMocks(page)
   await page.goto('/dashboard', { waitUntil: 'networkidle' })
 
-  // 这个面板之前只有 ⌘J 和 ⌘K 两个入口，两个都是键盘和弦：新用户
-  // 看不到它，手机上根本没有和弦键，于是产品最能吹的那件事在手机上
-  // 是结构性不可达的。现在侧栏有一个带文字的按钮。
+  // 集群级提问下线了。
+  //
+  // 那个面板问的是集群快照，而快照里的东西仪表盘本来就在显示 —— AI 的
+  // 独有价值是读懂没结构的日志与事件。一个在任何页面都能唤起、却什么
+  // 证据都没有的面板，只能让模型凭问题里的字编答案。
   const ask = page.getByRole('button', { name: '问 AI', exact: true })
-  await expect(ask).toBeVisible()
-  // 侧栏默认折成 52px 的轨：按钮还在（图标 + aria-label），文字标签在 hover
-  // 浮出的面板里。所以先量轨态，再 hover 量标签态 —— 两个入口都得在。
-  await page.locator('#sidebar-nav').hover()
-  await expect(ask).toHaveText(/问 AI/)
+  await expect(ask).toHaveCount(0)
 
-  await ask.click()
-  // The panel opens as a dialog with its own heading.
-  await expect(page.getByRole('dialog')).toBeVisible()
-  await expect(page.getByRole('dialog').getByRole('heading', { name: '问 Culprit' })).toBeVisible()
+  // 轨态也一样没有。
+  await page.locator('#sidebar-nav').hover()
+  await expect(page.getByRole('button', { name: '问 AI', exact: true })).toHaveCount(0)
 
   expect(filterCritical(errors)).toHaveLength(0)
 })
 
-test('the AI entry is reachable from the mobile drawer', async ({ page }) => {
+test('the mobile drawer no longer exposes a cluster-level "问 AI" button', async ({ page }) => {
   await installApiMocks(page)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/dashboard', { waitUntil: 'networkidle' })
 
-  // 手机上顶栏是两行 grid，没有放这个按钮的位置；它在抽屉里。
   await page.getByRole('button', { name: '打开菜单' }).click()
-  const ask = page.getByRole('button', { name: '问 AI', exact: true })
-  await expect(ask).toBeVisible()
-
-  await ask.click()
-  // 抽屉要先收起，不能和 AI 面板叠在一起。
-  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(page.getByRole('button', { name: '问 AI', exact: true })).toHaveCount(0)
 })
 
 // ─────────────────────────────────────────────────────────────────────────

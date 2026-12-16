@@ -1,0 +1,47 @@
+# 可选依赖 —— **不进默认安装**。
+#
+# 这里的每一个包都只服务于**可选**的能力。默认安装（requirements.txt）
+# 不含它们中的任何一个，Culprit 照样完整可用。
+#
+# 安装方式：
+#   pip install -r requirements.txt -r requirements-optional.txt
+#
+# ── 历史日志后端 ────────────────────────────────────────────────────
+#
+# 当前**没有**任何历史后端需要额外的包：
+#
+#   - VictoriaLogs 的查询是一个普通的 HTTP POST（`/select/logsql/query`），
+#     用默认就有的 `httpx` 就够，不需要客户端库。
+#   - Loki 的查询同样是 HTTP（`/loki/api/v1/query_range`），也用 `httpx`。
+#
+# 也就是说：**开历史日志后端不需要装任何东西**，只需要配置 URL 与字段名。
+# 这不是巧合 —— 选后端时特意挑了「查询走普通 HTTP」的，
+# 免得一个可选功能给默认安装带来一串传递依赖。
+#
+# 下面列出的是**将来**可能用到的、确实需要额外包的客户端库，以及它们的
+# 核实结果。列出来是为了让「我们考虑过」这件事可查，而不是建议安装。
+#
+#   loki-client 0.0.2 —— 极小，几乎不用；Loki 的 HTTP API 直接调更省事。
+#   victorialogs — PyPI 上**没有**这个包名（vlogs 是另一个无关的包，
+#                    不要装）。VictoriaLogs 官方没有 Python 客户端库。
+#
+# 候选后端的核实结果（2026-12，GitHub API + 官方文档）：
+#
+#   VictoriaMetrics/VictoriaLogs  star ~2.6k   Apache-2.0   活跃
+#   grafana/loki                   star ~29.6k  AGPL-3.0     活跃
+#   opensearch-project/OpenSearch  star ~14.2k  Apache-2.0   活跃
+#   fluent/fluent-bit              star ~8.2k   Apache-2.0   活跃
+#
+# **star 数这一栏要如实看。** 严格意义的「高星」（10k+）里，只有
+# OpenSearch（Apache-2.0，但它是整个搜索引擎，部署与资源成本是另一个
+# 量级）和 Loki（29.6k，但是 AGPL-3.0）。VictoriaLogs 的 2.6k **不满足**
+# 「高星」—— 选它是因为它能零依赖接上、许可宽松、Kubernetes 摄取路径
+# 现成，不是因为它星多。
+#
+# 这条记录留在文件里，是为了让下一个来选型的人**看见同一个取舍**，
+# 而不是重新踩一遍。
+#
+# ── 未来可能用到的（现在没有） ──────────────────────────────────────
+#
+# elasticsearch>=8.0,<9    — Elasticsearch Python client
+# opensearch-py>=2.4,<3   — OpenSearch Python client

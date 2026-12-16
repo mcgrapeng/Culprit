@@ -88,14 +88,20 @@ class AIAnalysisRequest:
     pod_ref: "ResourceRef"
     log_lines: list[str]
     question: str = "请分析这些日志的根因、异常点和建议"
-    max_lines: int = 200
     # 范围声明（level>=error · container=app · trace=…）：告诉模型这些行是
     # 怎么筛出来的，它的根因判断不能建立在「日志只有这些」的错前提上。
     scope: str = ""
-    # Set for a cluster-level question rather than a log excerpt. The
-    # provider picks a different prompt for it: the pod prompt asks for a
-    # root cause, the cluster prompt asks a question about the context.
+    # Set for a non-log evidence block rather than a log excerpt: raw pod
+    # events, or a node's facts list. The provider picks a different prompt
+    # for it: the pod prompt asks for a root cause, the evidence prompt asks
+    # a question about the evidence.
     context: str = ""
+    # True when `context` is text the CALLER brought (raw event text, pasted
+    # claims) rather than state the backend read from the cluster. The two
+    # have different standing in the prompt: backend-read state is verified,
+    # a caller's text is data to analyse. Without the flag the model treats
+    # a reader's sentence as a fact about the cluster.
+    context_is_user_supplied: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,20 +112,6 @@ class AIAnalysisResult:
     output_tokens: int | None = None
     latency_ms: int | None = None
     raw: dict = field(default_factory=dict)
-
-
-@dataclass(frozen=True, slots=True)
-class DashboardSnapshot:
-    total_pods: int
-    running: int
-    pending: int
-    failed: int
-    succeeded: int
-    warning_events: int
-    nodes_total: int
-    nodes_ready: int
-    namespaces_count: int
-    restart_top: tuple[tuple[str, int], ...]
 
 
 # Avoid circular import at module load

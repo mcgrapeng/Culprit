@@ -110,12 +110,45 @@ def map_namespace(ns_obj, *, cluster: str = "", now: datetime | None = None) -> 
     )
 
 
-def map_node(node_obj, *, pod_count: int = 0, cluster: str = "", now: datetime | None = None) -> Node:
+def map_node(
+    node_obj, *, pod_count: int = 0, not_ready_pod_count: int | None = None,
+    cluster: str = "", now: datetime | None = None,
+) -> Node:
     status = NodeStatus.UNKNOWN.value
+    not_ready_reason: str | None = None
+    not_ready_message: str | None = None
+    memory_pressure: bool | None = None
+    disk_pressure: bool | None = None
+    pid_pressure: bool | None = None
+    network_unavailable: bool | None = None
+
     for c in node_obj.status.conditions or []:
+        # Ready
         if c.type == "Ready":
             status = NodeStatus.READY.value if c.status == "True" else NodeStatus.NOT_READY.value
-            break
+            if c.status != "True":
+                # **没就绪的原因**（2026-12：节点级 AI 通路）。
+                #
+                # kubelet 在这条 condition 上给 reason（KubeletNotReady 等）与
+                # message（一整段诊断文本）。两者都是**读到的**事实 —— 拿不到
+                # 就是 None，不是空串：空串会被读成「节点没给出原因」，而真相
+                # 可能是「apiserver 的这条 condition 里就没带 reason」。
+                # `getattr` 而不是 `c.reason`：apiserver 省略的字段在
+                # SDK 对象上可能根本不存在这个属性，而一个缺失的诊断字段
+                # 不该让整个节点列表取不到。
+                not_ready_reason = (getattr(c, "reason", None) or None)
+                not_ready_message = (getattr(c, "message", None) or None)
+            continue
+        # 压力条件：Condition 存在但 status != True = 没有压力。
+        # **condition 不存在 = 读不到**（None），不是「没有压力」。
+        if c.type == "MemoryPressure":
+            memory_pressure = c.status == "True"
+        elif c.type == "DiskPressure":
+            disk_pressure = c.status == "True"
+        elif c.type == "PIDPressure":
+            pid_pressure = c.status == "True"
+        elif c.type == "NetworkUnavailable":
+            network_unavailable = c.status == "True"
 
     roles = tuple(
         k.replace("node-role.kubernetes.io/", "")
@@ -145,6 +178,13 @@ def map_node(node_obj, *, pod_count: int = 0, cluster: str = "", now: datetime |
         allocatable_pods=int(pod_cap) if pod_cap is not None and str(pod_cap).isdigit() else None,
         age_seconds=_age_seconds(node_obj.metadata.creation_timestamp, now or datetime.now(timezone.utc)),
         cluster=cluster,
+        not_ready_reason=not_ready_reason,
+        not_ready_message=not_ready_message,
+        memory_pressure=memory_pressure,
+        disk_pressure=disk_pressure,
+        pid_pressure=pid_pressure,
+        network_unavailable=network_unavailable,
+        not_ready_pod_count=not_ready_pod_count,
     )
 
 
@@ -178,12 +218,22 @@ def map_pods_batch(items, *, cluster: str = "") -> list:
     return [map_pod(p, cluster=cluster, now=now) for p in items]
 
 
-def map_nodes_batch(items, *, pod_count_by_node: dict | None = None, cluster: str = "") -> list:
+def map_nodes_batch(
+    items, *, pod_count_by_node: dict | None = None,
+    not_ready_pod_count_by_node: dict | None = None, cluster: str = "",
+) -> list:
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     pod_count_by_node = pod_count_by_node or {}
+    not_ready_pod_count_by_node = not_ready_pod_count_by_node or {}
     return [
-        map_node(n, pod_count=pod_count_by_node.get(n.metadata.name, 0), cluster=cluster, now=now)
+        map_node(
+            n,
+            pod_count=pod_count_by_node.get(n.metadata.name, 0),
+            not_ready_pod_count=not_ready_pod_count_by_node.get(n.metadata.name),
+            cluster=cluster,
+            now=now,
+        )
         for n in items
     ]
 

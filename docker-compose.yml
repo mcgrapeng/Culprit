@@ -1,0 +1,117 @@
+# Culprit —— 现场接入客户集群的**主路径**。
+#
+# ## FDE 现场一条命令
+#
+#   cp .env.example .env          # 填 API_TOKEN（与 KUBECONFIG_PATH）
+#   docker compose up -d
+#   open http://localhost:8002
+#
+# 就这三步。现场不需要装 Python、不需要装 Node、不需要配 Ingress。
+#
+# ## 为什么是 Compose 而不是裸 docker run
+#
+# 因为现场最常忘的是**卷**。`docker run` 手写一遍 `--mount` 时，
+# 「忘了挂数据目录」的后果是容器一重启，用户与收藏夹全没了 —— 而且
+# 没有报错（数据写进了容器可写层，重启即失）。
+#
+# Compose 把「必须记住的那几件事」写进文件：卷、健康检查、端口、非 root。
+#
+# ## 只读边界
+#
+# 这个服务**只读**客户集群 —— 代码里没有任何一条路径调用会改动集群的
+# Kubernetes API。挂进来的 kubeconfig 请给只读的 ServiceAccount。
+#
+# 详细的现场接入步骤见 `DEPLOY.md`。
+
+services:
+  culprit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: culprit:latest
+    # 现场常把它 pin 到某个版本 —— 改 tag 就能回滚到上一个镜像。
+    container_name: culprit
+    restart: unless-stopped
+    ports:
+      # 只绑本机。现场默认不对外暴露：客户集群的地址与拓扑不该
+      # 直接可达公网。要对外走反向代理（见 DEPLOY.md）。
+      #
+      # 容器内固定 8002（镜像里 EXPOSE 的那个）；宿主侧端口可改。
+      - "127.0.0.1:${CULPRIT_HOST_PORT:-8002}:8002"
+    volumes:
+      # ── kubeconfig（只读） ──────────────────────────────────────
+      #
+      # **只读挂载。** 这份文件里是客户集群的 ServiceAccount 凭证。
+      # 服务本身不会写它（它只读），但挂成 `:ro` 之后连「万一有代码
+      # 写了」都不可能 —— 边界靠部署兜一层。
+      #
+      # 路径要与 `.env` 里的 `KUBECONFIG_PATH` 一致（那是最强的那个
+      # 「配置了但没生效」的坑：配了一个不存在的路径，服务不会报错，
+      # 只是悄悄读了别的集群）。
+      - type: bind
+        source: ${KUBECONFIG_HOST_PATH:-./deploy/kubeconfig}
+        target: /app/kubeconfig
+        read_only: true
+      # ── 数据（可写） ────────────────────────────────────────────
+      #
+      # SQLite 库（用户、角色、收藏夹、AI provider 配置）。容器一
+      # 重启它必须还在 —— 所以它是一个卷，不在容器可写层里。
+      - type: volume
+        source: culprit-data
+        target: /app/backend/app/data
+    environment:
+      # ── 认证 ────────────────────────────────────────────────────
+      #
+      # **现场必须设。** 不设的话 API 是开放的（`AUTH_PROVIDER` 为空
+      # = 开放模式），而这个服务能看到客户集群的全部 Pod 名、镜像名、
+      # 环境变量与日志 —— 那是一次数据泄露。
+      #
+      # 用 token 插件（API_TOKEN）：现场接入不需要每个用户走一次
+      # Teleport 登录。
+      AUTH_PROVIDER: ${AUTH_PROVIDER:-token}
+      API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env — an open API would expose the cluster}
+      # 第一个管理员。第一个进场的 FDE 用这个账号。
+      ADMIN_USERS: ${ADMIN_USERS:-admin}
+      # ── kubeconfig ──────────────────────────────────────────────
+      KUBECONFIG_PATH: /app/kubeconfig
+      # ── 反向代理 ────────────────────────────────────────────────
+      #
+      # 留空 = 同源直连（Compose 默认把端口绑到 127.0.0.1，现场用
+      # SSH 隧道访问）。**放到反向代理后面时必须填** —— 否则登录
+      # 限流器把所有用户算成同一个 IP，第 11 个人登录就 429。
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
+      # ── 其它 ────────────────────────────────────────────────────
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 历史日志后端（可选）。默认关 —— 不配就是「只有当前实例日志」，
+      # 与没装可选依赖的本地开发完全一致。
+      HISTORY_LOG_BACKEND: ${HISTORY_LOG_BACKEND:-}
+      HISTORY_LOG_URL: ${HISTORY_LOG_URL:-}
+    # 停机宽限期。
+    #
+    # 10 秒是 uvicorn 自己的默认，SSE 日志流在客户端断开时会自己收尾；
+    # 给到 30 秒是为了让「正在写一条长日志」的那次请求有机会写完。
+    # 超时之后 Docker 才 SIGKILL —— 到那时数据已经写完了。
+    stop_grace_period: 30s
+    healthcheck:
+      # 与镜像里的 HEALTHCHECK 一致，但**显式写出来**：Compose 覆盖
+      # 镜像层的健康检查时，这一份才是生效的那份。
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8002/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    # 资源上限。现场跑在客户机器上，不能把客户的节点吃满。
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+    security_opt:
+      # 丢弃全部 Linux capabilities。服务不需要任何一种。
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  culprit-data:
+    name: culprit-data

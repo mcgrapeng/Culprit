@@ -6,16 +6,22 @@ import time
 from threading import Lock
 from typing import AsyncIterator
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from sqlalchemy.exc import SQLAlchemyError
 from sse_starlette.sse import EventSourceResponse
 
 from app.application.dto import (
     AIAnalyzeIn,
     AIAnalyzeOut,
-    AIAskIn,
+    AIContextOut,
+    AINodeContextOut,
     AIProviderIn,
     AIProviderOut,
+)
+from app.application.services.ai_context import ClusterContextBuilder
+from app.application.services.node_context import (
+    build_node_context_for_ai,
+    render_node_context,
 )
 from app.application.use_cases.ai import AIUseCases, SingleActiveProviderError
 from app.application.use_cases.permissions import (
@@ -31,9 +37,12 @@ from app.interface.api.v1.dependencies import (
     ai_uc,
     current_session,
     current_username,
+    k8s_repo,
     permission_uc,
+    require_any_permission,
     require_permission,
 )
+from app.infrastructure.k8s.adapter import KubernetesAdapter
 
 router = APIRouter(tags=["ai"])
 log = get_logger("ai.routes")
@@ -309,116 +318,171 @@ async def disable_provider(
         raise HTTPException(status_code=404, detail=str(e)) from e
 
 
-@router.post(
-    "/ai/ask",
-    response_model=AIAnalyzeOut,
-    summary="Answer a cluster-level question with the configured LLM",
+@router.get(
+    "/ai/context",
+    response_model=AIContextOut,
+    summary="The cluster snapshot an AI question is grounded in",
+    dependencies=[Depends(require_permission("ai.use"))],
+)
+async def ai_context(
+    context: str | None = Query(default=None),
+    namespace: str | None = Query(default=None, description="namespace name or '_all'"),
+    view: str = Query(default="unknown", max_length=64),
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+) -> AIContextOut:
+    """组装给模型的集群快照。
+
+    **以前这份快照是浏览器拼的。** 前端调 `/pods/stats`，把结果拼成一段
+    markdown 再 POST 给模型。三个问题，每一个都因此而来：
+
+    - **权限脱耦。** 那条路只要求 `ai.use`，而拼快照用的
+      `/pods/stats` 要求 `pods.read`。有 `ai.use` 但没有 `pods.read` 的人
+      读不到集群，却可以让模型替他读 —— 只要他自己编一份 context 发过去。
+      权限检查从来就不在那条路上。
+    - **两个口径。** 前端拼快照用的是裸 `phase`，而仪表盘用判定桶。一个
+      phase 还是 Running 但容器已经报错的 Pod，在读者眼里是红的，在模型
+      眼里是 running。答案从一开始就建立在错的前提上。
+    - **事实可以编。** context 是客户端的自由文本，后端照单全收。
+
+    所以快照在这里组装：读集群用同一个判定服务、同一个权限口径。**读不到
+    的那一项就说读不到**（`unavailable`），不会变成 0 —— 「0 个节点」是关于
+    集群的事实，「读不到节点」是关于权限的事实，两者不能互相冒充。
+
+    **现在它的用途是节点级提问**（集群级提问已下线）：节点的问题需要节点
+    的事实，而节点的事实由后端读出来，不由读者转述。
+    """
+    builder = ClusterContextBuilder(k8s)
+    ctx = await builder.build(context, namespace, view)
+    return AIContextOut(
+        cluster=ctx.cluster,
+        namespace=ctx.namespace,
+        view=ctx.view,
+        total_pods=ctx.total_pods,
+        running=ctx.running,
+        pending=ctx.pending,
+        failed=ctx.failed,
+        succeeded=ctx.succeeded,
+        error_pods=ctx.error_pods,
+        warning_pods=ctx.warning_pods,
+        nodes_ready=ctx.nodes_ready,
+        nodes_total=ctx.nodes_total,
+        warning_events=ctx.warning_events,
+        pods=list(ctx.pods),
+        unavailable=list(ctx.unavailable),
+        prompt=ctx.to_prompt(),
+    )
+
+
+@router.get(
+    "/ai/nodes/context",
+    response_model=AINodeContextOut,
+    summary="The node facts an AI question is grounded in",
     dependencies=[
         Depends(require_permission("ai.use")),
+        # 节点事实要**读集群**才能拿到，所以也要读权限。
+        #
+        # 只有 ai.use 的话，一个读不到节点的人可以让模型替他读 —— 只要
+        # 他自己编一份 context 发过去。与集群快照同一条纪律。
+        Depends(require_permission("nodes.read")),
+    ],
+)
+async def ai_node_context(
+    context: str | None = Query(default=None),
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+) -> AINodeContextOut:
+    """组装给模型的**节点事实**。
+
+    这份清单与节点页（NodesView）读的是**同一份**判定 —— 判定只有一份
+    实现，在后端（`domain/services/node_verdict.py`）。读者在节点页看到
+    「有问题」，模型看到的也是「有问题」。
+
+    **读不到就说读不到。** 每个维度要么是事实，要么是 `unreadable`。
+    没有第三种 —— 「0 个节点」「没有资源压力」这类默认值是关于集群的
+    假事实。
+    """
+    ctx = await build_node_context_for_ai(k8s, cluster=context or "")
+    return AINodeContextOut(
+        cluster=ctx.cluster,
+        total_nodes=ctx.total,
+        ready_nodes=ctx.ready,
+        not_ready_nodes=ctx.not_ready,
+        nodes=[n.name for n in ctx.nodes],
+        unavailable={k: list(v) for k, v in ctx.unavailable.items()},
+        unavailable_summary=list(ctx.unavailable_summary),
+        prompt=render_node_context(ctx),
+    )
+
+
+@router.post(
+    "/ai/nodes/{name}",
+    response_model=AIAnalyzeOut,
+    summary="Answer a question about a node, grounded in node facts",
+    dependencies=[
+        Depends(require_permission("ai.use")),
+        Depends(require_permission("nodes.read")),
         Depends(_limit_model_calls),
     ],
 )
-async def ask(
-    payload: AIAskIn,
+async def analyze_node(
+    name: str,
+    payload: AIAnalyzeIn,
+    context: str | None = Query(default=None),
     uc: AIUseCases = Depends(ai_uc),
-):
-    """Answer a question about the cluster from a context snapshot.
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+) -> AIAnalyzeOut:
+    """就**一个节点**提问。
 
-    The pod route below answers "why is this pod broken" from its logs. This
-    one answers "which pod is broken" and "what should I look at first" —
-    the questions a reader has before they know which pod to open. The
-    response shape is the same on purpose, so the UI renders both with one
-    component.
+    上下文由**后端**组装（`/ai/nodes/context` 是同一份组装逻辑），用的是
+    与节点页同一份判定 —— 读者在节点页看到的与模型看到的是同一件事。
+
+    读不到的维度在提示里写成 `unreadable`。模型必须知道「没读到」与
+    「没有问题」不是一回事 —— 否则它会说「这个节点没有内存压力」，而
+    真相是我们没有权限读条件。
+
+    `payload.log_lines` 在这条路上**不用**：节点的事实是结构化的，不是日志。
+    带日志进来会让模型把结构化事实按日志的读法去读。
     """
+    node_ctx = await build_node_context_for_ai(k8s, cluster=context or "", focus=name)
+    if not node_ctx.has_data:
+        raise HTTPException(
+            status_code=503,
+            detail="节点事实读不到 —— 不能在没有证据的情况下提问",
+        )
+    prompt = render_node_context(node_ctx)
     try:
-        return await uc.ask(payload.provider_id, payload.question, payload.context)
+        result = await uc.analyze_logs(
+            payload.provider_id,
+            ResourceRef(cluster=context or "", namespace="", kind="Node", name=name),
+            [], payload.question, payload.scope,
+            prompt, False,
+        )
     except LLMTimeoutError as e:
         raise HTTPException(status_code=504, detail="模型响应超时，请稍后再试") from e
-    except ValueError as e:
-        # ValueError only: a KeyError inside the use case is a server bug
-        # and must stay a 5xx, not a 400.
+    except (ValueError, LookupError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-
-
-@router.post(
-    "/ai/ask/stream",
-    summary="Answer a cluster-level question, streaming the answer as it arrives",
-    dependencies=[
-        Depends(require_permission("ai.use")),
-        Depends(_limit_model_calls),
-    ],
-)
-async def ask_stream(
-    payload: AIAskIn,
-    uc: AIUseCases = Depends(ai_uc),
-):
-    """The same answer as `/ai/ask`, delivered token by token.
-
-    A cluster-level question takes the model tens of seconds. A spinner
-    for that long is indistinguishable from a hang, so the panel shows
-    the answer as it is written.
-
-    The provider is checked before the response starts, so a missing or
-    disabled provider is a 400 rather than a stream that dies halfway
-    through.
-    """
-    try:
-        await uc.check_ask(payload.provider_id, payload.context)
-    except ValueError as e:
-        # ValueError only: a KeyError inside the use case is a server bug
-        # and must stay a 5xx, not a 400.
-        raise HTTPException(status_code=400, detail=str(e)) from e
-
-    async def event_gen() -> AsyncIterator[dict]:
-        try:
-            async for text in uc.ask_stream(
-                payload.provider_id, payload.question, payload.context,
-            ):
-                yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
-        except LLMTimeoutError:
-            # The model did not answer within the call timeout. The response
-            # has already begun, so this cannot be a 504 any more — report it
-            # in-band, and say what actually happened.
-            log.error("ai.ask.stream.timeout")
-            yield {
-                "event": "error",
-                "data": json.dumps({"detail": "模型响应超时，请稍后再试"}, ensure_ascii=False),
-            }
-        except Exception as exc:  # noqa: BLE001
-            # The response has already begun, so this cannot be an HTTP
-            # status any more. Report it in-band and let the client decide
-            # what to show.
-            #
-            # The message sent to the client is generic on purpose: a
-            # provider exception can carry the request payload, and the
-            # payload carries the question and the cluster snapshot. The
-            # detail goes to the server log, where it belongs.
-            log.error("ai.ask.stream.failed", error=str(exc))
-            yield {
-                "event": "error",
-                "data": json.dumps(
-                    {"detail": "模型调用失败，请检查模型地址与网络后重试（详情见服务端日志）"},
-                    ensure_ascii=False,
-                ),
-            }
-        yield {"event": "done", "data": "[DONE]"}
-
-    return EventSourceResponse(event_gen())
+    return AIAnalyzeOut(
+        answer=result.answer, model=result.model, latency_ms=result.latency_ms,
+        input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+    )
 
 
 @router.post(
     "/ai/analyze/{namespace}/{name}",
     response_model=AIAnalyzeOut,
-    summary="Analyze pod logs with the configured LLM",
+    summary="Answer a question about a pod, grounded in evidence",
     dependencies=[
         Depends(require_permission("ai.use")),
-        # 日志分析会把日志原文发给模型，所以它需要读日志的权限。
+        # 证据会被送到模型，所以需要读它的权限。
         #
         # 只有 ai.use 不够：那会让「有权用模型、但无权读日志」的角色
         # 也能把日志内容（哪怕是粘贴进来的）送到外部模型去。而日志是
         # 集群读取里敏感的那一半——viewer 角色被故意排除在 pods.logs
         # 之外，就是这个原因。
-        Depends(require_permission("pods.logs")),
+        #
+        # 事件原文走的是另一项权限（events.read，viewer 有）。所以这条
+        # 通路要的是「读日志 **或** 读事件」之一 —— 见 require_any_permission
+        # 的注释：证据的种类在请求体里，依赖层看不到。
+        Depends(require_any_permission("pods.logs", "events.read")),
         Depends(_limit_model_calls),
     ],
 )
@@ -429,9 +493,23 @@ async def analyze_logs(
     context: str | None = None,
     uc: AIUseCases = Depends(ai_uc),
 ):
+    """带着证据问一个 Pod 的问题。
+
+    证据有两种形态：`log_lines`（日志行）与 `context`（事件原文等）。
+    至少要有一份 —— 两份都空的话，模型只能凭问题里的字编答案，而那正是
+    这个产品要避免的（「关于集群的假事实」）。
+    """
+    if not payload.log_lines and not payload.context.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="没有证据可分析 —— 至少要有一段日志或一份事件原文",
+        )
     ref = ResourceRef(cluster=context or "", namespace=namespace, kind="Pod", name=name)
     try:
-        result = await uc.analyze_logs(payload.provider_id, ref, payload.log_lines, payload.question, payload.scope)
+        result = await uc.analyze_logs(
+            payload.provider_id, ref, payload.log_lines, payload.question,
+            payload.scope, payload.context, payload.context_is_user_supplied,
+        )
     except LLMTimeoutError as e:
         raise HTTPException(status_code=504, detail="模型响应超时，请稍后再试") from e
     except (ValueError, LookupError) as e:
@@ -444,11 +522,11 @@ async def analyze_logs(
 
 @router.post(
     "/ai/analyze/{namespace}/{name}/stream",
-    summary="Analyze pod logs with the configured LLM, streaming the answer",
+    summary="Answer a question about a pod, streaming the answer",
     dependencies=[
         Depends(require_permission("ai.use")),
-        # 同 /ai/analyze：日志原文会发给模型，所以要读日志的权限。
-        Depends(require_permission("pods.logs")),
+        # 同 /ai/analyze：证据会发给模型，所以要读它的权限。
+        Depends(require_any_permission("pods.logs", "events.read")),
         Depends(_limit_model_calls),
     ],
 )
@@ -459,7 +537,7 @@ async def analyze_stream(
     context: str | None = None,
     uc: AIUseCases = Depends(ai_uc),
 ):
-    """The same analysis as `/ai/analyze`, delivered token by token.
+    """The same answer as `/ai/analyze`, delivered token by token.
 
     A 500-line analysis regularly runs past the provider's hard timeout;
     streamed, the reader keeps what the model already wrote instead of
@@ -467,6 +545,11 @@ async def analyze_stream(
     starts, so a missing or disabled provider is a 400 rather than a
     stream that dies halfway through.
     """
+    if not payload.log_lines and not payload.context.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="没有证据可分析 —— 至少要有一段日志或一份事件原文",
+        )
     ref = ResourceRef(cluster=context or "", namespace=namespace, kind="Pod", name=name)
     try:
         await uc.check_analyze(payload.provider_id)
@@ -478,6 +561,7 @@ async def analyze_stream(
             async for text in uc.analyze_stream(
                 payload.provider_id, ref, payload.log_lines,
                 payload.question, payload.scope,
+                payload.context, payload.context_is_user_supplied,
             ):
                 yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
         except LLMTimeoutError:
@@ -487,7 +571,7 @@ async def analyze_stream(
                 "data": json.dumps({"detail": "模型响应超时，请稍后再试"}, ensure_ascii=False),
             }
         except Exception as exc:  # noqa: BLE001
-            # In-band and generic for the same reason as /ai/ask/stream: a
+            # In-band and generic: a
             # provider exception can carry the request payload (log lines!),
             # and the detail belongs in the server log only.
             log.error("ai.analyze.stream.failed", error=str(exc))

@@ -23,6 +23,13 @@ export interface ApiError {
   /** 缺哪个权限（403 时） */
   permission: string | null
   /**
+   * 后端给的机器可读代码（如果有）。
+   *
+   * 有些失败不靠消息区分，而靠**代码**：界面上的话要让读者看到自己语言的
+   * 版本，而后端的消息是后端那种语言。代码是稳定的契约，消息不是。
+   */
+  code: string | null
+  /**
    * 请求根本没到后端：网断了，或者超时。
    *
    * 这跟「后端答了个 500」是两件事，对值班的人意味着两个不同的动作：
@@ -32,21 +39,22 @@ export interface ApiError {
   network: boolean
 }
 
-function detailOf(data: unknown): { message: string | null; permission: string | null } {
+function detailOf(data: unknown): { message: string | null; permission: string | null; code: string | null } {
   const detail = (data as { detail?: unknown } | undefined)?.detail
-  if (typeof detail === 'string') return { message: detail, permission: null }
+  if (typeof detail === 'string') return { message: detail, permission: null, code: null }
   if (Array.isArray(detail)) {
     // FastAPI 的校验错误：[{loc, msg, type}, ...]
     const first = detail[0] as { msg?: string } | undefined
-    return { message: first?.msg ?? null, permission: null }
+    return { message: first?.msg ?? null, permission: null, code: null }
   }
   if (detail && typeof detail === 'object') {
-    const d = detail as { message?: unknown; permission?: unknown; msg?: unknown }
+    const d = detail as { message?: unknown; permission?: unknown; msg?: unknown; code?: unknown }
     const message = typeof d.message === 'string' ? d.message : typeof d.msg === 'string' ? d.msg : null
     const permission = typeof d.permission === 'string' ? d.permission : null
-    return { message, permission }
+    const code = typeof d.code === 'string' ? d.code : null
+    return { message, permission, code }
   }
-  return { message: null, permission: null }
+  return { message: null, permission: null, code: null }
 }
 
 /**
@@ -69,11 +77,11 @@ export function readApiError(e: unknown): ApiError {
     message?: string
   } | null
   const status = typeof err?.response?.status === 'number' ? err.response.status : null
-  const { message, permission } = detailOf(err?.response?.data)
+  const { message, permission, code } = detailOf(err?.response?.data)
   // 只有 axios 的错误才可能是网络层失败；组件里自己 throw 的 Error 没有
   // response，但它们不是「连不上后端」。
   const isAxios = !!(err as { isAxiosError?: boolean } | null)?.isAxiosError
-  return { status, message, permission, network: isAxios && status === null }
+  return { status, message, permission, code, network: isAxios && status === null }
 }
 
 /**

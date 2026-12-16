@@ -29,7 +29,6 @@ vi.mock('@/api/endpoints', () => ({
     listProviders: vi.fn(async () => [
       { id: 1, name: 'OpenAI', provider: 'openai', model: 'gpt-4o-mini', enabled: true },
     ]),
-    askStream: vi.fn(),
     analyze: vi.fn(async () => ({ answer: '根因是内存不足', model: 'm', latency_ms: 1 })),
     // 面板走的是流式那条路。签名是 (cluster, namespace, name, providerId,
     // logLines, question, scope, onDelta, signal) —— onDelta 是**第 8 个**

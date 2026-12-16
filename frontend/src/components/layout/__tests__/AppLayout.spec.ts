@@ -19,7 +19,7 @@ vi.mock('@/stores/cluster', () => {
   return { useClusterStore: () => obj }
 })
 vi.mock('@/stores/ai', () => {
-  const ai: any = { open: false, openAsk: vi.fn(), close: vi.fn() }
+  const ai: any = { open: false, openAnalyze: vi.fn(), close: vi.fn() }
   return { useAiStore: () => ai }
 })
 vi.mock('vue-router', () => ({
@@ -126,10 +126,15 @@ describe('AppLayout — 侧栏轨的悬停意图', () => {
     await flushPromises()
     await rail(w).trigger('focusin')
 
-    // 轨里真的有别的可聚焦元素（RouterLinkStub 不渲染 <a>，所以用侧栏里
-    // 那个「问 AI」按钮 —— 它是真 button）。
+    // 轨里真的有别的可聚焦元素。
+    //
+    // RouterLinkStub 不渲染 <a>，所以拿不到导航链接；那个 <nav> 自己是
+    // tabindex="-1"（可编程聚焦，但不是 Tab 能到的），所以要排除它 ——
+    // 否则这个断言在「轨里一个可聚焦元素都没有」时也会通过，测不出东西。
     const el = rail(w).element
-    const inner = el.querySelector('button')
+    const inner = Array.from(
+      el.querySelectorAll('button, a, [tabindex]'),
+    ).find((n) => n !== el)
     expect(inner, '轨里应该有一个可聚焦的元素').toBeTruthy()
     await rail(w).trigger('focusout', { relatedTarget: inner })
 

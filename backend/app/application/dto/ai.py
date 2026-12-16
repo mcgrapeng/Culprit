@@ -40,21 +40,86 @@ class AIAnalyzeIn(BaseModel):
     # 范围声明：这些行是怎么筛出来的（level>=error · trace=…）。它进 prompt
     # 头 —— 不说清范围，模型会把「只有 error 行」误当成「日志只有 error」。
     scope: str = Field(default="", max_length=500)
+    # 一段**证据文本**（不是日志行）：Pod 事件原文、节点快照等。
+    #
+    # 它和 log_lines 是两条不同的证据形态，所以分成两个字段而不是塞进
+    # log_lines：log_lines 是「一行一条日志」，而事件原文是带 reason/message/
+    # 次数/时间的记录，塞进去会被当成日志行解析，模型会按日志的读法去读它。
+    #
+    # 自带的证据必须显式声明（`context_is_user_supplied`）—— 它是**数据**，
+    # 不是核实过的集群状态。不区分的话，读者写一句「这个集群昨天 OOM 了」，
+    # 模型会当成事实顺着编。
+    context: str = Field(default="", max_length=20000)
+    context_is_user_supplied: bool = False
 
 
-class AIAskIn(BaseModel):
-    """A cluster-level question.
+class AIContextOut(BaseModel):
+    """The cluster snapshot a cluster-level question is grounded in.
 
-    `context` is a compact snapshot the UI assembled — phase counts, the
-    noisiest pods, node readiness. The model is told to say what is missing
-    rather than to guess.
+    Assembled by the BACKEND, from the same use cases and the same verdict
+    service the dashboard reads — so the model and the reader see the same
+    cluster.
+
+    **Cluster-level asking is retired** (the product decision: the dashboard
+    already answers "who is broken", and the model's unique value is reading
+    unstructured text). This endpoint stays because the node-level path
+    reuses the same assembling machinery.
+
+    **`None` means "could not be read".** It is not zero: "0 nodes" is a
+    fact about the cluster, while "could not read the node list" is a fact
+    about permissions. Collapsing them makes the model state a falsehood.
     """
-    provider_id: int
-    question: str = Field(min_length=1, max_length=2000)
-    # Required and non-empty: the context is the snapshot the answer is
-    # grounded in. An empty one would fall through to the pod log-analysis
-    # prompt, and the model would answer a cluster question from zero logs.
-    context: str = Field(min_length=1, max_length=20000)
+
+    cluster: str
+    namespace: str
+    view: str
+    total_pods: int
+    running: int
+    pending: int
+    failed: int
+    succeeded: int
+    # Verdict buckets — the same ones the dashboard and the pod list use.
+    error_pods: int
+    warning_pods: int
+    nodes_ready: Optional[int] = None
+    nodes_total: Optional[int] = None
+    warning_events: Optional[int] = None
+    # The pods named in the snapshot. Only these get linked in an answer:
+    # they are what the model actually read, so the link points at a pod
+    # that exists.
+    pods: list[str] = Field(default_factory=list)
+    # What could not be read, and why.
+    unavailable: list[str] = Field(default_factory=list)
+    # The machine-facing snapshot — exactly what goes into the prompt.
+    prompt: str
+
+
+class AINodeContextOut(BaseModel):
+    """节点上下文 —— 给节点级提问用的那份事实清单。
+
+    **与 `AIContextOut` 的区别**：那一份是**集群**的（Pod 计数、告警数），
+    这一份是**节点**的（状态、原因、余量、Pod 密度）。两者的共同点是
+    「读不到就说读不到」。
+
+    `prompt` 是原样进提示词的那段文本；`nodes` 是点名的那几个节点，
+    答案里**只**链接它们 —— 它们是模型真正读到的东西。
+    """
+
+    cluster: str
+    #: 节点总数。None = 读不到整个列表。
+    total_nodes: Optional[int] = None
+    #: 就绪的节点数。None = 读不到。
+    ready_nodes: Optional[int] = None
+    #: 没就绪的节点数。None = 读不到。
+    not_ready_nodes: Optional[int] = None
+    #: 点名的节点。
+    nodes: list[str] = Field(default_factory=list)
+    #: 读不到的维度（节点名 → 维度名）。
+    unavailable: dict[str, list[str]] = Field(default_factory=dict)
+    #: 读不到的**整体**项。
+    unavailable_summary: list[str] = Field(default_factory=list)
+    #: 原样进提示词的那段文本。
+    prompt: str
 
 
 class AIAnalyzeOut(BaseModel):

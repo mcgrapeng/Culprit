@@ -27,7 +27,6 @@ vi.mock('@/api/endpoints', () => ({
     listProviders: vi.fn(async () => [
       { id: 1, name: 'OpenAI', provider: 'openai', model: 'gpt-4o-mini', enabled: true },
     ]),
-    askStream: vi.fn(),
     analyze: vi.fn(async () => ({ answer: 'ok', model: 'm', latency_ms: 1 })),
     analyzeStream: vi.fn(async () => {}),
   },

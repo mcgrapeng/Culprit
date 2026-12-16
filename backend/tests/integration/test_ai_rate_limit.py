@@ -1,6 +1,6 @@
 """The model calls have to be rate limited.
 
-Every `/ai/analyze`, `/ai/ask` and `/ai/ask/stream` sends cluster content to
+Every `/ai/analyze` (and its streaming twin) sends cluster content to
 an external model and costs the operator money. The login route has had a
 limiter for ages; the model routes had none, so one script could call them
 in a loop and spend the key.
@@ -107,7 +107,7 @@ def test_two_sessions_of_the_same_user_get_their_own_budget(tmp_path, monkeypatc
 
     def request_for(token: str) -> Request:
         return Request({
-            "type": "http", "method": "POST", "path": "/api/v1/ai/ask",
+            "type": "http", "method": "POST", "path": "/api/v1/ai/analyze/default/p",
             "query_string": b"",
             "headers": [(b"cookie",
                          f"{session_store.COOKIE_NAME}={token}".encode())],

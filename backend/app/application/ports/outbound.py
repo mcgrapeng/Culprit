@@ -37,6 +37,7 @@ class K8sRepositoryPort(Protocol):
     async def read_logs(
         self, ref: ResourceRef, container: str | None,
         tail_lines: int, since: str | None,
+        previous: bool = False,
     ) -> list[LogEntry]: ...
     def stream_logs(
         self, ref: ResourceRef, container: str | None, tail_lines: int,
@@ -69,10 +70,10 @@ class AIRepositoryPort(Protocol):
     ) -> AsyncIterator[str]:
         """Yield the answer as it is produced, token by token.
 
-        The whole point is the wait: a cluster-level question takes the
-        model tens of seconds, and a reader staring at a spinner for that
-        long has no way to tell "working" from "stuck". The streaming
-        variant lets the panel render the answer as it arrives.
+        The whole point is the wait: a log analysis takes the model tens
+        of seconds, and a reader staring at a spinner for that long has no
+        way to tell "working" from "stuck". The streaming variant lets the
+        panel render the answer as it arrives.
         """
         ...
 

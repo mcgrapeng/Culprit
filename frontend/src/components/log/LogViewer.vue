@@ -5,7 +5,7 @@ import { toast } from 'vue-sonner'
 import {
   Search, Pause, Play, ChevronUp, ChevronDown, ChevronRight, ChevronsRight,
   Copy, X, Terminal, WrapText, Download, AlertCircle, HelpCircle,
-  MoreHorizontal, Trash2, CircleX, Clock, Activity,
+  MoreHorizontal, Trash2, CircleX, Clock, Activity, History, Info,
 } from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -58,6 +58,8 @@ const props = withDefaults(defineProps<{
   error?: string | null
   /** 403 时缺哪个权限——有它就没有「重试」按钮：重试不会授予权限。 */
   errorPermission?: string | null
+  /** 要看的上一个实例不存在（容器从没重启过）——不是失败，是「它没崩过」。 */
+  noPreviousInstance?: boolean | null
   downloadScope?: 'all' | 'visible'
   /** 当前回填窗口（tail）有多大——状态栏要如实说「只有最近 N 行」。 */
   windowLines?: number
@@ -80,6 +82,22 @@ const props = withDefaults(defineProps<{
    * 拿不到就什么都不显示 —— 不编一个窗口出来。
    */
   evidenceWindow?: string | null
+  /**
+   * 现在看的是**上一个实例**的日志（崩溃前那一轮）。
+   *
+   * 这不是一份更早的证据，是**另一份**证据：上一个实例已经死了。
+   * 所以切过去之后不会跟随尾部（那边不会再有新行），而且读者必须一眼
+   * 看得出自己在看哪一轮 —— 否则两批行看起来一模一样。
+   */
+  previousInstance?: boolean
+  /**
+   * 这个容器重启过吗？
+   *
+   * 没重启过就没有「上一轮」可看 —— 入口应该消失，而不是给读者一个
+   * 永远读不出东西的开关。**null = 不知道**（调用方没给），这时保守地
+   * 不显示。
+   */
+  hasRestarts?: boolean | null
 }>(), {
   podName: '',
   namespace: '',
@@ -87,9 +105,12 @@ const props = withDefaults(defineProps<{
   since: null,
   error: null,
   errorPermission: null,
+  noPreviousInstance: null,
   downloadScope: 'visible',
   autoFollow: true,
   evidenceWindow: null,
+  previousInstance: false,
+  hasRestarts: null,
 })
 
 const emit = defineEmits<{
@@ -101,6 +122,7 @@ const emit = defineEmits<{
   'update:scope': [value: string]
   'update:selectedLines': [value: readonly LogLineOut[]]
   'update:since': [value: string | null]
+  'update:previous-instance': [value: boolean]
   retry: []
   'load-earlier': []
 }>()
@@ -117,6 +139,7 @@ const streamState = computed(() =>
     streaming: props.streaming ?? false,
     error: props.error ?? null,
     errorPermission: props.errorPermission ?? null,
+    noPreviousInstance: props.noPreviousInstance ?? false,
   }),
 )
 /** 「重试」只在流真的断了时有意义；权限拒绝给它是骗人。 */
@@ -2566,6 +2589,20 @@ function togglePause() {
   haptic('toggle')
 }
 
+/**
+ * 「上一个实例」这个入口要不要出现。
+ *
+ * 只有**确定**这个容器重启过才出现：`hasRestarts` 为 true 时。
+ * `false` = 确定没重启过（没有上一轮）；`null` = 不知道（调用方没给）——
+ * 两种都不显示，因为一个永远读不出东西的开关比没有开关更糟。
+ */
+const canReadPreviousInstance = computed(() => props.hasRestarts === true)
+
+function togglePreviousInstance() {
+  emit('update:previous-instance', !props.previousInstance)
+  haptic('toggle')
+}
+
 function setSeverity(rank: number) {
   minSeverity.value = minSeverity.value === rank ? 0 : rank
   unknownOnly.value = false
@@ -3556,6 +3593,33 @@ const helpRows = computed(() => [
         </Tooltip>
       </div>
       <!--
+        「上一个实例」：读崩溃前那一轮的日志。
+
+        **只在容器重启过时才出现。** 没重启过就没有上一轮 —— 给读者一个
+        永远读不出东西的开关是噪音，而那正是「到处都有开关但没有一个
+        管用」的面板最容易变成的样子。
+
+        它是一个**状态**，不是一个动作：开着的时候面板里是上一轮的行，
+        读者必须一眼看得出自己看的是哪一轮。所以它用 aria-pressed（而
+        不是普通按钮），并带文字。
+      -->
+      <Tooltip v-if="canReadPreviousInstance" :content="previousInstance ? t('log.previousInstanceOn') : t('log.previousInstanceOff')">
+        <template #trigger>
+          <Button
+            variant="ghost"
+            size="xs"
+            class="shrink-0 gap-1 touch-target-x"
+            :aria-pressed="previousInstance"
+            :aria-label="previousInstance ? t('log.previousInstanceOn') : t('log.previousInstanceOff')"
+            :class="cn('min-h-6', previousInstance && 'bg-accent text-accent-foreground')"
+            @click="togglePreviousInstance"
+          >
+            <History :size="12" :stroke-width="1.75" />
+            <span class="text-xs">{{ t('log.previousInstanceLabel') }}</span>
+          </Button>
+        </template>
+      </Tooltip>
+      <!--
         ponytail: 工具栏收成「两个状态 + 一个溢出菜单 + 一个帮助」。
         之前是九个同权重的图标按钮：凌晨三点没人记得住 ChevronUp 是「跟随」，
         而清空屏幕的 X 和搜索框里的清除 X 是同一个字形。两个意思不同的 X
@@ -3896,7 +3960,18 @@ const helpRows = computed(() => [
           出现，也不再用两个词说同一件事。
         -->
         <template v-if="error">
-          <CircleX :size="32" class="mb-3 opacity-40 text-error" :stroke-width="1.5" />
+          <!--
+            「没有上一轮」不是错误：集群好好的，Pod 好好的，只是它没崩过。
+            所以用中性图标而不是红色的叉 —— 红色叉说的是「出问题了」，
+            而读者该做的动作恰恰相反：接受这一点，回去看当前实例。
+          -->
+          <Info
+            v-if="streamState === 'no-previous'"
+            :size="32"
+            class="mb-3 opacity-40 text-muted-foreground"
+            :stroke-width="1.5"
+          />
+          <CircleX v-else :size="32" class="mb-3 opacity-40 text-error" :stroke-width="1.5" />
           <p class="text-base font-medium text-foreground mb-1">
             {{ error }}
           </p>
@@ -4479,6 +4554,22 @@ const helpRows = computed(() => [
           `min-w-0 break-words` 而不是 `whitespace-nowrap`：一句话可以折行，
           不可以少字。`title` 仍然给全文。
         -->
+        <!--
+          现在看的是哪一轮？
+
+          两个实例的行长得一模一样（同样的时间列、同样的格式），而它们
+          说的是两件事：当前实例在跑什么，上一个实例死前发生了什么。
+          读者读到一段「Connection refused」时，必须知道这是**上一轮**的
+          —— 否则他会以为服务现在就这样。
+
+          所以这一行在上一轮模式下常驻，不是可选项。
+        -->
+        <template v-if="previousInstance">
+          <span class="shrink-0 whitespace-nowrap font-medium text-foreground">
+            {{ t('log.previousInstanceBadge') }}
+          </span>
+          <span aria-hidden="true">·</span>
+        </template>
         <template v-if="evidenceWindow">
           <span class="min-w-0 break-words" :title="evidenceWindow">{{ evidenceWindow }}</span>
           <span aria-hidden="true">·</span>
@@ -4518,6 +4609,17 @@ const helpRows = computed(() => [
         <span v-else-if="streamState === 'live'" class="flex items-center gap-1 text-success whitespace-nowrap">
           <span class="h-1.5 w-1.5 rounded-full bg-success" :class="livePulse ? 'animate-pulse' : ''" />
           {{ t('log.live') }}
+        </span>
+        <!--
+          「没有上一轮」：不是断开，也不是暂停。
+
+          掉进 else 分支的话它会显示「已暂停」—— 而「已暂停」的意思是
+          「读者自己按了暂停」，于是他会去找那个暂停键，或者以为流卡住了。
+          真相是：这个容器没崩过，所以没有崩溃前的日志可看。
+        -->
+        <span v-else-if="streamState === 'no-previous'" class="flex items-center gap-1 text-muted-foreground whitespace-nowrap">
+          <span class="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
+          {{ t('log.noPreviousInstanceBadge') }}
         </span>
         <span v-else class="text-warning whitespace-nowrap">{{ t('log.paused') }}</span>
         <span class="hidden sm:inline text-muted-foreground">·</span>

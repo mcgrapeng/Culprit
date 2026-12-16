@@ -1,0 +1,145 @@
+"""历史检索端点 —— 默认行为不变，配了才多一条路。
+
+这个端点是**可选能力**的门面。它必须做到两件事：
+
+1. **默认零配置时，行为与「从来没有这个功能」完全一致** —— 读当前实例
+   的日志 + `--previous` 那条路完全不受影响。
+2. **「不可用」与「零条」在响应里分得开** —— `available` 是能力，
+   `total` 是结果。两者混在一起，一个配错的后端就会让集群看起来
+   「从来没出过事」。
+"""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.application.ports.historical_logs import HistoryBackendUnavailable
+from app.main import app
+from app.interface.api.v1.dependencies import history_uc
+
+
+class _FakeBackend:
+    name = "fake"
+
+    def __init__(self, entries=None, error: Exception | None = None):
+        self._entries = entries or []
+        self._error = error
+        self.queries = []
+
+    async def available(self) -> bool:
+        return self._error is None
+
+    async def search(self, query):
+        self.queries.append(query)
+        if self._error is not None:
+            raise self._error
+        return self._entries
+
+
+@pytest.fixture
+def backend():
+    return _FakeBackend()
+
+
+@pytest.fixture
+def client(backend):
+    """The endpoint with a fake backend wired in."""
+    app.dependency_overrides[history_uc] = lambda: _HistoryUseCase(backend)
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def unconfigured_client():
+    """The endpoint with **no** backend — the default installation."""
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+class _HistoryUseCase:
+    """A stand-in for the real use case that carries the fake backend."""
+
+    def __init__(self, backend):
+        self._backend = backend
+
+    async def search(self, **kwargs):
+        from app.application.use_cases.history_logs import HistoryUseCases
+
+        return await HistoryUseCases(self._backend).search(**kwargs)
+
+
+def test_without_configuration_the_endpoint_says_it_is_unavailable(unconfigured_client):
+    """没配后端时：可用性为 False，且**说清楚为什么**。
+
+    不是 `total=0` —— 那会让读者以为「这个命名空间从来没出过事」。
+    """
+    r = unconfigured_client.get("/api/v1/logs/history?namespace=prod")
+    assert r.status_code == 200
+    out = r.json()
+    assert out["available"] is False
+    assert out["total"] == 0
+    assert out["items"] == []
+    assert "没有配置" in out["unavailable_reason"]
+
+
+def test_a_configured_backend_returns_the_rows(client, backend):
+    from app.domain.entities.resources import LogEntry
+
+    backend._entries = [
+        LogEntry(
+            timestamp="2026-12-12T10:00:00.000Z",
+            content="2026-12-12 10:00:00 ERROR boom",
+            container="app",
+        ),
+    ]
+    r = client.get("/api/v1/logs/history?namespace=prod")
+    assert r.status_code == 200
+    out = r.json()
+    assert out["available"] is True
+    assert out["total"] == 1
+    assert out["backend"] == "fake"
+    assert out["items"][0]["severity"] == "error"
+
+
+def test_an_unreachable_backend_is_unavailable_not_zero(client, backend):
+    """后端挂了 → `available: false`，**不是** `total: 0`。"""
+    backend._error = HistoryBackendUnavailable("connection refused")
+    r = client.get("/api/v1/logs/history?namespace=prod")
+    assert r.status_code == 200
+    out = r.json()
+    assert out["available"] is False
+    assert out["total"] == 0
+    assert "connection refused" in out["unavailable_reason"]
+    # 后端名仍然要给 —— 读者要知道是哪条路不通。
+    assert out["backend"] == "fake"
+
+
+def test_the_filters_reach_the_backend(client, backend):
+    r = client.get(
+        "/api/v1/logs/history",
+        params={
+            "namespace": "prod", "pod": "web-0", "container": "app",
+            "since": "1h", "until": "2h", "keyword": "boom", "limit": 42,
+        },
+    )
+    assert r.status_code == 200
+    q = backend.queries[0]
+    assert q.namespace == "prod"
+    assert q.pod == "web-0"
+    assert q.container == "app"
+    assert q.since == "1h"
+    assert q.until == "2h"
+    assert q.keyword == "boom"
+    assert q.limit == 42
+
+
+def test_the_namespace_is_required(client):
+    """没有命名空间 = 检索整个集群 —— 那不是一个人该随手做的事。"""
+    r = client.get("/api/v1/logs/history")
+    assert r.status_code == 422
+
+
+def test_the_limit_is_bounded(client, backend):
+    """上限在端点上也拦一道 —— 适配器自己还会再收一刀。"""
+    r = client.get("/api/v1/logs/history?namespace=prod&limit=99999")
+    assert r.status_code == 422

@@ -122,6 +122,149 @@ export async function installApiMocks(page: Page) {
     }),
   )
 
+  // ── AI cluster context ────────────────────────────────────────────────────
+  // The snapshot an AI question is grounded in is assembled by the BACKEND
+  // now (`/ai/context`), from the same verdict service the dashboard reads.
+  // It used to be assembled by the browser out of `/pods/stats` — which put
+  // the permission check off this path entirely and gave the model raw
+  // `phase` counts while the reader saw verdict buckets.
+  await page.route((url) => {
+    const u = new URL(url)
+    return u.pathname === '/api/v1/ai/context'
+  }, (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        cluster: 'demo-cluster', namespace: 'default', view: 'dashboard',
+        total_pods: 287, running: 258, pending: 17, failed: 0, succeeded: 12,
+        error_pods: 3, warning_pods: 9,
+        warning_events: 25, nodes_total: 3, nodes_ready: 3,
+        pods: ['monitoring/loki-write-0 restarts=21320 (restarts)'],
+        unavailable: [],
+        prompt: [
+          '# Cluster: demo-cluster',
+          '# Namespace: default',
+          '# View: dashboard',
+          '',
+          '## Pod phases',
+          'total=287 running=258 pending=17 failed=0 succeeded=12',
+          '',
+          '## Pod health (verdict buckets)',
+          'broken=3 needs_attention=9 ok=275',
+          '',
+          '## Nodes',
+          'ready=3/3',
+          '',
+          '## Warning events',
+          '25',
+        ].join('\n'),
+      }),
+    }),
+  )
+
+  // ── Node list ───────────────────────────────────────────────────────────
+  // The verdict fields are the BACKEND's (slice 3): the node page reads them
+  // instead of computing its own. The fixture carries the same shape the API
+  // returns.
+  await page.route((url) => {
+    const u = new URL(url)
+    return u.pathname === '/api/v1/nodes'
+  }, (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          name: 'node-a', status: 'Ready', roles: ['worker'],
+          os_image: 'Ubuntu 22.04', kubelet_version: 'v1.29.9', age: '10d',
+          cpu_capacity: '4', memory_capacity: '8Gi',
+          cpu_allocatable: '3800m', memory_allocatable: '7Gi',
+          pod_count: 12, allocatable_pods: 110,
+          not_ready_reason: null, not_ready_message: null,
+          memory_pressure: null, disk_pressure: null, pid_pressure: null,
+          network_unavailable: null, not_ready_pod_count: 0,
+          verdict_tone: 'success', verdict_issue: null,
+          verdict_unknown_dimensions: ['memory_pressure', 'disk_pressure', 'pid_pressure'],
+          cpu_headroom_pct: 5, memory_headroom_pct: 12, pod_capacity_pct: 11,
+        },
+        {
+          name: 'node-b', status: 'NotReady', roles: ['worker'],
+          os_image: 'Ubuntu 22.04', kubelet_version: 'v1.29.9', age: '10d',
+          cpu_capacity: '4', memory_capacity: '8Gi',
+          cpu_allocatable: '3800m', memory_allocatable: '7Gi',
+          pod_count: 8, allocatable_pods: 110,
+          not_ready_reason: 'KubeletNotReady',
+          not_ready_message: 'container runtime network not ready',
+          memory_pressure: null, disk_pressure: null, pid_pressure: null,
+          network_unavailable: null, not_ready_pod_count: 2,
+          verdict_tone: 'error', verdict_issue: 'not_ready',
+          verdict_unknown_dimensions: ['memory_pressure', 'disk_pressure', 'pid_pressure'],
+          cpu_headroom_pct: 5, memory_headroom_pct: 12, pod_capacity_pct: 7,
+        },
+      ]),
+    }),
+  )
+
+  // ── Node facts for AI ────────────────────────────────────────────────────
+  // The backend assembles it (slice 3) — the browser does not. The prompt is
+  // exactly what goes to the model.
+  await page.route((url) => {
+    const u = new URL(url)
+    return u.pathname === '/api/v1/ai/nodes/context'
+  }, (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        cluster: 'demo-cluster',
+        total_nodes: 2, ready_nodes: 1, not_ready_nodes: 1,
+        nodes: ['node-b', 'node-a'],
+        unavailable: { 'node-b': ['memory_pressure'] },
+        unavailable_summary: [],
+        prompt: [
+          '# Cluster: demo-cluster',
+          '# Nodes: 2',
+          '# Ready nodes: 1',
+          '# NotReady nodes: 1',
+          '## Nodes',
+          '- node-b',
+          '  status: NotReady',
+          '  not_ready_reason: KubeletNotReady',
+          '  not_ready_message: container runtime network not ready',
+          '  memory_pressure: unreadable',
+          '  verdict: error / not_ready (reason=KubeletNotReady)',
+          '- node-a',
+          '  status: Ready',
+          '  memory_pressure: unreadable',
+          '  verdict: success / none',
+        ].join('\n'),
+      }),
+    }),
+  )
+
+  // ── Node AI question ─────────────────────────────────────────────────────
+  //
+  // The pattern must NOT match `/ai/nodes/context` — that one is the
+  // facts list, a GET. `[^/]+` would match "context" too, and Playwright
+  // gives the **last** matching route priority, so this one would swallow
+  // the facts request and answer it with an analysis.
+  //
+  // A function filter, not a regex: Playwright matches a regex against the
+  // **whole URL including the query string**, so `context$` never matches
+  // `context?context=demo-cluster` and the exclusion silently fails.
+  await page.route((url) => {
+    const u = new URL(url)
+    return u.pathname.startsWith('/api/v1/ai/nodes/')
+      && u.pathname !== '/api/v1/ai/nodes/context'
+  }, (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        answer: 'node-b 的 kubelet 网络没就绪。',
+        model: 'qwen2.5-72b', latency_ms: 1200,
+        input_tokens: 200, output_tokens: 30,
+      }),
+    }),
+  )
+
   // ── Pod detail (more specific than /pods) ──────────────────────────────────────────
   // Match any query string — the frontend always sends `?context=<cluster>`.
   await page.route(/\/api\/v1\/pods\/default\/webapp-001(\?|$)/, (route) =>
@@ -237,29 +380,20 @@ export async function installApiMocks(page: Page) {
     })
   })
 
-  // ── AI ask (cluster-level question) ──────────────────────────────────────
-  await page.route(/\/api\/v1\/ai\/ask(\?.*)?$/, (route) =>
+  // ── 历史日志检索（可选能力） ──────────────────────────────────────────
+  //
+  // 默认没配历史后端，所以这个 mock 返回的是**不可用** —— 那正是默认安装
+  // 的样子。界面上必须显示「不可用」而不是一个空表格。
+  await page.route(/\/api\/v1\/logs\/history(\?.*)?$/, (route) =>
     route.fulfill({
       status: 200, contentType: 'application/json',
       body: JSON.stringify({
-        answer: '集群级回答：monitoring 命名空间的 tempo-distributed-query 重启了 21320 次。',
-        model: 'gpt-4o-mini', latency_ms: 512,
-        input_tokens: 420, output_tokens: 96,
+        backend: '',
+        available: false,
+        unavailable_reason: '没有配置历史日志后端 —— 只能读当前实例的日志和上一个实例。',
+        total: 0,
+        items: [],
       }),
-    }),
-  )
-
-  // ── AI ask, streamed ────────────────────────────────────────────────────
-  // The panel streams the answer so the reader sees it arrive instead of a
-  // spinner for the model's full think time. Same shape the backend's
-  // EventSourceResponse emits: `event: delta` frames, then `done`.
-  await page.route(/\/api\/v1\/ai\/ask\/stream(\?.*)?$/, (route) =>
-    route.fulfill({
-      status: 200, contentType: 'text/event-stream',
-      body:
-        'event: delta\ndata: {"text":"集群级回答："}\n\n' +
-        'event: delta\ndata: {"text":"monitoring 命名空间的 tempo-distributed-query 重启了 21320 次。"}\n\n' +
-        'event: done\ndata: [DONE]\n\n',
     }),
   )
 

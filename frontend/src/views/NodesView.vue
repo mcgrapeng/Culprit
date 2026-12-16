@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { RefreshCw, Server, Search, X, Box, Cpu, MemoryStick } from '@lucide/vue'
+import { RefreshCw, Server, Search, X, Box, Cpu, MemoryStick, Bot } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -14,8 +14,9 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { cn, parseCPU, parseMemory, formatMillicores, formatMiB } from '@/lib/utils'
-import { nodesApi } from '@/api/endpoints'
+import { aiApi, nodesApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
+import { useAiStore } from '@/stores/ai'
 import { useCachedFetch } from '@/composables/useCachedFetch'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { onOnline } from '@/composables/useOnline'
@@ -23,6 +24,7 @@ import { useStaleNotice } from '@/composables/useStaleNotice'
 import type { NodeOut } from '@/api/types'
 
 const cluster = useClusterStore()
+const ai = useAiStore()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
@@ -212,52 +214,165 @@ const nodeDisplays = computed(() =>
   }),
 )
 
-// 把每个 Node 的主要告警信息抽象出来，卡片顶部一行 banner 用
+// ── 判定：后端算，前端读字段 ──────────────────────────────────────
+//
+// 判定**只有一份**：后端的 `domain/services/node_verdict.py`。
+//
+// 前端原来自己判（`nodeIssue()` / `podOverloaded()`），而那份实现不会
+// 跟着后端走 —— 于是读者在节点页看到的与节点级 AI 通路看到的会是两件
+// 事：一个节点在页面上是绿的，模型说它有问题。
+//
+// 判定维度也从「只有 Ready condition」扩到了：没就绪的**原因**、资源
+// 压力、网络、Pod 密度、余量。
+
+/** 严重度格子的颜色 —— 与 Pod 行、病历条、日志行同一套四色。
+ *
+ * DESIGN.md 的 Verdict Cell Rule：同一个对象的严重度格子在全局只有一种
+ * 颜色，不允许某处用胶囊、另一处用圆点。
+ */
+/**
+ * 读不到的维度。
+ *
+ * **列表可能整个不存在** —— 一个旧版本的后端（还没算判定）就不发这个
+ * 字段。模板里直接 `.length` 会让整个节点页崩掉（一张卡渲染失败 = 整页
+ * 空白）。这里兜一层：没有就是「没有读不到的维度」。
+ */
+function unknownDims(n: NodeOut): string[] {
+  return n.verdict_unknown_dimensions ?? []
+}
+
+function nodeAcuityClass(d: typeof nodeDisplays.value[number]): string {
+  // 判定**读后端的**。前端不自己算 —— 算出来的那个不会跟着后端走，
+  // 于是读者在节点页看到的与模型看到的会是两件事。
+  //
+  // 判定字段可能整个不存在（滚动升级时前端比后端新）。那时退回按 status
+  // 判断 —— 不是最理想，但比整页崩掉好。
+  const tone = d.node.verdict_tone
+  if (tone === 'error') return 'bg-error'
+  if (tone === 'warning') return 'bg-warning'
+  if (tone) return 'bg-success'
+  return d.node.status === 'Ready' ? 'bg-success' : 'bg-error'
+}
+
+/**
+ * 节点的主要告警 —— 读后端的判定，不再自己判一遍。
+ *
+ * `verdict_issue` 是判定的**主因**（一个节点只报最严重的那一个），而
+ * 告警文案要带上具体的数字与原因。
+ */
 type Issue =
   | { kind: 'critical'; label: string }
   | { kind: 'warning'; label: string }
   | null
 
 function nodeIssue(d: typeof nodeDisplays.value[number]): Issue {
-  if (d.node.status !== 'Ready') return { kind: 'critical', label: t('nodes.issueNotReady') }
-  if (d.cpu.allocRatio < 20) {
-    return { kind: 'warning', label: t('nodes.issueCpuHeadroom', { pct: d.cpu.allocRatio }) }
+  const n = d.node
+  switch (n.verdict_issue) {
+    case 'not_ready':
+      return { kind: 'critical', label: t('nodes.issueNotReady') }
+    case 'resource_pressure': {
+      const which = [
+        n.memory_pressure ? t('nodes.pressureMemory') : null,
+        n.disk_pressure ? t('nodes.pressureDisk') : null,
+        n.pid_pressure ? t('nodes.pressurePid') : null,
+      ].filter(Boolean)
+      return {
+        kind: 'critical',
+        label: t('nodes.issueResourcePressure', {
+          which: which.length ? which.join(', ') : t('nodes.pressureUnknown'),
+        }),
+      }
+    }
+    case 'network':
+      return { kind: 'critical', label: t('nodes.issueNetwork') }
+    case 'pod_over_capacity':
+      return { kind: 'warning', label: t('nodes.issuePodOverCapacity', { count: podOverCount(n) }) }
+    default:
+      break
   }
-  if (d.mem.allocRatio < 20) {
-    return { kind: 'warning', label: t('nodes.issueMemoryHeadroom', { pct: d.mem.allocRatio }) }
+  // 没有主因，但余量不多 —— 后端把它算成 warning 而不带主因。
+  if (n.verdict_tone === 'warning') {
+    const cpu = n.cpu_headroom_pct
+    const mem = n.memory_headroom_pct
+    if (cpu !== null && cpu !== undefined && cpu < 20) {
+      return { kind: 'warning', label: t('nodes.issueCpuHeadroom', { pct: cpu }) }
+    }
+    if (mem !== null && mem !== undefined && mem < 20) {
+      return { kind: 'warning', label: t('nodes.issueMemoryHeadroom', { pct: mem }) }
+    }
   }
   return null
-}
-
-/**
- * 节点的严重度格子 —— 与 Pod 行、病历条、日志行同一套四色。
- *
- * DESIGN.md 的 Verdict Cell Rule：同一个对象的严重度格子在全局只有一种
- * 颜色，不允许某处用胶囊、另一处用圆点。节点之前根本没进这套系统。
- */
-function nodeAcuityClass(d: typeof nodeDisplays.value[number]): string {
-  const issue = nodeIssue(d)
-  if (issue?.kind === 'critical') return 'bg-error'
-  if (issue) return 'bg-warning'
-  return 'bg-success'
 }
 
 // 节点上限是集群事实（kubelet --max-pods，取自 allocatable.pods），不是
 // 常量。拿不到就没有上限 —— 不编一个 110 再当成事实断言（各集群 30/110/
 // 250 不等，「超出上限，调度器会拒绝」在错的数字上就是假事实）。
+//
+// 百分比由**后端**算（`pod_capacity_pct`）：前端那版把「上限读不到」
+// 当成 0% —— 一个关于节点的假事实（读起来像「这个节点一个 Pod 都没有」）。
 function podPct(n: NodeOut): number {
-  const max = n.allocatable_pods
-  if (!max || max <= 0) return 0
-  if (n.pod_count <= max) return Math.round((n.pod_count / max) * 100)
-  return 100  // 超载 bar 顶到 100%，靠颜色提示
+  return n.pod_capacity_pct ?? 0
 }
 function podOverloaded(n: NodeOut): boolean {
-  const max = n.allocatable_pods
-  return !!max && max > 0 && n.pod_count > max
+  return n.verdict_issue === 'pod_over_capacity'
 }
 /** 只在 podOverloaded() 为真时进模板 —— 那时上限一定已知。 */
 function podOverCount(n: NodeOut): number {
   return n.pod_count - (n.allocatable_pods ?? 0)
+}
+
+/**
+ * 节点级提问：把**后端组装的**节点事实交给模型。
+ *
+ * 事实清单由后端读（`/ai/nodes/context`）—— 前端不拼。前端拼的那份会
+ * 与节点页看到的判定对不上，而那正是这个入口的全部意义：读者看到的与
+ * 模型看到的是同一件事。
+ *
+ * 读不到节点事实时**不开面板**：面板一开就是一个「基于事实的提问」，
+ * 而事实并不存在 —— 那会让模型凭节点名编。界面直接说读不到。
+ */
+const nodeAiError = ref<string | null>(null)
+const nodeAiLoading = ref(false)
+
+async function askAiAboutNode(n: NodeOut): Promise<void> {
+  nodeAiError.value = null
+  nodeAiLoading.value = true
+  try {
+    const ctx = await aiApi.nodeContext(cluster.activeCluster)
+    const unreadable = ctx.unavailable_summary ?? []
+    if (!ctx.prompt) {
+      // 读不到节点列表 —— 后端给的是一份说清楚读不到的上下文。
+      nodeAiError.value = unreadable.length
+        ? unreadable.join('; ')
+        : t('nodes.aiUnavailable')
+      return
+    }
+    const notReady = ctx.not_ready_nodes
+    ai.openNode({
+      kind: 'node',
+      namespace: '',
+      name: n.name,
+      question: notReady
+        ? t('nodes.aiQuestionNotReady', { count: notReady })
+        : t('nodes.aiQuestionGeneral'),
+      logContent: '',
+      // 后端读出来的**核实过的**事实，不是调用者自带的文本。
+      context: ctx.prompt,
+      contextIsUserSupplied: false,
+      contextSummary: t('nodes.aiSummary', {
+        total: ctx.total_nodes ?? '—',
+        ready: ctx.ready_nodes ?? '—',
+        notReady: ctx.not_ready_nodes ?? '—',
+      }),
+      scope: `nodes=${ctx.total_nodes ?? 'unreadable'}`,
+    })
+  } catch (e: any) {
+    nodeAiError.value = e?.response?.data?.detail?.message
+      ?? e?.response?.data?.detail
+      ?? t('nodes.aiUnavailable')
+  } finally {
+    nodeAiLoading.value = false
+  }
 }
 // ponytail: 仅 Pod 利用率有真实数据（pod_count / allocatable_pods），保留 bar；
 // CPU/内存没有 metrics-server，画 bar 反而误导用户以为在展示使用率。
@@ -409,20 +524,80 @@ function podOverCount(n: NodeOut): number {
               <span class="acuity-cell shrink-0 mt-1" :class="nodeAcuityClass(d)" aria-hidden="true" />
               <h2 class="text-base font-semibold font-mono text-foreground break-all" :title="d.node.name">{{ d.node.name }}</h2>
             </div>
-            <StatusChip
-              :tone="d.node.status === 'Ready' ? 'success' : 'error'"
-              :label="d.node.status"
-              dot
-              class="shrink-0"
-            />
+            <div class="flex items-center gap-1.5 shrink-0">
+              <StatusChip
+                :tone="d.node.status === 'Ready' ? 'success' : 'error'"
+                :label="d.node.status"
+                dot
+              />
+              <!--
+                节点级提问的入口。
+
+                它出现在**每一张**节点卡上，而不只是有问题的那些 ——
+                「这个节点正常吗」是一个正当的问题，而只在坏节点上放按钮
+                会让读者以为 AI 只能用来诊断故障。
+              -->
+              <button
+                type="button"
+                class="inline-flex items-center justify-center h-6 w-6 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors ease-app dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+                :aria-label="t('nodes.askAiAbout', { name: d.node.name })"
+                :title="t('nodes.askAiAbout', { name: d.node.name })"
+                :disabled="nodeAiLoading"
+                @click="askAiAboutNode(d.node)"
+              >
+                <Bot :size="14" :stroke-width="1.75" />
+              </button>
+            </div>
           </div>
 
+          <!--
+            节点事实读不到时说了再说。
+
+            读不到节点事实就不能提问 —— 而「不能提问」必须写成一句话，
+            不能是一个哑掉的按钮。
+          -->
+          <p v-if="nodeAiError" class="text-xs text-warning" role="status">
+            {{ nodeAiError }}
+          </p>
+
           <!-- 有事要说就出声：判定芯片（同一套 StatusChip，同一套 chip.ts）。 -->
-          <div v-if="nodeIssue(d)" class="flex">
+          <div v-if="nodeIssue(d)" class="flex flex-wrap items-center gap-2">
             <StatusChip
               :tone="nodeIssue(d)!.kind === 'critical' ? 'error' : 'warning'"
               :label="nodeIssue(d)!.label"
             />
+          </div>
+
+          <!--
+            读不到的维度。这些**不是**「健康的维度」—— 不说出来，读者会把
+            「没读到」当成「没问题」。
+
+            它**不在**上面那个判定芯片里：一个读不到任何维度的节点没有
+            「主因」可说（判定是 success），而那恰恰是最需要说「读不到」
+            的场合 —— 什么都不说 = 一切正常。
+          -->
+          <div
+            v-if="unknownDims(d.node).length"
+            class="flex items-center gap-2"
+          >
+            <span
+              class="text-xs text-muted-foreground"
+              :title="t('nodes.unreadableDimsTitle', { dims: unknownDims(d.node).join(', ') })"
+            >{{ t('nodes.unreadableDims', { count: unknownDims(d.node).length }) }}</span>
+          </div>
+
+          <!-- 没就绪的**原因**：kubelet 给的原话。判定只看 Ready condition
+               时这一句是没有的，而它恰恰是读者真正想知道的。 -->
+          <div
+            v-if="d.node.status !== 'Ready' && (d.node.not_ready_reason || d.node.not_ready_message)"
+            class="rounded-md bg-danger-subtle/40 px-2.5 py-2 text-xs space-y-0.5"
+          >
+            <p v-if="d.node.not_ready_reason" class="font-mono text-foreground">
+              {{ t('nodes.notReadyReason', { reason: d.node.not_ready_reason }) }}
+            </p>
+            <p v-if="d.node.not_ready_message" class="text-muted-foreground break-words">
+              {{ d.node.not_ready_message }}
+            </p>
           </div>
 
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">

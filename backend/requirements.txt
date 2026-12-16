@@ -13,7 +13,9 @@ uvicorn[standard]>=0.32.0
 pydantic>=2.10.0
 pydantic-settings>=2.6.0
 kubernetes>=31.0.0,<38
-sse-starlette>=2.1.0
+# sse-starlette — 上限挡住 4.x：v4 是 major release，有 breaking change，
+# 而 pip 会直接装 v4（`>=` 没有上界）。当前已装 3.5.0，不受影响。
+sse-starlette>=2.1.0,<4
 sqlalchemy>=2.0.0
 aiosqlite>=0.20.0
 greenlet>=3.1.0
