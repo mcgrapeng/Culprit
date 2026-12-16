@@ -200,8 +200,38 @@ def test_legacy_cluster_param_is_refused_not_silently_ignored(
 
 
 def test_context_param_is_not_itself_refused():
-    """The guard keys on the exact name, so the new spelling keeps working."""
+    """The guard keys on the exact name, so the new spelling keeps working.
+
+    The request has to REACH the adapter: the guard lives in middleware, and
+    a route that never gets called proves nothing about which parameter the
+    guard refuses. So the cluster is faked — the same injection
+    `test_k8s_error_mapping.py` uses — and the assertion is that the
+    request was not turned away by the rename guard.
+
+    Without the fake this test needed a reachable cluster: on a machine with
+    no kubeconfig the Kubernetes SDK raised `ConfigException` ("Service
+    host/port is not set"), so the test passed locally and failed in CI for
+    a reason that has nothing to do with the parameter name.
+    """
     from fastapi.testclient import TestClient
 
-    client = TestClient(create_app())
-    assert client.get("/api/v1/namespaces?context=prod-cluster").status_code != 400
+    from app.interface.api.v1.dependencies import k8s_repo
+
+    class FakeK8s:
+        """Enough of the adapter for the namespaces route."""
+
+        async def list_namespaces(self, *a, **k):
+            return []
+
+    # The override has to go on the app the test actually calls. `create_app()`
+    # builds a NEW FastAPI instance every time, so overriding the module-level
+    # `app` would silently do nothing — and the test would still pass locally
+    # (a real kubeconfig answers it) while failing in CI.
+    app = create_app()
+    app.dependency_overrides[k8s_repo] = lambda: FakeK8s()
+    try:
+        client = TestClient(app)
+        resp = client.get("/api/v1/namespaces?context=prod-cluster")
+        assert resp.status_code != 400, resp.text
+    finally:
+        app.dependency_overrides.clear()
