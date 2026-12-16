@@ -21,6 +21,19 @@ def plugin(monkeypatch, tmp_path):
     from app.infrastructure.config.settings import get_settings
     monkeypatch.setenv("TELEPORT_PROXY", "proxy.example:443")
     monkeypatch.setenv("TELEPORT_AUTH", "local")
+    # These tests are about the CLASSIFICATION of tsh's output, not about
+    # whether tsh is installed. `login()` checks for the binary before it
+    # runs anything, so on a machine without `tsh` (a CI runner, a fresh
+    # checkout) it raised "not in PATH" and every assertion about the
+    # failure mode below was never reached — the suite passed locally and
+    # failed in CI for a reason that has nothing to do with the code.
+    #
+    # The binary's presence is its own test (`test_teleport_module.py` and
+    # `tsh_available` itself); stubbing it here keeps this file about the
+    # plugin's contract. Same stub the sibling file already uses.
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins.teleport.tsh_available", lambda *a, **k: True,
+    )
     get_settings.cache_clear()
     yield TeleportPlugin()
     get_settings.cache_clear()
@@ -187,6 +200,31 @@ async def test_login_still_reports_bad_otp_when_tsh_refuses_the_code(
     with pytest.raises(AuthError) as ei:
         await plugin.login("bob", {"password": "pw", "otp": "123456"}, tmp_path)
     assert ei.value.code == "bad_otp"
+
+
+async def test_login_reports_a_missing_tsh_binary(plugin, tmp_path, monkeypatch):
+    """No `tsh` on PATH → say so, instead of failing as a wrong password.
+
+    The plugin checks for the binary before it runs anything, so a server
+    without `tsh` must report "unavailable" — a configuration fact the
+    operator can act on — rather than "invalid credentials", which sends
+    the user to re-type a password that was never the problem.
+
+    The fixture stubs the binary check for every other test in this file,
+    so without this one the branch would go untested.
+    """
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins.teleport.tsh_available", lambda *a, **k: False,
+    )
+
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+        raise AssertionError("tsh must not be run when it is not installed")
+
+    monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
+    with pytest.raises(AuthError) as ei:
+        await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
+    assert ei.value.code == "unavailable"
+    assert "PATH" in ei.value.message
 
 
 async def test_acquire_runs_kube_login(plugin, tmp_path, monkeypatch):
