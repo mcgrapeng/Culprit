@@ -233,6 +233,27 @@ export default {
     issueNotReady: 'NotReady · 节点离线',
     issueCpuHeadroom: 'CPU 预留过高 · 可分配仅 {pct}%',
     issueMemoryHeadroom: '内存预留过高 · 可分配仅 {pct}%',
+    // 节点判定的其余维度（2026-12：节点级 AI 通路）。
+    issueResourcePressure: '资源压力 · {which}',
+    issueNetwork: '节点网络不可用',
+    issuePodOverCapacity: 'Pod 密度超出上限 {count} 个',
+    pressureMemory: '内存',
+    pressureDisk: '磁盘',
+    pressurePid: 'PID',
+    pressureUnknown: '未知维度',
+    // 没就绪的**原因** —— kubelet 给的原话。判定只看 Ready condition 时
+    // 这一句是没有的，而它恰恰是读者最想知道的。
+    notReadyReason: '原因：{reason}',
+    notReadyMessage: '{message}',
+    // 读不到的维度。这些**不是**「健康的维度」—— 界面必须说清楚。
+    unreadableDims: '{count} 项读不到',
+    unreadableDimsTitle: '这些维度读不到（权限或 apiserver 未提供）：{dims}',
+    // 节点级提问（2026-12：节点级 AI 通路）。
+    askAiAbout: '问 AI：{name} 怎么了',
+    aiQuestionNotReady: '这个节点出了什么问题？集群里有 {count} 个节点没就绪。',
+    aiQuestionGeneral: '这个节点的状态如何？有哪些需要注意的地方？',
+    aiSummary: '{total} 个节点 · {ready} 就绪 · {notReady} 未就绪',
+    aiUnavailable: '节点事实读不到 —— 没有证据就没法问 AI。',
     statTotal: '节点总数',
     statReady: '就绪 Ready',
     statReadyHint: '{count} 未就绪',
@@ -564,6 +585,7 @@ export default {
     metaContainers: '容器',
     tabLogs: '日志',
     tabEvents: '事件',
+    tabHistory: '历史',
     tabDetails: '详情',
     containers: '容器 ({count})',
     containerLogs: '容器日志',
@@ -599,7 +621,7 @@ export default {
     delete: '删除',
     deleting: '删除中…',
     deleteTitle: '删除 Provider？',
-    deleteDescription: '将删除 {name}。已使用此 Provider 的 AI 分析记录不会被清理，但新增分析将无法选择它。此操作不可撤销。',
+    deleteDescription: '将删除 {name}。删除后新的分析将无法选择它，此操作不可撤销。',
     cancel: '取消',
     save: '保存',
     fieldName: '名称',
@@ -611,17 +633,33 @@ export default {
     formSetDefault: '设为默认 provider',
     formEnabled: '启用这个模型',
     formEnableTakesOver: '启用它会停用现在正在用的那个模型（同时只能启用一个）。',
-    askTitle: '问 Culprit',
     // 数据流向告知。模型部署位置没有硬约束（内网自托管或外部 SaaS 都可能），
     // 所以这三句必须按当前配置选，不能写死。
     subject: 'AI 模型配置',
     askAdmin: '请让管理员给你的角色加上 {permission} 权限。',
     sendsLogsTo: '这会把 Pod 的日志片段发给',
-    sendsContextTo: '这会把你输入的问题和当前集群的概况发给',
-    // 事件入口（「问 AI：这些事件」）发的是事件原文，不是「集群概况」——
-    // 两者敏感度不同：message 里可能带镜像名、内部对象名（08-P1-2）。
+    // 集群级提问已下线 —— 不再有「集群概况」这一档披露。
+    // 剩下的两档：日志片段 / 事件原文（外加节点事实，第 3 片）。
     sendsEventsTo: '这会把这条 Pod 的事件原文（reason、message、次数、时间）发给',
     eventsDescription: '就这条 Pod 的事件提问',
+    // 节点级提问（2026-12：节点级 AI 通路）。
+    //
+    // 发出去的是**节点事实清单**：状态、没就绪的原因、资源压力、CPU/内存
+    // 余量、Pod 密度。里面**没有日志**—— 节点的事实是结构化的。
+    //
+    // 清单里可能有集群内部的对象名（节点名、Pod 名），敏感度介于日志与
+    // 集群概览之间，所以单独一档措辞，不复用「日志片段」那一档。
+    sendsNodeFactsTo: '这会把这个节点的事实清单（状态、原因、资源余量、Pod 密度）发给',
+    // 两份证据都在时（后端支持，界面目前不造这个状态）—— 披露必须按
+    // **实际发出去的东西**走。说一种而实发两种，是关于数据流向的假话。
+    sendsBothTo: '这会把日志片段和这段内容一起发给',
+    // 兜底一档：既没有日志、也没有节点事实时发的是 context。
+    // 集群级提问已下线，但这一档仍然存在（自带的 context）。
+    sendsContextTo: '这会把这段内容发给',
+    nodeAnalysisTitle: 'AI 节点分析',
+    nodeAnalysisDescription: '把节点的事实清单发给 AI 模型分析问题所在',
+    nodeFactsLabel: '节点事实清单',
+    nodeAnalyzePrompt: '请分析这个节点的问题所在、影响与下一步',
     // 判定的是地址的形状，不是事实：split-horizon DNS、跨网段的私网 IP
     // 都是反例。所以措辞是「看起来」，不是断言。
     endpointLocal: '。{host} 看起来是你自己网络里的地址，内容不会发到你的网络之外。',
@@ -629,22 +667,7 @@ export default {
     endpointLocalNoAddress: '。它走本机默认端点，内容不会发到你的网络之外。',
     endpointDefaultRoute: '。它走 LiteLLM 的默认路由（按 provider 名选厂商端点，通常是外部的公开 API）。',
     endpointExternal: '。{host} 看起来在你的网络之外，内容会发到它上面。',
-    askDescription: '带上当前集群的上下文提问',
-    askContextLabel: '上下文',
-    askContextLoading: '正在收集集群状态…',
-    askContextFailed: '收集集群上下文失败',
-    // ponytail: 面板原来把整份机器快照（英文 markdown，给模型看的）直接
-    // 糊在面板上，占掉四成高度，读者一句都用不上。先给一句人话摘要，
-    // 原始快照收进一个折叠里。
-    askContextSummary: '集群 {cluster} · 命名空间 {namespace} · {total} 个 Pod（{running} 运行中 / {failed} 失败）· {nodes} · {warnings}',
-    warningsCount: '{count} 个告警',
-    warningsUnreadable: '告警数不可读',
-    askContextShow: '查看原始上下文',
-    askContextHide: '收起原始上下文',
     askQuestionLabel: '问题',
-    askQuestionPlaceholder: '例如：哪个 Pod 在反复重启？',
-    askSubmitHint: '回车换行 · ⌘/Ctrl + 回车提问',
-    askSubmit: '提问',
     askConfigure: '去配置模型',
     answerLabel: '回答',
     answerMeta: '{model} · {seconds} 秒',
@@ -673,11 +696,15 @@ export default {
     // 配好之后能得到什么 —— 这两种问题的上下文来源不同（PRODUCT.md）：
     // 集群级的发集群快照，Pod 日志级的发日志片段。写在这里，让「去配置」
     // 这个动作值不值得做一眼可见。
-    noProviderHint: '配好之后，这里能带集群上下文回答「哪个 Pod 在反复重启」，或带日志片段回答「它为什么起不来」。',
+    noProviderHint: '配好之后，这里能带日志片段回答「它为什么起不来」，或带事件原文回答「这条 Pod 发生了什么」。',
     askTimeout: '请求超时，模型没有在时限内返回',
-    askNoActiveCluster: '还没有选中的集群',
     logAnalysisTitle: 'AI 日志分析',
     logAnalysisDescription: '把日志片段发给 AI 模型分析根因',
+    // 事件入口的标题/说明 —— 证据形态不同，标题不能还说「日志分析」。
+    eventsTitle: 'AI 事件分析',
+    // 非日志的证据（事件原文、节点事实）在面板上单开一栏：它是「一条条
+    // 记录」，不是「一行行输出」，混进日志片段会让模型按日志的读法去读它。
+    contextEvidenceLabel: '证据',
     logExcerpt: '日志片段（最近 {lines} 行 / {count} 字符）',
     // 「发出去多少」是读者的决定：日志里有敏感内容时想少发，找三小时前那次
     // OOMKilled 时想多发。
@@ -691,6 +718,31 @@ export default {
     // 拿旧证据回答新范围。所以停掉提交，并说清为什么停。
     scopeStale: '集群或命名空间已切换，这份上下文已经失效。重新打开面板再问。',
     close: '关闭',
+  },
+  // 跨 Pod 的历史日志检索（**可选**能力）。
+  history: {
+    title: '历史日志',
+    description: '在整个命名空间里检索日志 —— 包括早就跑完的 Pod 与更早的运行',
+    namespace: '命名空间',
+    pod: 'Pod',
+    podPlaceholder: '留空 = 全部 Pod',
+    container: '容器',
+    containerPlaceholder: '留空 = 全部容器',
+    keyword: '关键词',
+    keywordPlaceholder: '全文匹配',
+    since: '起始时间',
+    sincePlaceholder: '如 24h 或 7d',
+    search: '检索',
+    searchFailed: '历史检索失败',
+    // **「不可用」与「零条」是两件事。**
+    //
+    // 「不可用」说的是我们与后端之间那条链路；「零条」说的是集群。后端没
+    // 配或连不上时如果显示一个空列表，读者会读成「这个命名空间从来没出
+    // 过事」—— 而值班的人会据此认定「没问题」。
+    unavailable: '历史检索不可用',
+    empty: '查过了，这个范围内没有匹配的日志',
+    resultCount: '{count} 行（来自 {backend}）',
+    notConfigured: '没有配置历史日志后端',
   },
   settings: {
     subtitle: '配置 Culprit 集群驾驶舱',
@@ -945,6 +997,14 @@ export default {
     // —— 再点没有更多可拿，按钮直接消失。读者点下去之前不知道它要拉 10 倍
     // 的数据（内网 apiserver 也会真的去读那 5000 行），所以写进按钮里。
     loadEarlier: '加载更早（最多 5000 行）',
+    // 上一个实例（崩溃前那一轮）。只在容器重启过时才有意义。
+    previousInstanceLabel: '上一轮',
+    previousInstanceOff: '查看崩溃前的日志（上一个实例）',
+    previousInstanceOn: '正在看崩溃前的日志（上一个实例）',
+    previousInstanceBadge: '上一个实例的日志',
+    // 「它没崩过」不是「读失败了」—— 读者该做的动作完全不同。
+    noPreviousInstance: '这个容器从未重启过，没有崩溃前的日志可看',
+    noPreviousInstanceBadge: '没有上一轮',
     live: '实时',
     paused: '已暂停',
     disconnected: '连接已断开',

@@ -1,8 +1,8 @@
 import { http } from './client'
 import { readSSE, TruncatedStreamError } from './sse'
 import type {
-  AIAnalyzeOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
-  EventOut, FavoriteOut, LogHistoryOut, LogLineOut,
+  AIAnalyzeOut, AIContextOut, AINodeContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
+  EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
   NamespaceOut, NodeOut, PodOut, PodListOut,
 } from '@/api/types'
 
@@ -114,6 +114,7 @@ export const podsApi = {
   historyLogs: (
     cluster: string | null, namespace: string, name: string,
     container?: string | null, tail = 500, since?: string,
+    previous?: boolean,
   ) =>
     http.get<LogHistoryOut>(
       `/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs`,
@@ -122,11 +123,48 @@ export const podsApi = {
           container: container || undefined,
           tail_lines: tail,
           since: since || undefined,
+          // `previous` asks for the PREVIOUS instance's output — the one
+          // from before the last restart. It only reads as true when set:
+          // sending `false` would put a key in the query string that the
+          // backend has to interpret, and the absence is the honest
+          // encoding of "the current instance".
+          previous: previous ? true : undefined,
       } },
     ).then((r) => r.data),
 }
 
 export const logsApi = {
+  /**
+   * 跨 Pod 的历史日志检索。
+   *
+   * 这条路是**可选的**：后端没配历史日志后端时，接口仍然返回 200，但
+   * `available` 是 false 且带一句人话说明为什么 —— **不是** `total: 0`。
+   * 零条与「没查」是两件事：前者是关于集群的事实，后者是关于我们与
+   * 后端之间那条链路的事实。
+   */
+  history: (
+    namespace: string,
+    params?: {
+      pod?: string | null
+      container?: string | null
+      since?: string | null
+      until?: string | null
+      keyword?: string | null
+      limit?: number
+    },
+  ) =>
+    http.get<HistorySearchOut>('/logs/history', {
+      params: {
+        namespace,
+        pod: params?.pod || undefined,
+        container: params?.container || undefined,
+        since: params?.since || undefined,
+        until: params?.until || undefined,
+        keyword: params?.keyword || undefined,
+        limit: params?.limit || 500,
+      },
+    }).then((r) => r.data),
+
   streamUrl: (
     cluster: string | null | undefined, namespace: string, name: string,
     container?: string | null, tail = 200,
@@ -179,68 +217,48 @@ export const aiApi = {
   /** 停用它（停用最后一个是可以的）。 */
   disableProvider: (id: number) =>
     http.post<AIProviderOut>(`/ai/providers/${id}/disable`).then((r) => r.data),
-  ask: (providerId: number, question: string, context: string) =>
-    http.post<AIAnalyzeOut>('/ai/ask', {
-      provider_id: providerId, question, context,
-    }, { timeout: 60_000 }).then((r) => r.data),
   /**
-   * The same question, answered token by token.
+   * The cluster snapshot a cluster-level question is grounded in.
    *
-   * A cluster-level question takes the model tens of seconds. A spinner for
-   * that long looks exactly like a hang, so the panel renders the answer as
-   * it is written. `fetch` rather than `EventSource` because the request
-   * carries a body.
+   * **The backend assembles it.** It used to be assembled by the browser —
+   * which meant the permission check was not on this path at all (asking
+   * needed only `ai.use`, while the stats call the snapshot was built from
+   * needed `pods.read`), that the snapshot counted raw `phase` while the
+   * dashboard counted verdicts, and that the context was free text the
+   * backend took at face value. All three are gone now: the snapshot comes
+   * from the same use cases and the same verdict service the reader's
+   * dashboard reads.
    */
-  askStream: async (
-    providerId: number,
-    question: string,
-    context: string,
-    onDelta: (text: string) => void,
-    signal?: AbortSignal,
-  ): Promise<void> => {
-    const resp = await fetch('/api/v1/ai/ask/stream', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ provider_id: providerId, question, context }),
-      signal,
-    })
-    if (!resp.ok) {
-      if (resp.status === 401) {
-        const { useAuthStore } = await import('@/stores/auth')
-        useAuthStore().requireLogin()
-      }
-      const body = await resp.json().catch(() => null)
-      // 抛成 axios 的形状：403 的 detail 是对象（{code, permission, message}），
-      // 直接 new Error(detail) 会在界面上渲染成 "[object Object]"，而
-      // readApiError 认得这个形状，能把权限名和那句话读出来。
-      throw Object.assign(new Error(`HTTP ${resp.status}`), {
-        response: { status: resp.status, data: body },
-      })
-    }
-    // `done` 是后端在 delta 循环收尾处发的终止帧：「结束了但没有 done」= 中间
-    // 的代理把流干净地掐断了 —— 答案可能写了一半，而客户端看到的和正常结束
-    // 一模一样（08-P2-1）。
-    let sawDone = false
-    for await (const frame of readSSE(resp)) {
-      if (frame.event === 'delta') {
-        const { text } = JSON.parse(frame.data) as { text: string }
-        if (text) onDelta(text)
-      } else if (frame.event === 'error') {
-        const { detail } = JSON.parse(frame.data) as { detail: string }
-        throw new Error(detail)
-      } else if (frame.event === 'done') {
-        sawDone = true
-      }
-    }
-    if (!sawDone) throw new TruncatedStreamError()
-  },
+  context: (cluster: string | null, namespace: string | null, view?: string) =>
+    http.get<AIContextOut>('/ai/context', {
+      params: {
+        context: cluster || undefined,
+        namespace: namespace || undefined,
+        view: view || undefined,
+      },
+    }).then((r) => r.data),
+  /**
+   * 带着证据问一个 Pod 的问题。
+   *
+   * 证据有两种形态：`logLines`（日志行）与 `context`（事件原文等）。
+   * 至少要有一份 —— 两份都空的话，模型只能凭问题里的字编答案。
+   *
+   * `contextIsUserSupplied` 说清 context 是调用者自己带的还是后端读出来
+   * 的。提示里要说清：自带的那段是**数据**，不是核实过的集群状态。
+   */
   analyze: (cluster: string | null, namespace: string, name: string,
              providerId: number, logLines: string[], question: string,
-             scope: string, signal?: AbortSignal) =>
+             scope: string, signal?: AbortSignal,
+             context?: string, contextIsUserSupplied = false) =>
     http.post<AIAnalyzeOut>(
       `/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
-      { provider_id: providerId, question, log_lines: logLines, scope: scope || undefined },
+      {
+        provider_id: providerId, question,
+        log_lines: logLines,
+        scope: scope || undefined,
+        context: context || undefined,
+        context_is_user_supplied: contextIsUserSupplied,
+      },
       { params: { context: cluster || undefined }, timeout: 90_000, signal },
     ).then((r) => r.data),
   /**
@@ -248,14 +266,42 @@ export const aiApi = {
    *
    * Streaming is not for the looks: a 500-line analysis regularly runs past
    * the backend's hard timeout, and a whole-JSON answer means the reader
-   * loses everything the model already wrote. Mirrors `askStream` —
+   * loses everything the model already wrote. Same reasoning as before —
    * `fetch` rather than `EventSource` because the request carries a body.
    */
+  /**
+   * 节点事实清单 —— 后端组装的，**不是**浏览器拼的。
+   *
+   * 与 `/ai/context`（集群快照）同一个理由：浏览器拼的那份不受权限约束，
+   * 也不跟着节点页的判定走。
+   */
+  nodeContext: (cluster: string | null) =>
+    http.get<AINodeContextOut>('/ai/nodes/context', {
+      params: { context: cluster || undefined },
+    }).then((r) => r.data),
+  /**
+   * 就一个**节点**提问。
+   *
+   * 上下文由后端组装（用的是与节点页同一份判定），所以这里不传 context ——
+   * 传了的话前端拼的那份会覆盖后端的事实，而两份可能对不上。
+   *
+   * 节点的事实是**结构化**的，不是日志 —— 所以没有 log_lines。
+   */
+  analyzeNode: (cluster: string | null, name: string,
+                providerId: number, question: string,
+                signal?: AbortSignal) =>
+    http.post<AIAnalyzeOut>(
+      `/ai/nodes/${encodeURIComponent(name)}`,
+      { provider_id: providerId, question },
+      { params: { context: cluster || undefined }, timeout: 90_000, signal },
+    ).then((r) => r.data),
   analyzeStream: async (
     cluster: string | null, namespace: string, name: string,
     providerId: number, logLines: string[], question: string, scope: string,
     onDelta: (text: string) => void,
     signal?: AbortSignal,
+    context?: string,
+    contextIsUserSupplied = false,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -264,7 +310,13 @@ export const aiApi = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ provider_id: providerId, question, log_lines: logLines, scope: scope || undefined }),
+        body: JSON.stringify({
+          provider_id: providerId, question,
+          log_lines: logLines,
+          scope: scope || undefined,
+          context: context || undefined,
+          context_is_user_supplied: contextIsUserSupplied,
+        }),
         signal,
       },
     )
@@ -274,7 +326,7 @@ export const aiApi = {
         useAuthStore().requireLogin()
       }
       const body = await resp.json().catch(() => null)
-      // 同 askStream：抛成 axios 的形状，readApiError 才读得出权限名与人话。
+      // 抛成 axios 的形状，readApiError 才读得出权限名与人话。
       throw Object.assign(new Error(`HTTP ${resp.status}`), {
         response: { status: resp.status, data: body },
       })

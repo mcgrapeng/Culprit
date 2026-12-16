@@ -35,16 +35,28 @@ vi.mock('@/stores/cluster', async () => {
 
 vi.mock('@/api/endpoints', () => ({
   nodesApi: { list: vi.fn(async () => []) },
+  // 节点级提问入口会调它。默认抛错 —— 「读不到节点事实」是那一档的
+  // 行为，单独测。
+  aiApi: {
+    nodeContext: vi.fn(async () => {
+      throw new Error('not stubbed')
+    }),
+  },
 }))
 
+import { createPinia, setActivePinia } from 'pinia'
 import NodesView from '../NodesView.vue'
 import { getI18n } from '@/i18n'
+import { aiApi } from '@/api/endpoints'
+import { useAiStore } from '@/stores/ai'
 
 const i18n = getI18n()
 
 beforeEach(() => {
   i18n.global.locale.value = 'zh-CN'
   vi.clearAllMocks()
+  // Pinia：节点级提问入口要写 AI store 的状态。
+  setActivePinia(createPinia())
   routerReplace.mockImplementation(writeBack)
   for (const k of Object.keys(routeRef.query)) delete routeRef.query[k]
   localStorage.clear()
@@ -99,11 +111,22 @@ describe('NodesView', () => {
 })
 
 describe('NodesView 节点上限', () => {
+  // 节点夹具**就是后端发过来的形状**。
+  //
+  // 判定字段（verdict_*）以前是前端自己算的，现在由后端算 —— 所以夹具里
+  // 必须带上它们，否则测的是一份已经不存在的契约。
   const node = (over: Record<string, unknown> = {}) => ({
     name: 'n1', status: 'Ready', roles: [], kubelet_version: 'v1.30', os_image: 'Ubuntu', age: '1d',
     pod_count: 2, cpu_allocatable: '1', cpu_capacity: '2',
     memory_allocatable: '1Gi', memory_capacity: '2Gi',
     allocatable_pods: null,
+    // 判定维度：读不到的是 None（不是 False）。
+    not_ready_reason: null, not_ready_message: null,
+    memory_pressure: null, disk_pressure: null, pid_pressure: null,
+    network_unavailable: null, not_ready_pod_count: null,
+    // 判定结果。
+    verdict_tone: 'success', verdict_issue: null, verdict_unknown_dimensions: [],
+    cpu_headroom_pct: null, memory_headroom_pct: null, pod_capacity_pct: null,
     ...over,
   })
 
@@ -127,7 +150,12 @@ describe('NodesView 节点上限', () => {
     // 原来断言的是卡片上的那句「/ 30 上限」。改成判定行之后上限就写在
     // Pods 那个数字里（n / 上限），措辞变了，锁的东西没变：上限是这个
     // 集群的 allocatable.pods（30），不是任何一个写死的 110。
-    const w = await mountWith([node({ allocatable_pods: 30, pod_count: 31 })])
+    const w = await mountWith([node({
+      allocatable_pods: 30, pod_count: 31,
+      // 判定由后端算：31 > 30 → pod_over_capacity。
+      verdict_tone: 'warning', verdict_issue: 'pod_over_capacity',
+      pod_capacity_pct: 100,
+    })])
     expect(w.text()).toContain('31 / 30')
     expect(w.text()).not.toContain('/ 110')
     expect(w.text()).toContain('超出节点上限 1 个')
@@ -203,11 +231,18 @@ describe('NodesView permission denial', () => {
  * 「2 个未就绪」，却没有任何动作能直接看到它们。
  */
 describe('NodesView 筛选', () => {
+  // 判定字段由后端算 —— 夹具要带上它们，否则测的是一份已经不存在的契约。
   const node = (over: Record<string, unknown> = {}) => ({
     name: 'n1', status: 'Ready', roles: ['worker'], kubelet_version: 'v1.30',
     os_image: 'Ubuntu 22.04', age: '1d', pod_count: 2,
     cpu_allocatable: '1', cpu_capacity: '2',
     memory_allocatable: '1Gi', memory_capacity: '2Gi',
+    allocatable_pods: null,
+    not_ready_reason: null, not_ready_message: null,
+    memory_pressure: null, disk_pressure: null, pid_pressure: null,
+    network_unavailable: null, not_ready_pod_count: null,
+    verdict_tone: 'success', verdict_issue: null, verdict_unknown_dimensions: [],
+    cpu_headroom_pct: null, memory_headroom_pct: null, pod_capacity_pct: null,
     ...over,
   })
 
@@ -335,5 +370,123 @@ describe('NodesView 筛选', () => {
     const w = mount(NodesView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
     await flushPromises()
     expect(w.find('input[aria-label="搜索节点"]').exists()).toBe(false)
+  })
+})
+
+describe('NodesView 节点级提问', () => {
+  const node = (over: Record<string, unknown> = {}) => ({
+    name: 'n1', status: 'Ready', roles: [], kubelet_version: 'v1.30', os_image: 'Ubuntu', age: '1d',
+    pod_count: 2, cpu_allocatable: '1', cpu_capacity: '2',
+    memory_allocatable: '1Gi', memory_capacity: '2Gi',
+    allocatable_pods: null,
+    not_ready_reason: null, not_ready_message: null,
+    memory_pressure: null, disk_pressure: null, pid_pressure: null,
+    network_unavailable: null, not_ready_pod_count: null,
+    verdict_tone: 'success', verdict_issue: null, verdict_unknown_dimensions: [],
+    cpu_headroom_pct: null, memory_headroom_pct: null, pod_capacity_pct: null,
+    ...over,
+  })
+
+  async function mountWith(nodes: any[]) {
+    const { nodesApi } = await import('@/api/endpoints')
+    ;(nodesApi.list as any).mockResolvedValue(nodes)
+    const w = mount(NodesView, { global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] } })
+    await flushPromises()
+    return w
+  }
+
+  function aiButtons(w: ReturnType<typeof mount>) {
+    return w.findAll('button').filter((b) => b.attributes('aria-label')?.includes('问 AI'))
+  }
+
+  it('每张节点卡上都有一个提问入口', async () => {
+    // 不只在坏节点上放 —— 「这个节点正常吗」是一个正当的问题。
+    const w = await mountWith([node(), node({ name: 'n2' })])
+    expect(aiButtons(w).length).toBe(2)
+  })
+
+  it('把后端组装的事实清单交给面板', async () => {
+    const prompt = '# Cluster: demo\n## Nodes\n- n1'
+    ;(aiApi.nodeContext as any).mockResolvedValue({
+      cluster: 'demo', total_nodes: 1, ready_nodes: 1, not_ready_nodes: 0,
+      nodes: ['n1'], unavailable: {}, unavailable_summary: [], prompt,
+    })
+    const w = await mountWith([node()])
+    await aiButtons(w)[0]!.trigger('click')
+    await flushPromises()
+
+    const ai = useAiStore()
+    expect(ai.open).toBe(true)
+    expect(ai.pod?.kind).toBe('node')
+    expect(ai.pod?.name).toBe('n1')
+    // 证据是**后端读出来的**事实清单 —— 不是调用者自带的文本。
+    expect(ai.pod?.context).toBe(prompt)
+    expect(ai.pod?.contextIsUserSupplied).toBe(false)
+    // 节点的事实是结构化的，没有日志片段。
+    expect(ai.pod?.logContent).toBe('')
+  })
+
+  it('读不到节点事实时不开面板', async () => {
+    // 没有证据就没有提问 —— 开了也只是让模型凭节点名编。
+    ;(aiApi.nodeContext as any).mockResolvedValue({
+      cluster: 'demo', total_nodes: null, ready_nodes: null, not_ready_nodes: null,
+      nodes: [], unavailable: {}, unavailable_summary: ['node list: forbidden'], prompt: '',
+    })
+    const w = await mountWith([node()])
+    await aiButtons(w)[0]!.trigger('click')
+    await flushPromises()
+
+    const ai = useAiStore()
+    expect(ai.open).toBe(false)
+    expect(w.text()).toContain('node list: forbidden')
+  })
+
+  it('读不到节点事实时界面说清是读不到', async () => {
+    ;(aiApi.nodeContext as any).mockRejectedValue({ response: { status: 403 } })
+    const w = await mountWith([node()])
+    await aiButtons(w)[0]!.trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('节点事实读不到')
+  })
+
+  it('严重度读后端的判定，不自己按 status 判', async () => {
+    // **这条锁的是「判定只有一份」。**
+    //
+    // 一个 status 是 Ready 但 verdict_tone 是 error 的节点（资源压力、
+    // 网络不可用、Pod 超载都会这样）—— 前端以前自己判，看到 status 是
+    // Ready 就画绿的。于是读者在节点页看到「正常」，模型看到的却是
+    // 「有问题」。
+    //
+    // 严重度格子用 class 表达，所以断言那个 class。
+    const w = await mountWith([node({
+      status: 'Ready',
+      verdict_tone: 'error',
+      verdict_issue: 'resource_pressure',
+      memory_pressure: true,
+    })])
+    const cell = w.find('.acuity-cell')
+    expect(cell.classes()).toContain('bg-error')
+  })
+
+  it('读不到的维度在界面上说出来', async () => {
+    const w = await mountWith([node({
+      verdict_unknown_dimensions: ['memory_pressure', 'disk_pressure'],
+    })])
+    // 不说出来 = 读者把「没读到」当成「没问题」。
+    expect(w.text()).toContain('2 项读不到')
+    // 并且说清是哪些维度。
+    expect(w.find('[title*="memory_pressure"]').exists()).toBe(true)
+  })
+
+  it('预填的问题带上了集群里未就绪的节点数', async () => {
+    ;(aiApi.nodeContext as any).mockResolvedValue({
+      cluster: 'demo', total_nodes: 3, ready_nodes: 2, not_ready_nodes: 1,
+      nodes: ['n1'], unavailable: {}, unavailable_summary: [], prompt: '# Cluster: demo',
+    })
+    const w = await mountWith([node()])
+    await aiButtons(w)[0]!.trigger('click')
+    await flushPromises()
+    const ai = useAiStore()
+    expect(ai.prefill).toContain('1')
   })
 })

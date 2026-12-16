@@ -17,14 +17,22 @@ vi.mock('@/api/endpoints', () => ({
     listProviders: vi.fn(async () => [
       { id: 1, name: 'OpenAI', provider: 'openai', model: 'gpt-4o-mini', enabled: true },
     ]),
-    askStream: vi.fn(),
     analyze: vi.fn(),
     analyzeStream: vi.fn(),
-  },
-  podsApi: {
-    stats: vi.fn(async () => ({
+    // 节点级提问走这条（不是流式）。
+    analyzeNode: vi.fn(async () => ({
+      answer: 'the node is out of memory', model: 'gpt-4o-mini', latency_ms: 10,
+    })),
+    // The cluster snapshot endpoint still exists for the node-level AI
+    // path (slice 3), but the panel no longer calls it: cluster-level
+    // asking is gone.
+    context: vi.fn(async () => ({
+      cluster: 'demo-cluster', namespace: 'default', view: 'pods',
       total_pods: 287, running: 258, pending: 17, failed: 0, succeeded: 12,
-      warning_events: 25, nodes_ready: 3, nodes_total: 3, restart_top: [], recent_warns: [],
+      error_pods: 3, warning_pods: 9,
+      warning_events: 25, nodes_ready: 3, nodes_total: 3,
+      pods: [], unavailable: [],
+      prompt: '# Cluster: demo-cluster',
     })),
   },
 }))
@@ -32,7 +40,7 @@ vi.mock('@/api/endpoints', () => ({
 import AIPanel from '@/components/ai/AIPanel.vue'
 import { useAiStore } from '@/stores/ai'
 import { getI18n } from '@/i18n'
-import { aiApi, podsApi } from '@/api/endpoints'
+import { aiApi } from '@/api/endpoints'
 
 const i18n = getI18n()
 
@@ -51,13 +59,6 @@ function mountPanel() {
 }
 
 /** The sheet is teleported to the body, so the DOM is queried there. */
-function askButton(): HTMLButtonElement {
-  const buttons = Array.from(document.querySelectorAll('button'))
-  const btn = buttons.find((b) => b.textContent?.includes('提问'))
-  if (!btn) throw new Error('no ask button in the DOM')
-  return btn
-}
-
 /** analyze 模式的提交按钮。loading 时它被「停止」换掉 —— 找不到就是还在飞。 */
 function analyzeButton(): HTMLButtonElement {
   const btn = Array.from(document.querySelectorAll('button'))
@@ -79,8 +80,9 @@ describe('AIPanel streaming', () => {
     // piece arrives while the panel belongs to a different question.
     let release!: () => void
     const gate = new Promise<void>((r) => { release = r })
-    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
-      async (_id: number, _q: string, _c: string, onDelta: (t: string) => void) => {
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      async (...args: unknown[]) => {
+        const onDelta = args[7] as (t: string) => void
         onDelta('第一段')
         await gate
         onDelta('第二段')
@@ -90,13 +92,13 @@ describe('AIPanel streaming', () => {
     // The panel is mounted once and watches the request counter, so the
     // first open has to come after the mount.
     mountPanel()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
-    const input = document.querySelector('#ai-question') as HTMLInputElement
+    const input = document.querySelector('#ai-analyze-question') as HTMLInputElement
     input.value = '哪个 Pod 在反复重启？'
     input.dispatchEvent(new Event('input'))
     await flushPromises()
-    askButton().click()
+    analyzeButton().click()
     await flushPromises()
     await frame()
     expect(document.body.textContent).toContain('第一段')
@@ -104,7 +106,7 @@ describe('AIPanel streaming', () => {
     // The reader closes the panel and asks something else. The old stream
     // is still running.
     store.close()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'c\nd' })
     await flushPromises()
     await frame()
     // 第一段 is now deliberately kept — closing the panel must not throw away
@@ -125,25 +127,26 @@ describe('AIPanel streaming', () => {
 
   it('drops the restored answer once the reader asks a new question', async () => {
     const store = useAiStore()
-    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
-      async (_id: number, _q: string, _c: string, onDelta: (t: string) => void) => {
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      async (...args: unknown[]) => {
+        const onDelta = args[7] as (t: string) => void
         onDelta('旧答案')
       },
     )
     mountPanel()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
-    const input = document.querySelector('#ai-question') as HTMLTextAreaElement
+    const input = document.querySelector('#ai-analyze-question') as HTMLTextAreaElement
     input.value = '第一个问题'
     input.dispatchEvent(new Event('input'))
     await flushPromises()
-    askButton().click()
+    analyzeButton().click()
     await flushPromises()
     await frame()
     expect(document.body.textContent).toContain('旧答案')
 
     store.close()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'c\nd' })
     await flushPromises()
     await frame()
     expect(document.body.textContent).toContain('旧答案')
@@ -162,18 +165,18 @@ describe('AIPanel streaming', () => {
 })
 
 describe('AIPanel 提问框', () => {
-  it('是多行输入框：回车换行，⌘/Ctrl+回车才提问', async () => {
+  it('是多行输入框：回车换行，⌘/Ctrl+回车才提交', async () => {
     const store = useAiStore()
     mountPanel()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
 
-    const box = document.querySelector('#ai-question') as HTMLTextAreaElement
+    const box = document.querySelector('#ai-analyze-question') as HTMLTextAreaElement
     // It used to be a single-line Input, so a question with a clause in
     // it had to be crammed onto one line.
     expect(box.tagName).toBe('TEXTAREA')
 
-    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
       async () => {},
     )
     box.value = '哪个 Pod 在反复重启？是同一个吗？'
@@ -186,50 +189,74 @@ describe('AIPanel 提问框', () => {
     const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
     box.dispatchEvent(enter)
     await flushPromises()
-    expect(aiApi.askStream).not.toHaveBeenCalled()
+    expect(aiApi.analyzeStream).not.toHaveBeenCalled()
     expect(enter.defaultPrevented).toBe(false)
 
     // ⌘+Enter submits.
     box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))
     await flushPromises()
-    expect(aiApi.askStream).toHaveBeenCalled()
+    expect(aiApi.analyzeStream).toHaveBeenCalled()
   })
 
-  it('给模型的快照按当前命名空间取，不是全集群', async () => {
+  it('面板不抓集群快照 —— 集群级提问已下线', async () => {
     const store = useAiStore()
-    const { podsApi } = await import('@/api/endpoints')
     mountPanel()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
 
-    // The stats used to be cluster-wide while the panel said "namespace
-    // kube-system" — the model got a namespace and a list of pods from
-    // somewhere else.
-    expect(podsApi.stats).toHaveBeenCalledWith('demo-cluster', 'default')
+    // 集群级提问下线了：面板不再向 /ai/context 要一份集群快照。
+    // 证据必须来自读者所在的那个 Pod —— 快照是「整个集群」，与问题无关。
+    expect(aiApi.context).not.toHaveBeenCalled()
   })
 
-  it('事件入口的预置上下文直接用，不抓集群快照', async () => {
+  it('事件入口的证据直接用，不抓集群快照', async () => {
     const store = useAiStore()
-    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
       (...args: unknown[]) => {
-        const onDelta = args[3] as (t: string) => void
+        const onDelta = args[7] as (t: string) => void
         onDelta('ok')
         return Promise.resolve()
       },
     )
     mountPanel()
-    store.openAsk('what happened?', {
-      context: 'RAW EVENTS', summary: 'default/web-0 · 6 events',
+    store.openAnalyze({
+      namespace: 'default', name: 'web-0', logContent: '',
+      question: 'what happened?',
+      context: 'RAW EVENTS',
+      contextSummary: 'default/web-0 · 6 events',
+      contextIsUserSupplied: true,
     })
     await flushPromises()
 
-    // 两份上下文不能混：预置的事件原文就是模型要看的全部。
-    expect(podsApi.stats).not.toHaveBeenCalled()
+    // 两份上下文不能混：事件原文就是模型要看的全部。
+    expect(aiApi.context).not.toHaveBeenCalled()
     expect(document.body.textContent).toContain('default/web-0 · 6 events')
 
-    askButton().click()
+    analyzeButton().click()
     await flushPromises()
-    expect((aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBe('RAW EVENTS')
+    const call = (aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    // 参数表：cluster, namespace, name, providerId, logLines, question, scope,
+    // onDelta, signal, context, contextIsUserSupplied（0-based）。
+    expect(call[9]).toBe('RAW EVENTS')
+    expect(call[10]).toBe(true)
+  })
+
+  it('事件原文不进 log_lines —— 它是记录，不是输出行', async () => {
+    // 事件记录带 reason/message/次数/时间。塞进 log_lines，模型会按日志的
+    // 读法去读它，把 `Warning OOMKilled` 当成一行应用输出。
+    const store = useAiStore()
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+    mountPanel()
+    store.openAnalyze({
+      namespace: 'default', name: 'web-0', logContent: '',
+      context: 'RAW EVENTS', contextIsUserSupplied: true,
+    })
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+    const call = (aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(call[4]).toEqual([])   // log_lines
+    expect(call[9]).toBe('RAW EVENTS')  // context
   })
 
   it('事件入口的披露说「事件原文」，不说「集群概况」', async () => {
@@ -238,21 +265,33 @@ describe('AIPanel 提问框', () => {
     // 关于数据流向的假话。
     const store = useAiStore()
     mountPanel()
-    store.openAsk('what happened?', {
-      context: 'RAW EVENTS', summary: 'default/web-0 · 6 events',
+    store.openAnalyze({
+      namespace: 'default', name: 'web-0', logContent: '',
+      question: 'what happened?',
+      context: 'RAW EVENTS',
+      contextSummary: 'default/web-0 · 6 events',
+      contextIsUserSupplied: true,
     })
     await flushPromises()
     expect(document.body.textContent).toContain('事件原文')
     expect(document.body.textContent).not.toContain('集群的概况')
   })
 
-  it('普通提问仍说「集群概况」（两档文案各自名实相符）', async () => {
+  it('日志分析的披露说「日志片段」，两档文案各自名实相符', async () => {
     const store = useAiStore()
     mountPanel()
-    store.openAsk('how many pods?')
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
-    expect(document.body.textContent).toContain('集群的概况')
+    expect(document.body.textContent).toContain('日志片段')
     expect(document.body.textContent).not.toContain('事件原文')
+  })
+
+  it('没有证据时不能提交 —— 没有证据的提问只会让模型编', async () => {
+    const store = useAiStore()
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: '' })
+    await flushPromises()
+    expect(analyzeButton().disabled).toBe(true)
   })
 })
 
@@ -368,29 +407,35 @@ describe('AIPanel 在飞的请求', () => {
     const store = useAiStore()
     mountPanel()
     // 先有一条上一轮的问答。
-    store.openAsk('上一轮的问题')
+    store.openAnalyze({
+      namespace: 'default', name: 'p', logContent: 'a\nb', question: '上一轮的问题',
+    })
     await flushPromises()
-    const box = document.querySelector('#ai-question') as HTMLTextAreaElement
+    const box = document.querySelector('#ai-analyze-question') as HTMLTextAreaElement
     expect(box.value).toBe('上一轮的问题')
 
     // 带着新问题重开。
-    store.openAsk('3 个 Pod 频繁重启，为什么？')
+    store.openAnalyze({
+      namespace: 'default', name: 'p', logContent: 'a\nb', question: '3 个 Pod 频繁重启，为什么？',
+    })
     await flushPromises()
-    const next = document.querySelector('#ai-question') as HTMLTextAreaElement
+    const next = document.querySelector('#ai-analyze-question') as HTMLTextAreaElement
     expect(next.value).toBe('3 个 Pod 频繁重启，为什么？')
     // 预填不是「还回来的上一条」，所以不能挂那条「依据可能已过时」的警告。
     expect(document.body.textContent).not.toContain('上一条')
   })
 
-  // 预填只属于这一次打开 —— 下次从 ⌘J 进来，提问框不能留着一句别人的问题。
+  // 预填只属于这一次打开 —— 下次打开，提问框不能留着一句别人的问题。
   it('does not carry the prefill into the next open', async () => {
     const store = useAiStore()
     mountPanel()
-    store.openAsk('带着的问题')
+    store.openAnalyze({
+      namespace: 'default', name: 'p', logContent: 'a\nb', question: '带着的问题',
+    })
     await flushPromises()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
-    const box = document.querySelector('#ai-question') as HTMLTextAreaElement
+    const box = document.querySelector('#ai-analyze-question') as HTMLTextAreaElement
     expect(box.value).toBe('')
   })
 })
@@ -411,19 +456,20 @@ describe('AIPanel retry', () => {
 
   async function askAndFail(error: unknown) {
     const store = useAiStore()
-    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>)
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>)
       .mockRejectedValueOnce(error)
-      .mockImplementationOnce(async (_id: number, _q: string, _c: string, onDelta: (t: string) => void) => {
+      .mockImplementationOnce(async (...args: unknown[]) => {
+        const onDelta = args[7] as (t: string) => void
         onDelta('重试后的答案')
       })
     mountPanel()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
-    const input = document.querySelector('#ai-question') as HTMLTextAreaElement
+    const input = document.querySelector('#ai-analyze-question') as HTMLTextAreaElement
     input.value = '哪个 Pod 在反复重启？'
     input.dispatchEvent(new Event('input'))
     await flushPromises()
-    askButton().click()
+    analyzeButton().click()
     await flushPromises()
     await frame()
   }
@@ -436,7 +482,7 @@ describe('AIPanel retry', () => {
 
     // The question the reader typed is still in the box — retry must not
     // make him type it again.
-    const input = document.querySelector('#ai-question') as HTMLTextAreaElement
+    const input = document.querySelector('#ai-analyze-question') as HTMLTextAreaElement
     expect(input.value).toBe('哪个 Pod 在反复重启？')
 
     retryButtons()[0]!.click()
@@ -447,7 +493,7 @@ describe('AIPanel retry', () => {
     expect(document.body.textContent).not.toContain('请求超时')
     expect(document.body.textContent).toContain('重试后的答案')
     // Two attempts were actually made.
-    expect(vi.mocked(aiApi.askStream).mock.calls.length).toBe(2)
+    expect(vi.mocked(aiApi.analyzeStream).mock.calls.length).toBe(2)
   })
 
   it('keeps the part of a streamed answer that already arrived', async () => {
@@ -456,21 +502,22 @@ describe('AIPanel retry', () => {
     const store = useAiStore()
     let release!: () => void
     const gate = new Promise<void>((r) => { release = r })
-    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
-      async (_id: number, _q: string, _c: string, onDelta: (t: string) => void) => {
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      async (...args: unknown[]) => {
+        const onDelta = args[7] as (t: string) => void
         onDelta('已经写出来的半截')
         await gate
         throw { code: 'ECONNABORTED' }
       },
     )
     mountPanel()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
-    const input = document.querySelector('#ai-question') as HTMLTextAreaElement
+    const input = document.querySelector('#ai-analyze-question') as HTMLTextAreaElement
     input.value = '问题'
     input.dispatchEvent(new Event('input'))
     await flushPromises()
-    askButton().click()
+    analyzeButton().click()
     await flushPromises()
     await frame()
     expect(document.body.textContent).toContain('已经写出来的半截')
@@ -501,17 +548,17 @@ describe('AIPanel retry', () => {
     // 不用 askAndFail：它排队的「重试成功」实现若被前一个用例剩下，会排到
     // 本次的 reject 前面（once 队列是全局的）。自己 mockReset + 单发提交。
     const store = useAiStore()
-    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mockReset()
-    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>)
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockReset()
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>)
       .mockRejectedValueOnce(new TypeError('Failed to fetch'))
     mountPanel()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
-    const input = document.querySelector('#ai-question') as HTMLTextAreaElement
+    const input = document.querySelector('#ai-analyze-question') as HTMLTextAreaElement
     input.value = '哪个 Pod 在反复重启？'
     input.dispatchEvent(new Event('input'))
     await flushPromises()
-    askButton().click()
+    analyzeButton().click()
     await flushPromises()
     expect(document.body.textContent).toContain('连不上后端')
     expect(document.body.textContent).not.toContain('Failed to fetch')
@@ -522,23 +569,23 @@ describe('AIPanel retry', () => {
     // （08-P2-1）。必须说出来；role=status 不是 alert：答案还在，这是对它
     // 的边界声明。
     const store = useAiStore()
-    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>).mockReset()
-    ;(aiApi.askStream as unknown as ReturnType<typeof vi.fn>)
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockReset()
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>)
       .mockImplementationOnce(async (...args: unknown[]) => {
-        const onDelta = args[3] as (t: string) => void
+        const onDelta = args[7] as (t: string) => void
         onDelta('这是写了一半的')
         const err = new Error('truncated')
         err.name = 'TruncatedStreamError'
         throw err
       })
     mountPanel()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
-    const input = document.querySelector('#ai-question') as HTMLTextAreaElement
+    const input = document.querySelector('#ai-analyze-question') as HTMLTextAreaElement
     input.value = '哪个 Pod 在反复重启？'
     input.dispatchEvent(new Event('input'))
     await flushPromises()
-    askButton().click()
+    analyzeButton().click()
     await flushPromises()
 
     expect(document.body.textContent).toContain('答案可能不完整')
@@ -562,7 +609,7 @@ describe('AIPanel — 披露句里的模型名', () => {
     ])
     const store = useAiStore()
     mountPanel()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
 
     const text = document.body.textContent ?? ''
@@ -578,11 +625,122 @@ describe('AIPanel — 披露句里的模型名', () => {
     ])
     const store = useAiStore()
     mountPanel()
-    store.openAsk()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
     await flushPromises()
 
     const text = document.body.textContent ?? ''
     expect(text).toContain('远端那套')
     expect(text).toContain('Qwen3.8-Flash-Next')
+  })
+})
+
+describe('AIPanel 节点级提问', () => {
+  /**
+   * 打开面板，问一个节点的问题。
+   *
+   * **先挂载再打开。** 面板的 watcher 挂在 `requestId` 上 —— 在挂载之前
+   * 就 `openNode()` 的话，那个变化没有任何观察者，预填的问题也就不会进
+   * 提问框。
+   */
+  async function openNodePanel() {
+    const store = useAiStore()
+    const w = mountPanel()
+    await flushPromises()
+    store.openNode({
+      kind: 'node',
+      namespace: '',
+      name: 'worker-07',
+      question: '这个节点出了什么问题？',
+      logContent: '',
+      context: '# Cluster: demo\n## Nodes\n- worker-07\n  status: NotReady',
+      contextIsUserSupplied: false,
+      contextSummary: '3 个节点 · 2 就绪 · 1 未就绪',
+    })
+    await flushPromises()
+    return { store, w }
+  }
+
+  it('标题说的是节点分析，不是日志分析', async () => {
+    const { w } = await openNodePanel()
+    expect(document.body.textContent).toContain('AI 节点分析')
+    expect(document.body.textContent).not.toContain('AI 日志分析')
+  })
+
+  it('披露的是节点事实清单，不是日志片段', async () => {
+    const { w } = await openNodePanel()
+    const text = document.body.textContent || ''
+    // 披露那一行的**开头**必须是节点事实。
+    //
+    // 只断言「含『节点的事实清单』」不够 —— 落到兜底那一档（sendsContextTo，
+    // 「这会把这段内容发给」）时那句话不含它，但读者读到的仍然是一句没有
+    // 说清发出去的是什么的话。而数据流向的披露**必须**说清。
+    expect(text).toContain('这会把这个节点的事实清单')
+    // **不能**说日志 —— 节点这条路根本没有日志发出去。
+    expect(text).not.toContain('这会把 Pod 的日志片段发给')
+    // 也不能落到兜底那一档。
+    expect(text).not.toContain('这会把这段内容发给')
+  })
+
+  it('不显示日志摘录控件', async () => {
+    const { w } = await openNodePanel()
+    // 摘录档位（100/200/500）只对日志有意义。
+    const text = document.body.textContent || ''
+    expect(text).not.toContain('500')
+  })
+
+  it('提交时走节点那条路，不走日志那条', async () => {
+    const { store } = await openNodePanel()
+    ;(aiApi.analyzeNode as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      answer: 'the node ran out of memory', model: 'gpt-4o-mini', latency_ms: 10,
+    })
+    const btn = analyzeButton()
+    btn.click()
+    await flushPromises()
+    await frame()
+
+    expect(aiApi.analyzeNode).toHaveBeenCalled()
+    // 日志那条路**不能**被调用 —— 它会把节点事实当日志发。
+    expect(aiApi.analyzeStream).not.toHaveBeenCalled()
+    const call = (aiApi.analyzeNode as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(call[1]).toBe('worker-07')
+    expect(document.body.textContent).toContain('the node ran out of memory')
+  })
+
+  it('节点这条不传日志行', async () => {
+    const { store } = await openNodePanel()
+    ;(aiApi.analyzeNode as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      answer: 'x', model: 'gpt-4o-mini', latency_ms: 10,
+    })
+    analyzeButton().click()
+    await flushPromises()
+    await frame()
+    const call = (aiApi.analyzeNode as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    // 节点的事实是结构化的，没有 log_lines 这一档。
+    expect(call.length).toBe(5)
+  })
+})
+
+describe('AIPanel 两份证据的披露', () => {
+  it('日志与非日志证据都在时，披露说「两份都发」', async () => {
+    // 后端支持两份证据都在（`log_lines` + `context`）。
+    //
+    // 披露只说一种 = 关于数据流向的假话：读者以为只发了日志，事件原文
+    // 也出去了。
+    const store = useAiStore()
+    mountPanel()
+    await flushPromises()
+    store.openAnalyze({
+      namespace: 'default', name: 'web-1',
+      logContent: 'line one\nline two',
+      context: 'Warning OOMKilled',
+      contextIsUserSupplied: true,
+    })
+    await flushPromises()
+
+    const text = document.body.textContent || ''
+    expect(text).toContain('这会把日志片段和这段内容一起发给')
+    // **不能**只说其中一种。
+    expect(text).not.toContain('这会把 Pod 的日志片段发给')
+    expect(text).not.toContain('这会把这条 Pod 的事件原文')
   })
 })

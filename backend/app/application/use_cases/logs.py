@@ -19,8 +19,9 @@ class LogUseCases:
     async def read_history(
         self, ref: ResourceRef, container: str | None, tail: int,
         since: str | None = None,
+        previous: bool = False,
     ) -> list[LogStreamParams]:
-        entries = await self._repo.read_logs(ref, container, tail, since=since)
+        entries = await self._repo.read_logs(ref, container, tail, since=since, previous=previous)
         return [self._enrich(e) for e in entries]
 
     def stream(

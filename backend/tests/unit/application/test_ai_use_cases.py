@@ -161,76 +161,88 @@ async def test_analyze_passes_scope_to_the_request(uc):
     assert req.scope == "level>=error trace=9f2c"
 
 
-async def test_ask_unknown_provider(uc):
+async def test_analyze_unknown_provider(uc):
     with pytest.raises(ValueError):
-        await uc.ask(provider_id=99, question="which pod?", context="total=1 running=1")
+        await uc.analyze_logs(
+            provider_id=99,
+            ref=ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+            log_lines=["l"], question="why?",
+        )
 
 
-async def test_ask_disabled_provider(uc):
+async def test_analyze_disabled_provider(uc):
     saved = await uc.upsert_provider(AIProviderConfig(
         id=None, name="x", provider="openai", model="m", api_key="k", enabled=False,
     ))
     with pytest.raises(ValueError):
-        await uc.ask(saved.id, "which pod?", "total=1 running=1")
+        await uc.analyze_logs(
+            saved.id,
+            ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+            ["l"], "why?",
+        )
 
 
-async def test_ask_carries_the_context_and_the_question(uc):
+async def test_analyze_carries_the_context_and_the_question(uc):
+    """非流式那条路也要带上下文 —— 否则事件原文会被静默丢掉。"""
     saved = await uc.upsert_provider(AIProviderConfig(
         id=None, name="OpenAI", provider="openai", model="gpt-4o-mini", api_key="k",
     ))
-    result = await uc.ask(saved.id, "which pod is restarting?", "total=287 running=258")
+    result = await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        [], "these events say what?",
+        context="# Events: 1\n- Warning OOMKilled",
+        context_is_user_supplied=True,
+    )
     assert "mock answer" in result.answer
     _, req = uc._repo.analysis_calls[-1]
-    # The context replaces the log excerpt: there is no pod here.
-    assert req.context == "total=287 running=258"
-    assert req.question == "which pod is restarting?"
-    assert req.log_lines == []
+    assert req.context == "# Events: 1\n- Warning OOMKilled"
+    assert req.context_is_user_supplied is True
+    assert req.question == "these events say what?"
 
 
-def test_ask_prompt_carries_the_question_and_the_context():
-    from app.infrastructure.ai.prompts.templates import build_ask_prompt
+def test_context_prompt_carries_the_question_and_the_evidence():
+    from app.infrastructure.ai.prompts.templates import build_context_prompt
 
-    prompt = build_ask_prompt("which pod?", "total=287 running=258")
+    prompt = build_context_prompt("which pod?", "total=287 running=258")
     assert "which pod?" in prompt
     assert "total=287 running=258" in prompt
 
 
-async def test_check_ask_rejects_a_disabled_provider(uc):
-    """The streaming route has to know before the response starts."""
-    saved = await uc.upsert_provider(AIProviderConfig(
-        id=None, name="x", provider="openai", model="m", api_key="k", enabled=False,
-    ))
-    with pytest.raises(ValueError):
-        await uc.check_ask(saved.id, "total=1")
+async def test_analyze_stream_carries_a_context_block(uc):
+    """带证据提问：context 通路（事件原文走它）。
 
-
-async def test_check_ask_rejects_an_empty_context(uc):
-    saved = await uc.upsert_provider(AIProviderConfig(
-        id=None, name="OpenAI", provider="openai", model="m", api_key="k",
-    ))
-    with pytest.raises(ValueError):
-        await uc.check_ask(saved.id, "   ")
-
-
-async def test_ask_stream_yields_the_answer_in_pieces(uc):
+    集群级提问已下线，但「带证据提问」这条通路还在 —— 事件原文就走它。
+    """
     saved = await uc.upsert_provider(AIProviderConfig(
         id=None, name="OpenAI", provider="openai", model="gpt-4o-mini", api_key="k",
     ))
     pieces = []
-    async for text in uc.ask_stream(saved.id, "which pod?", "total=287 running=258"):
+    async for text in uc.analyze_stream(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        [], "these events say what?",
+        context="# Events: 1\n- Warning OOMKilled",
+        context_is_user_supplied=True,
+    ):
         pieces.append(text)
     assert "".join(pieces) == "mock answer streamed"
     _, req = uc._repo.analysis_calls[-1]
-    assert req.context == "total=287 running=258"
-    assert req.question == "which pod?"
+    assert req.context == "# Events: 1\n- Warning OOMKilled"
+    assert req.context_is_user_supplied is True
+    assert req.question == "these events say what?"
 
 
-async def test_ask_stream_rejects_a_disabled_provider(uc):
+async def test_analyze_stream_rejects_a_disabled_provider(uc):
     saved = await uc.upsert_provider(AIProviderConfig(
         id=None, name="x", provider="openai", model="m", api_key="k", enabled=False,
     ))
     with pytest.raises(ValueError):
-        async for _ in uc.ask_stream(saved.id, "which pod?", "total=1"):
+        async for _ in uc.analyze_stream(
+            saved.id,
+            ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+            ["l"], "why?",
+        ):
             pass
 
 
@@ -311,7 +323,7 @@ async def test_ask_uses_the_cluster_prompt():
         adapter = LiteLLMAIRepository(repo)
         await adapter.analyze(saved, type("R", (), {
             "question": "which pod?", "context": "total=1", "pod_ref": None, "log_lines": [],
-            "scope": "",
+                "scope": "", "context_is_user_supplied": False,
         })())
         await adapter.analyze(saved, type("R", (), {
             "question": "why?", "context": "",
@@ -495,3 +507,29 @@ async def test_an_edit_without_a_key_keeps_the_stored_one():
     assert edited.api_key == "sk-secret"
     assert edited.model == "gpt-4o-mini"
     assert edited.name == "Prod renamed"
+
+
+async def test_reader_supplied_context_is_marked_as_data_not_as_cluster_state():
+    """自带上下文必须被标成「数据」，不能当成「集群的事实」。
+
+    事件入口带的是事件原文 —— 读者写一句「这个集群昨天 OOM 了」，模型会
+    当成事实顺着编下去。提示里要写清它拿到的是什么。
+    """
+    from app.infrastructure.ai.prompts.templates import build_context_prompt
+
+    backend_evidence = build_context_prompt(
+        "which pod is broken?", "# Cluster: c1\ntotal=3",
+    )
+    reader = build_context_prompt(
+        "which pod is broken?", "EVENT: OOMKilled", context_is_user_supplied=True,
+    )
+
+    # 后端读出来的：当作事实来源。
+    assert "# Evidence" in backend_evidence
+    assert "supplied by the reader" not in backend_evidence
+
+    # 读者自带的：明确说是数据，不是核实过的集群状态。
+    assert "supplied by the reader" in reader
+    assert "not as verified cluster state" in reader
+    # 自带的那段仍然要原样送到模型眼前。
+    assert "EVENT: OOMKilled" in reader

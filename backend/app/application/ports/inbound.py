@@ -65,6 +65,7 @@ class LogUseCases(Protocol):
     async def read_history(
         self, ref: ResourceRef, container: str | None, tail: int,
         since: str | None = None,
+        previous: bool = False,
     ) -> list[LogStreamParams]: ...
     def stream(
         self, ref: ResourceRef, container: str | None, tail: int,

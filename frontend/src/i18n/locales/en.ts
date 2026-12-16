@@ -214,6 +214,29 @@ export default {
     issueNotReady: 'NotReady · node offline',
     issueCpuHeadroom: 'CPU over-committed · only {pct}% allocatable',
     issueMemoryHeadroom: 'Memory over-committed · only {pct}% allocatable',
+    // The rest of the node verdict dimensions (2026-12: node-level AI path).
+    issueResourcePressure: 'Resource pressure · {which}',
+    issueNetwork: 'Node network unavailable',
+    issuePodOverCapacity: '{count} pods over the node cap',
+    pressureMemory: 'memory',
+    pressureDisk: 'disk',
+    pressurePid: 'PID',
+    pressureUnknown: 'unknown dimension',
+    // The **reason** a node is not ready — kubelet's own words. A verdict
+    // built on the Ready condition alone has no such line, yet it is
+    // exactly what the reader wants to know.
+    notReadyReason: 'Reason: {reason}',
+    notReadyMessage: '{message}',
+    // Dimensions that could not be read. These are NOT "healthy dimensions"
+    // — the interface has to say so.
+    unreadableDims: '{count} unreadable',
+    unreadableDimsTitle: 'These dimensions could not be read (permissions or not provided by the apiserver): {dims}',
+    // Node-level asking (2026-12: node-level AI path).
+    askAiAbout: 'Ask AI: what is wrong with {name}?',
+    aiQuestionNotReady: 'What is wrong with this node? {count} nodes in the cluster are not ready.',
+    aiQuestionGeneral: 'How is this node doing? What should I watch out for?',
+    aiSummary: '{total} nodes · {ready} ready · {notReady} not ready',
+    aiUnavailable: 'Node facts could not be read — there is no evidence to ask about.',
     statTotal: 'Total nodes',
     statReady: 'Ready',
     statReadyHint: '{count} not ready',
@@ -553,6 +576,7 @@ export default {
     metaContainers: 'Containers',
     tabLogs: 'Logs',
     tabEvents: 'Events',
+    tabHistory: 'History',
     tabDetails: 'Details',
     containers: 'Containers ({count})',
     containerLogs: 'Container logs',
@@ -588,7 +612,7 @@ export default {
     delete: 'Delete',
     deleting: 'Deleting…',
     deleteTitle: 'Delete provider?',
-    deleteDescription: '{name} will be deleted. Existing AI analysis records that used this provider are kept, but new analyses will no longer be able to select it. This cannot be undone.',
+    deleteDescription: '{name} will be deleted. New analyses will no longer be able to select it. This cannot be undone.',
     cancel: 'Cancel',
     save: 'Save',
     fieldName: 'Name',
@@ -600,19 +624,42 @@ export default {
     formSetDefault: 'Set as the default provider',
     formEnabled: 'Enable this model',
     formEnableTakesOver: 'Enabling it disables the model currently in use (only one can be enabled).',
-    askTitle: 'Ask Culprit',
     // Where the content goes. There is no hard constraint on where the
     // model runs (self-hosted in-cluster or an external API), so these
     // three are chosen by the current configuration.
     subject: 'the AI model settings',
     askAdmin: 'Ask an admin to add {permission} to your role.',
     sendsLogsTo: 'This sends the pod\u2019s log excerpt to ',
-    sendsContextTo: 'This sends your question and a summary of the current cluster to ',
+    // Cluster-level asking is gone — there is no "cluster summary"
+    // disclosure left. The two that remain: log excerpts and event
+    // records (plus node facts, slice 3).
     // The events entry point sends the events verbatim (reason, message,
     // count, time) — not a cluster summary. Event messages may carry image
     // names and internal object names (08-P1-2).
     sendsEventsTo: 'This sends this pod\u2019s events verbatim (reason, message, count, time) to ',
     eventsDescription: 'Ask about this pod\u2019s events',
+    // Node-level asking (2026-12: node-level AI path).
+    //
+    // What goes out is a **node facts list**: status, the reason it is not
+    // ready, resource pressure, CPU/memory headroom, pod density. There
+    // are **no logs** in it — node facts are structured.
+    //
+    // The list can carry internal object names (node names, pod names), so
+    // its sensitivity sits between logs and a cluster summary. That is why
+    // it gets its own wording rather than reusing the log-excerpt line.
+    sendsNodeFactsTo: 'This sends this node\u2019s facts list (status, reason, headroom, pod density) to ',
+    // Both kinds of evidence at once (the backend supports it; the UI
+    // does not produce it today). The disclosure has to follow what
+    // actually leaves — naming one kind while sending two is a
+    // falsehood about data flow.
+    sendsBothTo: 'This sends the log excerpt and this content together to ',
+    // The fallback: neither logs nor node facts — a self-supplied context.
+    // Cluster-level asking is gone, but this branch still exists.
+    sendsContextTo: 'This sends this content to ',
+    nodeAnalysisTitle: 'AI node analysis',
+    nodeAnalysisDescription: 'Send a node\u2019s facts list to an AI model to find what is wrong',
+    nodeFactsLabel: 'Node facts list',
+    nodeAnalyzePrompt: 'Find what is wrong with this node, what it affects, and what to do next',
     // The judgement is about the shape of the address, not a fact:
     // split-horizon DNS and private IPs across segments are both
     // counterexamples. So the wording is "looks like", not an assertion.
@@ -622,19 +669,7 @@ export default {
     endpointLocalNoAddress: '. It goes to a default endpoint on this machine, so content does not go off it.',
     endpointDefaultRoute: '. It goes through LiteLLM\u2019s default route (the vendor endpoint for the provider, usually a public API).',
     endpointExternal: '. {host} looks like it is outside your network, so content is sent there.',
-    askDescription: 'Ask with the current cluster context',
-    askContextLabel: 'Context',
-    askContextLoading: 'Collecting cluster state…',
-    askContextFailed: 'Could not collect the cluster context',
-    askContextSummary: 'cluster {cluster} · namespace {namespace} · {total} pods ({running} running / {failed} failed) · {nodes} · {warnings}',
-    warningsCount: '{count} warnings',
-    warningsUnreadable: 'warning count not readable',
-    askContextShow: 'Show the raw context',
-    askContextHide: 'Hide the raw context',
     askQuestionLabel: 'Question',
-    askQuestionPlaceholder: 'e.g. which pod is restarting in a loop?',
-    askSubmitHint: 'Enter for a new line · ⌘/Ctrl + Enter to ask',
-    askSubmit: 'Ask',
     askConfigure: 'Configure a model',
     answerLabel: 'Answer',
     answerMeta: '{model} · {seconds}s',
@@ -667,11 +702,17 @@ export default {
     noProvider: 'Configure and enable a model in AI settings first',
     // What it does once configured — PRODUCT.md names these two questions,
     // and their context sources differ (a cluster snapshot vs a log excerpt).
-    noProviderHint: 'Once configured, it can answer “which pod keeps restarting” with cluster context, or “why it will not start” with a log excerpt.',
+    noProviderHint: 'Once configured, it can answer “why it will not start” with a log excerpt, or “what happened to this pod” with its event records.',
     askTimeout: 'The request timed out — the model did not answer in time',
-    askNoActiveCluster: 'No cluster is selected',
     logAnalysisTitle: 'AI log analysis',
     logAnalysisDescription: 'Send a log excerpt to an AI model to find the root cause',
+    // The events entry point's title and description — the evidence is a
+    // different shape, so the title must not still say "log analysis".
+    eventsTitle: 'AI event analysis',
+    // Non-log evidence (event records, node facts) gets its own block: it is
+    // a list of records, not a stream of output lines. Mixing it into the log
+    // excerpt makes the model read it the way it reads logs.
+    contextEvidenceLabel: 'Evidence',
     logExcerpt: 'Log excerpt (last {lines} lines / {count} chars)',
     // How much to send is the reader's call: less when the logs hold
     // something sensitive, more when hunting an OOMKilled from three hours ago.
@@ -685,6 +726,32 @@ export default {
     // the old one, so asking with it answers about the wrong scope.
     scopeStale: 'The cluster or namespace changed, so this context is stale. Reopen the panel to ask again.',
     close: 'Close',
+  },
+  // Cross-pod historical log search (an **optional** capability).
+  history: {
+    title: 'Historical logs',
+    description: 'Search logs across the namespace \u2014 including pods that finished long ago and earlier runs',
+    namespace: 'Namespace',
+    pod: 'Pod',
+    podPlaceholder: 'empty = all pods',
+    container: 'Container',
+    containerPlaceholder: 'empty = all containers',
+    keyword: 'Keyword',
+    keywordPlaceholder: 'full-text match',
+    since: 'Since',
+    sincePlaceholder: 'e.g. 24h or 7d',
+    search: 'Search',
+    searchFailed: 'The history search failed',
+    // **"Unavailable" and "zero rows" are different things.**
+    //
+    // "Unavailable" is about the link between us and the backend; "zero
+    // rows" is about the cluster. Showing an empty list when the backend is
+    // not configured reads as "this namespace has never had a problem" \u2014
+    // and the on-call reader takes that as "we're fine".
+    unavailable: 'History search is unavailable',
+    empty: 'Searched \u2014 no matching logs in this range',
+    resultCount: '{count} rows (from {backend})',
+    notConfigured: 'No historical log backend is configured',
   },
   settings: {
     subtitle: 'Configure the Culprit cluster cockpit',
@@ -932,6 +999,16 @@ export default {
     // 500 lines to the backend's 5000-line cap, and it is offered only ONCE —
     // the button disappears afterwards. Say so before the click, not after.
     loadEarlier: 'Load earlier (up to 5000 lines)',
+    // The previous instance — the run before the last restart. It only
+    // means anything when the container has restarted.
+    previousInstanceLabel: 'Previous',
+    previousInstanceOff: 'Show the logs from before the restart',
+    previousInstanceOn: 'Showing the logs from before the restart',
+    previousInstanceBadge: 'Logs from the previous instance',
+    // "It never crashed" is not "the read failed" — the reader's next move
+    // is completely different.
+    noPreviousInstance: 'This container has never restarted, so there are no logs from before a crash',
+    noPreviousInstanceBadge: 'No previous run',
     live: 'Live',
     paused: 'Paused',
     disconnected: 'Disconnected',

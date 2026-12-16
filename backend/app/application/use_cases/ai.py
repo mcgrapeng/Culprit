@@ -156,6 +156,7 @@ class AIUseCases:
     async def analyze_logs(
         self, provider_id: int, ref: ResourceRef,
         log_lines: list[str], question: str, scope: str = "",
+        context: str = "", context_is_user_supplied: bool = False,
     ) -> AIAnalyzeOut:
         cfg = await self._repo.get_provider(provider_id)
         if cfg is None:
@@ -172,6 +173,7 @@ class AIUseCases:
         req = AIAnalysisRequest(
             provider_id=provider_id, pod_ref=ref, log_lines=bounded,
             question=question, scope=scope,
+            context=context, context_is_user_supplied=context_is_user_supplied,
         )
         result = await self._repo.analyze(cfg, req)
         return AIAnalyzeOut(
@@ -187,12 +189,17 @@ class AIUseCases:
         return log_lines[-500:]
 
     async def check_analyze(self, provider_id: int) -> AIProviderConfig:
-        """Validate the provider BEFORE the stream starts (mirror of check_ask)."""
+        """Validate the provider BEFORE the stream starts.
+
+        Same reason as the non-streaming path: a disabled or missing
+        provider must fail before the stream opens, not halfway through it.
+        """
         return await self._require_enabled_provider(provider_id)
 
     async def analyze_stream(
         self, provider_id: int, ref: ResourceRef,
         log_lines: list[str], question: str, scope: str = "",
+        context: str = "", context_is_user_supplied: bool = False,
     ) -> AsyncIterator[str]:
         """The same analysis as `analyze_logs`, yielding text as it arrives.
 
@@ -200,70 +207,18 @@ class AIUseCases:
         past the provider's hard timeout, and a whole-JSON answer means a
         timeout loses everything the model already wrote. Streamed, the
         reader keeps the written part.
+
+        `context` carries evidence that is not log lines — Pod event text, a
+        node snapshot. It goes into the prompt as its own section, because
+        event records are not log lines and reading them as such would make
+        the model misread them (a `Warning` event is a statement about the
+        cluster, not a line the app printed).
         """
         cfg = await self._require_enabled_provider(provider_id)
         req = AIAnalysisRequest(
             provider_id=provider_id, pod_ref=ref, log_lines=self._bounded(log_lines),
             question=question, scope=scope,
-        )
-        async for text in self._repo.stream_analyze(cfg, req):
-            yield text
-
-    async def ask(
-        self, provider_id: int, question: str, context: str,
-    ) -> AIAnalyzeOut:
-        """Answer a cluster-level question against a context snapshot."""
-        cfg = await self._require_enabled_provider(provider_id)
-        if not context.strip():
-            raise ValueError("context is required to answer a cluster-level question")
-        req = AIAnalysisRequest(
-            provider_id=provider_id,
-            pod_ref=ResourceRef(cluster="", namespace="", kind="Cluster", name=""),
-            log_lines=[],
-            question=question,
-            context=context,
-        )
-        result = await self._repo.analyze(cfg, req)
-        return AIAnalyzeOut(
-            answer=result.answer,
-            model=result.model,
-            latency_ms=result.latency_ms or 0,
-            input_tokens=result.input_tokens,
-            output_tokens=result.output_tokens,
-        )
-
-    async def check_ask(self, provider_id: int, context: str) -> AIProviderConfig:
-        """Validate a cluster-level ask BEFORE the response starts.
-
-        The streaming route has to answer 400 for a missing or disabled
-        provider, but it cannot wait for the first token to find out — by
-        then the response has already begun and the only way to report a
-        failure is a broken stream. This is the same check `ask` does,
-        hoisted so the route can run it first.
-        """
-        if not context.strip():
-            raise ValueError("context is required to answer a cluster-level question")
-        return await self._require_enabled_provider(provider_id)
-
-    async def ask_stream(
-        self, provider_id: int, question: str, context: str,
-    ) -> AsyncIterator[str]:
-        """Answer a cluster-level question, yielding the text as it arrives.
-
-        The wait is the problem this solves: a cluster-level question
-        takes the model tens of seconds, and a spinner for that long
-        looks exactly like a hang. Run `check_ask` first so a bad
-        provider is a 400 rather than a stream that dies mid-flight.
-        """
-        cfg = await self._require_enabled_provider(provider_id)
-        if not context.strip():
-            raise ValueError("context is required to answer a cluster-level question")
-        req = AIAnalysisRequest(
-            provider_id=provider_id,
-            pod_ref=ResourceRef(cluster="", namespace="", kind="Cluster", name=""),
-            log_lines=[],
-            question=question,
-            context=context,
+            context=context, context_is_user_supplied=context_is_user_supplied,
         )
         async for text in self._repo.stream_analyze(cfg, req):
             yield text

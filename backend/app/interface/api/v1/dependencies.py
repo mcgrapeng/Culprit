@@ -18,6 +18,7 @@ from app.application.use_cases.clusters import ClusterUseCases
 from app.application.use_cases.dashboard import DashboardUseCases
 from app.application.use_cases.events import EventUseCases
 from app.application.use_cases.favorites import FavoriteUseCases
+from app.application.use_cases.history_logs import HistoryUseCases
 from app.application.use_cases.logs import LogUseCases
 from app.application.use_cases.namespaces import NamespaceUseCases
 from app.application.use_cases.nodes import NodeUseCases
@@ -151,6 +152,52 @@ def require_permission(code: str):
     return _guard
 
 
+def require_any_permission(*codes: str):
+    """Reject callers who hold **none** of `codes` (403).
+
+    有时一个请求带的是**不同种类的证据**，而每种证据有自己的权限：
+
+    - 日志行 → `pods.logs`（日志是集群读取里敏感的那一半，viewer 故意没有）
+    - 事件原文 → `events.read`（viewer 有）
+
+    以前这两条走两个端点，各自一个权限；现在合成一条「带证据提问」的
+    通路，而证据的种类是**请求体里的内容**，不是路径。于是权限不能用
+    `Depends(require_permission(...))` 表达 —— 那只能声明一个码。
+
+    这里检查调用方是否至少持有其中一个。**注意是「至少一个」而不是
+    「全部」**：请求带的是哪一种证据，只有请求体知道，而依赖层看不到它。
+    所以这里只能放宽到「你有读事件或读日志的权限之一」。
+
+    更严的做法是把证据种类也放进路径（`/ai/analyze/logs/...` 与
+    `/ai/analyze/events/...`），那样权限就是精确的。现在不做，是因为
+    那会让前端多两个几乎一样的调用点，而实际泄漏面并没有变大：调用方
+    能发出去的证据，只能是他自己已经读到的那一半。
+    """
+    async def _guard(
+        request: Request,
+        uc: PermissionUseCases = Depends(permission_uc),
+    ) -> None:
+        username = current_username(request)
+        try:
+            effective = await uc.effective_permissions(username)
+        except SQLAlchemyError as e:
+            log.warning("permissions.lookup_failed", error=str(e), username=username)
+            effective = EffectivePermissions(username, (), tuple(FALLBACK_READ_ONLY))
+        if not any(effective.allows(code) for code in codes):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "forbidden",
+                    # 报缺少哪一个：读者要知道自己缺的是哪一项权限，
+                    # 好去找管理员要。多个候选时列出全部。
+                    "permission": codes[0] if len(codes) == 1 else " | ".join(codes),
+                    "message": f"没有权限：{' | '.join(codes)}",
+                },
+            )
+
+    return _guard
+
+
 async def reject_legacy_cluster_param(request: Request) -> None:
     """400 on `?cluster=` instead of silently ignoring it.
 
@@ -267,6 +314,32 @@ def dashboard_uc(s: Session = Depends(current_session),
 
 def log_uc(k8s: KubernetesAdapter = Depends(k8s_repo)) -> LogUseCases:
     return LogUseCases(k8s)
+
+
+def history_uc() -> HistoryUseCases:
+    """历史检索用例 —— **可选**后端。
+
+    没配置 `history_log_backend` 时返回的用例没有后端，于是接口会说
+    「历史检索不可用：没有配置」，而**不是**「没有匹配的日志」。
+
+    适配器在这里**惰性**构造：默认安装不 import 任何历史后端的模块，
+    所以「装了但没配」和「没装」的行为完全一样。
+    """
+    settings = get_settings()
+    if not settings.history_log_configured:
+        return HistoryUseCases(None)
+    if settings.history_log_backend == "victorialogs":
+        from app.infrastructure.logs.victorialogs import VictoriaLogsAdapter
+
+        # 字段名可配：不同集群的摄取配置用的标签名不一定一样。
+        return HistoryUseCases(VictoriaLogsAdapter(
+            settings.history_log_url,
+            namespace_field=settings.history_log_namespace_field,
+            pod_field=settings.history_log_pod_field,
+            container_field=settings.history_log_container_field,
+        ))
+    # 认不出来的后端名 = 没配好。说清楚，不装作没有。
+    return HistoryUseCases(None)
 
 
 def favorite_uc(session: AsyncSession = Depends(get_session)) -> FavoriteUseCases:

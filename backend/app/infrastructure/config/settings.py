@@ -128,6 +128,26 @@ class Settings(BaseSettings):
     # 需要时再显式打开。
     cors_origin_regex: str = ""
 
+    # ── 历史日志后端（可选） ──────────────────────────────────────────
+    #
+    # **默认空 = 没有历史日志后端**，行为与从来没有这个功能时逐字相同：
+    # 只读当前实例的日志 + `--previous`。
+    #
+    # 打开它需要两个东西：一个 URL 和一个「确实有东西在里面」的约定。
+    # 只配 URL 不配字段名的话，查询会返回零条 —— 而零条看起来像
+    # 「这个 Pod 从来没出过错」，那是关于集群的一句假事实。所以下面
+    # 那三个字段名是有默认值的（VictoriaLogs 的官方约定），配 URL 就够。
+    #
+    # 这个开关**不改变只读立场**：历史日志后端是读的，而且它连集群都不
+    # 需要碰 —— 它自己有数据。
+    history_log_backend: str = ""        # "victorialogs" | ""（关）
+    history_log_url: str = ""            # e.g. "http://victoria-logs:9428"
+    # Kubernetes 日志的字段名（VictoriaLogs 的官方约定）。改了要三处一起
+    # 改 —— 采集端写进来的名字和这里查的名字必须一致。
+    history_log_namespace_field: str = "kubernetes.namespace"
+    history_log_pod_field: str = "kubernetes.pod.name"
+    history_log_container_field: str = "kubernetes.container.name"
+
     # Cache TTLs (seconds). 0 disables.
     cache_ttl_pods: int = 5
     # 日志跟随：距上次产出多久以内算「还在写」，保持 2 秒轮询。
@@ -155,6 +175,15 @@ class Settings(BaseSettings):
     def credentials_exec_bin_dir_list(self) -> list[str]:
         """Directories an absolute exec-plugin path may live in."""
         return [d.strip() for d in self.credentials_exec_bin_dirs.split(",") if d.strip()]
+
+    @property
+    def history_log_configured(self) -> bool:
+        """历史日志后端是否被开启。
+
+        两个都要有：只给一个名字（没 URL）或者只给 URL（没名字）都不是
+        「开启」—— 前者没有地方查，后者不知道该用哪个适配器。
+        """
+        return bool(self.history_log_backend and self.history_log_url)
 
     @property
     def teleport_configured(self) -> bool:

@@ -231,6 +231,78 @@ def test_map_node_reads_the_real_pod_cap_from_allocatable():
     assert NodeOut.model_validate(mapped).allocatable_pods == 110
 
 
+def test_map_node_reads_the_not_ready_reason_and_message():
+    """没就绪的**原因**是节点级 AI 通路最关键的一句。
+
+    没有它，模型只能说「这个节点没就绪」—— 而读者真正想知道的是「为什么」。
+    """
+    node = _node()
+    node.status.conditions = [NS(
+        type="Ready", status="False",
+        reason="KubeletNotReady",
+        message="container runtime network not ready",
+    )]
+    mapped = map_node(node, now=_NOW)
+    assert mapped.not_ready_reason == "KubeletNotReady"
+    assert mapped.not_ready_message == "container runtime network not ready"
+
+
+def test_map_node_without_a_reason_leaves_it_unreadable():
+    """没给 reason 时是 None —— 不是空串。
+
+    空串会被读成「节点没给出原因」，而真相可能是「这条 condition 里确实
+    没有 reason 字段」。
+    """
+    node = _node()
+    node.status.conditions = [NS(type="Ready", status="False")]
+    mapped = map_node(node, now=_NOW)
+    assert mapped.not_ready_reason is None
+    assert mapped.not_ready_message is None
+
+
+def test_map_node_reads_the_pressure_conditions():
+    node = _node()
+    node.status.conditions = [
+        NS(type="Ready", status="True"),
+        NS(type="MemoryPressure", status="True"),
+        NS(type="DiskPressure", status="False"),
+        NS(type="PIDPressure", status="False"),
+        NS(type="NetworkUnavailable", status="False"),
+    ]
+    mapped = map_node(node, now=_NOW)
+    assert mapped.memory_pressure is True
+    assert mapped.disk_pressure is False
+    assert mapped.pid_pressure is False
+    assert mapped.network_unavailable is False
+
+
+def test_map_node_without_pressure_conditions_leaves_them_unreadable():
+    """**关键的一条。**
+
+    条件不存在 = 没读到，**不是**「没有压力」。混成一个的话，模型会说
+    「这个集群的节点都没有资源压力」—— 而真相是我们没读。
+    """
+    mapped = map_node(_node(), now=_NOW)
+    assert mapped.memory_pressure is None
+    assert mapped.disk_pressure is None
+    assert mapped.pid_pressure is None
+    assert mapped.network_unavailable is None
+
+
+def test_map_node_carries_the_not_ready_pod_count():
+    node = _node()
+    mapped = map_node(node, pod_count=3, not_ready_pod_count=2, now=_NOW)
+    assert mapped.not_ready_pod_count == 2
+
+
+def test_map_node_without_a_not_ready_pod_count_leaves_it_unreadable():
+    """读不到就是 None —— 不是 0。
+
+    0 会说「这个节点上没有没就绪的 Pod」，而真相是我们没数。
+    """
+    assert map_node(_node(), pod_count=3, now=_NOW).not_ready_pod_count is None
+
+
 def test_map_node_without_allocatable_pods_reports_no_cap():
     # 拿不到上限就不编一个 —— 界面不显示上限，而不是显示别的集群的数字。
     mapped = map_node(_node(), pod_count=3, cluster="prod", now=_NOW)

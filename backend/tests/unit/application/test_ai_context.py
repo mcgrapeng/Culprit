@@ -1,0 +1,195 @@
+"""集群上下文的组装 —— 在后端。
+
+以前快照是浏览器拼的：前端调 `/pods/stats`，把 phase 计数拼成 markdown
+再 POST 给模型。这些测试盯住三件事，每一件都对应一个真实缺陷：
+
+1. **口径一致。** 快照里的「坏了」用的是**判定桶**（`pod_verdict`），不是
+   裸 phase。一个 phase 还是 Running 但容器已经报错的 Pod，在读者眼里是
+   红的，在模型眼里不能是 running —— 答案从一开始就建立在错的前提上。
+
+2. **读不到就是读不到。** 节点列表被访问控制裁掉时，快照说「读不到」，而
+   不是「0 个节点」。前者是关于权限的事实，后者是关于集群的事实，两者
+   不能互相冒充 —— 模型会照着后者编出「这个集群没有节点」。
+
+3. **点名的 Pod 是真的。** 快照里点过名的 Pod，答案里才会被链接化，所以
+   它们必须是模型真读到的那些。
+"""
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from app.application.services.ai_context import ClusterContextBuilder
+from app.domain.entities.resources import Container, K8sEvent, Node, Pod
+from app.domain.value_objects.primitives import LabelSelector
+
+
+def _pod(
+    name: str,
+    namespace: str = "ns",
+    phase: str = "Running",
+    restarts: int = 0,
+    container_state: str = "running",
+    container_reason: str | None = None,
+) -> Pod:
+    return Pod(
+        name=name,
+        namespace=namespace,
+        phase=phase,
+        node="n1",
+        pod_ip="10.0.0.1",
+        age_seconds=600,
+        created_at="2026-01-01T00:00:00Z",
+        containers=[
+            Container(
+                name="app",
+                image="app:1",
+                ready=container_state == "running",
+                state=container_state,
+                restart_count=restarts,
+                reason=container_reason,
+                message=None,
+                started_at="2026-01-01T00:00:00Z",
+            )
+        ],
+    )
+
+
+def _node(name: str, status: str = "Ready") -> Node:
+    return Node(
+        name=name, status=status, roles=(), kubelet_version="v1.30",
+        os_image="linux", cpu_capacity="1", memory_capacity="1Gi",
+        cpu_allocatable="1", memory_allocatable="1Gi", pod_count=3,
+        age_seconds=100,
+    )
+
+
+def _event(reason: str = "OOMKilled", name: str = "p1") -> K8sEvent:
+    return K8sEvent(
+        name=name, namespace="ns", type="Warning", reason=reason,
+        message="the container was killed", involved_kind="Pod",
+        involved_name=name, count=1, first_seen="2026-01-01T00:00:00Z",
+        last_seen="2026-01-01T00:10:00Z",
+    )
+
+
+class _Repo:
+    """A K8s port stand-in. Each piece can be made to fail on its own —
+    that is the point: a snapshot must survive one permission cut."""
+
+    def __init__(self, pods=None, nodes=None, events=None,
+                 nodes_error=None, events_error=None) -> None:
+        self.pods = pods if pods is not None else []
+        self.nodes = nodes if nodes is not None else []
+        self.events = events if events is not None else []
+        self.nodes_error = nodes_error
+        self.events_error = events_error
+
+    async def list_pods(self, cluster, namespace, label_selector, search, status):
+        return list(self.pods)
+
+    async def list_nodes(self, cluster):
+        if self.nodes_error:
+            raise self.nodes_error
+        return list(self.nodes)
+
+    async def list_events(self, cluster, namespace, involved_name, limit):
+        if self.events_error:
+            raise self.events_error
+        return list(self.events)
+
+
+def _build(repo: _Repo):
+    return asyncio.run(ClusterContextBuilder(repo).build("c1", "ns", "pods"))
+
+
+def test_a_broken_container_is_counted_as_broken_not_as_running():
+    """phase 还是 Running，但容器已经报错 —— 判定桶说「坏了」。
+
+    裸 phase 会把它算成 running，模型于是从「一切正常」的前提出发。
+    """
+    repo = _Repo(pods=[
+        _pod("healthy"),
+        _pod("broken", container_state="waiting", container_reason="CrashLoopBackOff"),
+    ])
+    ctx = _build(repo)
+    assert ctx.error_pods == 1
+    assert ctx.warning_pods == 0
+    assert ctx.running == 2  # 裸 phase 的口径 —— 两份口径都在快照里
+    # 但「坏了」那一栏必须说 1。
+    assert "broken=1" in ctx.to_prompt()
+
+
+def test_noisy_restarts_count_as_needing_attention():
+    repo = _Repo(pods=[_pod("noisy", restarts=284)])
+    ctx = _build(repo)
+    assert ctx.warning_pods == 1
+    assert "needs_attention=1" in ctx.to_prompt()
+
+
+def test_reading_the_node_list_is_not_being_read_as_zero_nodes():
+    """节点读不到 → 说「读不到」，不是「0 个节点」。
+
+    「0 个节点」是一个关于集群的断言，而模型会照着它回答「这个集群没有
+    节点」。读不到是关于**权限**的事实 —— 两件事不能互相冒充。
+    """
+    repo = _Repo(nodes=[_node("n1")], nodes_error=PermissionError("no access"))
+    ctx = _build(repo)
+    assert ctx.nodes_total is None, "读不到被写成了 0"
+    assert ctx.nodes_ready is None
+    prompt = ctx.to_prompt()
+    assert "ready=unavailable" in prompt
+    assert "ready=0/0" not in prompt
+    # 而且要明说它读不到、为什么。
+    assert "Not available" in prompt
+    assert "node list" in prompt
+
+
+def test_events_that_cannot_be_read_are_not_reported_as_zero():
+    repo = _Repo(events=[_event()], events_error=PermissionError("no access"))
+    ctx = _build(repo)
+    assert ctx.warning_events is None
+    assert "warning events" in ctx.to_prompt()
+
+
+def test_the_pods_named_in_the_snapshot_are_the_ones_that_need_attention():
+    repo = _Repo(pods=[
+        _pod("fine"),
+        _pod("broken", container_state="waiting", container_reason="CrashLoopBackOff"),
+    ])
+    ctx = _build(repo)
+    assert [p.split()[0] for p in ctx.pods] == ["ns/broken"]
+    # 健康的那个不该被点名 —— 答案里只有这些名字会被链接化。
+    assert not any(p.startswith("ns/fine") for p in ctx.pods)
+
+
+def test_the_snapshot_says_which_namespace_it_is_about():
+    """上下文里写的命名空间必须和统计的口径一致。
+
+    以前前端取的是全集群的统计，却把「命名空间」写成当前选中的那个 ——
+    于是模型拿到「Namespace: kube-system」和一份全集群的清单。
+    """
+    ctx = asyncio.run(
+        ClusterContextBuilder(_Repo(pods=[_pod("p")])).build("c1", "kube-system", "pods")
+    )
+    assert ctx.namespace == "kube-system"
+    assert "# Namespace: kube-system" in ctx.to_prompt()
+
+
+def test_a_failing_pod_list_fails_the_whole_snapshot():
+    """Pod 读不到 = 整份快照读不到。
+
+    其它几项可以单独降级（读不到就说读不到），但 Pod 是这份快照的核心 ——
+    没有它，剩下的数字（节点数、告警数）会让模型回答一个跟 Pod 无关的
+    集群问题。
+    """
+    repo = _Repo(nodes=[_node("n1")])
+    repo_pods_error = PermissionError("no access")
+
+    class _Failing(_Repo):
+        async def list_pods(self, cluster, namespace, label_selector, search, status):
+            raise repo_pods_error
+
+    with pytest.raises(PermissionError):
+        _build(_Failing())

@@ -45,6 +45,9 @@ class FakeK8s:
                      last_seen=datetime.now(timezone.utc).isoformat()),
         ]
         self.log_lines = ["INFO x", "ERROR y", "DEBUG z"]
+        # What the last `read_logs` was asked for — the endpoint test
+        # asserts the `previous` flag actually reaches the read path.
+        self.last_previous = False
 
     async def list_clusters(self):
         return []
@@ -67,7 +70,8 @@ class FakeK8s:
     async def list_nodes(self, cluster):
         return self.nodes
 
-    async def read_logs(self, ref, container, tail_lines, since):
+    async def read_logs(self, ref, container, tail_lines, since, previous=False):
+        self.last_previous = previous
         if since:
             # honour the adapter contract: garbage `since` raises ValueError
             from app.infrastructure.k8s.adapter import _since_to_seconds
@@ -107,13 +111,20 @@ class FakeAIProviderRepo:
         self._store[pid] = replace(self._store[pid], enabled=False)
         return self._store[pid]
 
+    # The last request the fake provider received. Tests assert on it:
+    # a provider that answers "diagnostic for p1" regardless of the request
+    # cannot tell whether the evidence actually reached the prompt.
+    last_request = None
+
     async def analyze(self, cfg, req):
+        FakeAIProviderRepo.last_request = req
         return AIAnalysisResult(
             answer=f"diagnostic for {req.pod_ref.name}",
             model=cfg.model, latency_ms=12, input_tokens=5, output_tokens=3,
         )
 
     async def stream_analyze(self, cfg, req):
+        FakeAIProviderRepo.last_request = req
         # Mirrors a provider's token-by-token delivery.
         for piece in ("diagnostic ", "for ", req.pod_ref.name or "the cluster"):
             yield piece
@@ -270,51 +281,74 @@ def test_ai_provider_create_and_analyze(client):
     assert out["model"] == "gpt-4o-mini"
 
 
-def test_ai_ask_answers_from_the_context(client):
-    """The cluster-level question carries its own snapshot."""
-    r = client.post("/api/v1/ai/providers", json={
-        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
-        "api_key": "sk-abc", "is_default": True,
-    })
-    assert r.status_code == 201
+def test_ai_analyze_answers_from_a_context_block(client):
+    """带着证据提问：context 通路。
 
-    r2 = client.post("/api/v1/ai/ask", json={
-        "provider_id": 1,
-        "question": "which pod is restarting?",
-        "context": "# Cluster: demo\ntotal=287 running=258",
-    })
-    assert r2.status_code == 200
-    out = r2.json()
-    assert "diagnostic" in out["answer"]
-    assert out["model"] == "gpt-4o-mini"
-
-
-def test_ai_ask_stream_emits_the_answer_as_it_arrives(client):
-    """The streaming route delivers the text in pieces, not in one blob.
-
-    A cluster-level question takes the model tens of seconds; a spinner
-    for that long is indistinguishable from a hang.
+    集群级提问已下线，但「带证据提问」这条通路还在 —— 事件原文就走它。
     """
     client.post("/api/v1/ai/providers", json={
         "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
         "api_key": "sk-abc", "is_default": True,
     })
 
-    with client.stream("POST", "/api/v1/ai/ask/stream", json={
+    r2 = client.post("/api/v1/ai/analyze/default/p1", json={
         "provider_id": 1,
-        "question": "which pod is restarting?",
-        "context": "# Cluster: demo\ntotal=287 running=258",
+        "question": "these events say what?",
+        "context": "# Events: 1\n- Warning OOMKilled: the container was killed",
+        "context_is_user_supplied": True,
+    })
+    assert r2.status_code == 200
+    out = r2.json()
+    assert "diagnostic" in out["answer"]
+    assert out["model"] == "gpt-4o-mini"
+
+    # **证据真的到了模型那里。**
+    #
+    # 以前这条断言只查返回体，而 fake provider 无论收到什么都回一句
+    # "diagnostic for p1" —— 于是「路由把 context 丢了」这种回归完全查
+    # 不出来：答案照样 200，照样有内容，只是模型什么都没看见。
+    req = FakeAIProviderRepo.last_request
+    assert req is not None
+    assert req.context == "# Events: 1\n- Warning OOMKilled: the container was killed"
+    # 自带的证据必须被标成「读者带来的数据」，而不是核实过的集群状态。
+    assert req.context_is_user_supplied is True
+
+
+def test_ai_analyze_stream_emits_the_answer_as_it_arrives(client):
+    """The streaming route delivers the text in pieces, not in one blob.
+
+    A 500-line analysis regularly runs past the provider's hard timeout;
+    streamed, the reader keeps what the model already wrote.
+    """
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+
+    with client.stream("POST", "/api/v1/ai/analyze/default/p1/stream", json={
+        "provider_id": 1,
+        "question": "these events say what?",
+        "context": "# Events: 1\n- Warning OOMKilled: the container was killed",
+        "context_is_user_supplied": True,
     }) as resp:
         assert resp.status_code == 200
         assert "text/event-stream" in resp.headers.get("content-type", "")
         body = "".join(resp.iter_text())
-
     assert "event: delta" in body
-    assert "diagnostic" in body
     assert "event: done" in body
 
+    # The streaming route must carry the evidence to the model too.
+    #
+    # The non-streaming route has the same assertion; without it, a
+    # regression that drops `context` on the streaming path (the path the
+    # panel actually uses) passes the whole suite.
+    req = FakeAIProviderRepo.last_request
+    assert req is not None
+    assert req.context == "# Events: 1\n- Warning OOMKilled: the container was killed"
+    assert req.context_is_user_supplied is True
 
-def test_ai_ask_stream_rejects_a_disabled_provider_before_the_response(client):
+
+def test_ai_analyze_stream_rejects_a_disabled_provider_before_the_response(client):
     """A bad provider is a 400, not a stream that dies halfway through."""
     r = client.post("/api/v1/ai/providers", json={
         "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
@@ -323,21 +357,20 @@ def test_ai_ask_stream_rejects_a_disabled_provider_before_the_response(client):
     })
     assert r.status_code == 201
 
-    r2 = client.post("/api/v1/ai/ask/stream", json={
+    r2 = client.post("/api/v1/ai/analyze/default/p1/stream", json={
         "provider_id": 1,
-        "question": "which pod is restarting?",
-        "context": "# Cluster: demo\ntotal=287 running=258",
+        "question": "these events say what?",
+        "context": "# Events: 1\n- Warning OOMKilled: the container was killed",
     })
     assert r2.status_code == 400
 
 
-def test_ai_ask_rejects_an_empty_context(client):
-    """An empty context must not reach the model.
+def test_ai_analyze_rejects_a_request_with_no_evidence(client):
+    """没有证据就不能问 —— 那样模型只能凭问题里的字编答案。
 
-    The provider picks its prompt by whether a context is present, so an
-    empty one would fall through to the POD log-analysis prompt and the
-    model would answer a cluster question from zero log lines — a
-    confident, fabricated answer.
+    两份证据都空时，provider 会按「没有 context」的分支走，于是模型
+    收到一个空日志片段，问题里的字就是它仅有的依据 —— 那正是关于集群的
+    假事实。所以路由要在发出请求前拒掉。
     """
     r = client.post("/api/v1/ai/providers", json={
         "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
@@ -345,10 +378,20 @@ def test_ai_ask_rejects_an_empty_context(client):
     })
     assert r.status_code == 201
 
-    r2 = client.post("/api/v1/ai/ask", json={
-        "provider_id": 1, "question": "which pod is restarting?", "context": "",
+    r2 = client.post("/api/v1/ai/analyze/default/p1", json={
+        "provider_id": 1, "question": "which pod is restarting?",
+        "log_lines": [], "context": "",
     })
     assert r2.status_code in (400, 422)
+
+
+def test_the_cluster_ask_endpoints_are_gone(client):
+    """集群级提问已下线，两个端点都不该再存在。"""
+    for path in ("/api/v1/ai/ask", "/api/v1/ai/ask/stream"):
+        r = client.post(path, json={
+            "provider_id": 1, "question": "q", "context": "c",
+        })
+        assert r.status_code in (404, 405), path
 
 
 def test_ai_single_active_enforced(client):

@@ -124,7 +124,8 @@ test.describe('perf tripwires', () => {
 
   test('a streamed AI answer is flushed per frame, not per delta', async ({ page }) => {
     await installApiMocks(page)
-    await page.route(/\/api\/v1\/ai\/ask\/stream(\?.*)?$/, (route) =>
+    // 集群级提问下线后，分析走的是 `/ai/analyze/.../stream`。
+    await page.route(/\/api\/v1\/ai\/analyze\/.*/, (route) =>
       route.fulfill({
         status: 200,
         contentType: 'text/event-stream',
@@ -132,12 +133,13 @@ test.describe('perf tripwires', () => {
       }),
     )
     await page.goto('/pods/default/webapp-001')
-    await page.getByRole('button', { name: /问 AI|Ask AI/ }).click()
-    const box = page.locator('#ai-question')
+    await page.getByRole('button', { name: /AI 分析|AI Analyze/ }).click()
+    const box = page.locator('#ai-analyze-question')
     await expect(box).toBeVisible()
     await box.fill('哪个 Pod 在反复重启？')
     await watchLongTasks(page)
-    await page.getByRole('button', { name: /提问|Ask/ }).click()
+    // 面板里的提交按钮（不是页面上那个「AI 分析」入口）。
+    await page.getByRole('button', { name: '分析', exact: true }).click()
     await page.waitForTimeout(5000)
     // 合批之前实测 674ms —— 每个 delta 都重解析整篇 markdown。
     expect(await worstLongTask(page)).toBeLessThan(500)

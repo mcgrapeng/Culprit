@@ -26,7 +26,7 @@ vi.mock('@/stores/cluster', () => ({ useClusterStore: () => clusterState }))
 
 // mount 只挂 i18n（不装 Pinia），而 DashboardView 读了 `useAiStore()`。
 vi.mock('@/stores/ai', () => ({
-  useAiStore: () => ({ open: false, openAsk: vi.fn(), openAnalyze: vi.fn(), close: vi.fn() }),
+  useAiStore: () => ({ open: false, openAnalyze: vi.fn(), close: vi.fn() }),
 }))
 
 vi.mock('@/api/endpoints', () => ({

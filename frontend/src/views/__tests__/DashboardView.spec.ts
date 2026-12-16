@@ -29,7 +29,7 @@ vi.mock('@/stores/cluster', async () => {
 // 这些用例不装 Pinia（mount 只挂 i18n），而 DashboardView 现在读了
 // `useAiStore()` —— 不 mock 的话 `getActivePinia()` 直接抛。
 vi.mock('@/stores/ai', () => ({
-  useAiStore: () => ({ open: false, openAsk: vi.fn(), openAnalyze: vi.fn(), close: vi.fn() }),
+  useAiStore: () => ({ open: false, openAnalyze: vi.fn(), close: vi.fn() }),
 }))
 
 /**

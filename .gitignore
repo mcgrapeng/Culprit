@@ -109,6 +109,11 @@ known_hosts
 authorized_keys
 # Kubernetes / cloud client config & secrets
 kubeconfig*
+# The FDE on-site deployment directory: the customer's cluster credentials
+# land here (see DEPLOY.md). The kubeconfig itself is already covered by
+# the `kubeconfig*` rule above; this keeps the whole directory out of the
+# repository so a stray file next to it cannot leak either.
+deploy/
 .kube/
 .aws/
 .gcloud/

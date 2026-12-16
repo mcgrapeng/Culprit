@@ -48,17 +48,21 @@ describe('流式终止帧', () => {
   it('见到 done 正常收场', async () => {
     stubFetch([DELTA, DONE])
     const onDelta = vi.fn()
-    await expect(aiApi.askStream(1, 'q', 'ctx', onDelta)).resolves.toBeUndefined()
+    await expect(
+      aiApi.analyzeStream('c', 'ns', 'pod', 1, ['l1'], 'q', '', onDelta),
+    ).resolves.toBeUndefined()
     expect(onDelta).toHaveBeenCalledWith('半截答案')
   })
 
   it('干净结束但没有 done —— 截断，抛 TruncatedStreamError', async () => {
     stubFetch([DELTA])
     const onDelta = vi.fn()
-    const err = await aiApi.askStream(1, 'q', 'ctx', onDelta).then(
-      () => null,
-      (e: unknown) => e as Error,
-    )
+    const err = await aiApi
+      .analyzeStream('c', 'ns', 'pod', 1, ['l1'], 'q', '', onDelta)
+      .then(
+        () => null,
+        (e: unknown) => e as Error,
+      )
     expect(err, '没抛 —— 截断被当成完整答案了').not.toBeNull()
     expect(err!.name).toBe('TruncatedStreamError')
     expect(err).toBeInstanceOf(TruncatedStreamError)
@@ -68,18 +72,20 @@ describe('流式终止帧', () => {
 
   it('error 帧按后端的那句话抛，不算截断', async () => {
     stubFetch([DELTA, ERR])
-    const err = await aiApi.askStream(1, 'q', 'ctx', vi.fn()).then(
-      () => null,
-      (e: unknown) => e as Error,
-    )
+    const err = await aiApi
+      .analyzeStream('c', 'ns', 'pod', 1, ['l1'], 'q', '', vi.fn())
+      .then(
+        () => null,
+        (e: unknown) => e as Error,
+      )
     expect(err!.message).toBe('模型调用失败')
     expect(err!.name).not.toBe('TruncatedStreamError')
   })
 
-  it('analyzeStream 同一套判定', async () => {
+  it('带 context 的那次走同一套判定', async () => {
     stubFetch([DELTA])
     const err = await aiApi
-      .analyzeStream('c', 'ns', 'pod', 1, ['l1'], 'q', '', vi.fn())
+      .analyzeStream('c', 'ns', 'pod', 1, [], 'q', '', vi.fn(), undefined, 'ctx', true)
       .then(() => null, (e: unknown) => e as Error)
     expect(err!.name).toBe('TruncatedStreamError')
   })

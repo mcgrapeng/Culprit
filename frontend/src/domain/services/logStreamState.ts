@@ -18,6 +18,9 @@
  *   paused         读者自己按了暂停（`streaming === false` 且没有失败）
  *   disconnected   流断了 —— 读者没按，是工具断了。重试能恢复
  *   denied         没权限读。重试不会授予权限，所以没有「重试」按钮
+ *   no-previous    要看上一个实例，而它不存在（容器从没重启过）。
+ *                  这不是失败：读者要做的不是「重试」，而是「接受它没崩过，
+ *                  然后回去看当前实例」。
  *
  * `denied` 排在 `disconnected` 前面：403 时后端给的是权限原因，而「连接已
  * 断开」会把读者引去查网络 —— 方向是错的（usePodLogs 的 end/error 分支里
@@ -29,6 +32,7 @@ export type LogStreamState =
   | 'paused'
   | 'disconnected'
   | 'denied'
+  | 'no-previous'
 
 export interface LogStreamInputs {
   /** 父组件持有的流开关（与 usePodLogs 共享）。 */
@@ -37,6 +41,14 @@ export interface LogStreamInputs {
   error: string | null
   /** 403 时缺哪个权限；null = 不是权限问题。 */
   errorPermission: string | null
+  /**
+   * 要读的上一个实例不存在（容器从没重启过）。
+   *
+   * 它是一个**事实**，不是一次故障：集群好好的，Pod 好好的，只是没有
+   * 崩溃前的现场可看。所以它排在 `disconnected` 前面 —— 否则读者会看到
+   * 「连接已断开」，然后去查一个根本没断的东西。
+   */
+  noPreviousInstance?: boolean
 }
 
 /**
@@ -44,12 +56,14 @@ export interface LogStreamInputs {
  *
  * 顺序即优先级，每一条都对应 DESIGN.md 的一条规则：
  *   1. 有 `errorPermission` → `denied`（重试不会授予权限，不能说成「断开」）
- *   2. 有 `error`           → `disconnected`（读者没按暂停，是流断了）
- *   3. `streaming`          → `live`
- *   4. 否则                 → `paused`（读者自己按的）
+ *   2. `noPreviousInstance` → `no-previous`（没崩过 ≠ 断流）
+ *   3. 有 `error`           → `disconnected`（读者没按暂停，是流断了）
+ *   4. `streaming`          → `live`
+ *   5. 否则                 → `paused`（读者自己按的）
  */
 export function logStreamState(input: LogStreamInputs): LogStreamState {
   if (input.errorPermission) return 'denied'
+  if (input.noPreviousInstance) return 'no-previous'
   if (input.error) return 'disconnected'
   return input.streaming ? 'live' : 'paused'
 }
@@ -61,6 +75,9 @@ export function logStreamState(input: LogStreamInputs): LogStreamState {
  * 『重试』按钮」—— 而这条规则在模板里散成三处 `v-if="!errorPermission"`
  * （错误条、失败空态、…）。收成一个函数之后，漏掉一处的代价是一次类型检查
  * 而不是一次线上事故。
+ *
+ * 「没有上一轮」同样没有：再读一次还是那一个没有 —— 它是个事实，不是
+ * 一次可重试的失败。
  */
 export function canRetry(state: LogStreamState): boolean {
   return state === 'disconnected'

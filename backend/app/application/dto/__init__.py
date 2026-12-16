@@ -21,7 +21,11 @@ from app.application.dto.clusters import (
 )
 from app.application.dto.events import EventOut
 from app.application.dto.favorites import FavoriteCreate, FavoriteOut
-from app.application.dto.logs import LogHistoryOut, LogStreamParams
+from app.application.dto.logs import (
+    HistorySearchOut,
+    LogHistoryOut,
+    LogStreamParams,
+)
 from app.application.dto.pods import ContainerOut, PodFacetsOut, PodListOut, PodOut
 from app.application.dto.permissions import (
     MeOut,
@@ -33,8 +37,9 @@ from app.application.dto.permissions import (
 )
 from app.application.dto.ai import (
     AIAnalyzeIn,
-    AIAskIn,
     AIAnalyzeOut,
+    AIContextOut,
+    AINodeContextOut,
     AIProviderIn,
     AIProviderOut,
 )
@@ -51,11 +56,13 @@ __all__ = [
     "EventOut",
     "LogStreamParams",
     "LogHistoryOut",
+    "HistorySearchOut",
     "FavoriteCreate",
     "FavoriteOut",
     "AIAnalyzeIn",
-    "AIAskIn",
     "AIAnalyzeOut",
+    "AIContextOut",
+    "AINodeContextOut",
     "AIProviderIn",
     "AIProviderOut",
     "ClusterSelectIn",

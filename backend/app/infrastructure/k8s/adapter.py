@@ -19,6 +19,8 @@ from typing import Deque, Iterator, Optional
 from fastapi.concurrency import run_in_threadpool
 from kubernetes.client.exceptions import ApiException
 
+from app.domain.services.no_previous_instance import NoPreviousInstanceError
+
 # Follow-stream tuning. See KubernetesRepository.stream_logs for why each of
 # these exists — the numbers are measured against a real apiserver, not guessed.
 #
@@ -120,6 +122,29 @@ def _container_names(api, ref: ResourceRef, timeout: float) -> list[str]:
     names = [c.name for c in (getattr(spec, "containers", None) or [])]
     names += [c.name for c in (getattr(spec, "init_containers", None) or [])]
     return [n for n in names if n]
+
+
+def _pod_is_ready(pod) -> bool:
+    """这个 Pod 的容器是不是都就绪了。
+
+    用**容器状态**而不是 Pod 的 `phase`：一个 phase 仍是 Running 但容器
+    反复崩的 Pod（CrashLoopBackOff）在 phase 上看不出来，而它显然是
+    「没就绪」。这与 `pod_verdict.py` 的口径一致 —— 同一个 Pod 在判定桶
+    与节点计数里不能一个说红一个说绿。
+
+    读不到状态时返回 True —— **不是 False**。原因：读不到时把它算成
+    「没就绪」会让节点页说「这个节点上有 N 个 Pod 没起来」，而真相是
+    「我们没读到状态」。宁可少算，不可多说。
+    """
+    statuses = getattr(getattr(pod, "status", None), "container_statuses", None)
+    if not statuses:
+        # 没有 containerStatuses（Pod 刚创建、或权限不足）—— 读不到。
+        return True
+    for cs in statuses:
+        ready = getattr(cs, "ready", None)
+        if ready is False:
+            return False
+    return True
 
 
 def _decode_sdk_log_content(value: object) -> str:
@@ -290,9 +315,21 @@ class KubernetesAdapter(K8sRepositoryPort):
         if isinstance(nodes, BaseException):
             raise nodes
         pod_count: dict[str, int] = {}
+        # 每个节点上**没就绪**的 Pod 数。
+        #
+        # 「这个节点上有几个 Pod 没跑起来」是节点健康最直接的信号之一 ——
+        # 而 Ready condition 说的是**节点自己**（kubelet 能不能连上），
+        # 不是节点上的负载。一个 Ready 的节点上跑着 12 个 CrashLoop 的
+        # Pod，在节点页上仍然是绿的。
+        not_ready_pod_count: dict[str, int] = {}
         for p in ([] if isinstance(pods, BaseException) else pods.items):
-            if p.spec.node_name:
-                pod_count[p.spec.node_name] = pod_count.get(p.spec.node_name, 0) + 1
+            if not p.spec.node_name:
+                continue
+            pod_count[p.spec.node_name] = pod_count.get(p.spec.node_name, 0) + 1
+            if not _pod_is_ready(p):
+                not_ready_pod_count[p.spec.node_name] = (
+                    not_ready_pod_count.get(p.spec.node_name, 0) + 1
+                )
         # ponytail: 节点列表为空，但 pod 明明跑在某些节点上 —— 那不是
         # 「集群没有节点」，是节点列表被裁掉了。
         #
@@ -319,12 +356,18 @@ class KubernetesAdapter(K8sRepositoryPort):
                 reason="Forbidden",
                 http_resp=None,
             )
-        return map_nodes_batch(nodes.items, pod_count_by_node=pod_count, cluster=ctx)
+        return map_nodes_batch(
+            nodes.items,
+            pod_count_by_node=pod_count,
+            not_ready_pod_count_by_node=not_ready_pod_count,
+            cluster=ctx,
+        )
 
     # ── logs ─────────────────────────────────────────────────
     async def read_logs(
         self, ref: ResourceRef, container: Optional[str],
         tail_lines: int, since: Optional[str],
+        previous: bool = False,
     ) -> list[LogEntry]:
         api, _ = self._pool.get(self._session_token, self._kubeconfig_path, ref.cluster or None)
         # ponytail: 没有指定容器时，读这个 Pod 的全部容器。
@@ -345,7 +388,9 @@ class KubernetesAdapter(K8sRepositoryPort):
             return []
         entries: list[LogEntry] = []
         for name in targets:
-            entries.extend(await self._read_logs_from(api, ref, name, tail_lines, since))
+            entries.extend(
+                await self._read_logs_from(api, ref, name, tail_lines, since, previous)
+            )
         # 合并之后按时间排序。tail_lines 是**每个容器**的尾行数，和
         # `kubectl logs --all-containers --tail=N` 一个口径 —— 按整个 Pod
         # 裁一刀的话，安静容器的日志会被话痨容器挤掉，切到那个容器的页签
@@ -356,6 +401,7 @@ class KubernetesAdapter(K8sRepositoryPort):
     async def _read_logs_from(
         self, api, ref: ResourceRef, container: str,
         tail_lines: int, since: Optional[str],
+        previous: bool = False,
     ) -> list[LogEntry]:
         kw = {
             "name": ref.name, "namespace": ref.namespace,
@@ -371,6 +417,17 @@ class KubernetesAdapter(K8sRepositoryPort):
         kw["timestamps"] = True
         if since:
             kw["since_seconds"] = _since_to_seconds(since)
+        # 崩溃**前**的日志 —— `kubectl logs --previous` 的那份。
+        #
+        # 这是 OOMKilled 的唯一证据：容器被内核杀掉时，kubelet 记下的是
+        # 「进程死了」，而「为什么死」写在**上一个**实例的输出里（内存
+        # 分配失败、cgroup OOM 前的最后几行）。当前实例的日志里那些行
+        # 根本不存在 —— 重启把它们换掉了。
+        #
+        # 零新增依赖：apiserver 本身就支持（CoreV1Api.read_namespaced_pod_log
+        # 有 previous 参数），只是没人传。
+        if previous:
+            kw["previous"] = True
         try:
             content = await run_in_threadpool(
                 lambda: api.read_namespaced_pod_log(**kw)
@@ -381,6 +438,19 @@ class KubernetesAdapter(K8sRepositoryPort):
             content = await run_in_threadpool(
                 lambda: api.read_namespaced_pod_log(**kw)
             )
+        except ApiException as e:
+            # `previous=true` on a container that never restarted gets a 400
+            # from the apiserver ("previous terminated container not found").
+            # That is NOT "the pod is gone" — the pod is right there, it just
+            # has no earlier instance to read. The route maps 400 to
+            # "Pod 或容器不存在", which sends the reader hunting for a deleted
+            # object that is very much alive.
+            #
+            # So the distinction is made HERE, where the request that caused
+            # it is still known, and the route can answer it honestly.
+            if previous and e.status == 400:
+                raise NoPreviousInstanceError(container) from e
+            raise
         content = _decode_sdk_log_content(content)
         # `timestamps=True` means every line arrives prefixed with its RFC3339
         # stamp. Split it off here rather than leaving it in `content`: the

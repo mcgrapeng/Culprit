@@ -270,11 +270,12 @@ variable: switching models is a UI action, no restart, no rebuild. The API key
 is encrypted at rest; the key lives in `SECRET_KEY` or a generated
 `data/.secret_key`.
 
-Open the panel with `⌘J` from anywhere, or the bot button on a pod. Two modes,
-one panel:
+The panel opens from the bot button on a pod, or from a node card. There is
+no global shortcut and no cluster-wide entry: a question needs evidence, and
+the evidence lives where the question is.
 
-- **Ask** — a cluster-level question, answered from a compact snapshot of the cluster. The panel shows you the snapshot before it sends it.
-- **Analyze** — a pod's last 100 / 200 / 500 log lines. You choose how much to send; the panel says how many lines and characters that is, and where they are going.
+- **Analyze a pod** — its last 100 / 200 / 500 log lines. You choose how much to send; the panel says how many lines and characters that is, and where they are going.
+- **Analyze a node** — its facts: status, why it is not ready, resource pressure, CPU/memory headroom, pod density. The backend assembles that list from the same verdict the node page reads, so the reader and the model see the same thing.
 
 **You decide what the analysis sees.** By default it is the filtered view you opened
 it with; as you refine filters (level / container / trace / time window) the excerpt
@@ -282,8 +283,7 @@ follows. Select lines and it is only those lines. Leave the question empty for t
 default root-cause pass, or ask about a time window, one error, one trace.
 
 The events tab has its own **Ask AI about these events** entry: the event stream
-(reason / message / count / time) is sent as context, never mixed with the cluster
-snapshot.
+(reason / message / count / time) is sent as context, never mixed with log lines.
 
 Analysis streams: the answer appears as it is written, and what was already written
 survives a timeout or a dropped connection.
@@ -406,7 +406,6 @@ CSS · shadcn-vue · Pinia · axios. Tests: pytest · Vitest · Playwright · ax
 | Keys | Does |
 |---|---|
 | `⌘K` / `Ctrl+K` | Command palette — pages, pods, actions |
-| `⌘J` / `Ctrl+J` | Ask Culprit, from any page |
 | `g d` `g p` `g n` `g e` `g f` | Overview · Pods · Nodes · Events · Favorites |
 | `?` | The shortcuts panel |
 | `f` `/` | Focus the log search |
@@ -473,9 +472,19 @@ API. Favourites are written to Culprit's own database.
 <details>
 <summary><b>Is there a Docker image?</b></summary>
 
-Not yet — Helm chart and single-binary mode are next on the roadmap. Run the
-single process directly after a frontend build: `bash scripts/start.sh --prod`
-(or `python -m app.server` once `frontend/dist` exists). See [Quick start](#quick-start).
+Yes — **one image** serving both the backend and the frontend, in a single
+process on a single port:
+
+```bash
+cp .env.example .env && $EDITOR .env   # set API_TOKEN and the kubeconfig path
+docker compose up -d
+```
+
+Non-root, the kubeconfig mounted read-only, a healthcheck and graceful
+shutdown. The full on-site steps are in [DEPLOY.md](DEPLOY.md).
+
+Local development is unchanged: `bash scripts/start.sh` (or `--prod` for the
+single-process mode). A Helm chart is still on the roadmap.
 
 </details>
 

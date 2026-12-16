@@ -10,8 +10,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from kubernetes.client.exceptions import ApiException
 from sse_starlette.sse import EventSourceResponse
 
-from app.application.dto import LogHistoryOut
+from app.application.dto import HistorySearchOut, LogHistoryOut
+from app.application.use_cases.history_logs import HistoryUseCases
 from app.application.use_cases.logs import LogUseCases
+from app.domain.services.no_previous_instance import NoPreviousInstanceError
 from app.domain.value_objects.primitives import ResourceRef
 from starlette.background import BackgroundTask
 
@@ -20,6 +22,7 @@ from app.infrastructure.auth.session import Session
 from app.infrastructure.logging import get_logger
 from app.interface.api.v1.dependencies import (
     current_session,
+    history_uc,
     log_uc,
     require_permission,
 )
@@ -110,15 +113,42 @@ async def read_history(
     since: Optional[str] = Query(
         default=None, description="ISO timestamp or short form like 5m / 1h / 7d",
     ),
+    previous: bool = Query(
+        default=False,
+        description="读上一个实例（崩溃前）的日志 —— kubectl logs --previous",
+    ),
     uc: LogUseCases = Depends(log_uc),
 ) -> LogHistoryOut:
+    """历史日志。
+
+    `previous=true` 读的是**上一个实例**的输出（崩溃前那一轮）——
+    `kubectl logs --previous` 的那份。OOMKilled 的根因证据在那里面：
+    当前实例的日志是重启后的新输出，崩溃现场已经被换掉了。
+
+    权限不变（`pods.logs`）：崩溃前的日志同样是日志。
+    """
     try:
         items = await uc.read_history(
             ResourceRef(cluster=context or "", namespace=namespace, kind="Pod", name=name),
-            container, tail_lines, since,
+            container, tail_lines, since, previous,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except NoPreviousInstanceError as e:
+        # 404 而不是 400：请求的资源（这个容器）确实没有可读的那份日志，
+        # 但和「Pod 被删了」要分开说 —— 前者只需要换一个动作（换个实例看，
+        # 或者接受「它没崩过」），后者要去找 Pod 为什么不见了。
+        #
+        # `code` 让前端能本地化这句话：界面上要出现的是读者自己的语言，
+        # 而不是后端写死的中文。
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "no_previous_instance",
+                "message": "这个容器没有上一个实例的日志 —— 它从未重启过，"
+                           "所以没有崩溃前的现场可看",
+            },
+        ) from e
     except ApiException as e:
         # ponytail: apiserver 的 404/400 是「Pod 或容器不在了」，不是
         # 服务器故障。之前这里只有 ValueError 一个出口，ApiException 直接
@@ -137,6 +167,46 @@ async def read_history(
             status_code=502, detail="读取容器日志失败，apiserver 没有正常响应",
         ) from e
     return LogHistoryOut(total=len(items), items=items)
+
+
+@router.get(
+    "/logs/history",
+    response_model=HistorySearchOut,
+    dependencies=[Depends(require_permission("pods.logs"))],
+)
+async def search_history(
+    namespace: str = Query(..., min_length=1, max_length=253),
+    pod: Optional[str] = Query(default=None, max_length=253),
+    container: Optional[str] = Query(default=None, max_length=253),
+    since: Optional[str] = Query(
+        default=None, description="ISO timestamp or short form like 5m / 1h / 7d",
+    ),
+    until: Optional[str] = Query(default=None, description="ISO timestamp"),
+    keyword: Optional[str] = Query(default=None, max_length=200),
+    limit: int = Query(default=500, ge=1, le=5000),
+    uc: HistoryUseCases = Depends(history_uc),
+) -> HistorySearchOut:
+    """跨 Pod 的历史日志检索。
+
+    **这是可选能力的可选面。** 没配置历史日志后端时，这个接口仍然
+    存在、仍然返回 200，但 `available` 是 False 且带一句人话说明为什么 ——
+    而不是 `total=0`。零条与「没查」是两件事。
+
+    跨 Pod 检索是这里的核心：apiserver 只知道一个 Pod 的当前实例（加上
+    `--previous` 的上一轮），而历史后端知道整个命名空间里所有 Pod 留下
+    的所有行 —— 包括早就不在容器里的那些。
+
+    权限不变（`pods.logs`）：历史日志同样是日志。
+    """
+    return await uc.search(
+        namespace=namespace,
+        pod=pod,
+        container=container,
+        since=since,
+        until=until,
+        keyword=keyword,
+        limit=limit,
+    )
 
 
 @router.get(

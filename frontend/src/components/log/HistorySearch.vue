@@ -1,0 +1,208 @@
+<script setup lang="ts">
+/**
+ * 跨 Pod 的历史日志检索。
+ *
+ * ## 为什么它是「可选」的
+ *
+ * 后端没配历史日志后端时，这个面板仍然存在、仍然能用 —— 它会说
+ * 「历史检索不可用：没有配置历史日志后端」，而**不是**给一个空列表。
+ *
+ * 那个区别是本组件存在的全部理由：空列表会被读成「这个命名空间从来没
+ * 出过事」，而真相是「我们没有那条通路」。值班的人会据此认定「没问题」。
+ *
+ * ## 能力是能力，结果是结果
+ *
+ * `available` 与 `total` 分开报。后端挂了 → `available: false` 且带一句
+ * 人话原因；查过了确实没有 → `available: true, total: 0`。
+ */
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { Search, Loader2, History, AlertTriangle } from '@lucide/vue'
+
+import { logsApi } from '@/api/endpoints'
+import type { HistorySearchOut, LogLineOut } from '@/api/types'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { isFetchNetworkError, readApiError } from '@/lib/apiError'
+
+const props = withDefaults(defineProps<{
+  namespace: string
+  /** 预填的 Pod 名（从 Pod 详情页进来时）。空 = 整个命名空间。 */
+  pod?: string | null
+  /** 预填的容器名。空 = 所有容器。 */
+  container?: string | null
+}>(), {
+  pod: null,
+  container: null,
+})
+
+const { t } = useI18n()
+
+const podInput = ref(props.pod ?? '')
+const containerInput = ref(props.container ?? '')
+const keywordInput = ref('')
+const sinceInput = ref('')
+
+const loading = ref(false)
+const error = ref('')
+const result = ref<HistorySearchOut | null>(null)
+
+const rows = computed<LogLineOut[]>(() => result.value?.items ?? [])
+
+/** 后端此刻通不通。null = 还没查过。 */
+const available = computed<boolean | null>(() => result.value?.available ?? null)
+
+async function search(): Promise<void> {
+  loading.value = true
+  error.value = ''
+  try {
+    result.value = await logsApi.history(props.namespace, {
+      pod: podInput.value.trim() || null,
+      container: containerInput.value.trim() || null,
+      keyword: keywordInput.value.trim() || null,
+      since: sinceInput.value.trim() || null,
+      limit: 500,
+    })
+  } catch (e) {
+    // 网络层失败给一句人话 —— 「Failed to fetch」在中文界面里既不像
+    // 错误也不告诉读者查哪一层。
+    const { message, status, network } = readApiError(e)
+    error.value = message
+      ?? (status ? `HTTP ${status}` : (network || isFetchNetworkError(e))
+        ? t('state.networkError')
+        : t('history.searchFailed'))
+    result.value = null
+  } finally {
+    loading.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="flex flex-col gap-3 p-3">
+    <!--
+      查询条件。
+
+      命名空间是**锁死**的：一次检索扫的是整个命名空间，而「整个集群」不是
+      一个人该随手做的事（那是几十万个 Pod 的日志）。
+    -->
+    <div class="flex flex-wrap items-end gap-2">
+      <div class="flex flex-col gap-1">
+        <label for="history-ns" class="text-xs text-muted-foreground">
+          {{ t('history.namespace') }}
+        </label>
+        <Input
+          id="history-ns"
+          :model-value="namespace"
+          disabled
+          class="w-40 font-mono"
+        />
+      </div>
+      <div class="flex flex-col gap-1">
+        <label for="history-pod" class="text-xs text-muted-foreground">
+          {{ t('history.pod') }}
+        </label>
+        <Input
+          id="history-pod"
+          v-model="podInput"
+          :placeholder="t('history.podPlaceholder')"
+          class="w-40 font-mono"
+        />
+      </div>
+      <div class="flex flex-col gap-1">
+        <label for="history-container" class="text-xs text-muted-foreground">
+          {{ t('history.container') }}
+        </label>
+        <Input
+          id="history-container"
+          v-model="containerInput"
+          :placeholder="t('history.containerPlaceholder')"
+          class="w-32 font-mono"
+        />
+      </div>
+      <div class="flex flex-col gap-1">
+        <label for="history-keyword" class="text-xs text-muted-foreground">
+          {{ t('history.keyword') }}
+        </label>
+        <Input
+          id="history-keyword"
+          v-model="keywordInput"
+          :placeholder="t('history.keywordPlaceholder')"
+          class="w-44"
+        />
+      </div>
+      <div class="flex flex-col gap-1">
+        <label for="history-since" class="text-xs text-muted-foreground">
+          {{ t('history.since') }}
+        </label>
+        <Input
+          id="history-since"
+          v-model="sinceInput"
+          :placeholder="t('history.sincePlaceholder')"
+          class="w-28 font-mono"
+        />
+      </div>
+      <Button :disabled="loading" @click="search">
+        <Loader2 v-if="loading" :size="14" class="animate-spin" aria-hidden="true" />
+        <Search v-else :size="14" aria-hidden="true" />
+        {{ t('history.search') }}
+      </Button>
+    </div>
+
+    <!-- 失败：说清楚是「没查成」，不是「没有」。 -->
+    <div
+      v-if="error"
+      class="flex items-start gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning"
+      role="alert"
+    >
+      <AlertTriangle :size="14" :stroke-width="1.75" class="mt-px shrink-0" aria-hidden="true" />
+      <span>{{ error }}</span>
+    </div>
+
+    <!--
+      没配后端 / 后端连不上。
+
+      这里说「不可用」并给出原因，**不是**一个空表格。空表格会被读成
+      「这个命名空间从来没有出过事」。
+    -->
+    <div
+      v-else-if="available === false"
+      class="flex items-start gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground"
+      role="status"
+    >
+      <AlertTriangle :size="14" :stroke-width="1.75" class="mt-px shrink-0" aria-hidden="true" />
+      <span>
+        {{ t('history.unavailable') }}
+        <span v-if="result?.unavailable_reason"> — {{ result.unavailable_reason }}</span>
+      </span>
+    </div>
+
+    <!-- 查过了，确实没有。 -->
+    <div
+      v-else-if="available === true && rows.length === 0"
+      class="flex items-start gap-2 px-1 py-6 text-sm text-muted-foreground"
+      role="status"
+    >
+      <History :size="16" :stroke-width="1.75" class="mt-px shrink-0" aria-hidden="true" />
+      <span>{{ t('history.empty') }}</span>
+    </div>
+
+    <!-- 结果。 -->
+    <div v-else-if="rows.length" class="min-h-0 overflow-auto">
+      <p class="mb-2 text-xs text-muted-foreground">
+        {{ t('history.resultCount', { count: rows.length, backend: result?.backend }) }}
+      </p>
+      <div class="font-mono text-xs leading-relaxed">
+        <div
+          v-for="(row, i) in rows"
+          :key="i"
+          class="flex gap-2 border-b border-border/40 py-0.5"
+        >
+          <span class="shrink-0 text-muted-foreground">{{ row.timestamp }}</span>
+          <span class="shrink-0 text-muted-foreground/70">{{ row.container }}</span>
+          <span class="min-w-0 break-all whitespace-pre-wrap">{{ row.content }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

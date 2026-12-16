@@ -1,0 +1,142 @@
+/**
+ * 历史检索面板 —— 「不可用」与「零条」在界面上分得开。
+ *
+ * 这条界面保证比后端那条更要紧：后端返回 `available: false` 是一回事，
+ * 界面上显示成一个空表格是另一回事 —— 而后者会被读成「这个命名空间从来
+ * 没出过事」。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+
+vi.mock('@/api/endpoints', () => ({
+  logsApi: { history: vi.fn() },
+}))
+
+import HistorySearch from '@/components/log/HistorySearch.vue'
+import { logsApi } from '@/api/endpoints'
+import { getI18n } from '@/i18n'
+
+const i18n = getI18n()
+
+function mountSearch() {
+  return mount(HistorySearch, {
+    props: { namespace: 'prod', pod: 'web-0' },
+    global: { plugins: [i18n] },
+  })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  document.body.innerHTML = ''
+  i18n.global.locale.value = 'zh-CN'
+})
+
+describe('HistorySearch', () => {
+  it('没配后端时说「不可用」，不给一个空表格', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: '',
+      available: false,
+      unavailable_reason: '没有配置历史日志后端 —— 只能读当前实例的日志。',
+      total: 0,
+      items: [],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    const text = w.text()
+    expect(text).toContain('不可用')
+    expect(text).toContain('没有配置历史日志后端')
+    // 关键：**不是**「查过了，没有匹配的日志」。
+    expect(text).not.toContain('没有匹配的日志')
+  })
+
+  it('查过了确实没有时说「零条」，那是关于集群的事实', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs',
+      available: true,
+      unavailable_reason: '',
+      total: 0,
+      items: [],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    const text = w.text()
+    expect(text).toContain('没有匹配的日志')
+    expect(text).not.toContain('不可用')
+  })
+
+  it('后端连不上时说原因，而不是零条', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs',
+      available: false,
+      unavailable_reason: 'connection refused',
+      total: 0,
+      items: [],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    expect(w.text()).toContain('connection refused')
+    expect(w.text()).not.toContain('没有匹配的日志')
+  })
+
+  it('检索失败时给一句人话，不亮浏览器引擎原文', async () => {
+    vi.mocked(logsApi.history).mockRejectedValue(new TypeError('Failed to fetch'))
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    expect(w.text()).toContain('连不上后端')
+    expect(w.text()).not.toContain('Failed to fetch')
+  })
+
+  it('把筛选条件交给后端', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 0, items: [],
+    })
+    const w = mountSearch()
+    await w.find('#history-keyword').setValue('OOMKilled')
+    await w.find('#history-since').setValue('24h')
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
+      pod: 'web-0',
+      keyword: 'OOMKilled',
+      since: '24h',
+    }))
+  })
+
+  it('命名空间是锁死的 —— 一次检索扫的是一个命名空间', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 0, items: [],
+    })
+    const w = mountSearch()
+    const ns = w.find('#history-ns')
+    expect(ns.attributes('disabled')).toBeDefined()
+  })
+
+  it('有结果时把行显示出来', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 2,
+      items: [
+        { timestamp: '2026-12-12T10:00:00.000Z', content: 'first line', container: 'app', severity: 'info' },
+        { timestamp: '2026-12-12T10:00:01.000Z', content: 'second line', container: 'app', severity: 'error' },
+      ],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    expect(w.text()).toContain('first line')
+    expect(w.text()).toContain('second line')
+    expect(w.text()).toContain('victorialogs')
+  })
+})

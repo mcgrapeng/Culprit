@@ -513,25 +513,6 @@ const actionItems = computed<Array<{
 // 重启」七个中文字在手机上折两行，把整屏往下推。
 const heroAction = computed(() => actionItems.value[0] ?? null)
 
-/**
- * 从一条行动项生成一个已经写好的问题。
- *
- * 预填的问题必须是**这一条**的，不能是「发生了什么」这种空话 —— 空话等于
- * 把工作推回给读者。行动项的 `label` 已经是一句完整的话（“3 个 Pod 频繁
- * 重启”），而读者想知道的是「为什么」，所以直接接上去。
- *
- * 只对能问出“为什么”的类型开放：节点没就绪是集群基础设施问题，而
- * 「为什么有 25 条告警」不是一个有答案的问题（告警本身已经是答案）。
- * 所以只有 Pod 相关的两类带这个入口。
- */
-function askAbout(item: { label: string; link: ActionLink }): void {
-  const isPodTopic = item.link.name === 'pods'
-  ai.openAsk(
-    isPodTopic
-      ? t('dashboard.askAiQuestionWhy', { topic: item.label })
-      : t('dashboard.askAiQuestionWhat', { topic: item.label }),
-  )
-}
 const heroTitle = computed(() => heroAction.value?.label ?? t('dashboard.heroAllClear'))
 const heroDetail = computed(() => heroAction.value?.detail ?? t('dashboard.heroAllClearHint'))
 const heroMetric = computed(() => heroAction.value?.metric ?? null)
@@ -725,16 +706,6 @@ const recentActivity = computed(() => {
             </span>
           </div>
         </router-link>
-        <button
-          type="button"
-          class="relative z-10 self-center mr-3 shrink-0 inline-flex items-center gap-1.5 min-h-6 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground touch-target-y transition-colors ease-app dur-fast hover:text-foreground hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-          :aria-label="t('dashboard.askAiAbout', { topic: heroTitle })"
-          :title="t('dashboard.askAiAbout', { topic: heroTitle })"
-          @click="askAbout(heroAction)"
-        >
-          <Bot :size="13" :stroke-width="1.75" aria-hidden="true" />
-          <span class="hidden sm:inline">{{ t('dashboard.askAi') }}</span>
-        </button>
       </div>
       <div v-else class="px-4 py-3 border-b border-border">
         <div class="text-base font-semibold" :class="heroTone">{{ heroTitle }}</div>

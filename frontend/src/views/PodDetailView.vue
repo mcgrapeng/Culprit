@@ -18,6 +18,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Card, CardContent } from '@/components/ui/card'
 import PodStatusPill from '@/components/pod/PodStatusPill.vue'
 import LogViewer from '@/components/log/LogViewer.vue'
+import HistorySearch from '@/components/log/HistorySearch.vue'
 import { useAiStore } from '@/stores/ai'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -211,6 +212,21 @@ const evidenceWindow = computed(() =>
   evidenceDetail.value ? t('verdict.evidenceWindow', { detail: evidenceDetail.value }) : null,
 )
 
+/**
+ * 这个 Pod 重启过吗？
+ *
+ * 「上一个实例」只在重启过之后才存在 —— 没重启过就没有崩溃前的现场。
+ * 入口按这个事实显示：**true** 才出现，**false / null** 都不出现。
+ *
+ * `null`（还没加载 / 加载失败）也要当作「不知道」：给读者一个读不出东西
+ * 的开关，比没有开关更糟 —— 他会以为那个开关坏了，或者以为集群有问题。
+ */
+const podHasRestarts = computed<boolean | null>(() => {
+  const containers = pod.value?.containers
+  if (!containers || containers.length === 0) return null
+  return containers.some((c) => (c.restart_count ?? 0) > 0)
+})
+
 const name = computed(() => String(route.params.name ?? ''))
 const namespace = computed(() => String(route.params.namespace ?? cluster.activeNamespace))
 
@@ -218,6 +234,8 @@ const logStreaming = ref(true)
 const logUnread = ref(0)
 // 时间窗口：换窗口就是换一段证据，usePodLogs 盯着它重新回填。
 const logSince = ref<string | null>(null)
+// 读哪一个实例：当前实例，还是上一个（崩溃前那一轮）。
+const logPreviousInstance = ref(false)
 
 // AI 分析：打开全局共享的面板（同一个组件，命令行面板和 Pod 详情页都用它）。
 // 之前这里是独立的一套 analyze/loading/result 三件套加一个自己的抽屉，
@@ -243,7 +261,16 @@ function openAIAnalyzer() {
     logPermission: logErrorPermission.value,
     // 这些行是怎么筛出来的 —— 不说清，模型会把「只有 error 行」当成
     // 「日志只有 error」。选中行本身就是范围。
-    scope: [logScope.value, useSelection ? `selection=${selection.length}` : '']
+    //
+    // **而且要说清是哪一轮。** 在「上一个实例」模式下，这些行是上一个
+    // 实例（崩溃前那一轮）的输出 —— 不说，模型会把它们当成当前实例还在
+    // 跑的样子，从而给出「服务现在连接不上」这种错误结论。而实际是
+    // 「它上一轮崩了，现在已经重启并在跑」。
+    scope: [
+      logScope.value,
+      useSelection ? `selection=${selection.length}` : '',
+      logPreviousInstance.value ? 'instance=previous' : '',
+    ]
       .filter(Boolean)
       .join(' '),
     // 这些日志来自哪个实例。重启过的 Pod 只留最后一次运行的输出 —— 答案里
@@ -307,12 +334,13 @@ const logWidenedKey = STORAGE_KEYS.sessionLogWidened(
 )
 const logWidened = ref(readItem('session', logWidenedKey) === '1')
 
-const { lines: logLines, unreadCount, error: logError, errorPermission: logErrorPermission, start: logStart, loadEarlier: logLoadEarlier } = usePodLogs({
+const { lines: logLines, unreadCount, error: logError, errorPermission: logErrorPermission, noPreviousInstance: logNoPreviousInstance, start: logStart, loadEarlier: logLoadEarlier } = usePodLogs({
   cluster, namespace, name, enabled: logsTabActive,
   streaming: logStreaming,
   autoFollow: logAutoFollow,
   tailLines: logWidened.value ? LOG_TAIL_WIDE : LOG_TAIL,
   since: logSince,
+  previous: logPreviousInstance,
 })
 
 /**
@@ -339,11 +367,20 @@ const selectedLogsForAI = ref<readonly LogLineOut[]>([])
 function askAiAboutEvents() {
   const label = `${namespace.value}/${name.value}`
   const { raw, shown, total } = composeEventsContext(podEvents.value, label)
-  ai.openAsk(t('pod.eventsAiQuestion'), {
+  // 事件原文走「带证据提问」那条通路（与日志分析同一条），但证据形态不同：
+  // 它是 context，不是日志行 —— 塞进 log_lines 会被模型按日志的读法去读。
+  ai.openAnalyze({
+    namespace: namespace.value,
+    name: name.value,
+    question: t('pod.eventsAiQuestion'),
+    logContent: '',
     context: raw,
-    summary: shown === total
+    // 事件原文是**读者带来的数据**，不是核实过的集群状态 —— 提示里要说清。
+    contextIsUserSupplied: true,
+    contextSummary: shown === total
       ? t('pod.eventsAiSummary', { pod: label, count: total })
       : t('pod.eventsAiSummaryTruncated', { pod: label, shown, total }),
+    scope: `events=${total}`,
   })
 }
 
@@ -726,6 +763,7 @@ function searchByName() {
       <TabsList class="order-last basis-full sm:order-none sm:basis-auto sm:ml-auto">
         <TabsTrigger value="logs" class="touch-target-y">{{ t('pod.tabLogs') }}</TabsTrigger>
         <TabsTrigger value="events" class="touch-target-y">{{ t('pod.tabEvents') }}</TabsTrigger>
+        <TabsTrigger value="history" class="touch-target-y">{{ t('pod.tabHistory') }}</TabsTrigger>
         <TabsTrigger value="details" class="touch-target-y">{{ t('pod.tabDetails') }}</TabsTrigger>
       </TabsList>
       <div class="flex items-center gap-1 sm:ml-1">
@@ -876,6 +914,9 @@ function searchByName() {
                 v-model:streaming="logStreaming"
                 v-model:auto-follow="logAutoFollow"
                 v-model:since="logSince"
+                v-model:previous-instance="logPreviousInstance"
+                :has-restarts="podHasRestarts"
+                :no-previous-instance="logNoPreviousInstance"
                 :unread-count="logUnread"
                 :containers="pod.containers.map(c => c.name)"
                 :pod-name="name"
@@ -962,6 +1003,20 @@ function searchByName() {
                 </div>
               </div>
             </div>
+          </TabsContent>
+
+          <!--
+            历史日志 —— **可选**能力。
+
+            没配历史日志后端时这个页签仍然在，面板会说「历史检索不可用」
+            并给出原因，而不是给一个空列表。
+          -->
+          <TabsContent value="history" class="flex-1 min-h-0 overflow-y-auto">
+            <h2 class="sr-only">{{ t('history.title') }}</h2>
+            <HistorySearch
+              :namespace="namespace"
+              :pod="name"
+            />
           </TabsContent>
 
           <!-- 详情：逐个容器的镜像 / 状态 / reason，以及事实条上放不下的字段。 -->

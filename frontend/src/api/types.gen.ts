@@ -215,8 +215,47 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read History */
+        /**
+         * Read History
+         * @description 历史日志。
+         *
+         *     `previous=true` 读的是**上一个实例**的输出（崩溃前那一轮）——
+         *     `kubectl logs --previous` 的那份。OOMKilled 的根因证据在那里面：
+         *     当前实例的日志是重启后的新输出，崩溃现场已经被换掉了。
+         *
+         *     权限不变（`pods.logs`）：崩溃前的日志同样是日志。
+         */
         get: operations["read_history_api_v1_pods__namespace___name__logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/logs/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search History
+         * @description 跨 Pod 的历史日志检索。
+         *
+         *     **这是可选能力的可选面。** 没配置历史日志后端时，这个接口仍然
+         *     存在、仍然返回 200，但 `available` 是 False 且带一句人话说明为什么 ——
+         *     而不是 `total=0`。零条与「没查」是两件事。
+         *
+         *     跨 Pod 检索是这里的核心：apiserver 只知道一个 Pod 的当前实例（加上
+         *     `--previous` 的上一轮），而历史后端知道整个命名空间里所有 Pod 留下
+         *     的所有行 —— 包括早就不在容器里的那些。
+         *
+         *     权限不变（`pods.logs`）：历史日志同样是日志。
+         */
+        get: operations["search_history_api_v1_logs_history_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -408,33 +447,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/ai/ask": {
+    "/api/v1/ai/context": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        put?: never;
         /**
-         * Answer a cluster-level question with the configured LLM
-         * @description Answer a question about the cluster from a context snapshot.
+         * The cluster snapshot an AI question is grounded in
+         * @description 组装给模型的集群快照。
          *
-         *     The pod route below answers "why is this pod broken" from its logs. This
-         *     one answers "which pod is broken" and "what should I look at first" —
-         *     the questions a reader has before they know which pod to open. The
-         *     response shape is the same on purpose, so the UI renders both with one
-         *     component.
+         *     **以前这份快照是浏览器拼的。** 前端调 `/pods/stats`，把结果拼成一段
+         *     markdown 再 POST 给模型。三个问题，每一个都因此而来：
+         *
+         *     - **权限脱耦。** 那条路只要求 `ai.use`，而拼快照用的
+         *       `/pods/stats` 要求 `pods.read`。有 `ai.use` 但没有 `pods.read` 的人
+         *       读不到集群，却可以让模型替他读 —— 只要他自己编一份 context 发过去。
+         *       权限检查从来就不在那条路上。
+         *     - **两个口径。** 前端拼快照用的是裸 `phase`，而仪表盘用判定桶。一个
+         *       phase 还是 Running 但容器已经报错的 Pod，在读者眼里是红的，在模型
+         *       眼里是 running。答案从一开始就建立在错的前提上。
+         *     - **事实可以编。** context 是客户端的自由文本，后端照单全收。
+         *
+         *     所以快照在这里组装：读集群用同一个判定服务、同一个权限口径。**读不到
+         *     的那一项就说读不到**（`unavailable`），不会变成 0 —— 「0 个节点」是关于
+         *     集群的事实，「读不到节点」是关于权限的事实，两者不能互相冒充。
+         *
+         *     **现在它的用途是节点级提问**（集群级提问已下线）：节点的问题需要节点
+         *     的事实，而节点的事实由后端读出来，不由读者转述。
          */
-        post: operations["ask_api_v1_ai_ask_post"];
+        get: operations["ai_context_api_v1_ai_context_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/ai/ask/stream": {
+    "/api/v1/ai/nodes/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The node facts an AI question is grounded in
+         * @description 组装给模型的**节点事实**。
+         *
+         *     这份清单与节点页（NodesView）读的是**同一份**判定 —— 判定只有一份
+         *     实现，在后端（`domain/services/node_verdict.py`）。读者在节点页看到
+         *     「有问题」，模型看到的也是「有问题」。
+         *
+         *     **读不到就说读不到。** 每个维度要么是事实，要么是 `unreadable`。
+         *     没有第三种 —— 「0 个节点」「没有资源压力」这类默认值是关于集群的
+         *     假事实。
+         */
+        get: operations["ai_node_context_api_v1_ai_nodes_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/nodes/{name}": {
         parameters: {
             query?: never;
             header?: never;
@@ -444,18 +524,20 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Answer a cluster-level question, streaming the answer as it arrives
-         * @description The same answer as `/ai/ask`, delivered token by token.
+         * Answer a question about a node, grounded in node facts
+         * @description 就**一个节点**提问。
          *
-         *     A cluster-level question takes the model tens of seconds. A spinner
-         *     for that long is indistinguishable from a hang, so the panel shows
-         *     the answer as it is written.
+         *     上下文由**后端**组装（`/ai/nodes/context` 是同一份组装逻辑），用的是
+         *     与节点页同一份判定 —— 读者在节点页看到的与模型看到的是同一件事。
          *
-         *     The provider is checked before the response starts, so a missing or
-         *     disabled provider is a 400 rather than a stream that dies halfway
-         *     through.
+         *     读不到的维度在提示里写成 `unreadable`。模型必须知道「没读到」与
+         *     「没有问题」不是一回事 —— 否则它会说「这个节点没有内存压力」，而
+         *     真相是我们没有权限读条件。
+         *
+         *     `payload.log_lines` 在这条路上**不用**：节点的事实是结构化的，不是日志。
+         *     带日志进来会让模型把结构化事实按日志的读法去读。
          */
-        post: operations["ask_stream_api_v1_ai_ask_stream_post"];
+        post: operations["analyze_node_api_v1_ai_nodes__name__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -471,7 +553,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Analyze pod logs with the configured LLM */
+        /**
+         * Answer a question about a pod, grounded in evidence
+         * @description 带着证据问一个 Pod 的问题。
+         *
+         *     证据有两种形态：`log_lines`（日志行）与 `context`（事件原文等）。
+         *     至少要有一份 —— 两份都空的话，模型只能凭问题里的字编答案，而那正是
+         *     这个产品要避免的（「关于集群的假事实」）。
+         */
         post: operations["analyze_logs_api_v1_ai_analyze__namespace___name__post"];
         delete?: never;
         options?: never;
@@ -489,8 +578,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Analyze pod logs with the configured LLM, streaming the answer
-         * @description The same analysis as `/ai/analyze`, delivered token by token.
+         * Answer a question about a pod, streaming the answer
+         * @description The same answer as `/ai/analyze`, delivered token by token.
          *
          *     A 500-line analysis regularly runs past the provider's hard timeout;
          *     streamed, the reader keeps what the model already wrote instead of
@@ -646,6 +735,16 @@ export interface components {
              * @default
              */
             scope: string;
+            /**
+             * Context
+             * @default
+             */
+            context: string;
+            /**
+             * Context Is User Supplied
+             * @default false
+             */
+            context_is_user_supplied: boolean;
         };
         /** AIAnalyzeOut */
         AIAnalyzeOut: {
@@ -661,20 +760,86 @@ export interface components {
             output_tokens?: number | null;
         };
         /**
-         * AIAskIn
-         * @description A cluster-level question.
+         * AIContextOut
+         * @description The cluster snapshot a cluster-level question is grounded in.
          *
-         *     `context` is a compact snapshot the UI assembled — phase counts, the
-         *     noisiest pods, node readiness. The model is told to say what is missing
-         *     rather than to guess.
+         *     Assembled by the BACKEND, from the same use cases and the same verdict
+         *     service the dashboard reads — so the model and the reader see the same
+         *     cluster.
+         *
+         *     **Cluster-level asking is retired** (the product decision: the dashboard
+         *     already answers "who is broken", and the model's unique value is reading
+         *     unstructured text). This endpoint stays because the node-level path
+         *     reuses the same assembling machinery.
+         *
+         *     **`None` means "could not be read".** It is not zero: "0 nodes" is a
+         *     fact about the cluster, while "could not read the node list" is a fact
+         *     about permissions. Collapsing them makes the model state a falsehood.
          */
-        AIAskIn: {
-            /** Provider Id */
-            provider_id: number;
-            /** Question */
-            question: string;
-            /** Context */
-            context: string;
+        AIContextOut: {
+            /** Cluster */
+            cluster: string;
+            /** Namespace */
+            namespace: string;
+            /** View */
+            view: string;
+            /** Total Pods */
+            total_pods: number;
+            /** Running */
+            running: number;
+            /** Pending */
+            pending: number;
+            /** Failed */
+            failed: number;
+            /** Succeeded */
+            succeeded: number;
+            /** Error Pods */
+            error_pods: number;
+            /** Warning Pods */
+            warning_pods: number;
+            /** Nodes Ready */
+            nodes_ready?: number | null;
+            /** Nodes Total */
+            nodes_total?: number | null;
+            /** Warning Events */
+            warning_events?: number | null;
+            /** Pods */
+            pods?: string[];
+            /** Unavailable */
+            unavailable?: string[];
+            /** Prompt */
+            prompt: string;
+        };
+        /**
+         * AINodeContextOut
+         * @description 节点上下文 —— 给节点级提问用的那份事实清单。
+         *
+         *     **与 `AIContextOut` 的区别**：那一份是**集群**的（Pod 计数、告警数），
+         *     这一份是**节点**的（状态、原因、余量、Pod 密度）。两者的共同点是
+         *     「读不到就说读不到」。
+         *
+         *     `prompt` 是原样进提示词的那段文本；`nodes` 是点名的那几个节点，
+         *     答案里**只**链接它们 —— 它们是模型真正读到的东西。
+         */
+        AINodeContextOut: {
+            /** Cluster */
+            cluster: string;
+            /** Total Nodes */
+            total_nodes?: number | null;
+            /** Ready Nodes */
+            ready_nodes?: number | null;
+            /** Not Ready Nodes */
+            not_ready_nodes?: number | null;
+            /** Nodes */
+            nodes?: string[];
+            /** Unavailable */
+            unavailable?: {
+                [key: string]: string[];
+            };
+            /** Unavailable Summary */
+            unavailable_summary?: string[];
+            /** Prompt */
+            prompt: string;
         };
         /** AIProviderIn */
         AIProviderIn: {
@@ -898,6 +1063,45 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * HistorySearchOut
+         * @description 历史检索的结果。
+         *
+         *     `backend` 是「哪一个后端给出的答案」—— 读者可能同时有两条日志通路
+         *     （apiserver 的当前实例 + 历史后端），说清楚是哪一条，读者才知道
+         *     这批行是不是他预期的那个来源。
+         *
+         *     `available` 是**能力**而不是「结果」：它说的是「历史检索这条路此刻
+         *     通不通」，与查到几行无关。两者混在一起就会出现那种最糟的情况 ——
+         *     后端挂了，接口返回 `total=0`，读者以为「这个 Pod 从来没出过错」。
+         */
+        HistorySearchOut: {
+            /**
+             * Backend
+             * @default
+             */
+            backend: string;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+            /**
+             * Unavailable Reason
+             * @default
+             */
+            unavailable_reason: string;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["LogStreamParams"][];
+        };
         /** LogHistoryOut */
         LogHistoryOut: {
             /** Total */
@@ -1010,6 +1214,38 @@ export interface components {
             allocatable_pods?: number | null;
             /** Age */
             age?: string | null;
+            /** Not Ready Reason */
+            not_ready_reason?: string | null;
+            /** Not Ready Message */
+            not_ready_message?: string | null;
+            /** Memory Pressure */
+            memory_pressure?: boolean | null;
+            /** Disk Pressure */
+            disk_pressure?: boolean | null;
+            /** Pid Pressure */
+            pid_pressure?: boolean | null;
+            /** Network Unavailable */
+            network_unavailable?: boolean | null;
+            /** Not Ready Pod Count */
+            not_ready_pod_count?: number | null;
+            /**
+             * Verdict Tone
+             * @default success
+             */
+            verdict_tone: string;
+            /** Verdict Issue */
+            verdict_issue?: string | null;
+            /**
+             * Verdict Unknown Dimensions
+             * @default []
+             */
+            verdict_unknown_dimensions: string[];
+            /** Cpu Headroom Pct */
+            cpu_headroom_pct?: number | null;
+            /** Memory Headroom Pct */
+            memory_headroom_pct?: number | null;
+            /** Pod Capacity Pct */
+            pod_capacity_pct?: number | null;
         };
         /**
          * PermissionOut
@@ -1609,6 +1845,8 @@ export interface operations {
                 tail_lines?: number;
                 /** @description ISO timestamp or short form like 5m / 1h / 7d */
                 since?: string | null;
+                /** @description 读上一个实例（崩溃前）的日志 —— kubectl logs --previous */
+                previous?: boolean;
             };
             header?: never;
             path: {
@@ -1626,6 +1864,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LogHistoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_history_api_v1_logs_history_get: {
+        parameters: {
+            query: {
+                namespace: string;
+                pod?: string | null;
+                container?: string | null;
+                /** @description ISO timestamp or short form like 5m / 1h / 7d */
+                since?: string | null;
+                /** @description ISO timestamp */
+                until?: string | null;
+                keyword?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistorySearchOut"];
                 };
             };
             /** @description Validation Error */
@@ -2051,18 +2328,19 @@ export interface operations {
             };
         };
     };
-    ask_api_v1_ai_ask_post: {
+    ai_context_api_v1_ai_context_get: {
         parameters: {
-            query?: never;
+            query?: {
+                context?: string | null;
+                /** @description namespace name or '_all' */
+                namespace?: string | null;
+                view?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AIAskIn"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -2070,7 +2348,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AIAnalyzeOut"];
+                    "application/json": components["schemas"]["AIContextOut"];
                 };
             };
             /** @description Validation Error */
@@ -2084,16 +2362,51 @@ export interface operations {
             };
         };
     };
-    ask_stream_api_v1_ai_ask_stream_post: {
+    ai_node_context_api_v1_ai_nodes_context_get: {
         parameters: {
-            query?: never;
+            query?: {
+                context?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AINodeContextOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_node_api_v1_ai_nodes__name__post: {
+        parameters: {
+            query?: {
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AIAskIn"];
+                "application/json": components["schemas"]["AIAnalyzeIn"];
             };
         };
         responses: {
@@ -2103,7 +2416,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AIAnalyzeOut"];
                 };
             };
             /** @description Validation Error */

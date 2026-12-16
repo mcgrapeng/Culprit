@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  LayoutDashboard, Box, Server, Activity, Star, Settings, Bot, Search,
+  LayoutDashboard, Box, Server, Activity, Star, Settings, Search,
 } from '@lucide/vue'
 import { cn } from '@/lib/utils'
 import { eventsApi } from '@/api/endpoints'
@@ -12,7 +12,6 @@ import LocaleSwitcher from '@/i18n/LocaleSwitcher.vue'
 import { useClusterStore } from '@/stores/cluster'
 import { useCachedFetch } from '@/composables/useCachedFetch'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
-import { useAiStore } from '@/stores/ai'
 import { STORAGE_KEYS } from '@/storage-keys'
 import dayjs from '@/utils/dayjs'
 
@@ -30,25 +29,8 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const route = useRoute()
 const cluster = useClusterStore()
-const ai = useAiStore()
 const eventBadge = ref<number>(0)
 let badgeTimer: ReturnType<typeof setInterval> | null = null
-
-/**
- * 问 Culprit —— 一个动作，不是一个页面。
- *
- * 之前这个面板只有两个入口：⌘J 和 ⌘K 面板里的一行。两个都是键盘和弦：
- * 新用户看不到，手机上没有和弦键，于是这个产品最能吹的那件事在手机上
- * 结构性不可达。现在它在侧栏里有一个带文字的按钮，桌面侧栏和手机抽屉
- * 里都在（两处渲染的是同一个组件）。
- *
- * 注意它不在导航项里 —— 导航项是「去哪里」，这个是「做什么」。所以它
- * 单独一行，样式也跟导航项区分开。
- */
-function openAsk() {
-  emit('navigate')   // 手机上先收起抽屉，别让两个 sheet 叠在一起
-  void nextTick(() => ai.openAsk())
-}
 
 /**
  * 打开命令面板 —— 和「问 AI」同一种形状：先收起抽屉，再开。
@@ -216,24 +198,6 @@ const isActive = (path: string) =>
         放在最上面是因为它是这个产品最该被看见的能力，而总览页恰恰
         是「还不知道该问哪个 Pod」的时候 —— 那正是该问的时刻。
       -->
-      <button
-        type="button"
-        :class="cn(
-          'mb-2 flex items-center gap-2.5 rounded-md text-base font-medium transition-colors ease-app dur-fast',
-          'bg-sidebar-accent/40 hover:bg-sidebar-accent text-sidebar-foreground',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-          props.collapsed ? 'justify-center size-10 mx-auto rail-hover:w-full rail-hover:justify-start rail-hover:px-2.5 rail-hover:mx-0' : 'px-2.5 h-8 touch-target',
-        )"
-        :aria-label="t('nav.askAi')"
-        @click="openAsk"
-      >
-        <Bot :size="props.collapsed ? 18 : 16" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
-        <span :class="cn('flex-1 truncate text-left', props.collapsed && 'hidden rail-hover:inline')">{{ t('nav.askAi') }}</span>
-        <kbd
-          :class="cn('font-mono text-xs text-muted-foreground', props.collapsed && 'hidden rail-hover:inline')"
-          aria-hidden="true"
-        >⌘J</kbd>
-      </button>
 
       <!--
         搜索 / 跳转 —— 只在抽屉里（触屏）。

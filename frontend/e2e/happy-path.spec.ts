@@ -95,25 +95,14 @@ test('navigate to Pods → Pod detail → log history loads', async ({ page }) =
     await expect(page.getByText('检测到 3 次连接重试')).toBeVisible({ timeout: 10_000 })
   })
 
-  test('the global AI panel answers a cluster question', async ({ page }) => {
+  test('the global AI panel is gone — cluster-level asking is not reachable', async ({ page }) => {
     await page.goto('/dashboard')
-    // ⌘J opens the panel from any page: the AI is something you call up,
-    // not a page you go to.
+    // ⌘J 不再打开 AI 面板：集群级提问下线了。
     await page.keyboard.press('Meta+j')
-    const dialog = page.getByRole('dialog')
-    await expect(dialog).toBeVisible()
-    await expect(page.getByText('问 Culprit')).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
 
-    // The context is a live snapshot of the cluster, not a static blurb.
-    // It is shown as a sentence first — the raw snapshot is addressed to the
-    // model, not to the reader, so it lives behind a disclosure.
-    await expect(page.getByText(/集群 demo-cluster/)).toBeVisible({ timeout: 10_000 })
-    await page.getByRole('button', { name: '查看原始上下文' }).click()
-    await expect(page.getByText(/total=\d+ running=/)).toBeVisible()
-
-    await page.getByLabel('问题').fill('哪个 Pod 在反复重启？')
-    await page.getByRole('button', { name: '提问' }).click()
-    await expect(page.getByText('集群级回答')).toBeVisible({ timeout: 10_000 })
+    // 侧栏、抽屉、命令面板里也没有那个入口了。
+    await expect(page.getByRole('button', { name: '问 AI', exact: true })).toHaveCount(0)
   })
 
   test('AI Settings page surfaces the single-active constraint', async ({ page }) => {
