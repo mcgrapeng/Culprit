@@ -44,7 +44,7 @@ plus the roles granted to it. The codes are about *Culprit*, not about the
 cluster behind it — the K8s side is already limited by each session's own
 kubeconfig credentials.
 
-- Catalog: `app/domain/value_objects/permissions.py` — the 17 codes that exist.
+- Catalog: `app/domain/value_objects/permissions.py` — the 18 codes that exist.
 - Built-in roles: `admin` (everything), `user` (everything but the admin
   surface), `viewer` (read-only, deliberately **without** `pods.logs` — log
   content is the sensitive half of a cluster read). Seeded on startup; `admin`
@@ -89,7 +89,7 @@ masked text; the log panel only holds the original).
 `GET /auth/status` also carries the caller's `permissions`, so the frontend
 needs one call on boot instead of two. The server enforces the same codes on
 the routes that already existed (`/clusters`, `/pods`, `/pods/{ns}/{name}/logs`,
-`/nodes`, `/services`, `/workloads`, `/ingresses`, `/pvcs`, `/hpas`, `/events`,
+`/nodes`, `/services`, `/workloads`, `/ingresses`, `/pvcs`, `/hpas`, `/checks`, `/events`,
 `/favorites`, `/ai/*`); the frontend only uses them
 to hide what the caller cannot do.
 
@@ -161,6 +161,29 @@ An HPA never errors — it just does nothing. `metrics_unavailable` names the
 most common reason it does nothing (metrics-server not installed), and `None`
 there means "we did not read that field", which is not the same as "no
 metrics at all".
+
+## Checks — 38 deterministic rules
+
+`GET /checks` is not another verdict. The verdicts above answer "what is this
+one resource doing"; the checks answer "which declarations in this cluster are
+written wrong" — no probes, `latest` tags, a single replica with no PDB, a
+Service selector that matches nothing, an unbound PVC, a deprecated API still
+served, a namespace with no NetworkPolicy, no resource requests or limits.
+
+Every rule is a pure function of a `ClusterSnapshot` in
+`app/domain/services/checks/`. **No model is involved**: "does this container
+have a readinessProbe" is a field read, not a judgement, and handing it to a
+model yields sentences like "it may have a probe".
+
+`rules_total` and `rules` in the response carry the whole catalogue even when
+a rule never fires — a rule that never fires and a rule that does not exist
+must look different on screen. `scope_total` says how many objects were
+checked, so "zero findings" can be told apart from "zero objects".
+
+`None` keeps its meaning here too: an unreadable Service list does not make
+every Ingress backend "missing", an unreadable `loadBalancer` status is not an
+empty one, and `deprecated_api_served = None` (discovery failed) is not "no
+deprecated APIs".
 
 ## Auth plugins
 
