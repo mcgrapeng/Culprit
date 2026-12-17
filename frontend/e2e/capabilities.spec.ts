@@ -186,6 +186,51 @@ test.describe('行多选与 AI', () => {
     await expect(lists).toHaveCount(1, { timeout: 10_000 })
     await expect(lists.locator(':scope > li')).toHaveCount(3)
   })
+
+  test('长答案可以滚到底：最后一段读者能看到', async ({ page }) => {
+    await openLogs(page)
+
+    // **这条测的是「答案的最后一句话读者能不能读到」。**
+    //
+    // 前面那条只看排版对不对。但一条真正的答案（五个章节、若干列表、代码
+    // 片段）在 390px 的面板里远超一屏 —— 排版全对而读者滑不到末尾，等于
+    // 没写。这个缺陷的活体：`SheetContent` 的 base class 缺 `flex flex-col`，
+    // 于是内容区 `flex-1 overflow-auto` 在一个非 flex 父容器里不撑开，
+    // `scrollHeight` 与 `clientHeight` 相等，**滑不动**。
+    //
+    // 这条断言盯的就是那两件事：内容确实溢出了（答案够长），且溢出之后
+    // 真能滑到末尾。只测「面板能开」「答案出现」都拦不住它。
+    const longAnswer = Array.from({ length: 30 }, (_, i) =>
+      `${i + 1}. Section ${i + 1}\n\nThis section explains step ${i + 1} in detail.\n\n- item A\n- item B\n\n`,
+    ).join('') + '\n\nTHE FINAL LINE OF THE ANSWER.'
+    const frames =
+      `event: delta\ndata: ${JSON.stringify({ text: longAnswer })}\n\n` +
+      'event: done\ndata: [DONE]\n\n'
+
+    await page.route(/\/api\/v1\/ai\/analyze\/.*/, (route) =>
+      route.fulfill({ status: 200, contentType: 'text/event-stream', body: frames }),
+    )
+    await page.getByRole('button', { name: /AI 分析|AI Analyze/ }).click()
+    await expect(page.locator('#ai-analyze-question')).toBeVisible()
+    await page.getByRole('button', { name: '分析', exact: true }).click()
+    await expect(page.getByRole('dialog').filter({ hasText: 'Section 1' })).toBeVisible({ timeout: 15_000 })
+
+    // 内容区：面板里那个 flex-1 overflow-auto 的 div。
+    const scroller = page.locator('[role="dialog"] .flex-1.overflow-auto')
+    await expect(scroller).toBeVisible()
+
+    // 前提：答案确实超出一屏（否则「能滑到底」这句话是空的）。
+    await expect
+      .poll(async () => scroller.evaluate((el) => el.scrollHeight > el.clientHeight * 2), { timeout: 10_000 })
+      .toBe(true)
+
+    // 滚到底，看最后一行在不在。
+    await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight })
+    await expect
+      .poll(async () => scroller.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 5), { timeout: 10_000 })
+      .toBe(true)
+    await expect(scroller.getByText('THE FINAL LINE OF THE ANSWER.')).toBeInViewport()
+  })
 })
 
 test.describe('节点级 AI', () => {
