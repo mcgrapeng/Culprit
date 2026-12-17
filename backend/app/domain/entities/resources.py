@@ -108,6 +108,63 @@ class Node:
 
 
 @dataclass(frozen=True, slots=True)
+class ServicePort:
+    """一个 Service 的端口声明（`spec.ports[]`）。
+
+    `target_port` 是 Pod 侧的端口/名字；`node_port` 只在 NodePort /
+    LoadBalancer 上有。`None` = 没种那个类型或读不到 —— 不是 0。
+    """
+
+    name: str | None
+    port: int
+    target_port: str | None
+    protocol: str
+    node_port: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Service:
+    """一个 Service。
+
+    ## 为什么 `selector` / `endpoint_count` 要在这里
+
+    回「服务为什么不通」靠的不是 Service 自己的字段，而是下面的三件
+    事：
+
+    * `selector` 为空 → 这个 Service 不是选 Pod 的（ExternalName 或
+      手写 Endpoints），判不是「匹配不上」；
+    * `endpoint_count` = 0 → selector 选了，但没有任何就绪的 Pod 被它
+      匹配上（最常见的是 selector 跟 Pod 的 labels 对不上，或 Pod 没就绪）；
+    * `endpoint_count` 为 `None` → **没读到** Endpoints（权限/接口失败）。
+
+    三者混成一个，就是关于集群的假事实 —— 这是这个仓库唯一不能犯的
+    错（参 `pod_verdict.py` / `node_verdict.py` 里的同一段）。
+    """
+
+    name: str
+    namespace: str
+    type: str  # ClusterIP | NodePort | LoadBalancer | ExternalName
+    cluster_ip: str | None
+    external_ips: tuple[str, ...]
+    ports: tuple[ServicePort, ...]
+    selector: dict[str, str]
+    age_seconds: int | None
+    created_at: str | None = None
+    labels: dict[str, str] = field(default_factory=dict)
+    cluster: str = ""
+    # 就绪的 endpoint 地址数。None = 读不到（权限 / 接口失败），不是 0。
+    endpoint_count: int | None = None
+    # 未就绪的地址数（`notReadyAddresses`）。也可是 None。
+    not_ready_endpoint_count: int | None = None
+    # 读 Endpoints 时拿到的错（若是失败）。None = 没出错。
+    endpoints_error: str | None = None
+
+    @property
+    def age(self) -> str | None:
+        return format_age(self.age_seconds)
+
+
+@dataclass(frozen=True, slots=True)
 class Namespace:
     name: str
     status: str

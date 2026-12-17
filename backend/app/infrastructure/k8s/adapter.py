@@ -182,12 +182,13 @@ def _decode_sdk_log_content(value: object) -> str:
     return str(value)
 
 from app.application.ports.outbound import K8sRepositoryPort
-from app.domain.entities.resources import Cluster, K8sEvent, LogEntry, Namespace, Node, Pod
+from app.domain.entities.resources import Cluster, K8sEvent, LogEntry, Namespace, Node, Pod, Service
 from app.domain.value_objects.primitives import LabelSelector, ResourceRef
 from app.domain.services.log_parser import parse_log_line
 from app.infrastructure.config.settings import get_settings
 from app.infrastructure.k8s.client.pool import get_pool
 from app.infrastructure.k8s.mapper.mappers import (
+    endpoint_counts,
     map_event,
     map_namespace,
     map_namespaces_batch,
@@ -195,6 +196,7 @@ from app.infrastructure.k8s.mapper.mappers import (
     map_nodes_batch,
     map_pod,
     map_pods_batch,
+    map_services_batch,
 )
 
 
@@ -362,6 +364,95 @@ class KubernetesAdapter(K8sRepositoryPort):
             not_ready_pod_count_by_node=not_ready_pod_count,
             cluster=ctx,
         )
+
+    # ── services ────────────────────────────────────────────
+    async def list_services(
+        self, cluster: Optional[str], namespace: Optional[str],
+    ) -> list[Service]:
+        """列出 Service，并带上它们的 Endpoints 计数。
+
+        ## 为什么要一并读 Endpoints
+
+        「服务为什么不通」的答案不在 Service 自己的字段里，而在它后面没有就绪
+        地址。所以这两个 list 是**一起**的：拆成两次调用会让「读到了 Service
+        而 Endpoints 没读到」那个半成品被下一层当成真的 0，然后说出一句
+        「这个 Service 后面没有 Pod」—— 关于集群的假话。
+
+        ## 读不到 Endpoints 时的三种情形，三种处理
+
+        * **权限被拒（403）** → 全量标记为 unknown。Teleport 的
+          kubernetes_resources 裁剪**不报错**，它把一个空数组递回来 —— 见
+          `list_nodes` 里那段关于空节点列表的注释。所以 403 与空结果要分开
+          看：空结果是「真的没有」，403 是「没读到」。
+        * **Service 不存在对应的 Endpoints 对象（404）** —— 那不是错误，是
+          「这个 Service 后面没有任何就绪地址」的**正常形态**（K8s 不为一个
+          没选中任何 Pod 的 Service 建 Endpoints 对象）。所以 404 走真的 0。
+        * **其它错误（5xx / 超时）** → 全量标记为 unknown，并把原因带上。
+
+        单条 Endpoints 读取失败不拖垮整个 Service 列表 —— 宁可选到那个
+        Service 并标上「地址读不到」，也不把 20 个能看的 Service 一起丢掉。
+        """
+        api, ctx = self._pool.get(self._session_token, self._kubeconfig_path, cluster)
+        kw: dict = {"_request_timeout": self._timeout}
+        namespaced = bool(namespace and namespace != "_all")
+
+        if namespaced:
+            items = await run_in_threadpool(
+                lambda: api.list_namespaced_service(namespace=namespace, **kw).items
+            )
+        else:
+            items = await run_in_threadpool(
+                lambda: api.list_service_for_all_namespaces(**kw).items
+            )
+
+        counts: dict[tuple[str, str], tuple[int, int]] = {}
+        errors: dict[tuple[str, str], str] = {}
+        unreadable: set[tuple[str, str]] = set()
+
+        if items:
+            try:
+                if namespaced:
+                    eps = await run_in_threadpool(
+                        lambda: api.list_namespaced_endpoints(namespace=namespace, **kw).items
+                    )
+                else:
+                    eps = await run_in_threadpool(
+                        lambda: api.list_endpoints_for_all_namespaces(**kw).items
+                    )
+            except ApiException as e:
+                # 整份 Endpoints 读不到 → 每个 Service 的地址数都是 unknown
+                # （不是 0）。原因带上，让读者知道是权限还是接口挂了。
+                reason = f"{e.status} {e.reason or ''}".strip()
+                for s in items:
+                    unreadable.add((s.metadata.namespace, s.metadata.name))
+                    errors[(s.metadata.namespace, s.metadata.name)] = reason
+            except Exception as e:  # noqa: BLE001 — 分类见上
+                for s in items:
+                    unreadable.add((s.metadata.namespace, s.metadata.name))
+                    errors[(s.metadata.namespace, s.metadata.name)] = str(e)
+            else:
+                # 有 Endpoints 对象的算它的地址数；**没有对象的**（那个
+                # Service 没选中任何就绪 Pod，K8s 就没给它建对象）是真 0。
+                for ep in eps:
+                    key = (ep.metadata.namespace, ep.metadata.name)
+                    counts[key] = endpoint_counts(ep)
+                # 没在 `counts` 里的 Service 保持 0 —— 但它必须是**读了之后**
+                # 的结论，不是「没试着读」。上面已经成功读到了，所以这一条
+                # 成立。
+
+        services = map_services_batch(
+            items,
+            endpoint_counts_by_service=counts,
+            endpoints_errors_by_service=errors,
+            endpoints_unreadable=unreadable,
+            cluster=ctx,
+        )
+
+        if not services and (counts or unreadable):
+            # 与 list_nodes 同一个形状：Service 列表为空但明明读到了 Endpoints
+            # —— 那不是「没有 Service」，是 Service 列表被裁了。
+            raise ApiException(status=403, reason="Forbidden", http_resp=None)
+        return services
 
     # ── logs ─────────────────────────────────────────────────
     async def read_logs(

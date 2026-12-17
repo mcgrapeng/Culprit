@@ -31,6 +31,10 @@ PERMISSIONS: tuple[Permission, ...] = (
     Permission("pods.read", "查看 Pod", "查看 Pod 列表与详情"),
     Permission("pods.logs", "查看日志", "读取与流式读取 Pod 日志"),
     Permission("nodes.read", "查看节点", "列出集群节点"),
+    # Service：与 nodes.read 同一档的只读能力。单独一个权限码而不是归进
+    # pods.read —— 它们背后是不同的 K8s 资源（Service / Endpoints），而
+    # 角色可以只给看 Pod 不给看 Service。
+    Permission("services.read", "查看服务", "列出 Service 与它的就绪地址"),
     Permission("events.read", "查看事件", "列出 Kubernetes 事件"),
     Permission("favorites.read", "查看收藏", "读取收藏列表"),
     Permission("favorites.write", "管理收藏", "新增与删除收藏"),
@@ -59,6 +63,7 @@ BUILTIN_ROLES: dict[str, tuple[str, ...]] = {
         "namespaces.read",
         "pods.read",
         "nodes.read",
+        "services.read",
         "events.read",
         "favorites.read",
     ),

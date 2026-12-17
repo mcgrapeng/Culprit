@@ -27,6 +27,7 @@ from app.application.use_cases.permissions import (
     PermissionUseCases,
 )
 from app.application.use_cases.pods import PodUseCases
+from app.application.use_cases.services import ServiceUseCases
 from app.domain.value_objects.permissions import FALLBACK_READ_ONLY
 from app.infrastructure.ai.providers.litellm_provider import LiteLLMAIRepository
 from app.infrastructure.ai.providers.sql_provider import SQLAIProviderRepository
@@ -305,6 +306,11 @@ def node_uc(s: Session = Depends(current_session),
 def event_uc(s: Session = Depends(current_session),
              k8s: KubernetesAdapter = Depends(k8s_repo)) -> EventUseCases:
     return EventUseCases(s.token, k8s)
+
+
+def service_uc(s: Session = Depends(current_session),
+               k8s: KubernetesAdapter = Depends(k8s_repo)) -> ServiceUseCases:
+    return ServiceUseCases(s.token, k8s)
 
 
 def dashboard_uc(s: Session = Depends(current_session),
