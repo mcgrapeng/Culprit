@@ -208,6 +208,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Services
+         * @description List Services with their endpoint counts and the backend's verdict.
+         *
+         *     判定（`verdict_tone` / `verdict_issue`）是后端算的 —— 前端读字段，
+         *     不自己再判一遍。`endpoint_count` 为 null = **没读到** Endpoints，
+         *     不是 0：「后面没有就绪地址」与「我们没读到」是两件事。
+         */
+        get: operations["list_services_api_v1_services_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pods/{namespace}/{name}/logs": {
         parameters: {
             query?: never;
@@ -1414,6 +1438,83 @@ export interface components {
             created_at?: string | null;
         };
         /**
+         * ServiceListOut
+         * @description 一页 Service + 分面计数。
+         *
+         *     total 是**筛选后、分页前**的条数；scope_total 是范围（集群 + 命名空间 +
+         *     搜索词）内的总数 —— 两者并排才能说清「筛后 N / 共 M」。
+         */
+        ServiceListOut: {
+            /** Total */
+            total: number;
+            /** Items */
+            items: components["schemas"]["ServiceOut"][];
+            /** Facets */
+            facets?: {
+                [key: string]: number;
+            };
+            /** Scope Total */
+            scope_total: number;
+        };
+        /** ServiceOut */
+        ServiceOut: {
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Type */
+            type: string;
+            /** Cluster Ip */
+            cluster_ip?: string | null;
+            /** External Ips */
+            external_ips?: string[];
+            /** Ports */
+            ports?: components["schemas"]["ServicePortOut"][];
+            /** Selector */
+            selector?: {
+                [key: string]: string;
+            };
+            /** Age */
+            age?: string | null;
+            /** Age Seconds */
+            age_seconds?: number | null;
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            };
+            /** Endpoint Count */
+            endpoint_count?: number | null;
+            /** Not Ready Endpoint Count */
+            not_ready_endpoint_count?: number | null;
+            /** Endpoints Error */
+            endpoints_error?: string | null;
+            /**
+             * Verdict Tone
+             * @default success
+             */
+            verdict_tone: string;
+            /** Verdict Issue */
+            verdict_issue?: string | null;
+            /** Verdict Unknown Dimensions */
+            verdict_unknown_dimensions?: string[];
+        };
+        /** ServicePortOut */
+        ServicePortOut: {
+            /** Name */
+            name?: string | null;
+            /** Port */
+            port: number;
+            /** Target Port */
+            target_port?: string | null;
+            /**
+             * Protocol
+             * @default TCP
+             */
+            protocol: string;
+            /** Node Port */
+            node_port?: number | null;
+        };
+        /**
          * SessionInfoOut
          * @description Per-session info returned in /auth/status when the caller is logged in.
          */
@@ -1824,6 +1925,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PodOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_services_api_v1_services_get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+                /** @description namespace name or '_all' */
+                namespace?: string | null;
+                /** @description all|error|warning|ok，或一条具体 issue（no_endpoints 等） */
+                status?: string;
+                search?: string | null;
+                /** @description name|namespace|type|endpoints|age */
+                sort?: string;
+                /** @description asc|desc */
+                dir?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceListOut"];
                 };
             };
             /** @description Validation Error */
