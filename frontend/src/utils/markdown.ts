@@ -29,10 +29,25 @@ export type InlineNode =
   | { type: 'code'; value: string }
   | { type: 'link'; href: string; children: InlineNode[] }
 
+/**
+ * 一个列表项。
+ *
+ * `children` 是这一项自己的文字；`items` 是它下面的**嵌套列表**。
+ *
+ * 嵌套要单独一个字段，而不是把子项的文字拼进 `children` —— 拼进去的话
+ * 子项就与父项的正文混成一句，读者看到的是一段没有层级的文字。
+ */
+export interface ListItem {
+  children: InlineNode[]
+  /** 子列表的起始编号（仅当子列表是有序时用得上）。 */
+  itemsStart: number
+  items: ListItem[]
+}
+
 export type Block =
   | { type: 'p'; children: InlineNode[] }
   | { type: 'heading'; level: number; children: InlineNode[] }
-  | { type: 'list'; ordered: boolean; items: InlineNode[][] }
+  | { type: 'list'; ordered: boolean; start: number; items: ListItem[] }
   | { type: 'code'; lang: string; code: string }
   | { type: 'quote'; children: InlineNode[] }
   | { type: 'rule' }
@@ -141,6 +156,171 @@ export function parseInline(input: string): InlineNode[] {
   return out
 }
 
+/**
+ * 这一行是不是「有序列表当标题」的**形状**？（还没看编号成不成串）
+ *
+ * 形状：**有序列表项 + 空行 + 空行之后不是同级的列表项。**
+ */
+function isHeadingShape(lines: string[], i: number): boolean {
+  const line = lines[i]!
+  if (!ORDERED_RE.test(line)) return false
+
+  // 下一行不空 → 下一项紧跟 → 它属于一个列表。
+  const j = i + 1
+  if (j >= lines.length) return false
+  if (lines[j]!.trim() !== '') return false
+
+  // 空行之后：跳过所有空行，看第一个非空行。
+  let k = j
+  while (k < lines.length && lines[k]!.trim() === '') k += 1
+  if (k >= lines.length) return false
+
+  const after = markerOf(lines[k]!)
+  if (after && after.ordered && indentOf(lines[k]!) === indentOf(line)) {
+    const thisNum = parseInt(line.match(/^(\d+)[.)]\s+/)![1]!, 10)
+    // 编号**相同或更大** → 兄弟项 → 整个是一个列表（空行只是分隔）。
+    // 模型会写 `1. / 1. / 1.`，那是同一个列表里的三项。
+    //
+    // 编号**变小** → 新的一节：章节的子项从 1 重新数
+    // （`4. Next-Step Actions` 后面跟 `1. Check events`）。
+    if (after.start >= thisNum) return false
+    return true
+  }
+
+  // 空行之后不是列表项 → 是正文，形状对。
+  return true
+}
+
+/**
+ * 这一行是不是「有序列表当标题」？
+ *
+ * 判据：**形状对**（见 `isHeadingShape`）+ **还有另一个不同编号的章节**。
+ *
+ * 孤立的护栏：一个只写了一项的列表（`1. only item` + 空行 + 段落）在
+ * 形状上与章节一模一样。但章节是成串的（`1.` `2.` `3.` `4.`）——
+ * 没有同伴的那一条就是列表项。
+ */
+function isPseudoHeading(lines: string[], i: number): boolean {
+  if (!isHeadingShape(lines, i)) return false
+  const num = orderedNumber(lines[i]!)
+  return lines.some((_, k) => k !== i && isHeadingShape(lines, k) && orderedNumber(lines[k]!) !== num)
+}
+
+/** `1. foo` 的 1。调用前那个行已经确认是有序列表项。 */
+function orderedNumber(line: string): number {
+  return parseInt(line.match(/^(\d+)[.)]\s+/)![1]!, 10)
+}
+
+/**
+ * 列表的缩进层级。
+ *
+ * 一个列表项的标记可以缩进（`   1. child`）—— 缩进多少决定它比父项
+ * 深几层。真实模型就是这么排的：章节下的子项常常缩进两格。
+ *
+ * 这里的缩进单位是**一个列表标记的宽度**：`- ` / `1. ` 都是三字符，
+ * 所以一层的缩进是 3 而不是 4。定成 4 会把两格缩进的子项算成「不够
+ * 缩进」，于是它又落回「续行」分支被拍平。
+ */
+const INDENT_UNIT = 3
+
+/** 列表项的缩进列数。 */
+function indentOf(line: string): number {
+  const m = line.match(/^(\s*)/)
+  return Math.floor((m ? m[1]!.length : 0) / INDENT_UNIT)
+}
+
+/** 这一行是不是一个列表标记？返回它的编号（无序列表返回 null）。 */
+function markerOf(line: string): { ordered: boolean; start: number; text: string } | null {
+  // **先去掉缩进。** 缩进决定层级，不决定它是不是列表项 —— 一个缩进的
+  // `   1. child` 就是列表项，只是它比父项深一层。
+  const trimmed = line.replace(/^\s+/, '')
+  const o = trimmed.match(ORDERED_RE)
+  if (o) {
+    const num = trimmed.match(/^(\d+)[.)]\s+(.*)$/)
+    return { ordered: true, start: num ? parseInt(num[1]!, 10) : 1, text: o[1]!.trim() }
+  }
+  const b = trimmed.match(BULLET_RE)
+  if (b) return { ordered: false, start: 1, text: b[1]!.trim() }
+  return null
+}
+
+/**
+ * 读一个列表（可能带嵌套），从 `start` 开始，返回列表与下一个块的行号。
+ *
+ * **缩进决定层级。** 缩进更深的是子项，缩进相同的是兄弟项；子项自己的
+ * 子项递归处理。子项的文字**不会**跑进父项的正文。
+ *
+ * **起始编号要记住。** 模型写 `3.` 开头时，渲染不能从 `1.` 开始 ——
+ * 编号是读者定位内容的唯一线索，从 1 重来等于把内容顺序说错了。
+ */
+function parseList(lines: string[], start: number): { list: Block; next: number } {
+  const first = markerOf(lines[start]!)!
+  const ordered = first.ordered
+  const baseIndent = indentOf(lines[start]!)
+  const items: ListItem[] = []
+  let i = start
+
+  while (i < lines.length) {
+    const line = lines[i]!
+    if (line.trim() === '') {
+      // 空行之后：
+      //   - 还是同层的列表项 → 空行只是分隔，列表继续；
+      //   - 是**缩进更深**的列表项 → 那是子项，继续（交给下面的缩进分支）；
+      //   - 别的（正文、标题、代码块）→ 列表到此为止。
+      //
+      // 第三条是关键：`3. Severity` 后面跟空行再跟正文时，正文不能被
+      // 当成「上一项的续行」—— 否则那一项的文字会与正文粘在一起，而
+      // 编号项也会把下一个编号项吞进同一个列表。
+      let next = i + 1
+      while (next < lines.length && lines[next]!.trim() === '') next += 1
+      if (next < lines.length) {
+        const m = markerOf(lines[next]!)
+        // 还得是**同一种**列表：`- one` 下面接 `1. first` 是两个块，
+        // 不能拼成一个。
+        if (m && m.ordered === ordered && indentOf(lines[next]!) >= baseIndent) {
+          i = next
+          continue
+        }
+      }
+      break
+    }
+
+    const m = markerOf(line)
+    if (!m || m.ordered !== ordered) {
+      // 一行普通文字紧跟在列表项后面 = 它那一项的续行。
+      if (items.length > 0 && !m) {
+        const last = items[items.length - 1]!
+        last.children.push(...parseInline(' ' + line.trim()))
+        i += 1
+        continue
+      }
+      break
+    }
+
+    const indent = indentOf(line)
+    if (indent < baseIndent) break
+
+    if (indent > baseIndent) {
+      // 更深的缩进 = 子项。它自己的子项由递归处理。
+      const child = parseList(lines, i)
+      if (items.length > 0 && child.list.type === 'list') {
+        const last = items[items.length - 1]!
+        // 子列表的起始编号只摹一次（第一个子项所在那个列表的）。
+        if (last.items.length === 0) last.itemsStart = child.list.start
+        last.items.push(...child.list.items)
+      }
+      i = child.next
+      continue
+    }
+
+    // 同级兄弟项。
+    items.push({ children: parseInline(m.text), itemsStart: 1, items: [] })
+    i += 1
+  }
+
+  return { list: { type: 'list', ordered, start: first.start, items }, next: i }
+}
+
 /** Block parsing. */
 export function parseMarkdown(input: string): Block[] {
   const lines = input.replace(/\r\n/g, '\n').split('\n')
@@ -204,24 +384,36 @@ export function parseMarkdown(input: string): Block[] {
 
     // List
     if (BULLET_RE.test(line) || ORDERED_RE.test(line)) {
-      const ordered = ORDERED_RE.test(line)
-      const items: InlineNode[][] = []
-      while (i < lines.length) {
-        const l = lines[i]!
-        const m = ordered ? l.match(ORDERED_RE) : l.match(BULLET_RE)
-        if (!m) {
-          // A plain line right under a list item continues it.
-          if (!isBlank(l) && items.length > 0 && !BULLET_RE.test(l) && !ORDERED_RE.test(l)) {
-            items[items.length - 1]!.push(...parseInline(' ' + l.trim()))
-            i += 1
-            continue
-          }
-          break
-        }
-        items.push(parseInline(m[1]!.trim()))
+      const isOrdered = ORDERED_RE.test(line)
+      // **「1. 标题」这种写法。**
+      //
+      // 模型不一定用 `#` 写标题 —— 实测它常用「1. Root Cause」这种
+      // 「有序列表当标题」的写法，而 prompt 没规定输出格式，模型就会
+      // 自己选。读者看到它就明白那是章节。
+      //
+      // 判据：**单项 + 后面跟空行**。
+      //   - `1. Root Cause` + 空行 + 段落 → 章节
+      //   - `1. Check events` / `2. Verify probes` → 真列表（下一项紧跟）
+      //   - `1. only item` + 空行 + 段落 → 孤立的列表项，不是章节
+      //
+      // 最后一条是关键：只看「单项 + 空行」会把真列表里的**单个**条目
+      // 误判成标题，所以还要看**下一行是不是同级编号项** —— 是的话，
+      // 它属于一个列表。
+      if (isOrdered && isPseudoHeading(lines, i)) {
+        const num = line.match(/^(\d+)[.)]\s+(.*)$/)!
+        // **编号要留在标题里。** 读者靠它找「第 4 节」—— 四个标题都叫
+        // 「Root Cause」那样的名字时，编号是唯一的区分。
+        blocks.push({
+          type: 'heading',
+          level: 3,
+          children: parseInline(`${num[1]}. ${num[2]!.trim()}`),
+        })
         i += 1
+        continue
       }
-      blocks.push({ type: 'list', ordered, items })
+      const { list, next } = parseList(lines, i)
+      blocks.push(list)
+      i = next
       continue
     }
 
