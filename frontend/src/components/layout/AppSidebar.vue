@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  LayoutDashboard, Box, Boxes, Globe, Server, Network, Activity, Star, Settings, Search,
+  LayoutDashboard, Box, Boxes, Globe, ShieldCheck, Server, Network, Activity, Star, Settings, Search,
 } from '@lucide/vue'
 import { cn } from '@/lib/utils'
 import { eventsApi } from '@/api/endpoints'
@@ -170,6 +170,9 @@ const navItems = computed(() => [
   // 入口与容量：Ingress / PVC / HPA。排在后面 —— 排查路径的第三站
   // （服务为什么不通 → 工作负载怎么了 → 域名/卷/扩缩容）。
   { path: '/access',    label: t('nav.access'),    icon: Globe,      badge: 0 },
+  // 检查器：一组确定性规则跑出的发现清单。放在资源之后 —— 它是读完全部
+  // 资源之后问的那个问题（「这些写法有没有毛病」）。
+  { path: '/checks',    label: t('nav.checks'),    icon: ShieldCheck, badge: 0 },
   {
     path: '/events',
     label: t('nav.events'),

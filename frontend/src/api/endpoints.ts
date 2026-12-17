@@ -5,6 +5,7 @@ import type {
   EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
   NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
   IngressListOut, PVCListOut, HPAListOut,
+  ChecksOut,
 } from '@/api/types'
 
 const ctx = (c?: string | null) => ({ params: { context: c || undefined } })
@@ -305,6 +306,28 @@ export const accessApi = {
     dir?: string
   }) =>
     http.get<HPAListOut>('/hpas', {
+      params: {
+        context: params.cluster || undefined,
+        namespace: params.namespace || undefined,
+        status: params.status || 'all',
+        search: params.search || undefined,
+        sort: params.sort || undefined,
+        dir: params.dir || undefined,
+      },
+    }).then((r) => r.data),
+}
+
+export const checksApi = {
+  /** 跑确定性检查器并拿回发现清单（含全部规则元数据）。 */
+  list: (params: {
+    cluster?: string | null
+    namespace?: string | null
+    status?: string
+    search?: string
+    sort?: string
+    dir?: string
+  }) =>
+    http.get<ChecksOut>('/checks', {
       params: {
         context: params.cluster || undefined,
         namespace: params.namespace || undefined,

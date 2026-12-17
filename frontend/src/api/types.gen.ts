@@ -331,6 +331,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Checks
+         * @description List deterministic check findings.
+         *
+         *     A set of pure-function rules over a read-only snapshot of the cluster —
+         *     no model is involved, so every finding is reproducible and explainable.
+         *     Severity is decided by the rule, not by this endpoint.
+         *
+         *     `items` are findings; `rules` is the full rule catalogue (a rule that
+         *     never fires and a rule that does not exist must look different).
+         *     `scope_total` says how many objects were checked — so "zero findings"
+         *     can be told apart from "zero objects".
+         */
+        get: operations["list_checks_api_v1_checks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pods/{namespace}/{name}/logs": {
         parameters: {
             query?: never;
@@ -1036,6 +1065,33 @@ export interface components {
             /** Api Key Masked */
             api_key_masked: string;
         };
+        /**
+         * ChecksOut
+         * @description `GET /checks` 的响应。
+         *
+         *     `rules_total` 与 `rules` 是**全部规则**（不只是有发现的那些）—— 一个
+         *     永远不报的规则和「没有这个规则」在界面上要看得出差别。
+         *
+         *     `scope_total` 是这次快照里被检查的资源总数；`total` 是发现条数。
+         *     两个数字都给了，读者才能判断「0 条发现」是「查了 500 个对象没问题」
+         *     还是「一个对象都没查到」。
+         */
+        ChecksOut: {
+            /** Total */
+            total: number;
+            /** Facets */
+            facets?: {
+                [key: string]: number;
+            };
+            /** Scope Total */
+            scope_total: number;
+            /** Rules Total */
+            rules_total: number;
+            /** Rules */
+            rules?: components["schemas"]["RuleOut"][];
+            /** Items */
+            items?: components["schemas"]["FindingOut"][];
+        };
         /** ClusterOut */
         ClusterOut: {
             /** Name */
@@ -1185,6 +1241,37 @@ export interface components {
             note: string;
             /** Created At */
             created_at?: string | null;
+        };
+        /**
+         * FindingOut
+         * @description 一条发现。
+         *
+         *     `message` 是**填好数字的具体句子** —— 不是规则标题的复述。
+         */
+        FindingOut: {
+            /** Rule Id */
+            rule_id: string;
+            /** Severity */
+            severity: string;
+            /** Category */
+            category: string;
+            /** Title */
+            title: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace?: string | null;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Detail */
+            detail?: {
+                [key: string]: string;
+            };
         };
         /** HPAListOut */
         HPAListOut: {
@@ -1699,6 +1786,20 @@ export interface components {
             builtin: boolean;
             /** Created At */
             created_at?: string | null;
+        };
+        /**
+         * RuleOut
+         * @description 一条规则的元数据（清单页顶部的「这个检查器会查哪些规矩」）。
+         */
+        RuleOut: {
+            /** Id */
+            id: string;
+            /** Severity */
+            severity: string;
+            /** Category */
+            category: string;
+            /** Title */
+            title: string;
         };
         /**
          * ServiceListOut
@@ -2467,6 +2568,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HPAListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_checks_api_v1_checks_get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+                /** @description namespace name or '_all' */
+                namespace?: string | null;
+                /** @description all|error|warning|info，或一条具体的 rule_id（如 workload.image_latest_tag） */
+                status?: string;
+                search?: string | null;
+                /** @description severity|name|namespace|rule */
+                sort?: string;
+                /** @description asc|desc */
+                dir?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChecksOut"];
                 };
             };
             /** @description Validation Error */

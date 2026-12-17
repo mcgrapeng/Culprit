@@ -1,0 +1,166 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { reactive } from 'vue'
+import { mount, flushPromises } from '@vue/test-utils'
+
+const routeRef = reactive<{ query: Record<string, string>; path: string }>({
+  query: {},
+  path: '/checks',
+})
+function writeBack(arg: { query: Record<string, string> }) {
+  for (const k of Object.keys(routeRef.query)) {
+    if (!(k in arg.query)) delete routeRef.query[k]
+  }
+  Object.assign(routeRef.query, arg.query)
+}
+vi.mock('vue-router', async (orig) => {
+  const actual = await orig<typeof import('vue-router')>()
+  return {
+    ...actual,
+    useRoute: () => routeRef,
+    useRouter: () => ({ replace: vi.fn(writeBack), push: vi.fn() }),
+  }
+})
+
+vi.mock('@/stores/cluster', async () => {
+  const { reactive } = await import('vue')
+  const s = reactive({ activeCluster: 'demo-cluster', activeNamespace: null })
+  return { useClusterStore: () => s }
+})
+
+const list = vi.fn()
+vi.mock('@/api/endpoints', () => ({
+  checksApi: { list: (...a: unknown[]) => list(...a) },
+}))
+
+import ChecksView from '../ChecksView.vue'
+import { getI18n } from '@/i18n'
+
+const i18n = getI18n()
+
+function finding(over: Record<string, unknown> = {}) {
+  return {
+    rule_id: 'workload.image_latest_tag',
+    severity: 'warning',
+    category: 'workload',
+    title: 'Image tag is latest or missing',
+    kind: 'Deployment',
+    name: 'web',
+    namespace: 'default',
+    message: 'container app: image nginx:latest has no pinned tag',
+    detail: {},
+    ...over,
+  }
+}
+
+function rules() {
+  return [
+    { id: 'workload.image_latest_tag', severity: 'warning', category: 'workload', title: 'Image tag is latest or missing' },
+    { id: 'pvc.pending', severity: 'error', category: 'network', title: 'PVC is Pending' },
+    { id: 'node.pressure', severity: 'info', category: 'cluster', title: 'Node reports resource pressure' },
+  ]
+}
+
+function payload(items: unknown[], facets: Record<string, number> = {}, scopeTotal = 10) {
+  return {
+    total: items.length,
+    facets: { all: items.length, error: 0, warning: 0, info: 0, ...facets },
+    scope_total: scopeTotal,
+    rules_total: 38,
+    rules: rules(),
+    items,
+  }
+}
+
+let mounted: { unmount: () => void } | null = null
+
+async function mountView() {
+  const w = mount(ChecksView, { global: { plugins: [getI18n()] } })
+  mounted = w
+  await flushPromises()
+  return w
+}
+
+beforeEach(() => {
+  i18n.global.locale.value = 'zh-CN'
+  routeRef.query = {}
+  list.mockReset()
+  list.mockResolvedValue(payload([finding()], { warning: 1 }, 10))
+})
+
+afterEach(() => {
+  mounted?.unmount()
+  mounted = null
+})
+
+describe('ChecksView', () => {
+  it('renders a finding with its severity and rule id', async () => {
+    const w = await mountView()
+    expect(list).toHaveBeenCalled()
+    expect(w.text()).toContain('workload.image_latest_tag')
+    expect(w.text()).toContain('web')
+  })
+
+  it('shows the checked object count alongside the finding count', async () => {
+    // 「0 条发现」在只看到 0 的时候是歧义的。
+    const w = await mountView()
+    expect(w.text()).toContain('10')
+  })
+
+  it('distinguishes "checked and clean" from "nothing to check"', async () => {
+    // 两个地方都要说得清：标题（EmptyState）与副标题（PageHeader 的 subtitle）
+    // —— 因为「0 条发现」在只看到 0 的时候是歧义的。
+    list.mockResolvedValue(payload([], { all: 0 }, 10))
+    const w1 = await mountView()
+    expect(w1.text()).toContain('没有发现问题')
+    expect(w1.text()).toContain('查了 10 个对象，没有发现')
+    mounted?.unmount()
+
+    routeRef.query = {}
+    list.mockResolvedValue(payload([], { all: 0 }, 0))
+    const w2 = await mountView()
+    expect(w2.text()).toContain('没有可检查的对象')
+    expect(w2.text()).not.toContain('查了 0 个对象')
+  })
+
+  it('renders the full rule catalogue, including rules that did not fire', async () => {
+    const w = await mountView()
+    // 三条规则都在，尽管只有一条触发了。
+    expect(w.text()).toContain('pvc.pending')
+    expect(w.text()).toContain('node.pressure')
+  })
+
+  it('expands a rule to show what it looks for', async () => {
+    const w = await mountView()
+    const btn = w.findAll('button').find((b) => b.text().includes('pvc.pending'))
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    expect(w.text()).toContain('Pending 的 PVC')
+  })
+
+  it('filters by severity and refetches', async () => {
+    await mountView()
+    expect(list).toHaveBeenCalledTimes(1)
+    routeRef.query = { status: 'error' }
+    await flushPromises()
+    expect(list).toHaveBeenCalledTimes(2)
+    const last = list.mock.calls.at(-1)![0] as { status: string }
+    expect(last.status).toBe('error')
+  })
+
+  it('sends the search box to the backend', async () => {
+    routeRef.query = { q: 'latest' }
+    await mountView()
+    const last = list.mock.calls.at(-1)![0] as { search?: string }
+    expect(last.search).toBe('latest')
+  })
+
+  it('distinguishes "no permission" from an empty list', async () => {
+    list.mockRejectedValue(
+      Object.assign(new Error('HTTP 403'), {
+        response: { status: 403, data: { detail: '没有权限' } },
+      }),
+    )
+    const w = await mountView()
+    expect(w.text()).toContain('没有权限')
+  })
+})

@@ -38,6 +38,9 @@ export type PVCOut = Schemas['PVCOut']
 export type PVCListOut = Schemas['PVCListOut']
 export type HPAOut = Schemas['HPAOut']
 export type HPAListOut = Schemas['HPAListOut']
+export type ChecksOut = Schemas['ChecksOut']
+export type FindingOut = Schemas['FindingOut']
+export type RuleOut = Schemas['RuleOut']
 
 /** Wire name is LogStreamParams; call sites still say LogLineOut. */
 export type LogLineOut = LogStreamParams
