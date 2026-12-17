@@ -26,6 +26,7 @@ pyyaml），而为一个测试引入一个依赖不划算 —— 而这些断言
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -286,3 +287,53 @@ def test_the_deployment_guide_exists_and_covers_the_field_questions():
     text = DEPLOY_DOC.read_text()
     for topic in ("只读", "API_TOKEN", "TRUSTED_PROXY_IPS", "healthz"):
         assert topic in text, f"DEPLOY.md should mention {topic}"
+
+
+# ── 一键接入 ──────────────────────────────────────────────────────
+
+
+def test_the_one_command_entry_point_exists_and_is_executable():
+    """现场那条「一条命令」真的存在。
+
+    前面那些断言守的是「容器里发生了什么」，这一条守的是现场的**入口**：
+    一个新来的人照着文档敲的第一行。它不存在的话，三条命令就又回到
+    手填 .env、手打 token 那一套 —— 那是这一轮要拆的墙。
+    """
+    up = ROOT / "scripts" / "up.sh"
+    assert up.is_file(), "scripts/up.sh 不存在"
+    assert os.access(up, os.X_OK), "scripts/up.sh 应当可执行"
+
+
+def test_the_one_command_does_not_create_cluster_credentials():
+    """一键接入**不碰**客户集群。
+
+    它只碰本机文件与 Docker。若它开始调 kubectl（建 ServiceAccount /
+    create token），就把「只读边界」从服务延伸到了安装器：一个安装脚本
+    拿着集群写入权，而这个产品最硬的那句话是「代码里没有一条会改集群
+    的路径」。
+    """
+    up = (ROOT / "scripts" / "up.sh").read_text()
+    # 只查「作为命令被调用」的样子 —— 注释里提到 kubectl 是允许的（它要告诉
+    # 读者那三条命令在 DEPLOY.md 里）。
+    code = [
+        ln for ln in up.splitlines()
+        if not ln.lstrip().startswith("#") and ln.strip()
+    ]
+    joined = "\n".join(code)
+    assert "kubectl create" not in joined, "up.sh 不应创建集群资源（那是 DEPLOY.md 第一步里人工做的）"
+    assert "create token" not in joined, "up.sh 不应向集群要令牌"
+
+
+def test_the_deployment_guide_mentions_the_one_command():
+    """文档里写了它 —— 否则脚本存在但没人知道。"""
+    text = DEPLOY_DOC.read_text()
+    assert "scripts/up.sh" in text, "DEPLOY.md 应当给出脚本的用法"
+
+
+def test_both_readmes_mention_the_one_command():
+    """两份 README 都要提 —— 它们是对等的，不是互为翻译。"""
+    for name in ("README.md", "README.zh-CN.md"):
+        path = ROOT / name
+        if not path.is_file():
+            continue
+        assert "scripts/up.sh" in path.read_text(), f"{name} 应当给出脚本的用法"

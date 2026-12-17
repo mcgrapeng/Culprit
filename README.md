@@ -480,6 +480,12 @@ cp .env.example .env && $EDITOR .env   # set API_TOKEN and the kubeconfig path
 docker compose up -d
 ```
 
+Or one command that does both and waits until the container is healthy:
+
+```bash
+bash scripts/up.sh ~/deploy/kubeconfig   # generates API_TOKEN if empty, waits for healthy
+```
+
 Non-root, the kubeconfig mounted read-only, a healthcheck and graceful
 shutdown. The full on-site steps are in [DEPLOY.md](DEPLOY.md).
 
