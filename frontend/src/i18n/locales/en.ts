@@ -705,6 +705,11 @@ export default {
     // A proxy cut the stream cleanly (no done frame): what is on screen may
     // be half an answer.
     streamTruncated: 'The connection dropped before the answer finished — what is below may be incomplete',
+    // The reader pressed "stop" themselves: not a failure, but the answer is
+    // just as half-written. Same boundary statement as streamTruncated — only
+    // the cause differs (they pressed it / the tool dropped it), while what the
+    // reader has to judge right now is the same thing: is this complete?
+    stoppedByReader: 'Stopped — the answer below was cut off mid-sentence',
     // Citation badges (line N of what was sent to the model).
     citeBadgeTitle: 'Line {line} of what was sent to the model',
     citeBadgeLabel: 'Jump to this line in the log (line {line} of what was sent to the model)',

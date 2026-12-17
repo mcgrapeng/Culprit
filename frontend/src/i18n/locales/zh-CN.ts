@@ -697,6 +697,10 @@ export default {
     analyzeFailed: '分析失败',
     // 流被代理干净掐断（无 done 帧）：答案在屏上，但可能只写了一半。
     streamTruncated: '连接在答案写完之前断开 —— 下面的答案可能不完整',
+    // 读者自己按了「停止」：不是故障，但答案同样只写了一半。
+    // 与 streamTruncated 是同一种边界声明 —— 差别只在成因（他按的 / 工具断的），
+    // 而读者此刻要判断的是同一件事：下面这段是不是完整的。
+    stoppedByReader: '已停止 —— 下面的答案只写到一半',
     // 引用角标（发给模型的第 N 行）。
     citeBadgeTitle: '发给模型的第 {line} 行',
     citeBadgeLabel: '跳到日志里这一行（发给模型的第 {line} 行）',

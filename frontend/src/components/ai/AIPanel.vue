@@ -606,6 +606,20 @@ const canRetry = computed(() =>
   !!error.value && !errorPermission.value && !userStopped.value && !scopeStale.value,
 )
 
+/**
+ * 读者按了「停止」，而屏幕上已经有一段答案 —— 那段是**半截**的。
+ *
+ * 只在真的有答案时说：按停止时一个字都还没写出来的话，屏幕上本来就是空的，
+ * 「下面的答案只写到一半」会指向一个不存在的东西。
+ *
+ * `loading` 也得为假：abort 之后 `finally` 才把它清掉，中间有一帧 `loading`
+ * 还是 true 而 `userStopped` 已经是 true —— 那一帧不能把声明提前画出来
+ * （那时流还在写）。
+ */
+const stoppedWithPartialAnswer = computed(() =>
+  userStopped.value && !loading.value && result.value !== '',
+)
+
 // 关面板要真的停掉在飞的请求 —— 注释一直这么写，但 watch 的是 requestId
 // 而不是 open，所以「关掉」从来不会 abort，模型继续计费到超时。
 watch(
@@ -995,6 +1009,29 @@ const citedExcerpt = computed<string>(() => {
             </Button>
           </div>
         </div>
+
+        <!--
+          读者自己按了「停止」：与截断是同一种边界声明，不是新故障。
+
+          原来这里什么都不说 —— `userStopped` 之后 `error` 是空的，于是屏幕
+          上那半截答案和一段完整的答案长得一模一样。而它旁边的 `truncated`
+          （流被代理掐断，同样只有一半）有琥珀色声明：同一个「答案可能不全」
+          的事实，一个说、一个不说。
+
+          「不是故障」不等于「不用说」：读者此刻要判断的是同一件事 ——
+          下面这段是不是完整的。
+
+          `role="status"` 与截断一致：答案还在屏上，这是对它的边界声明。
+          **不给「重试」**：`canRetry` 读的是 `error`，而 `userStopped` 时它
+          是空的 —— 读者主动停的，不该弹一个「再跑一次」。
+        -->
+        <p
+          v-if="stoppedWithPartialAnswer"
+          class="mt-2 text-base text-warning"
+          role="status"
+        >
+          {{ t('ai.stoppedByReader') }}
+        </p>
 
         <!--
           截断是「答案可能只有一半」的边界声明，不是新故障 —— role=status、
