@@ -329,6 +329,11 @@ export const aiApi = {
     signal?: AbortSignal,
     context?: string,
     contextIsUserSupplied = false,
+    // 服务端在流开始前告诉读者：遮蔽了几处、哪几行变了（索引 → 遮蔽后的
+    // 文本）。行号是引用角标的坐标系，而模型引用的是**遮蔽后**的那一行 ——
+    // 不发回来的话，带凭据的日志行永远得不到角标，而那恰好是生产环境里
+    // 最需要定位的行。
+    onEvidence?: (info: { redactedCount: number; maskedLines: Record<string, string> }) => void,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -366,6 +371,15 @@ export const aiApi = {
       if (frame.event === 'delta') {
         const { text } = JSON.parse(frame.data) as { text: string }
         if (text) onDelta(text)
+      } else if (frame.event === 'evidence') {
+        const info = JSON.parse(frame.data) as {
+          redacted_count?: number
+          masked_lines?: Record<string, string>
+        }
+        onEvidence?.({
+          redactedCount: info.redacted_count ?? 0,
+          maskedLines: info.masked_lines ?? {},
+        })
       } else if (frame.event === 'error') {
         const { detail } = JSON.parse(frame.data) as { detail: string }
         throw new Error(detail)

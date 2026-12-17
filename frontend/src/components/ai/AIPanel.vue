@@ -260,6 +260,19 @@ const logExcerpt = computed(() => {
 const sentExcerpt = ref('')
 
 /**
+ * 本次被遮蔽的行（下标 → 遮蔽后的文本），以及共遮蔽了几处。
+ *
+ * 模型引用的是**遮蔽后**的那一行，而引用角标靠「整行精确相等」挂行号
+ * （`aiCitations.ts`）。不给它遮蔽后的文本，带凭据的日志行就永远得不到
+ * 角标 —— 而那恰好是生产环境里最需要定位的行。
+ *
+ * `redactedCount` 是给读者看的一个数：「本次遮蔽了 3 处」。读者问的从来
+ * 不是「有没有遮蔽」，而是「遮蔽了什么」，而那个数能当场核对。
+ */
+const maskedLines = ref<Record<string, string>>({})
+const redactedCount = ref(0)
+
+/**
  * 读不到 provider 有两种成因：「还没配」和「没权限读」。
  *
  * 之前一律当成「没配」——于是没有 ai.use 的用户每次打开面板都被告知
@@ -469,6 +482,9 @@ async function runRequest(): Promise<void> {
   resetDeltas()
   // 锁定引用坐标：从这一刻起，角标说的是**这份**片段的行号。
   sentExcerpt.value = logExcerpt.value.text
+  // 上一次的遮蔽信息不属于这一次。
+  maskedLines.value = {}
+  redactedCount.value = 0
   const timer = setTimeout(() => controller.abort(), ASK_TIMEOUT_MS)
   loading.value = true
   error.value = ''
@@ -520,6 +536,11 @@ async function runRequest(): Promise<void> {
       controller.signal,
       podReq.context,
       podReq.contextIsUserSupplied ?? true,
+      (info) => {
+        if (mine !== answerSeq) return
+        maskedLines.value = info.maskedLines
+        redactedCount.value = info.redactedCount
+      },
     )
     // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。
     flushDeltas(mine)
@@ -687,8 +708,40 @@ const linkablePods = computed<string[]>(() => {
  */
 const citedExcerpt = computed<string>(() => {
   if (restored.value) return ''
-  return sentExcerpt.value
+  const text = sentExcerpt.value
+  const keys = Object.keys(maskedLines.value)
+  if (!keys.length) return text
+  // 模型看到的是**遮蔽后**的那份。不把遮蔽过的行换成它看到的样子，
+  // 模型引用的那句就和这里的索引对不上 —— 角标永远不会出现。
+  //
+  // 行数不变，所以下标仍然就是「发出去的第 N 行」。
+  const lines = text.split('\n')
+  for (const k of keys) {
+    const i = Number(k)
+    if (i >= 0 && i < lines.length) lines[i] = maskedLines.value[k]!
+  }
+  return lines.join('\n')
 })
+
+/**
+ * 角标指向的文本 → 要跳到的那一行。
+ *
+ * 角标认的是模型引用的那句（**遮蔽后**的），而日志面板里只有**原文**
+ * —— 直接拿遮蔽后的文本去 `revealLine`，一行都找不到。所以遮蔽过的行
+ * 反向映回原文：读者点「L42」目的是看那个位置的真实内容。
+ */
+function originalLineFor(text: string): string {
+  const entries = Object.entries(maskedLines.value)
+  if (!entries.length) return text
+  const lines = sentExcerpt.value.split('\n')
+  for (const [k, masked] of entries) {
+    if (masked.trim() === text.trim()) {
+      const original = lines[Number(k)]
+      if (original !== undefined) return original
+    }
+  }
+  return text
+}
 </script>
 
 <template>
@@ -789,6 +842,15 @@ const citedExcerpt = computed<string>(() => {
           <template v-else>
             {{ t('ai.endpointExternal', { host: endpoint.host }) }}
           </template>
+          <!--
+            排在这里的原因：上一句刚说完「内容会发到外面」，紧接着说
+            「发之前会蔽掉凭据」—— 两件事是同一个决定的而面。
+
+            只在真的会发原文的时候说：节点那条不发日志（也没有凭据）。
+          -->
+          <span v-if="sendsRawContent || sendsEventContent || sendsBothKinds" class="block mt-0.5">
+            {{ t('ai.redactsCredentials') }}
+          </span>
         </p>
       </div>
 
@@ -973,7 +1035,7 @@ const citedExcerpt = computed<string>(() => {
               :text="result"
               :pods="linkablePods"
               :excerpt="citedExcerpt"
-              @cite="ai.requestCite"
+              @cite="(quote) => ai.requestCite(originalLineFor(quote))"
             />
             <span v-if="loading" class="animate-pulse" aria-hidden="true">▍</span>
           </div>
@@ -996,6 +1058,14 @@ const citedExcerpt = computed<string>(() => {
           </p>
           <div v-if="!loading" class="mt-2 flex items-center gap-3">
             <span v-if="answerMeta" class="text-xs text-muted-foreground tabular-nums">{{ answerMeta }}</span>
+            <!--
+              本次遮蔽了几处。只在真的蔽了的时候出现 —— 「已遮蔽 0 处」
+              不提供任何信息，只是噪音。
+            -->
+            <span
+              v-if="redactedCount > 0"
+              class="text-xs text-muted-foreground tabular-nums"
+            >{{ t('ai.redactedNotice', { count: redactedCount }) }}</span>
             <Button
               variant="ghost"
               size="xs"
