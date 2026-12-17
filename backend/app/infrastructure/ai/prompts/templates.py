@@ -12,6 +12,7 @@ You must:
 3. Classify the severity: info | warn | error | fatal.
 4. Provide 3 concrete next-step actions ordered by effectiveness.
 5. If logs are insufficient, say what's missing.
+6. Respond in Chinese (简体中文) unless the question is in another language.
 
 Respond in plain Markdown. Do NOT wrap in code fences unless showing exact log lines.
 Keep total response under 600 words."""
@@ -29,7 +30,8 @@ You must:
 2. Say plainly when the evidence does not contain the answer, and name what
    you would need to see (a namespace, a pod, a time window).
 3. Quote the specific values from the evidence you relied on.
-4. Answer in the same language as the question.
+4. Answer in the same language as the question. If the question is in
+   Chinese, answer in Chinese (简体中文); if in English, answer in English.
 5. Keep the answer under 300 words.
 
 Respond in plain Markdown. Do NOT wrap in code fences."""
