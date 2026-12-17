@@ -379,6 +379,18 @@ components:
 
 **The Reduced-Motion Rule.** `prefers-reduced-motion: reduce` 下做**三件事**（`main.css` 的实现）：① 过渡白名单只保留颜色与透明度（位移 / 缩放 / 变形一律去掉）；② 浮层的 `enter` / `exit` 与 `value-in` 在这个媒体查询里重定义为 opacity-only（状态反馈不消失，只去掉动的部分）；③ `animation-iteration-count` 压到 1 —— 只压时长不压迭代次数的话，无限动画会变成一圈的空转：画面不动，CPU 照转。**曾经的方案是全局压到 0.01ms**，它把新 ERROR 行的到达闪光这类状态反馈一起砍没了（回归过一次）；「更少、更温和、不是零」才是这条规则要的。JS 侧也有对应判断：日志滚动与 ERROR 行闪烁在 reduced motion 下改走瞬时 / 静态底色。
 
+**The Tooltip-Intent Rule.** 纯图标按钮的说明走 `components/ui/tooltip` 的 `<Tooltip>`，**不用原生 `title=`** —— 原生 title 延迟固定（约 700ms 起）、不可样式化、触屏上完全不出现，而工具栏上密集的小图标按钮恰恰都是这三种毛病。
+
+两条派生规则：
+
+- **同一组控件共用一个 Provider。** 首枚 400ms 延迟（鼠标掠过不该弹出一排说明），后续在 300ms 窗口内零延迟出现。**共用是瞬开成立的前提**：`isOpenDelayed` 是 Provider 的**实例级 ref**（reka-ui `TooltipProvider.js:51`），而 `TooltipRoot.onTriggerEnter` 读的正是它（`TooltipRoot.js:99`）—— 每枚 `<Tooltip>` 自带 Provider 时，9 枚按钮 = 9 个互不相干的 `isOpenDelayed`，而 `skipDelayDuration` 只在同一个 Provider 内生效。`Tooltip.vue` 因此有 `standalone` prop：默认 `true`（零散使用与直接 `mount()` 的测试能自给自足 —— reka 的 inject 无 fallback，缺 Provider 直接抛），**同一组控件传 `:standalone="false"` 并在外层包一个 `<TooltipProvider>`**（日志工具栏 9 枚、密度三档、主题三档）。
+
+  这条曾经是反的：文档与 `Tooltip.vue` 的文件头都说「首枚延迟、后续瞬开」成立，而实现里它从未生效过 —— 直到把 Provider 提出来。
+
+- **行内密集控件不走 Tooltip。** 日志行里的 trace 竖条、JSON 展开、截断展开在一屏 500 行里各有 500 个实例，每个 `<Tooltip>` 都要挂 Provider + Portal；它们的说明在 `aria-label` 里已经有。原生 `title` 在那里是**溢出提示**，不是控件说明 —— 与工具栏上「纯图标按钮没有可读文字」不是同一个问题。
+
+  判据是**有没有可见文字**：有文字的元素（芯片、时间窗口、筛选器）上的 `title` 是补充说明，不是缺失的可供性；纯图标按钮上的 `title` 才是。
+
 ## Shapes
 
 **圆角三档，组件按体量选档，不按装饰选档：** `rounded-sm` 6px（徽章、kbd、芯片的 xs 档）、`rounded-md` 8px（按钮、输入框、下拉、标签页、侧边栏导航项、芯片的 sm 档）、`rounded-card` 12px（卡片、面板、浮层）。

@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { Tooltip } from '@/components/ui/tooltip'
+import { TooltipProvider } from 'reka-ui'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { foldRuns, normalize, insertDateSeparators } from '@/lib/logFold'
@@ -3284,6 +3285,22 @@ const helpRows = computed(() => [
       搜索是入口、动作是控制，三者没有先后关系，排成一行才符合「一行是
       一件事」；窄屏 flex-wrap 自然折行，芯片组自己可横向滚。
     -->
+    <!--
+      工具栏上的说明气泡共用一个 Provider。
+
+      `isOpenDelayed` 是 Provider 的**实例级 ref**（reka-ui/dist/Tooltip/
+      TooltipProvider.js:51），而 `TooltipRoot.onTriggerEnter` 读的正是它
+      （TooltipRoot.js:99）。每枚 `<Tooltip>` 自带一个 Provider 时，工具栏上
+      9 枚按钮 = 9 个互不相干的 `isOpenDelayed` —— 「首枚延迟、后续瞬开」因此
+      从未生效：鼠标掠过「暂停」弹出后移向「跟随」，那枚照旧等满 400ms。
+
+      共用一个之后才真的成立：`skipDelayDuration`（300ms）窗口内下一枚零延迟
+      出现。Provider 只渲染插槽、不生成盒子，所以工具栏的 flex 布局一个像素
+      不变。
+
+      内部每一枚传 `:standalone="false"`（不再自建 Provider）。
+    -->
+    <TooltipProvider :delay-duration="400" :skip-delay-duration="300">
     <div class="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-border bg-muted shrink-0">
       <!-- data-filter：级别芯片组的稳定锚点（工具栏上的开关按钮也是
            aria-pressed，测试要能把「筛选档位」与「模式开关」分开数）。 -->
@@ -3408,7 +3425,7 @@ const helpRows = computed(() => [
           （`hidden sm:inline`），而它们的 `aria-label` 读屏才念。原生 `title`
           触屏上不出现，缩写就没了唯一的解释。
         -->
-        <Tooltip :content="t('log.regexToggle')">
+        <Tooltip :content="t('log.regexToggle')" :standalone="false">
           <template #trigger>
             <button
               type="button"
@@ -3431,7 +3448,7 @@ const helpRows = computed(() => [
             </button>
           </template>
         </Tooltip>
-        <Tooltip :content="t('log.caseToggle')">
+        <Tooltip :content="t('log.caseToggle')" :standalone="false">
           <template #trigger>
             <button
               type="button"
@@ -3468,9 +3485,10 @@ const helpRows = computed(() => [
       >
         <!--
           命中导航的两枚。原来靠原生 `title`：不可样式化、延迟固定、触屏上
-          完全不出现。换成 Tooltip 后首枚延迟 400ms、后续瞬开。
+          完全不出现。换成 Tooltip 后首枚延迟 400ms、后续瞬开 —— 瞬开靠的是
+          工具栏外层那个共享 Provider（见它的注释），不是每枚自带的那个。
         -->
-        <Tooltip :content="t('log.hitPrev')">
+        <Tooltip :content="t('log.hitPrev')" :standalone="false">
           <template #trigger>
             <button
               type="button"
@@ -3485,7 +3503,7 @@ const helpRows = computed(() => [
         <span class="text-xs tabular-nums text-muted-foreground min-w-[2.75rem] text-center">
           {{ (hitIndex >= 0 ? hitIndex + 1 : '–') }}/{{ hitTargets.length }}
         </span>
-        <Tooltip :content="t('log.hitNext')">
+        <Tooltip :content="t('log.hitNext')" :standalone="false">
           <template #trigger>
             <button
               type="button"
@@ -3563,7 +3581,7 @@ const helpRows = computed(() => [
           各自带一个键盘快捷键（`P` / `K`）写在说明里 —— 那个键在界面上没有
           别的地方出现过。
         -->
-        <Tooltip :content="toolbarLive ? t('log.pauseLabel') : t('log.resumeLabel')">
+        <Tooltip :content="toolbarLive ? t('log.pauseLabel') : t('log.resumeLabel')" :standalone="false">
           <template #trigger>
             <Button
               variant="ghost"
@@ -3577,7 +3595,7 @@ const helpRows = computed(() => [
             </Button>
           </template>
         </Tooltip>
-        <Tooltip :content="autoFollow ? t('log.followOffLabel') : t('log.followOnLabel')">
+        <Tooltip :content="autoFollow ? t('log.followOffLabel') : t('log.followOnLabel')" :standalone="false">
           <template #trigger>
             <Button
               variant="ghost"
@@ -3603,7 +3621,7 @@ const helpRows = computed(() => [
         读者必须一眼看得出自己看的是哪一轮。所以它用 aria-pressed（而
         不是普通按钮），并带文字。
       -->
-      <Tooltip v-if="canReadPreviousInstance" :content="previousInstance ? t('log.previousInstanceOn') : t('log.previousInstanceOff')">
+      <Tooltip v-if="canReadPreviousInstance" :content="previousInstance ? t('log.previousInstanceOn') : t('log.previousInstanceOff')" :standalone="false">
         <template #trigger>
           <Button
             variant="ghost"
@@ -3626,18 +3644,32 @@ const helpRows = computed(() => [
         并排放在一排图标里，是这个面板最难读的地方。
         搜索历史、导出、换行、清屏进「⋯」菜单，每一项都带文字。
       -->
+      <!--
+        「⋯」与帮助：同一条工具栏上的另外两枚**纯图标**按钮，而它们原来用原生
+        `title` —— 与旁边的暂停 / 跟随（Tooltip）机制不同。四枚视觉上不可区分，
+        而触屏上只有前两枚能拿到说明（原生 title 在触屏不出现）。
+
+        Tooltip 的 trigger slot 用 `as-child`，而它自己也是 `as-child` 的
+        `PopoverTrigger` 的父级 —— 两层 as-child 叠起来，DOM 上仍只有那枚 Button，
+        不多任何盒子。顺序必须是 Popover > Tooltip > PopoverTrigger：反过来
+        （Tooltip 在 Popover 外面）会把 `PopoverTrigger` 移出 `Popover` 的上下文，
+        PopoverContent 就找不到触发器了。
+      -->
       <Popover v-model:open="moreOpen">
-        <PopoverTrigger as-child>
-          <Button
-            variant="ghost"
-            size="xs"
-            class="touch-target-x"
-            :aria-label="t('log.moreActions')"
-            :title="t('log.moreActions')"
-          >
-            <MoreHorizontal :size="14" :stroke-width="1.75" />
-          </Button>
-        </PopoverTrigger>
+        <Tooltip :content="t('log.moreActions')" :standalone="false">
+          <template #trigger>
+            <PopoverTrigger as-child>
+              <Button
+                variant="ghost"
+                size="xs"
+                class="touch-target-x"
+                :aria-label="t('log.moreActions')"
+              >
+                <MoreHorizontal :size="14" :stroke-width="1.75" />
+              </Button>
+            </PopoverTrigger>
+          </template>
+        </Tooltip>
         <PopoverContent class="w-[260px] p-0" align="end">
           <div v-if="recentSearches.length > 0" class="py-1">
             <div class="px-3 py-1 text-xs label-caps text-muted-foreground">
@@ -3716,25 +3748,28 @@ const helpRows = computed(() => [
         </PopoverContent>
       </Popover>
       <Popover v-model:open="helpOpen">
-        <PopoverTrigger as-child>
-          <!--
-            ponytail: 触屏上没有快捷键，这枚按钮在窄屏不出现。
+        <Tooltip :content="t('log.shortcutsTitle')" :standalone="false">
+          <template #trigger>
+            <PopoverTrigger as-child>
+              <!--
+                ponytail: 触屏上没有快捷键，这枚按钮在窄屏不出现。
 
-            390 宽时它把工具栏顶成三行（芯片 / 开关+菜单+帮助 / 搜索）。
-            用 max-sm:hidden 而不是 hidden sm:inline-flex —— Button 内部用
-            cn() 合并变体类，`hidden` 和变体里的 `inline-flex` 同属 display
-            组，会被 twMerge 静默删掉（这个坑在下面级别徽章那处踩过）。
-          -->
-          <Button
-            variant="ghost"
-            size="xs"
-            class="max-sm:hidden"
-            :aria-label="t('log.shortcutsHelpLabel')"
-            :title="t('log.shortcutsTitle')"
-          >
-            <HelpCircle :size="14" :stroke-width="1.75" />
-          </Button>
-        </PopoverTrigger>
+                390 宽时它把工具栏顶成三行（芯片 / 开关+菜单+帮助 / 搜索）。
+                用 max-sm:hidden 而不是 hidden sm:inline-flex —— Button 内部用
+                cn() 合并变体类，`hidden` 和变体里的 `inline-flex` 同属 display
+                组，会被 twMerge 静默删掉（这个坑在下面级别徽章那处踩过）。
+              -->
+              <Button
+                variant="ghost"
+                size="xs"
+                class="max-sm:hidden"
+                :aria-label="t('log.shortcutsHelpLabel')"
+              >
+                <HelpCircle :size="14" :stroke-width="1.75" />
+              </Button>
+            </PopoverTrigger>
+          </template>
+        </Tooltip>
         <PopoverContent class="w-[260px] p-3" align="end">
           <div class="text-xs font-semibold label-caps text-muted-foreground mb-2">{{ t('log.shortcutsHeading') }}</div>
           <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs font-mono">
@@ -3754,6 +3789,7 @@ const helpRows = computed(() => [
         </PopoverContent>
       </Popover>
     </div>
+    </TooltipProvider>
 
     <!-- JSON field filter chips (top-level keys across the JSON lines) -->
     <!--
