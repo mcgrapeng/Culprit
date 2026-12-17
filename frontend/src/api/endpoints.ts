@@ -4,6 +4,7 @@ import type {
   AIAnalyzeOut, AIContextOut, AINodeContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
   EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
   NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
+  IngressListOut, PVCListOut, HPAListOut,
 } from '@/api/types'
 
 const ctx = (c?: string | null) => ({ params: { context: c || undefined } })
@@ -245,6 +246,68 @@ export const workloadsApi = {
         context: params.cluster || undefined,
         namespace: params.namespace || undefined,
         kind: params.kind || undefined,
+        status: params.status || 'all',
+        search: params.search || undefined,
+        sort: params.sort || undefined,
+        dir: params.dir || undefined,
+      },
+    }).then((r) => r.data),
+}
+
+export const accessApi = {
+  /** Ingress 列表，带后端算的判定。 */
+  ingresses: (params: {
+    cluster?: string | null
+    namespace?: string | null
+    status?: string
+    search?: string
+    sort?: string
+    dir?: string
+  }) =>
+    http.get<IngressListOut>('/ingresses', {
+      params: {
+        context: params.cluster || undefined,
+        namespace: params.namespace || undefined,
+        status: params.status || 'all',
+        search: params.search || undefined,
+        sort: params.sort || undefined,
+        dir: params.dir || undefined,
+      },
+    }).then((r) => r.data),
+
+  /** PVC 列表，带后端算的判定。 */
+  pvcs: (params: {
+    cluster?: string | null
+    namespace?: string | null
+    status?: string
+    search?: string
+    sort?: string
+    dir?: string
+  }) =>
+    http.get<PVCListOut>('/pvcs', {
+      params: {
+        context: params.cluster || undefined,
+        namespace: params.namespace || undefined,
+        status: params.status || 'all',
+        search: params.search || undefined,
+        sort: params.sort || undefined,
+        dir: params.dir || undefined,
+      },
+    }).then((r) => r.data),
+
+  /** HPA 列表，带后端算的判定。 */
+  hpas: (params: {
+    cluster?: string | null
+    namespace?: string | null
+    status?: string
+    search?: string
+    sort?: string
+    dir?: string
+  }) =>
+    http.get<HPAListOut>('/hpas', {
+      params: {
+        context: params.cluster || undefined,
+        namespace: params.namespace || undefined,
         status: params.status || 'all',
         search: params.search || undefined,
         sort: params.sort || undefined,
