@@ -29,6 +29,7 @@ const read = (p: string) => readFileSync(resolve(p), 'utf8')
 const DESIGN = read('../DESIGN.md')
 const PRODUCT = read('../PRODUCT.md')
 const README = read('../README.md')
+const LOG_VIEWER = read('src/components/log/LogViewer.vue')
 const README_ZH = read('../README.zh-CN.md')
 const CONTRIBUTING = read('../CONTRIBUTING.md')
 const vitestConfig = read('vitest.config.ts')
@@ -114,6 +115,26 @@ describe('文档里的数字 = 代码里的数字', () => {
     expect(Number(m![1]), `README 说 ${m![1]} 个权限码，目录里是 ${codes.length} 个`).toBe(
       codes.length,
     )
+  })
+
+  it('DESIGN.md 说的工具栏 Tooltip 枚数 = LogViewer 里真的传 standalone=false 的枚数', () => {
+    // 「首枚延迟、后续瞬开」只在共用一个 Provider 时成立（DESIGN.md 的
+    // Tooltip-Intent Rule），而共用与否靠的是每枚都传 `:standalone="false"`。
+    // 有人把某一枚改回默认的 true，它就又自带 Provider 了 —— 瞬开在它身上失效，
+    // 而界面看不出任何区别。
+    //
+    // **先剥掉 HTML 注释再数。** 只写 `<Tooltip\b[^>]*:standalone="false"` 会被
+    // 注释里的措辞骗到：工具栏的注释本身就写着「内部每一枚传
+    // `:standalone="false"`」，而只要把注释里的 `` `<Tooltip>` `` 改成
+    // `` `<Tooltip` ``（措辞同样自然），裸正则就从 9 变 10 —— 门禁误绿。
+    // 剥掉注释之后，注释怎么写都与计数无关。
+    const code = LOG_VIEWER.replace(/<!--[\s\S]*?-->/g, '')
+    const shared = [...code.matchAll(/<Tooltip\b[^>]*:standalone="false"/g)].length
+    expect(shared, 'LogViewer 里读不到 standalone=false 的 Tooltip').toBeGreaterThan(0)
+
+    const m = DESIGN.match(/日志工具栏 (\d+) 枚/)
+    expect(m, 'DESIGN.md 里读不到「日志工具栏 N 枚」').not.toBeNull()
+    expect(Number(m![1]), `DESIGN.md 说 ${m![1]} 枚，LogViewer 里是 ${shared} 枚`).toBe(shared)
   })
 })
 

@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils'
  *   - **键盘与触屏也能拿到。** focus 触发，触屏点按也有。
  *   - **可样式化**，与产品的 token 一致。
  *
- * ## 为什么自带 Provider
+ * ## 为什么默认自带 Provider
  *
  * reka 的 `TooltipRoot` / `TooltipTrigger` 无条件 `injectTooltipProviderContext()`，
  * 而那个 inject **没有 fallback**（见 node_modules/reka-ui/dist/shared/
@@ -30,9 +30,19 @@ import { cn } from '@/lib/utils'
  * 直接 `mount(LogViewer)` 的 —— Provider 只放 App.vue 的话，92 个测试文件里
  * 每一个挂载日志面板的用例都会抛。
  *
- * 自带 Provider 的代价是「跨组件的瞬开窗口」不共享：`skipDelayDuration` 只在
- * 同一个 Provider 内生效。而工具栏那十枚按钮全在 LogViewer 里、且都经由这个
- * 组件 —— 瞬开在它们之间照旧成立，那也正是它唯一有用的场合。
+ * ## 自带 Provider 的代价：瞬开窗口不共享
+ *
+ * `isOpenDelayed` 是 Provider 的**实例级 ref**（reka-ui/dist/Tooltip/
+ * TooltipProvider.js:51），而 `TooltipRoot.onTriggerEnter` 读的正是它
+ * （TooltipRoot.js:99）—— 读到 true 就走 400ms 延迟。所以**每枚自带 Provider 的
+ * 按钮都独立等满 400ms**，上一枚弹开过对它没有任何影响。
+ *
+ * 这句原来写的是「工具栏那十枚按钮全在 LogViewer 里、且都经由这个组件 ——
+ * 瞬开在它们之间照旧成立」，而那正是**错的**：9 枚按钮 = 9 个互不相干的
+ * `isOpenDelayed`。要瞬开成立，同一条工具栏必须共用一个 Provider：外层包一个
+ * `<TooltipProvider>`，内部的 `<Tooltip :standalone="false">`。
+ *
+ * `standalone` 默认 true 是为了零散使用与测试能自给自足；**要瞬开就传 false**。
  */
 const props = withDefaults(
   defineProps<{
@@ -42,11 +52,30 @@ const props = withDefaults(
     /** 触发器与气泡的间距。 */
     sideOffset?: number
     class?: HTMLAttributes['class']
+    /**
+     * 自己不带 Provider —— 调用方在外面包了一个共享的。
+     *
+     * **默认 true（自带 Provider）。** reka 的 `TooltipRoot` 无条件
+     * `injectTooltipProviderContext()`，而那个 inject 没有 fallback（缺 provider
+     * 直接 throw），所以零散使用与直接 `mount()` 的测试必须能自给自足。
+     *
+     * **false 时用的是外面那个 Provider 的 `isOpenDelayed`。** 而
+     * `isOpenDelayed` 是 Provider 的**实例级 ref**（reka-ui/dist/Tooltip/
+     * TooltipProvider.js:51），`onOpen` / `onClose` 只改自己那个实例 ——
+     * 所以一枚按钮弹开后，**另一个 Provider 下的按钮照旧等满 400ms**。
+     *
+     * 这就是「首枚延迟、后续瞬开」原先不生效的原因：工具栏上每枚按钮各带一个
+     * Provider，7 枚 = 7 个互不相干的 `isOpenDelayed`，而 `skipDelayDuration`
+     * 只在同一个 Provider 内生效。要它成立，同一条工具栏上的按钮必须共用一个
+     * Provider（`LogViewer` 的工具栏包一层，内部传 `:standalone="false"`）。
+     */
+    standalone?: boolean
   }>(),
   {
     content: '',
     side: 'bottom',
     sideOffset: 6,
+    standalone: true,
   },
 )
 </script>
@@ -59,6 +88,28 @@ const props = withDefaults(
     节点，而 `v-if` 只能让内容不渲染，管不住触发器。
   -->
   <slot v-if="!props.content" name="trigger" />
+  <!--
+    `standalone=false`：**不建 Provider**，用外面那个共享的。
+
+    两种写法而不是一个动态组件：`TooltipProvider` 是有状态的（`isOpenDelayed`
+    是个 ref），而一个 `v-if` 切换的 Provider 在 standalone 翻转时会重建上下文、
+    丢掉「刚刚开过一个」的记忆。三条分支各自完整，切换只发生在调用方改 prop
+    的时候。
+  -->
+  <TooltipRoot v-else-if="!props.standalone">
+    <TooltipTrigger as-child>
+      <slot name="trigger" />
+    </TooltipTrigger>
+    <TooltipPortal>
+      <TooltipContent
+        :side="props.side"
+        :side-offset="props.sideOffset"
+        :class="cn('tooltip-content', props.class)"
+      >
+        {{ props.content }}
+      </TooltipContent>
+    </TooltipPortal>
+  </TooltipRoot>
   <TooltipProvider v-else :delay-duration="400" :skip-delay-duration="300">
     <TooltipRoot>
       <!--

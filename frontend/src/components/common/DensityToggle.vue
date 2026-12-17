@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { cn } from '@/lib/utils'
+import { Tooltip } from '@/components/ui/tooltip'
+import { TooltipProvider } from 'reka-ui'
 import type { PodDensity } from '@/composables/usePodSorting'
 
 // ponytail: 密度切换。表格的默认行高是为「好看」定的，但 SRE 关心的是
@@ -19,31 +21,39 @@ const TIERS: Array<{ key: PodDensity; lines: number }> = [
 </script>
 
 <template>
-  <div
-    role="group"
-    class="inline-flex items-center rounded-md border border-border p-0.5"
-  >
-    <button
-      v-for="tier in TIERS"
-      :key="tier.key"
-      type="button"
-      :aria-pressed="props.modelValue === tier.key"
-      :title="props.labels[tier.key]"
-      :class="cn(
-        // ponytail: size-6 → size-7。和主题切换同一个理由：这个分组在
-        // 侧边栏（主导航区），24px 的三个按钮点不准。28px 不多占地方。
-        'inline-flex items-center justify-center gap-[2px] size-7 rounded-md transition-colors ease-app dur-fast active:bg-state-press touch-target',
-        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-        props.modelValue === tier.key
-          ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-          : 'text-muted-foreground hover:text-foreground',
-      )"
-      @click="emit('update:modelValue', tier.key)"
+  <!--
+    三枚共用一个 Provider：它们是一组，「首枚延迟、后续瞬开」才有意义
+    （每枚自带 Provider 时 `isOpenDelayed` 各自独立，瞬开不生效 ——
+    见 Tooltip.vue 的 standalone）。
+  -->
+  <TooltipProvider :delay-duration="400" :skip-delay-duration="300">
+    <div
+      role="group"
+      class="inline-flex items-center rounded-md border border-border p-0.5"
     >
-      <span class="flex flex-col gap-[2px] items-center" aria-hidden="true">
-        <span v-for="n in tier.lines" :key="n" class="block h-px w-3 bg-current" />
-      </span>
-      <span class="sr-only">{{ props.labels[tier.key] }}</span>
-    </button>
-  </div>
+      <Tooltip v-for="tier in TIERS" :key="tier.key" :content="props.labels[tier.key]" :standalone="false">
+        <template #trigger>
+          <button
+            type="button"
+            :aria-pressed="props.modelValue === tier.key"
+            :class="cn(
+              // ponytail: size-6 → size-7。和主题切换同一个理由：这个分组在
+              // 侧边栏（主导航区），24px 的三个按钮点不准。28px 不多占地方。
+              'inline-flex items-center justify-center gap-[2px] size-7 rounded-md transition-colors ease-app dur-fast active:bg-state-press touch-target',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+              props.modelValue === tier.key
+                ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
+                : 'text-muted-foreground hover:text-foreground',
+            )"
+            @click="emit('update:modelValue', tier.key)"
+          >
+            <span class="flex flex-col gap-[2px] items-center" aria-hidden="true">
+              <span v-for="n in tier.lines" :key="n" class="block h-px w-3 bg-current" />
+            </span>
+            <span class="sr-only">{{ props.labels[tier.key] }}</span>
+          </button>
+        </template>
+      </Tooltip>
+    </div>
+  </TooltipProvider>
 </template>
