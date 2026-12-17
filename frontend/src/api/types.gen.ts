@@ -232,6 +232,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Workloads
+         * @description List workloads of one kind with the backend's verdict.
+         *
+         *     四个 kind 共用一个端点与一份判定（`domain/services/workload_verdict.py`）
+         *     —— 它们在「能不能用」上是同一个形状：期望几个副本、几个就绪。
+         *
+         *     `desired_replicas` / `ready_replicas` 为 null 表示**读不到**（或这个
+         *     资源还没被 controller 回填 status），不是 0。
+         */
+        get: operations["list_workloads_api_v1_workloads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pods/{namespace}/{name}/logs": {
         parameters: {
             query?: never;
@@ -1591,6 +1617,83 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** WorkloadConditionOut */
+        WorkloadConditionOut: {
+            /** Type */
+            type: string;
+            /** Status */
+            status: string;
+            /** Reason */
+            reason?: string | null;
+            /** Message */
+            message?: string | null;
+        };
+        /**
+         * WorkloadKind
+         * @description 查询参数只有这四个值。
+         *
+         *     用 Enum 而不是自由文本：拼错的 kind 会静默回一个空列表，而读者会以为
+         *     「集群里没有 Deployment」—— 关于集群的假话。Enum 让那个请求 422。
+         * @enum {string}
+         */
+        WorkloadKind: "Deployment" | "StatefulSet" | "DaemonSet" | "ReplicaSet";
+        /**
+         * WorkloadListOut
+         * @description 一页工作负载 + 分面计数。
+         *
+         *     total 是**筛选后、分页前**的条数；scope_total 是范围（集群 + 命名空间
+         *     + kind + 搜索词）内的总数 —— 两者并排才能说清「筛后 N / 共 M」。
+         */
+        WorkloadListOut: {
+            /** Total */
+            total: number;
+            /** Items */
+            items: components["schemas"]["WorkloadOut"][];
+            /** Facets */
+            facets?: {
+                [key: string]: number;
+            };
+            /** Scope Total */
+            scope_total: number;
+        };
+        /** WorkloadOut */
+        WorkloadOut: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Desired Replicas */
+            desired_replicas?: number | null;
+            /** Ready Replicas */
+            ready_replicas?: number | null;
+            /** Available Replicas */
+            available_replicas?: number | null;
+            /** Updated Replicas */
+            updated_replicas?: number | null;
+            /** Conditions */
+            conditions?: components["schemas"]["WorkloadConditionOut"][];
+            /** Images */
+            images?: string[];
+            /** Age */
+            age?: string | null;
+            /** Age Seconds */
+            age_seconds?: number | null;
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            };
+            /**
+             * Verdict Tone
+             * @default success
+             */
+            verdict_tone: string;
+            /** Verdict Issue */
+            verdict_issue?: string | null;
+            /** Verdict Unknown Dimensions */
+            verdict_unknown_dimensions?: string[];
+        };
     };
     responses: never;
     parameters: never;
@@ -1970,6 +2073,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServiceListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_workloads_api_v1_workloads_get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+                /** @description namespace name or '_all' */
+                namespace?: string | null;
+                /** @description Deployment|StatefulSet|DaemonSet|ReplicaSet */
+                kind?: components["schemas"]["WorkloadKind"];
+                /** @description all|error|warning|ok，或一条具体 issue（none_ready 等） */
+                status?: string;
+                search?: string | null;
+                /** @description name|namespace|kind|ready|age */
+                sort?: string;
+                /** @description asc|desc */
+                dir?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkloadListOut"];
                 };
             };
             /** @description Validation Error */
