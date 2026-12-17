@@ -536,3 +536,137 @@ def test_map_services_batch_attaches_counts_and_marks_unreadable():
     # 读不到的那个：None + 原因带上。
     assert by_name["worker"].endpoint_count is None
     assert by_name["worker"].endpoints_error == "403 Forbidden"
+
+
+# ── 工作负载 mapper ──────────────────────────────────────────────────────
+#
+# 四个 kind 在「能不能用」上是同一个形状 —— mapper 把字段名的差异（DaemonSet
+# 用 desiredNumberScheduled 而不是 replicas）吃掉，判定层才不需要分叉。
+# 这一组测试钉住两件事：字段对齐有没有错，以及 **None 会不会被变成 0**。
+
+
+def _workload_obj(*, status: dict | None = None, replicas: int | None = 3,
+                  images=("nginx:1.25",), conditions=None) -> NS:
+    """一个工作负载对象的最小形状。`status=None` 表示 status 整个不存在
+    —— 刚创建、controller 还没回填时就是这样。"""
+    containers = [NS(image=i) for i in images] if images else []
+    return NS(
+        metadata=NS(
+            name="web", namespace="default",
+            creation_timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            labels={"app": "web"},
+        ),
+        spec=NS(
+            replicas=replicas,
+            template=NS(spec=NS(containers=containers, init_containers=None)),
+        ),
+        status=status,
+    )
+
+
+def _status(**kw) -> NS:
+    base = dict(
+        ready_replicas=None, available_replicas=None, updated_replicas=None,
+        conditions=[NS(type="Available", status="True", reason=None, message=None)],
+    )
+    base.update(kw)
+    return NS(**base)
+
+
+def test_map_workload_reads_a_deployment():
+    from app.infrastructure.k8s.mapper.mappers import map_workload
+
+    obj = _workload_obj(status=_status(
+        ready_replicas=3, available_replicas=2, updated_replicas=1,
+    ))
+    w = map_workload(obj, kind="Deployment", cluster="prod", now=_NOW)
+    assert w.kind == "Deployment"
+    assert w.name == "web"
+    assert w.namespace == "default"
+    assert w.desired_replicas == 3
+    assert w.ready_replicas == 3
+    assert w.available_replicas == 2
+    assert w.updated_replicas == 1
+    assert w.images == ("nginx:1.25",)
+    assert w.cluster == "prod"
+    assert len(w.conditions) == 1
+    assert w.conditions[0].type == "Available"
+
+
+def test_map_workload_keeps_none_replicas_as_none_not_zero():
+    """一个 controller 还没回填 status 的 Deployment：**没读到**，不是 0。
+
+    这是这个 mapper 最重要的一条 —— 把 None 变成 0 就会说「这个 Deployment
+    一个就绪的都没有」，而它其实只是刚创建。
+    """
+    from app.infrastructure.k8s.mapper.mappers import map_workload
+
+    obj = _workload_obj(status=None)
+    w = map_workload(obj, kind="Deployment", now=_NOW)
+    assert w.desired_replicas == 3      # spec.replicas 是有的
+    assert w.ready_replicas is None      # status 没有 → 没读到
+    assert w.available_replicas is None
+    assert w.updated_replicas is None
+
+
+def test_map_workload_treats_an_explicit_zero_as_zero():
+    """显式的 0 是**事实**（缩容到 0 了），不能被当成 None。"""
+    from app.infrastructure.k8s.mapper.mappers import map_workload
+
+    obj = _workload_obj(replicas=0, status=_status(
+        ready_replicas=0, available_replicas=0, updated_replicas=0,
+    ))
+    w = map_workload(obj, kind="Deployment", now=_NOW)
+    assert w.desired_replicas == 0
+    assert w.ready_replicas == 0
+    assert w.updated_replicas == 0
+
+
+def test_map_workload_maps_a_daemonset_from_the_scheduled_counts():
+    """DaemonSet 没有 `spec.replicas` —— 它的「期望」是节点数。
+
+    混着用会得到一个永远读不到的 None（列表上就是「不知道」，不是「坏了」）。
+    """
+    from app.infrastructure.k8s.mapper.mappers import map_workload
+
+    obj = _workload_obj(replicas=None, status=_status(
+        desired_number_scheduled=5, number_ready=2, updated_number_scheduled=2,
+        number_available=2,
+    ))
+    w = map_workload(obj, kind="DaemonSet", now=_NOW)
+    assert w.desired_replicas == 5
+    assert w.ready_replicas == 2
+    assert w.updated_replicas == 2
+    assert w.available_replicas == 2
+
+
+def test_map_workload_collects_container_and_init_container_images():
+    """检查器要看镜像名（tag `latest`、镜像仓库）—— init 容器也算。"""
+    from app.infrastructure.k8s.mapper.mappers import map_workload
+
+    obj = _workload_obj(status=_status(ready_replicas=3), images=("app:1.2",))
+    obj.spec.template.spec.init_containers = [NS(image="busybox:latest")]
+    w = map_workload(obj, kind="Deployment", now=_NOW)
+    assert w.images == ("app:1.2", "busybox:latest")
+
+
+def test_condition_status_stays_a_string_not_a_bool():
+    """`status` 是 "True" / "False" / "Unknown" —— 转 bool 就分不出「否」
+    与「没读到」。"""
+    from app.infrastructure.k8s.mapper.mappers import map_workload
+
+    obj = _workload_obj(status=_status(ready_replicas=3, conditions=[
+        NS(type="Progressing", status="Unknown", reason="DeploymentPaused", message="paused"),
+    ]))
+    w = map_workload(obj, kind="Deployment", now=_NOW)
+    assert w.conditions[0].status == "Unknown"
+    assert w.conditions[0].reason == "DeploymentPaused"
+
+
+def test_map_workloads_batch_is_one_now_for_all():
+    from app.infrastructure.k8s.mapper.mappers import map_workloads_batch
+
+    objs = [_workload_obj(status=_status(ready_replicas=3)) for _ in range(3)]
+    out = map_workloads_batch(objs, kind="Deployment", cluster="prod")
+    assert len(out) == 3
+    assert all(w.age_seconds is not None and w.age_seconds >= 0 for w in out)

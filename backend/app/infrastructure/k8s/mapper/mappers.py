@@ -347,3 +347,127 @@ def map_namespaces_batch(items, *, cluster: str = "") -> list:
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     return [map_namespace(ns, cluster=cluster, now=now) for ns in items]
+
+# ── 工作负载（Deployment / StatefulSet / DaemonSet / ReplicaSet）──────────
+#
+# 四个资源在「能不能用」上是同一个形状，所以 mapper 把它们**对齐到同一个
+# 实体**（`domain.entities.resources.Workload`）—— 差异在这里吃掉，判定层
+# 不需要分叉。字段名的差异：
+#
+#   Deployment     spec.replicas → status.readyReplicas / availableReplicas
+#                  status.updatedReplicas
+#   StatefulSet    spec.replicas → status.readyReplicas / currentReplicas
+#                  status.updatedReplicas
+#   DaemonSet      spec 里**没有** replicas → status.desiredNumberScheduled
+#                  status.numberReady
+#   ReplicaSet     spec.replicas → status.readyReplicas / availableReplicas
+#
+# 每个计数的 `None` 都是「读不到」而不是 0 —— 与 Pod / Node / Service 同
+# 一条纪律。SDK 的这些字段在 controller 还没回填 status 时**就是 None**
+# （不是 0），所以「不填默认值」这个动作本身就是在保住那条区分。
+
+
+def _opt_int(v) -> int | None:
+    """SDK 的 Optional[int] → 原样。**不要**把 None 变成 0。"""
+    return None if v is None else int(v)
+
+
+def _workload_conditions(status) -> tuple:
+    from app.domain.entities.resources import WorkloadCondition
+
+    out = []
+    for c in (getattr(status, "conditions", None) or []):
+        out.append(WorkloadCondition(
+            type=getattr(c, "type", None) or "",
+            # SDK 里是 str："True" / "False" / "Unknown"。**不转 bool**：
+            # 转了就分不出「否」与「没读到」。
+            status=getattr(c, "status", None) or "",
+            reason=getattr(c, "reason", None),
+            message=getattr(c, "message", None),
+        ))
+    return tuple(out)
+
+
+def _workload_images(spec) -> tuple[str, ...]:
+    """Pod 模板里的容器镜像（含 initContainers）。检查器要用镜像名。"""
+    tpl = getattr(spec, "template", None)
+    pspec = getattr(tpl, "spec", None) if tpl is not None else None
+    if pspec is None:
+        return ()
+    out: list[str] = []
+    for c in (getattr(pspec, "containers", None) or []):
+        img = getattr(c, "image", None)
+        if img:
+            out.append(img)
+    for c in (getattr(pspec, "init_containers", None) or []):
+        img = getattr(c, "image", None)
+        if img:
+            out.append(img)
+    return tuple(out)
+
+
+def map_workload(
+    obj, *, kind: str, cluster: str = "", now: datetime | None = None,
+):
+    """把一个工作负载对象映射成 `Workload`。
+
+    `kind` 由调用方给（"Deployment" / "StatefulSet" / "DaemonSet" /
+    "ReplicaSet"）—— SDK 的类型对象本身不带一个可靠的自述字段。
+
+    **期望副本数与就绪副本数的来源因 kind 而异**，那张表就在这函数里；
+    其余三个计数在四个 kind 上同名（`updatedReplicas` 那个 DaemonSet 没
+    有 → 留 None，那是「没读到」不是 0）。
+    """
+    from app.domain.entities.resources import Workload
+
+    spec = getattr(obj, "spec", None)
+    status = getattr(obj, "status", None)
+    meta = obj.metadata
+
+    if kind == "DaemonSet":
+        # DaemonSet 的「期望」是节点数。没有一个叫 replicas 的字段 ——
+        # 混着用会得到一个永远读不到的 None。
+        desired = _opt_int(getattr(status, "desired_number_scheduled", None)) if status else None
+        ready = _opt_int(getattr(status, "number_ready", None)) if status else None
+    else:
+        desired = _opt_int(getattr(spec, "replicas", None)) if spec else None
+        ready = _opt_int(getattr(status, "ready_replicas", None)) if status else None
+
+    available = _opt_int(getattr(status, "available_replicas", None)) if status else None
+    updated: int | None = None
+    if status is not None:
+        # DaemonSet 报的是 number_updated / number_available，不是
+        # updatedReplicas。读不到就不填（None），不编一个。
+        updated = _opt_int(
+            getattr(status, "updated_replicas", None)
+            if kind != "DaemonSet"
+            else getattr(status, "updated_number_scheduled", None)
+        )
+        if kind == "DaemonSet" and available is None:
+            available = _opt_int(getattr(status, "number_available", None))
+
+    return Workload(
+        kind=kind,
+        name=meta.name,
+        namespace=meta.namespace or "",
+        desired_replicas=desired,
+        ready_replicas=ready,
+        available_replicas=available,
+        updated_replicas=updated,
+        conditions=_workload_conditions(status),
+        images=_workload_images(spec),
+        age_seconds=_age_seconds(
+            meta.creation_timestamp, now or datetime.now(timezone.utc),
+        ),
+        created_at=str(meta.creation_timestamp) if meta.creation_timestamp else None,
+        labels=dict(meta.labels or {}),
+        cluster=cluster,
+    )
+
+
+def map_workloads_batch(items, *, kind: str, cluster: str = "") -> list:
+    """批量 map —— hoist `now` 一次，与其它 batch mapper 同形。"""
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    return [map_workload(w, kind=kind, cluster=cluster, now=now) for w in items]

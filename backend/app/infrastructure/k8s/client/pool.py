@@ -211,6 +211,40 @@ class KubernetesClientPool:
                 )
             return client.CoreV1Api(cli), active
 
+    def get_api(
+        self,
+        api_cls,
+        session_token: str,
+        kubeconfig_path: Optional[str],
+        context: Optional[str] = None,
+    ) -> tuple:
+        """Return `(api_cls built on the cached ApiClient, active_context)`.
+
+        `get()` hardcodes `CoreV1Api`, which covers pods/nodes/services — but
+        Deployments live on `AppsV1Api`, Ingress on `NetworkingV1Api`, HPA on
+        `AutoscalingV2Api`. Building a second ApiClient for those would mean a
+        second copy of `_build()` (with its credential and retry handling, and
+        its own cache slot that `drop_session()` would have to learn about).
+        This wraps the SAME cached client in another API facade — the
+        ApiClient is the transport, the Api classes are typed views over it.
+
+        `get()` stays as-is: it is called in many places and returning a
+        CoreV1Api from it is part of its contract.
+        """
+        with self._lock:
+            active = context if context is not None else self.current(kubeconfig_path) or ""
+            key = (session_token, active)
+            cli = self._clients.get(key)
+            if cli is None:
+                cli = self._build(context, kubeconfig_path, session_token)
+                self._clients[key] = cli
+                log.info(
+                    "k8s.client.created",
+                    session=session_token[:8],
+                    context=active,
+                )
+            return api_cls(cli), active
+
     def current(self, kubeconfig_path: Optional[str]) -> str | None:
         with self._lock:
             try:

@@ -165,6 +165,79 @@ class Service:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkloadCondition:
+    """一个 workload 的 condition（`status.conditions[]`）。
+
+    Deployment / StatefulSet / DaemonSet 都把「我到底好了没有」写在这里
+    （`Available` / `Progressing` / `ReplicaFailure`）。它们是**结构化**的：
+    `type` 是名字，`status` 是 True/False/Unknown，`reason` 是机器可读的原
+    因。与 Event 不同——那是文本，这是字段。
+
+    三个字段都保留原始形态：`status` 在 SDK 里是 str（"True"/"False"/
+    "Unknown"），不是 bool。转成 bool 就把"没读到"与"否"混成一件事。
+    """
+
+    type: str
+    status: str
+    reason: str | None = None
+    message: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Workload:
+    """一个工作负载（Deployment / StatefulSet / DaemonSet / ReplicaSet）。
+
+    ## 为什么四个资源共用一个实体
+
+    它们在「能不能用」这件事上是**同一个形状**：期望几个副本、几个就绪、
+    有没有一个说「我好了」的 condition。差异在字段名与可用性语义上
+    （Deployment 用 `availableReplicas`，StatefulSet 用 `readyReplicas`，
+    DaemonSet 用 `numberReady` 对 `desiredNumberScheduled`），而那些差异
+    由 mapper 吃下去——带到这里的是已对齐的四个数。
+
+    分四个实体会把同一份判定抄四遍，然后四份会漂 —— 就像 `podVerdict.ts`
+    与 `pod_verdict.py` 曾经漂过那样。
+
+    ## 每一个数字的 `None` 都是「读不到」
+
+    与 Pod / Node / Service 同一条：
+
+    - `ready_replicas = 0` —— 读了，确实没一个就绪。**事实。**
+    - `ready_replicas = None` —— 没读到（或这个资源根本不报这个字段）。
+      **不是事实。**
+
+    混成一个会让读者去查一个不存在的故障。而 Deployment 在**还从未部署
+    过**的时候，`status.replicas` 整个不存在——那不是 0 个副本，那是「还没
+    开始」。
+    """
+
+    # Deployment | StatefulSet | DaemonSet | ReplicaSet
+    kind: str
+    name: str
+    namespace: str
+    # 期望副本数。None = 没读到这个字段（不是 0）。
+    desired_replicas: int | None
+    # 就绪副本数。None = 没读到。
+    ready_replicas: int | None
+    # 可用副本数（Deployment 的 availableReplicas）。None = 没读到。
+    available_replicas: int | None = None
+    # 已更新到当前版本模板的副本数（Deployment/StatefulSet）。None = 没读到。
+    updated_replicas: int | None = None
+    conditions: tuple[WorkloadCondition, ...] = ()
+    # 容器镜像列表。检查器（不只 verdict）要用它 —— tag `latest` 那条规则
+    # 只看镜像名，不看副本数。
+    images: tuple[str, ...] = ()
+    age_seconds: int | None = None
+    created_at: str | None = None
+    labels: dict[str, str] = field(default_factory=dict)
+    cluster: str = ""
+
+    @property
+    def age(self) -> str | None:
+        return format_age(self.age_seconds)
+
+
+@dataclass(frozen=True, slots=True)
 class Namespace:
     name: str
     status: str

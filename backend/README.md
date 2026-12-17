@@ -44,7 +44,7 @@ plus the roles granted to it. The codes are about *Culprit*, not about the
 cluster behind it — the K8s side is already limited by each session's own
 kubeconfig credentials.
 
-- Catalog: `app/domain/value_objects/permissions.py` — the 13 codes that exist.
+- Catalog: `app/domain/value_objects/permissions.py` — the 14 codes that exist.
 - Built-in roles: `admin` (everything), `user` (everything but the admin
   surface), `viewer` (read-only, deliberately **without** `pods.logs` — log
   content is the sensitive half of a cluster read). Seeded on startup; `admin`
@@ -89,7 +89,7 @@ masked text; the log panel only holds the original).
 `GET /auth/status` also carries the caller's `permissions`, so the frontend
 needs one call on boot instead of two. The server enforces the same codes on
 the routes that already existed (`/clusters`, `/pods`, `/pods/{ns}/{name}/logs`,
-`/nodes`, `/services`, `/events`, `/favorites`, `/ai/*`); the frontend only uses them
+`/nodes`, `/services`, `/workloads`, `/events`, `/favorites`, `/ai/*`); the frontend only uses them
 to hide what the caller cannot do.
 
 ## Services
@@ -111,6 +111,28 @@ read it" is a fact about permissions. `verdict_unknown_dimensions` names the
 dimensions that were read as nothing rather than as healthy. A Service with no
 selector (`ExternalName`, hand-written Endpoints) is not judged for endpoints
 at all — it was never going to have any.
+
+## Workloads
+
+`GET /workloads?kind=Deployment` lists one kind with a backend-computed
+verdict. The four kinds live on different API groups and name their counters
+differently (`Deployment` says `availableReplicas`, `DaemonSet` says
+`numberReady` vs `desiredNumberScheduled`), but they answer the same question —
+desired replicas vs ready replicas — so they share one entity, one verdict and
+one endpoint. `kind` is a filter, not a route.
+
+| `verdict_issue` | Means |
+|---|---|
+| `none_ready` | no replica is ready — the workload is down |
+| `partial_ready` | ready < desired |
+| `update_stalled` | replicas are up, but the updated batch is not |
+| `replicas_unreadable` | **could not read** the per-replica counters |
+
+Every counter is `null` when it was not read. A Deployment whose `status` is
+still empty (controller has not filled it in yet) reports `readyReplicas=null`
+— that is not zero, and reporting it as zero would describe a workload that
+has not started as one that is failing. `desired=0` is a deliberate scale-down,
+not a failure.
 
 ## Auth plugins
 

@@ -32,6 +32,11 @@ from app.application.dto.services import (
     ServiceOut,
     ServicePortOut,
 )
+from app.application.dto.workloads import (
+    WorkloadConditionOut,
+    WorkloadListOut,
+    WorkloadOut,
+)
 from app.application.dto.permissions import (
     MeOut,
     PermissionOut,

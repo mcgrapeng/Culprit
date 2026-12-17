@@ -182,7 +182,9 @@ def _decode_sdk_log_content(value: object) -> str:
     return str(value)
 
 from app.application.ports.outbound import K8sRepositoryPort
-from app.domain.entities.resources import Cluster, K8sEvent, LogEntry, Namespace, Node, Pod, Service
+from app.domain.entities.resources import (
+    Cluster, K8sEvent, LogEntry, Namespace, Node, Pod, Service, Workload,
+)
 from app.domain.value_objects.primitives import LabelSelector, ResourceRef
 from app.domain.services.log_parser import parse_log_line
 from app.infrastructure.config.settings import get_settings
@@ -197,6 +199,7 @@ from app.infrastructure.k8s.mapper.mappers import (
     map_pod,
     map_pods_batch,
     map_services_batch,
+    map_workloads_batch,
 )
 
 
@@ -453,6 +456,62 @@ class KubernetesAdapter(K8sRepositoryPort):
             # —— 那不是「没有 Service」，是 Service 列表被裁了。
             raise ApiException(status=403, reason="Forbidden", http_resp=None)
         return services
+
+    # ── workloads（Deployment / StatefulSet / DaemonSet / ReplicaSet）────
+    async def list_workloads(
+        self, cluster: Optional[str], namespace: Optional[str], kind: str,
+    ) -> list[Workload]:
+        """列出一个 kind 的工作负载。
+
+        `kind` 是 "Deployment" / "StatefulSet" / "DaemonSet" /
+        "ReplicaSet" 之一。四个 kind 活在不同的 API 组上（Deployment 等在
+        `AppsV1Api`）—— 这也是 `pool.get_api` 存在的原因：同一个缓存的
+        ApiClient 包成另一个 API 门面，不重建连接。
+
+        **不吞异常。** 与 `list_namespaces` 同形：读不到就让 `ApiException`
+        往上走，由 `k8s_call` 映射成 403 / 502。吞掉它就会把「没权限」说
+        成「集群里没有 Deployment」—— 关于集群的假话。
+        """
+        from kubernetes import client as k8s_client
+
+        api, ctx = self._pool.get_api(
+            k8s_client.AppsV1Api, self._session_token,
+            self._kubeconfig_path, cluster,
+        )
+        kw: dict = {"_request_timeout": self._timeout}
+        namespaced = bool(namespace and namespace != "_all")
+
+        # kind → (all-namespaces fn, namespaced fn)。名字与 SDK 一一对应，
+        # 拼错会在第一个请求上就炸（而不是默默返回空）。
+        methods = {
+            "Deployment": (
+                api.list_deployment_for_all_namespaces,
+                api.list_namespaced_deployment,
+            ),
+            "StatefulSet": (
+                api.list_stateful_set_for_all_namespaces,
+                api.list_namespaced_stateful_set,
+            ),
+            "DaemonSet": (
+                api.list_daemon_set_for_all_namespaces,
+                api.list_namespaced_daemon_set,
+            ),
+            "ReplicaSet": (
+                api.list_replica_set_for_all_namespaces,
+                api.list_namespaced_replica_set,
+            ),
+        }
+        if kind not in methods:
+            raise ValueError(f"unknown workload kind: {kind}")
+        all_fn, ns_fn = methods[kind]
+
+        if namespaced:
+            result = await run_in_threadpool(
+                lambda: ns_fn(namespace=namespace, **kw)
+            )
+        else:
+            result = await run_in_threadpool(lambda: all_fn(**kw))
+        return map_workloads_batch(result.items, kind=kind, cluster=ctx)
 
     # ── logs ─────────────────────────────────────────────────
     async def read_logs(
