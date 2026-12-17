@@ -1,0 +1,90 @@
+# Docker 构建上下文的白名单之外的东西。
+#
+# ## 为什么必须有这个文件
+#
+# Dockerfile 里有一行 `COPY backend/app /app/backend/app`，而
+# `backend/app/data/` 在那个目录**里面**，装着两样不该离开本机的东西：
+#
+#   .secret_key   加密主密钥 —— 库里的 API key 用它封存（enc:v1:…）
+#   app.db        SQLite 库，ai_providers 表里有封好的模型凭据
+#
+# 没有 .dockerignore 时这两样会被打进镜像。实测过：`culprit:latest` 的
+# `/app/backend/app/data/.secret_key` 与仓库里那把**哈希相同** ——
+# 任何拿到镜像的人（registry、客户的 docker save、CI artifact）都能解开
+# 库里的 key，而 key 能花钱。镜像本来也不该带数据：SQLite 库是 volume 上
+# 的运行时数据，`settings.py` 首次启动会自己建。
+#
+# 同一批还包括：`.env`（backend/.env 里有 Teleport 与 kubeconfig 路径）、
+# `frontend/.env`（vite 构建期会读它，而它的值属于本机不是镜像）、
+# node_modules 与 .venv（各自平台的二进制，进 Linux 镜像只会变胖且错）。
+#
+# ## 为什么是「黑名单」而不是「白名单」
+#
+# 白名单（`*` + 逐条 `!`）更严格，但它会静默漏掉 Dockerfile 以后新增的
+# `COPY` —— 加一行 COPY 就得回来改这里，忘了就是构建失败（比静默好，
+# 但更吵）。这里的取舍是：把**已知的危险**逐条钉死，再加几条明显的
+# 大块头，然后由测试盯住「这些条目必须还在」。
+#
+# 测试：backend/tests/unit/test_dockerignore.py
+
+# ── 机密与运行时数据 ───────────────────────────────────────────────────
+# 密钥、数据库、会话目录。镜像里**一条都不该有**。
+backend/app/data/
+backend/data/
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+**/.secret_key
+
+# ── 本机环境文件 ──────────────────────────────────────────────────────
+.env
+.env.*
+# frontend/.env 是 vite 读的（VITE_API_PROXY 等）。构建期读它等于把本机
+# 的配置烤进镜像；镜像里那份配置没有意义（同源，不需要 proxy）。
+frontend/.env
+frontend/.env.*
+backend/.env
+backend/.env.*
+# 示例文件是文档，不是机密 —— 留着无害，但也没用。
+!.env.example
+
+# ── 依赖与构建产物 ─────────────────────────────────────────────────────
+# 各平台的二进制 + 巨大。镜像自己在各自的阶段装依赖、自己 build。
+**/node_modules/
+**/.venv/
+**/__pycache__/
+**/*.pyc
+frontend/dist/
+frontend/coverage/
+frontend/e2e/.tmp/
+
+# ── 版本控制与编辑器 ───────────────────────────────────────────────────
+.git/
+.gitignore
+.github/
+.idea/
+.vscode/
+**/.DS_Store
+
+# ── 与本镜像无关的仓库物 ───────────────────────────────────────────────
+# 文档、审计报告、计划、截图、worktree —— 都不进镜像。
+docs/
+.audit/
+.screenshots/
+.playwright-mcp/
+.serena/
+.superpowers/
+.impeccable/
+.worktrees/
+.pytest_cache/
+.ruff_cache/
+taste/
+assets/
+scripts/
+deploy/
+# 便携部署物与测试夹具不是运行时需要的。
+backend/tests/
+frontend/e2e/
+frontend/src/**/__tests__/
+*.md
+!README.md
