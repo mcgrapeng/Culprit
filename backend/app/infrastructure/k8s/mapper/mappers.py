@@ -372,20 +372,27 @@ def _opt_int(v) -> int | None:
     return None if v is None else int(v)
 
 
-def _workload_conditions(status) -> tuple:
+def _workload_condition(c):
+    """一个 condition 对象 → `WorkloadCondition`。
+
+    `status` 是原样的 str（"True" / "False" / "Unknown"）—— **不转
+    bool**：转了就分不出「否」与「没读到」。
+    """
     from app.domain.entities.resources import WorkloadCondition
 
-    out = []
-    for c in (getattr(status, "conditions", None) or []):
-        out.append(WorkloadCondition(
-            type=getattr(c, "type", None) or "",
-            # SDK 里是 str："True" / "False" / "Unknown"。**不转 bool**：
-            # 转了就分不出「否」与「没读到」。
-            status=getattr(c, "status", None) or "",
-            reason=getattr(c, "reason", None),
-            message=getattr(c, "message", None),
-        ))
-    return tuple(out)
+    return WorkloadCondition(
+        type=getattr(c, "type", None) or "",
+        status=getattr(c, "status", None) or "",
+        reason=getattr(c, "reason", None),
+        message=getattr(c, "message", None),
+    )
+
+
+def _workload_conditions(status) -> tuple:
+    return tuple(
+        _workload_condition(c)
+        for c in (getattr(status, "conditions", None) or [])
+    )
 
 
 def _workload_images(spec) -> tuple[str, ...]:
@@ -471,3 +478,187 @@ def map_workloads_batch(items, *, kind: str, cluster: str = "") -> list:
 
     now = datetime.now(timezone.utc)
     return [map_workload(w, kind=kind, cluster=cluster, now=now) for w in items]
+
+
+# ── Ingress / PVC / HPA ────────────────────────────────────────────────
+#
+# 这三个资源不共享判定（形状不同），但它们的 mapper 共用一条纪律：
+# **没读到的字段不填默认值**。`None` 与「读到但是空的」是两件事。
+
+
+def map_ingress(obj, *, cluster: str = "", now: datetime | None = None):
+    """一个 Ingress。
+
+    `load_balancer_ips` 来自 `status.loadBalancer.ingress[]` —— 那是
+    「有没有 controller 接住它」的唯一事实来源。空 array 与 404（没有
+    status）的区别：没有 status 也是空的，**都是真的空**（K8s 总会写
+    status 对象，只是里面没入口）。
+    """
+    from app.domain.entities.resources import Ingress
+
+    spec = getattr(obj, "spec", None)
+    status = getattr(obj, "status", None)
+    meta = obj.metadata
+
+    # ingressClassName（新字段）优先；旧的 kubernetes.io/ingress.class
+    # annotation 作为回退 —— 两者的含义一样。
+    class_name = getattr(spec, "ingress_class_name", None) if spec else None
+    if not class_name:
+        anns = meta.annotations or {}
+        class_name = anns.get("kubernetes.io/ingress.class")
+
+    ips: list[str] = []
+    lb = getattr(status, "load_balancer", None) if status else None
+    for entry in (getattr(lb, "ingress", None) or []):
+        # ip 与 hostname 二选一（看 controller：云厂商给 hostname，裸金属给 ip）。
+        val = getattr(entry, "ip", None) or getattr(entry, "hostname", None)
+        if val:
+            ips.append(val)
+
+    hosts: list[str] = []
+    backends: list[str] = []
+    for rule in (getattr(spec, "rules", None) or []) if spec else []:
+        h = getattr(rule, "host", None)
+        if h:
+            hosts.append(h)
+        http = getattr(rule, "http", None)
+        for p in (getattr(http, "paths", None) or []) if http else []:
+            svc = getattr(getattr(p, "backend", None), "service", None)
+            name = getattr(svc, "name", None) if svc else None
+            if name and name not in backends:
+                backends.append(name)
+    # default backend（没有 host 规则时唯一的那一个）。
+    default_backend = getattr(spec, "default_backend", None) if spec else None
+    if default_backend is not None:
+        svc = getattr(default_backend, "service", None)
+        name = getattr(svc, "name", None) if svc else None
+        if name and name not in backends:
+            backends.append(name)
+
+    tls = getattr(spec, "tls", None) or []
+
+    return Ingress(
+        name=meta.name,
+        namespace=meta.namespace or "",
+        class_name=class_name or None,
+        load_balancer_ips=tuple(ips),
+        hosts=tuple(hosts),
+        tls_count=len(tls),
+        backend_services=tuple(backends),
+        # `status` 对象本身是否读到了（它没读到与它读到但是空的是两件事）。
+        load_balancer_readable=status is not None,
+        age_seconds=_age_seconds(
+            meta.creation_timestamp, now or datetime.now(timezone.utc),
+        ),
+        created_at=str(meta.creation_timestamp) if meta.creation_timestamp else None,
+        labels=dict(meta.labels or {}),
+        cluster=cluster,
+    )
+
+
+def map_ingresses_batch(items, *, cluster: str = "") -> list:
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    return [map_ingress(i, cluster=cluster, now=now) for i in items]
+
+
+def map_pvc(obj, *, cluster: str = "", now: datetime | None = None):
+    """一个 PVC。
+
+    `capacity` 优先取 `status.capacity.storage`（已绑定后分配到的容量）；
+    未绑定时取 `spec.resources.requests.storage`（请求的容量）—— 两者含义
+    不同，但列上都是「这个卷多大」。带上 phase，读者能自己看出是哪一种。
+    """
+    from app.domain.entities.resources import PersistentVolumeClaim
+
+    spec = getattr(obj, "spec", None)
+    status = getattr(obj, "status", None)
+    meta = obj.metadata
+
+    capacity = None
+    sc = getattr(status, "capacity", None) if status else None
+    if sc:
+        capacity = sc.get("storage") if isinstance(sc, dict) else getattr(sc, "storage", None)
+    if not capacity:
+        reqs = getattr(getattr(spec, "resources", None), "requests", None) if spec else None
+        if reqs:
+            capacity = reqs.get("storage") if isinstance(reqs, dict) else getattr(reqs, "storage", None)
+
+    return PersistentVolumeClaim(
+        name=meta.name,
+        namespace=meta.namespace or "",
+        # phase 是 K8s 的原文。取不到就给空串（不是「Bound」也不是「Pending」）
+        # —— 那是一个明确的「没读到」。
+        phase=(getattr(status, "phase", None) or "") if status else "",
+        capacity=capacity,
+        access_modes=tuple(getattr(spec, "access_modes", None) or []) if spec else (),
+        storage_class_name=getattr(spec, "storage_class_name", None) if spec else None,
+        volume_name=getattr(spec, "volume_name", None) if spec else None,
+        age_seconds=_age_seconds(
+            meta.creation_timestamp, now or datetime.now(timezone.utc),
+        ),
+        created_at=str(meta.creation_timestamp) if meta.creation_timestamp else None,
+        labels=dict(meta.labels or {}),
+        cluster=cluster,
+    )
+
+
+def map_pvcs_batch(items, *, cluster: str = "") -> list:
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    return [map_pvc(p, cluster=cluster, now=now) for p in items]
+
+
+def map_hpa(obj, *, cluster: str = "", now: datetime | None = None):
+    """一个 HPA（autoscaling/v2）。
+
+    `metrics_unavailable` 看的是 `status.currentMetrics`：**没有条**就是
+    一个指标都读不到。但「没这条字段」与「读了确实是空」又不同 ——
+    `current_metrics is None` 时留 `None`（没读到），空数组时是 `True`。
+    """
+    from app.domain.entities.resources import HorizontalPodAutoscaler
+
+    spec = getattr(obj, "spec", None)
+    status = getattr(obj, "status", None)
+    meta = obj.metadata
+
+    ref = getattr(spec, "scale_target_ref", None) if spec else None
+
+    metrics_unavailable: bool | None = None
+    if status is not None:
+        cm = getattr(status, "current_metrics", None)
+        if cm is not None:
+            metrics_unavailable = len(cm) == 0
+
+    conds = []
+    if status is not None:
+        for c in (getattr(status, "conditions", None) or []):
+            conds.append(_workload_condition(c))
+
+    return HorizontalPodAutoscaler(
+        name=meta.name,
+        namespace=meta.namespace or "",
+        target_kind=getattr(ref, "kind", None) if ref else "",
+        target_name=getattr(ref, "name", None) if ref else "",
+        min_replicas=_opt_int(getattr(spec, "min_replicas", None)) if spec else None,
+        max_replicas=_opt_int(getattr(spec, "max_replicas", None)) if spec else None,
+        current_replicas=_opt_int(getattr(status, "current_replicas", None)) if status else None,
+        desired_replicas=_opt_int(getattr(status, "desired_replicas", None)) if status else None,
+        metrics_unavailable=metrics_unavailable,
+        conditions=tuple(conds),
+        age_seconds=_age_seconds(
+            meta.creation_timestamp, now or datetime.now(timezone.utc),
+        ),
+        created_at=str(meta.creation_timestamp) if meta.creation_timestamp else None,
+        labels=dict(meta.labels or {}),
+        cluster=cluster,
+    )
+
+
+def map_hpas_batch(items, *, cluster: str = "") -> list:
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+    return [map_hpa(h, cluster=cluster, now=now) for h in items]

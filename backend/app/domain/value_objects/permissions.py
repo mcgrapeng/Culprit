@@ -39,6 +39,12 @@ PERMISSIONS: tuple[Permission, ...] = (
     # services.read 同一档的只读能力。单独一个权限码 —— 它们背后是
     # AppsV1 的四个资源，而不是 Pod；角色可以只看 Pod 不给看 Deployment。
     Permission("workloads.read", "查看工作负载", "列出 Deployment / StatefulSet / DaemonSet / ReplicaSet"),
+    # Ingress / PVC / HPA：与其它只读资源同一档。三个独立权限码 ——
+    # 它们背后是三个不同的 API 组与三个不同的问题（域名打不开 / 卷绑不上 /
+    # 扩不上去），而角色可以只给看其中一个。
+    Permission("ingresses.read", "查看 Ingress", "列出 Ingress 与它的入口地址"),
+    Permission("pvcs.read", "查看 PVC", "列出 PersistentVolumeClaim 与绑定状态"),
+    Permission("hpas.read", "查看 HPA", "列出 HorizontalPodAutoscaler 与当前副本"),
     Permission("events.read", "查看事件", "列出 Kubernetes 事件"),
     Permission("favorites.read", "查看收藏", "读取收藏列表"),
     Permission("favorites.write", "管理收藏", "新增与删除收藏"),
@@ -69,6 +75,9 @@ BUILTIN_ROLES: dict[str, tuple[str, ...]] = {
         "nodes.read",
         "services.read",
         "workloads.read",
+        "ingresses.read",
+        "pvcs.read",
+        "hpas.read",
         "events.read",
         "favorites.read",
     ),

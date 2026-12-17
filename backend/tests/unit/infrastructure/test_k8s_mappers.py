@@ -670,3 +670,174 @@ def test_map_workloads_batch_is_one_now_for_all():
     out = map_workloads_batch(objs, kind="Deployment", cluster="prod")
     assert len(out) == 3
     assert all(w.age_seconds is not None and w.age_seconds >= 0 for w in out)
+
+
+# ── Ingress / PVC / HPA mapper ───────────────────────────────────────────
+
+
+def _ingress_obj(*, lb_ips=("1.2.3.4",), hosts=("web.example.com",),
+                 class_name="nginx", ann=None) -> NS:
+    entries = [NS(ip=ip, hostname=None) for ip in lb_ips]
+    return NS(
+        metadata=NS(name="web", namespace="default",
+                    creation_timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                    labels={}, annotations=ann),
+        spec=NS(
+            ingress_class_name=class_name,
+            default_backend=None,
+            tls=[NS(hosts=["web.example.com"])] if hosts else [],
+            rules=[NS(host=h, http=NS(paths=[NS(
+                path="/", backend=NS(service=NS(name="web", port=None)),
+            )])) for h in hosts],
+        ),
+        status=NS(load_balancer=NS(ingress=entries)),
+    )
+
+
+def test_map_ingress_reads_ips_hosts_and_class():
+    from app.infrastructure.k8s.mapper.mappers import map_ingress
+
+    ing = map_ingress(_ingress_obj(), cluster="prod", now=_NOW)
+    assert ing.name == "web"
+    assert ing.class_name == "nginx"
+    assert ing.load_balancer_ips == ("1.2.3.4",)
+    assert ing.hosts == ("web.example.com",)
+    assert ing.backend_services == ("web",)
+    assert ing.tls_count == 1
+    assert ing.cluster == "prod"
+
+
+def test_map_ingress_falls_back_to_the_legacy_annotation():
+    """`kubernetes.io/ingress.class` 是新字段出现前的老写法。"""
+    from app.infrastructure.k8s.mapper.mappers import map_ingress
+
+    ing = map_ingress(
+        _ingress_obj(class_name=None, ann={"kubernetes.io/ingress.class": "traefik"}),
+        now=_NOW,
+    )
+    assert ing.class_name == "traefik"
+
+
+def test_map_ingress_with_no_status_marks_load_balancer_unreadable():
+    """status 整个不存在 → `load_balancer_readable=False`，**不是**「读到空」。"""
+    from app.infrastructure.k8s.mapper.mappers import map_ingress
+
+    obj = _ingress_obj()
+    obj.status = None
+    ing = map_ingress(obj, now=_NOW)
+    assert ing.load_balancer_readable is False
+    assert ing.load_balancer_ips == ()
+
+
+def test_map_ingress_uses_hostname_when_there_is_no_ip():
+    """云厂商的 controller 给的是 hostname 而不是 ip。"""
+    from app.infrastructure.k8s.mapper.mappers import map_ingress
+
+    obj = _ingress_obj()
+    obj.status = NS(load_balancer=NS(ingress=[NS(ip=None, hostname="abc.elb.amazonaws.com")]))
+    ing = map_ingress(obj, now=_NOW)
+    assert ing.load_balancer_ips == ("abc.elb.amazonaws.com",)
+
+
+def _pvc_obj(*, phase="Bound", capacity="10Gi", request="10Gi",
+             storage_class="standard", volume_name="pvc-abc") -> NS:
+    return NS(
+        metadata=NS(name="data", namespace="default",
+                    creation_timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                    labels={}),
+        spec=NS(
+            access_modes=["ReadWriteOnce"],
+            storage_class_name=storage_class,
+            volume_name=volume_name,
+            resources=NS(requests={"storage": request}),
+        ),
+        status=NS(phase=phase, capacity={"storage": capacity}),
+    )
+
+
+def test_map_pvc_reads_phase_and_capacity():
+    from app.infrastructure.k8s.mapper.mappers import map_pvc
+
+    p = map_pvc(_pvc_obj(), cluster="prod", now=_NOW)
+    assert p.phase == "Bound"
+    assert p.capacity == "10Gi"
+    assert p.storage_class_name == "standard"
+    assert p.volume_name == "pvc-abc"
+    assert p.access_modes == ("ReadWriteOnce",)
+
+
+def test_map_pvc_falls_back_to_the_requested_capacity_when_unbound():
+    """未绑定时 `status.capacity` 不存在 —— 取 `spec.resources.requests`。
+
+    两者含义不同（请求 vs 分到），带上 phase 读者能看出是哪一种。
+    """
+    from app.infrastructure.k8s.mapper.mappers import map_pvc
+
+    obj = _pvc_obj(phase="Pending", capacity=None, request="20Gi")
+    obj.status.capacity = None
+    p = map_pvc(obj, now=_NOW)
+    assert p.phase == "Pending"
+    assert p.capacity == "20Gi"
+
+
+def test_map_pvc_missing_status_leaves_phase_empty_not_bound():
+    """没 status 时 `phase` 是空串 —— **不是** Bound，也不是 Pending。"""
+    from app.infrastructure.k8s.mapper.mappers import map_pvc
+
+    obj = _pvc_obj()
+    obj.status = None
+    p = map_pvc(obj, now=_NOW)
+    assert p.phase == ""
+    assert p.capacity == "10Gi"  # 从 spec 的 requests 取
+
+
+def _hpa_obj(*, current=3, desired=3, max_r=10, metrics=1,
+             conditions=None) -> NS:
+    return NS(
+        metadata=NS(name="web", namespace="default",
+                    creation_timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                    labels={}),
+        spec=NS(
+            scale_target_ref=NS(kind="Deployment", name="web"),
+            min_replicas=1, max_replicas=max_r,
+        ),
+        status=NS(
+            current_replicas=current, desired_replicas=desired,
+            current_metrics=None if metrics is None else [NS()] * metrics,
+            conditions=conditions or [],
+        ),
+    )
+
+
+def test_map_hpa_reads_target_and_replicas():
+    from app.infrastructure.k8s.mapper.mappers import map_hpa
+
+    h = map_hpa(_hpa_obj(), cluster="prod", now=_NOW)
+    assert h.target_kind == "Deployment"
+    assert h.target_name == "web"
+    assert h.min_replicas == 1
+    assert h.max_replicas == 10
+    assert h.current_replicas == 3
+    assert h.metrics_unavailable is False
+
+
+def test_map_hpa_no_current_metrics_means_metrics_unavailable():
+    from app.infrastructure.k8s.mapper.mappers import map_hpa
+
+    h = map_hpa(_hpa_obj(metrics=0), now=_NOW)
+    assert h.metrics_unavailable is True
+
+
+def test_map_hpa_missing_current_metrics_field_is_none_not_true():
+    """`currentMetrics` 字段不存在是「没读到」—— 不是「一个指标都读不到」。"""
+    from app.infrastructure.k8s.mapper.mappers import map_hpa
+
+    h = map_hpa(_hpa_obj(metrics=None), now=_NOW)
+    assert h.metrics_unavailable is None
+
+
+def test_map_hpa_missing_current_replicas_is_none_not_zero():
+    from app.infrastructure.k8s.mapper.mappers import map_hpa
+
+    h = map_hpa(_hpa_obj(current=None), now=_NOW)
+    assert h.current_replicas is None
