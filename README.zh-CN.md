@@ -430,6 +430,12 @@ cp .env.example .env && $EDITOR .env   # 填 API_TOKEN 与 kubeconfig 路径
 docker compose up -d
 ```
 
+或者一条命令把这两步一起做了，并且等到容器 healthy：
+
+```bash
+bash scripts/up.sh ~/deploy/kubeconfig   # 空令牌会生成，等 healthy
+```
+
 非 root、kubeconfig 只读挂载、健康检查、优雅停机。现场接入的完整步骤见
 [DEPLOY.md](DEPLOY.md)。
 
