@@ -13,8 +13,9 @@ function render(text: string, pods?: string[]) {
 describe('MarkdownAnswer', () => {
   it('renders a heading as a heading', () => {
     const w = render('## 为什么这个 Pod 在重启')
-    expect(w.find('h3').exists()).toBe(true)
-    expect(w.find('h3').text()).toBe('为什么这个 Pod 在重启')
+    // 层级跟着面板嵌套走：面板小节是 h3，答案正文在它里面，所以是 h4 / h5。
+    expect(w.find('h4').exists()).toBe(true)
+    expect(w.find('h4').text()).toBe('为什么这个 Pod 在重启')
   })
 
   it('renders a bullet list as a list', () => {
@@ -146,7 +147,7 @@ describe('MarkdownAnswer —— 真实模型答案的形状', () => {
 
   it('四个章节各自成为一个标题，而不是一个有序列表', () => {
     const w = render(ANSWER)
-    const headings = w.findAll('h4')
+    const headings = w.findAll('h5')
     expect(headings.length).toBe(4)
     expect(headings[0]!.text()).toContain('Root Cause')
     expect(headings[3]!.text()).toContain('Next-Step Actions')
@@ -155,7 +156,7 @@ describe('MarkdownAnswer —— 真实模型答案的形状', () => {
   it('章节标题保留自己的编号', () => {
     // 编号是读者说「第 4 节」的唯一依据。
     const w = render(ANSWER)
-    const h = w.findAll('h4')
+    const h = w.findAll('h5')
     expect(h[0]!.text()).toMatch(/^1\./)
     expect(h[3]!.text()).toMatch(/^4\./)
   })

@@ -222,8 +222,17 @@ function renderBlock(block: Block): VNode {
     case 'p':
       return h('p', { class: 'mb-2 last:mb-0 whitespace-pre-line' }, [h(Inline, { nodes: block.children })])
     case 'heading':
+      // 标题层级跟着面板的嵌套走，不是跟着 markdown 的 level 走。
+      //
+      // 面板自己的层级是 h1（Pod 名）→ h2（面板标题）→ h3（面板小节：
+      // 「发出去多少」/「答案」）。答案正文在「答案」那个小节**里面**，所以它
+      // 必须比 h3 更深 —— 原来是 h3/h4，于是模型写的章节标题与面板小节同级，
+      // 读屏用户按标题导航时分不清哪个是面板的、哪个是答案里的。
+      //
+      // 降一级：markdown 的 level ≤2 → h4，≥3 → h5。`level` 被夹在 2–6
+      // （utils/markdown.ts），所以落点只在 h4–h5，不会溢出。
       return h(
-        block.level <= 2 ? 'h3' : 'h4',
+        block.level <= 2 ? 'h4' : 'h5',
         { class: 'font-semibold text-foreground mt-3 mb-1.5 first:mt-0' },
         [h(Inline, { nodes: block.children })],
       )
