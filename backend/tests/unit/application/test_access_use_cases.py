@@ -192,3 +192,56 @@ async def test_namespace_filter_scopes_the_list():
     out = await uc.list_ingresses(None, "prod")
     assert [i.name for i in out.items] == ["a"]
     assert out.scope_total == 1
+
+
+# ── 排序 ────────────────────────────────────────────────────────────────
+#
+# 三条链路的 SORT_KEYS 都是 name|namespace|age（与 ServicesView 同一套）。
+# 这几条在审计里被点名缺失 —— 后端暴露了 sort=name|namespace|age，但
+# 之前没有任何断言，界面上也没入口。
+
+async def test_ingress_sorts_by_name_descending():
+    repo = FakeAccessRepo(ings=[_ing("a"), _ing("b"), _ing("c")])
+    uc = AccessUseCases("scope-sort-ing-1", repo)
+    out = await uc.list_ingresses(None, None, sort="name", dir="desc")
+    assert [i.name for i in out.items] == ["c", "b", "a"]
+
+
+async def test_pvc_sorts_by_namespace():
+    repo = FakeAccessRepo(pvcs=[
+        _pvc("z", namespace="b"), _pvc("a", namespace="a"),
+    ])
+    uc = AccessUseCases("scope-sort-pvc-1", repo)
+    out = await uc.list_pvcs(None, None, sort="namespace", dir="asc")
+    assert [i.namespace for i in out.items] == ["a", "b"]
+
+
+async def test_hpa_sorts_by_age_and_puts_unreadable_last():
+    repo = FakeAccessRepo(hpas=[
+        _hpa("young", age_seconds=10),
+        _hpa("unknown", age_seconds=None),
+        _hpa("old", age_seconds=1000),
+    ])
+    uc = AccessUseCases("scope-sort-hpa-1", repo)
+    out = await uc.list_hpas(None, None, sort="age", dir="asc")
+    assert [i.name for i in out.items] == ["young", "old", "unknown"]
+
+
+async def test_an_unknown_sort_key_falls_back_to_name():
+    repo = FakeAccessRepo(ings=[_ing("b"), _ing("a")])
+    uc = AccessUseCases("scope-sort-ing-2", repo)
+    out = await uc.list_ingresses(None, None, sort="nonsense")
+    assert [i.name for i in out.items] == ["a", "b"]
+
+
+async def test_sort_order_survives_a_status_filter():
+    """筛选与排序不相互覆盖 —— 筛完再排，不是排完再筛。"""
+    repo = FakeAccessRepo(ings=[
+        _ing("c", load_balancer_ips=()),
+        _ing("a", load_balancer_ips=()),
+        _ing("ok-one"),
+    ])
+    uc = AccessUseCases("scope-sort-ing-3", repo)
+    out = await uc.list_ingresses(None, None, status="error",
+                                  sort="name", dir="desc")
+    assert [i.name for i in out.items] == ["c", "a"]
