@@ -401,6 +401,121 @@ describe('AIPanel 在飞的请求', () => {
     expect(analyzeButton().disabled).toBe(false)
   })
 
+  it('按「停止」后说清答案只写到一半 —— 半截答案不能装作完整', async () => {
+    // 原来这里什么都不说：`userStopped` 之后 `error` 是空的，于是屏幕上那半截
+    // 答案和一段完整的答案长得一模一样。而它旁边的 `truncated`（流被代理掐断，
+    // 同样只有一半）有琥珀色声明 —— 同一个「答案可能不全」的事实，一个说、
+    // 一个不说。「不是故障」不等于「不用说」。
+    const store = useAiStore()
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (...args: unknown[]) => {
+        const onDelta = args[7] as (t: string) => void
+        // 先写出一段，再挂在 signal 上等 —— 读者按停止时屏幕上已经有答案。
+        onDelta('第一段')
+        return new Promise((_resolve, reject) => {
+          const signal = args.find((a) => a instanceof AbortSignal) as AbortSignal
+          signal.addEventListener('abort', () => {
+            const e: any = new Error('canceled')
+            e.name = 'CanceledError'
+            e.code = 'ERR_CANCELED'
+            reject(e)
+          })
+        })
+      },
+    )
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+    await frame()
+    expect(document.body.textContent).toContain('第一段')
+    // 流还在写的时候不能说 —— `loading` 为真时声明不能提前画出来。
+    expect(document.body.textContent).not.toContain('已停止')
+
+    const stop = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '停止')
+    if (!stop) throw new Error('no stop button while loading')
+    stop.click()
+    await flushPromises()
+    await frame()
+
+    // 说了：答案只写到一半。
+    expect(document.body.textContent).toContain('已停止')
+    expect(document.body.textContent).toContain('只写到一半')
+    // 但仍然不是故障：不报超时，也不出「重试」—— 他自己停的。
+    expect(document.body.textContent).not.toContain('超时')
+  })
+
+  it('按「停止」时一个字都还没写出来，就不说「只写到一半」', async () => {
+    // 指向一个不存在的东西：屏幕上本来是空的。
+    const store = useAiStore()
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (...args: unknown[]) => new Promise((_resolve, reject) => {
+        const signal = args.find((a) => a instanceof AbortSignal) as AbortSignal
+        signal.addEventListener('abort', () => {
+          const e: any = new Error('canceled')
+          e.name = 'CanceledError'
+          e.code = 'ERR_CANCELED'
+          reject(e)
+        })
+      }),
+    )
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+
+    const stop = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '停止')
+    if (!stop) throw new Error('no stop button while loading')
+    stop.click()
+    await flushPromises()
+    await frame()
+
+    expect(document.body.textContent).not.toContain('已停止')
+  })
+
+  it('再提一次问就清掉「已停止」—— 声明只属于那一次', async () => {
+    const store = useAiStore()
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      (...args: unknown[]) => {
+        const onDelta = args[7] as (t: string) => void
+        onDelta('半截')
+        return new Promise((_resolve, reject) => {
+          const signal = args.find((a) => a instanceof AbortSignal) as AbortSignal
+          signal.addEventListener('abort', () => {
+            const e: any = new Error('canceled')
+            e.name = 'CanceledError'
+            e.code = 'ERR_CANCELED'
+            reject(e)
+          })
+        })
+      },
+    )
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+    await frame()
+    const stop = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '停止')
+    if (!stop) throw new Error('no stop button while loading')
+    stop.click()
+    await flushPromises()
+    await frame()
+    expect(document.body.textContent).toContain('已停止')
+
+    // 新的一问：`runRequest` 把 `userStopped` 清回去，声明跟着消失。
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+    analyzeButton().click()
+    await flushPromises()
+    await frame()
+    expect(document.body.textContent).not.toContain('已停止')
+  })
+
   // 分诊板的「问 AI」入口带着一个已经写好的问题进来 —— 读者不用自己打。
   // 预填必须赢过「还回上一条」，而上一条是他上一次问的。
   it('prefills the question, and the prefill wins over the previous exchange', async () => {
