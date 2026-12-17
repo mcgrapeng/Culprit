@@ -17,7 +17,7 @@
  * 事件处理器。抓不住的：异步回调里的未捕获 Promise（那是 `window.onunhandledrejection`
  * 的事）、`setTimeout` 回调。这些仍然会让面板自己坏掉，但不会连累外壳。
  */
-import { computed, onErrorCaptured, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -28,9 +28,11 @@ import CommandPalette from '@/components/ui/CommandPalette.vue'
 import AIPanel from '@/components/ai/AIPanel.vue'
 import { Button } from '@/components/ui/button'
 import { useClusterStore } from '@/stores/cluster'
+import { useAiStore } from '@/stores/ai'
 import { useTheme } from '@/composables/useTheme'
 
 const cluster = useClusterStore()
+const ai = useAiStore()
 const route = useRoute()
 const { t } = useI18n()
 const { resolved: theme } = useTheme()
@@ -51,6 +53,22 @@ const isBareRoute = computed(() => route.name === 'login')
 // Pod 详情页把 AI 面板停靠在日志舞台右侧（不遮罩、不模态），
 // 因为「看着日志做分析」是这一页的核心动作，不是弹层。
 const isDockedAi = computed(() => route.name === 'pod-detail')
+
+// 换页就关掉 AI 面板。
+//
+// 面板渲染在 App.vue（不是某个页面的子组件），所以它不会跟着 router-view
+// 卸载 —— `ai.open` 是全局 store，路由一变它还在。而 `isDockedAi` 只在
+// pod-detail 为真，于是离开详情页时面板从**停靠**变成**模态**：多出一层遮罩
+// 把新页面整块盖暗，而面板里展示的证据还是上一个 Pod 的日志片段。
+//
+// 实测：从 Pod 详情打开面板 → 点侧栏「设置」→ 设置页被盖住，问的却是另一个
+// 页面的事。读者既看不到设置页，也无从知道那个证据是哪来的。
+//
+// 只在 `route.name` 变化时关 —— 同一页内换 Pod、改过滤、改 tab 都不关，
+// 那些是「接着看同一件事」。
+watch(() => route.name, () => {
+  if (ai.open) ai.close()
+})
 
 // 抽屉里的「搜索 / 跳转」。命令面板渲染在 AppLayout 之外，所以它的 ref 在
 // 这里 —— 触屏上没有 ⌘K，这是那个能力在手机上唯一的入口。
