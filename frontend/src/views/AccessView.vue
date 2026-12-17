@@ -90,12 +90,47 @@ const searchQuery = computed<string>({
   },
 })
 
+// 排序与 ServicesView 同一套：键与方向都进 URL，后端做排序。
+// 三个 tab 共用 name / namespace / age 三个键 —— 后端三条链路的 SORT_KEYS
+// 就是这三个，不多不少。
+const SORT_KEYS = new Set(['name', 'namespace', 'age'])
+
+const sortKey = computed<string>({
+  get() {
+    const v = route.query.sort as string | undefined
+    return v && SORT_KEYS.has(v) ? v : 'name'
+  },
+  set(v) {
+    const q = { ...route.query }
+    if (v === 'name') delete q.sort
+    else q.sort = v
+    router.replace({ query: q })
+  },
+})
+
+const sortDir = computed<'asc' | 'desc'>({
+  get() { return route.query.dir === 'desc' ? 'desc' : 'asc' },
+  set(v) {
+    const q = { ...route.query }
+    if (v === 'asc') delete q.dir
+    else q.dir = v
+    router.replace({ query: q })
+  },
+})
+
+function toggleSort(key: string) {
+  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
+  else { sortKey.value = key; sortDir.value = 'asc' }
+}
+
 async function fetchFor(t: Tab) {
   const base = {
     cluster: cluster.activeCluster,
     namespace: cluster.activeNamespace,
     status: statusFilter.value,
     search: searchQuery.value || undefined,
+    sort: sortKey.value,
+    dir: sortDir.value,
   }
   if (t === 'ingresses') return accessApi.ingresses(base)
   if (t === 'pvcs') return accessApi.pvcs(base)
@@ -123,7 +158,8 @@ async function load() {
   if (!cluster.activeCluster) return
   fetchHandle.rekey(
     `access:${cluster.activeCluster}:${cluster.activeNamespace ?? ''}:`
-    + `${tab.value}:${statusFilter.value}:${searchQuery.value}`,
+    + `${tab.value}:${statusFilter.value}:${searchQuery.value}:`
+    + `${sortKey.value}:${sortDir.value}`,
   )
   stale.reset()
   fetchHandle.hydrateFromCache()
@@ -141,9 +177,10 @@ onMounted(load)
 watch(() => cluster.activeCluster, load)
 watch(() => cluster.activeNamespace, load)
 
-// 筛选 / 搜索 / tab 变化时重取 —— 少了就是真 bug（只改 URL 表格不动）。
+// 筛选 / 搜索 / 排序 / tab 变化时重取 —— 少了就是真 bug（只改 URL 表格不动）。
 watch(
-  () => [tab.value, statusFilter.value, searchQuery.value],
+  () => [tab.value, statusFilter.value, searchQuery.value,
+         sortKey.value, sortDir.value],
   () => { void load() },
   { flush: 'post' },
 )
@@ -323,8 +360,18 @@ function clearFilters() {
         <thead class="bg-muted/40 text-muted-foreground">
           <tr>
             <th class="w-8 px-3 py-2" aria-hidden="true"></th>
-            <th class="text-left px-3 py-2 font-medium">{{ t('access.colName') }}</th>
-            <th class="text-left px-3 py-2 font-medium">{{ t('access.colNamespace') }}</th>
+            <th class="text-left px-3 py-2 font-medium">
+              <button type="button" class="hover:text-foreground" :aria-label="t('access.sortByName')" @click="toggleSort('name')">
+                {{ t('access.colName') }}
+                <span v-if="sortKey === 'name'" aria-hidden="true">{{ sortDir === 'asc' ? '↑' : '↓' }}</span>
+              </button>
+            </th>
+            <th class="text-left px-3 py-2 font-medium">
+              <button type="button" class="hover:text-foreground" :aria-label="t('access.sortByNamespace')" @click="toggleSort('namespace')">
+                {{ t('access.colNamespace') }}
+                <span v-if="sortKey === 'namespace'" aria-hidden="true">{{ sortDir === 'asc' ? '↑' : '↓' }}</span>
+              </button>
+            </th>
 
             <!-- Ingress 列 -->
             <template v-if="tab === 'ingresses'">
@@ -345,7 +392,12 @@ function clearFilters() {
               <th class="text-left px-3 py-2 font-medium">{{ t('access.colReplicas') }}</th>
               <th class="text-left px-3 py-2 font-medium">{{ t('access.colRange') }}</th>
             </template>
-            <th class="text-left px-3 py-2 font-medium">{{ t('access.colAge') }}</th>
+            <th class="text-left px-3 py-2 font-medium">
+              <button type="button" class="hover:text-foreground" :aria-label="t('access.sortByAge')" @click="toggleSort('age')">
+                {{ t('access.colAge') }}
+                <span v-if="sortKey === 'age'" aria-hidden="true">{{ sortDir === 'asc' ? '↑' : '↓' }}</span>
+              </button>
+            </th>
           </tr>
         </thead>
         <tbody>

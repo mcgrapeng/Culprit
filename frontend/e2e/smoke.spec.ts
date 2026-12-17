@@ -25,6 +25,12 @@ const pages = [
   { path: '/pods', name: 'Pod', expectTitle: /^Pod$/ },
   { path: '/pods/default/webapp-001', name: 'Pod 详情', expectTitle: /webapp-001/ },
   { path: '/nodes', name: '节点', expectTitle: /^节点$/ },
+  // 2026-12 补的四个只读页：Service、工作负载、入口与容量、检查器。
+  // 它们各在不同的 API 组上读，路由/权限/渲染任一处坏了这里都红。
+  { path: '/services', name: 'Service', expectTitle: /^Service$/ },
+  { path: '/workloads', name: '工作负载', expectTitle: /^工作负载$/ },
+  { path: '/access', name: '入口与容量', expectTitle: /^入口与容量$/ },
+  { path: '/checks', name: '检查器', expectTitle: /^检查器$/ },
   { path: '/events', name: '事件', expectTitle: /^事件$/ },
   { path: '/favorites', name: '收藏夹', expectTitle: /^收藏夹$/ },
   { path: '/ai', name: 'AI 模型', expectTitle: /^AI 模型$/ },

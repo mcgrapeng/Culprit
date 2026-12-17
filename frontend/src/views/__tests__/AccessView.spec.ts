@@ -181,6 +181,49 @@ describe('AccessView', () => {
     expect(pvcs).toHaveBeenCalled()
   })
 
+  it('sends sort and dir to the backend', async () => {
+    await mountView()
+    const first = ingresses.mock.calls[0]![0] as { sort?: string; dir?: string }
+    expect(first.sort).toBe('name')
+    expect(first.dir).toBe('asc')
+  })
+
+  it('clicking the name header flips the sort direction and refetches', async () => {
+    const w = await mountView()
+    expect(ingresses).toHaveBeenCalledTimes(1)
+    const nameBtn = w.findAll('thead button')
+      .find((b) => b.text().includes('名字'))
+    expect(nameBtn).toBeTruthy()
+    await nameBtn!.trigger('click')
+    await flushPromises()
+    expect(ingresses).toHaveBeenCalledTimes(2)
+    const last = ingresses.mock.calls.at(-1)![0] as { sort?: string; dir?: string }
+    expect(last.sort).toBe('name')
+    expect(last.dir).toBe('desc')
+  })
+
+  it('reads sort and dir from the URL and passes them through', async () => {
+    routeRef.query = { tab: 'pvcs', sort: 'age', dir: 'desc' }
+    await mountView()
+    const last = pvcs.mock.calls.at(-1)![0] as { sort?: string; dir?: string }
+    expect(last.sort).toBe('age')
+    expect(last.dir).toBe('desc')
+  })
+
+  it('an unknown sort key falls back to name', async () => {
+    routeRef.query = { sort: 'nonsense' }
+    await mountView()
+    const last = ingresses.mock.calls.at(-1)![0] as { sort?: string }
+    expect(last.sort).toBe('name')
+  })
+
+  it('refetches when the sort changes', async () => {
+    await mountView()
+    routeRef.query = { sort: 'namespace', dir: 'desc' }
+    await flushPromises()
+    expect(ingresses).toHaveBeenCalledTimes(2)
+  })
+
   it('distinguishes "no permission" from "nothing here"', async () => {
     ingresses.mockRejectedValue(
       Object.assign(new Error('HTTP 403'), { response: { status: 403, data: { detail: '没有权限' } } }),
