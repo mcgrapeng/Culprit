@@ -3,7 +3,7 @@ import { readSSE, TruncatedStreamError } from './sse'
 import type {
   AIAnalyzeOut, AIContextOut, AINodeContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
   EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
-  NamespaceOut, NodeOut, PodOut, PodListOut,
+  NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut,
 } from '@/api/types'
 
 const ctx = (c?: string | null) => ({ params: { context: c || undefined } })
@@ -194,6 +194,33 @@ export const eventsApi = {
 export const nodesApi = {
   list: (cluster?: string | null) =>
     http.get<NodeOut[]>('/nodes', { params: { context: cluster || undefined } }).then((r) => r.data),
+}
+
+export const servicesApi = {
+  /**
+   * Service 列表，带 Endpoints 计数与后端算的判定。
+   *
+   * `status` 可以是判定桶（`error` / `warning` / `ok`）或一条具体的
+   * issue（`no_endpoints` 等）；`all` = 不筛。
+   */
+  list: (params: {
+    cluster?: string | null
+    namespace?: string | null
+    status?: string
+    search?: string
+    sort?: string
+    dir?: string
+  }) =>
+    http.get<ServiceListOut>('/services', {
+      params: {
+        context: params.cluster || undefined,
+        namespace: params.namespace || undefined,
+        status: params.status || 'all',
+        search: params.search || undefined,
+        sort: params.sort || undefined,
+        dir: params.dir || undefined,
+      },
+    }).then((r) => r.data),
 }
 
 export const favoritesApi = {

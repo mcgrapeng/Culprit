@@ -44,7 +44,7 @@ plus the roles granted to it. The codes are about *Culprit*, not about the
 cluster behind it — the K8s side is already limited by each session's own
 kubeconfig credentials.
 
-- Catalog: `app/domain/value_objects/permissions.py` — the 12 codes that exist.
+- Catalog: `app/domain/value_objects/permissions.py` — the 13 codes that exist.
 - Built-in roles: `admin` (everything), `user` (everything but the admin
   surface), `viewer` (read-only, deliberately **without** `pods.logs` — log
   content is the sensitive half of a cluster read). Seeded on startup; `admin`
@@ -77,8 +77,28 @@ operator likes.
 `GET /auth/status` also carries the caller's `permissions`, so the frontend
 needs one call on boot instead of two. The server enforces the same codes on
 the routes that already existed (`/clusters`, `/pods`, `/pods/{ns}/{name}/logs`,
-`/nodes`, `/events`, `/favorites`, `/ai/*`); the frontend only uses them
+`/nodes`, `/services`, `/events`, `/favorites`, `/ai/*`); the frontend only uses them
 to hide what the caller cannot do.
+
+## Services
+
+`GET /services` lists Services **with their endpoint counts and a backend-computed
+verdict**, because "why is our service unreachable" is answered by the segment
+between the Service's selector and the readiness of the Pods behind it:
+
+| `verdict_issue` | Means |
+|---|---|
+| `no_endpoints` | selector matches Pods, but none of them are ready → fix the selector or the Pod |
+| `no_ports` | no port declared — the Service cannot be reached |
+| `endpoints_unreadable` | **could not read** the Endpoints |
+| `single_endpoint` | one ready address — works, no redundancy |
+
+`endpoint_count` is `null` when the Endpoints could not be read. That is not
+zero: "no ready address behind it" is a fact about the cluster, "we could not
+read it" is a fact about permissions. `verdict_unknown_dimensions` names the
+dimensions that were read as nothing rather than as healthy. A Service with no
+selector (`ExternalName`, hand-written Endpoints) is not judged for endpoints
+at all — it was never going to have any.
 
 ## Auth plugins
 

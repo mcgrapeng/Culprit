@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  LayoutDashboard, Box, Server, Activity, Star, Settings, Search,
+  LayoutDashboard, Box, Server, Network, Activity, Star, Settings, Search,
 } from '@lucide/vue'
 import { cn } from '@/lib/utils'
 import { eventsApi } from '@/api/endpoints'
@@ -162,6 +162,8 @@ const navItems = computed(() => [
   { path: '/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard, badge: 0 },
   { path: '/pods',      label: t('nav.pods'),      icon: Box,        badge: 0 },
   { path: '/nodes',     label: t('nav.nodes'),     icon: Server,     badge: 0 },
+  // Service 排在节点之后：现场那句「服务怎么不通了」的排查入口。
+  { path: '/services',  label: t('nav.services'),  icon: Network,    badge: 0 },
   {
     path: '/events',
     label: t('nav.events'),
