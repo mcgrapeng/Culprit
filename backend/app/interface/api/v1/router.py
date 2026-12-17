@@ -12,6 +12,7 @@ from app.interface.api.v1.routes import (
     permissions,
     pods,
     services,
+    workloads,
 )
 
 # Refuse `?cluster=` on every route that selects a kubeconfig context. FastAPI
@@ -33,6 +34,7 @@ v1_router.include_router(auth.router)
 v1_router.include_router(clusters.router, dependencies=_context_auth)
 v1_router.include_router(pods.router, dependencies=_context_auth)
 v1_router.include_router(services.router, dependencies=_context_auth)
+v1_router.include_router(workloads.router, dependencies=_context_auth)
 v1_router.include_router(logs.router, dependencies=_context_auth)
 v1_router.include_router(events.router, dependencies=_context_auth)
 v1_router.include_router(favorites.router, dependencies=_auth)
