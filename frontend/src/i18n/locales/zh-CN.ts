@@ -719,10 +719,22 @@ export default {
     endpointLocalNoAddress: '。它走本机默认端点，内容不会发到你的网络之外。',
     endpointDefaultRoute: '。它走 LiteLLM 的默认路由（按 provider 名选厂商端点，通常是外部的公开 API）。',
     endpointExternal: '。{host} 看起来在你的网络之外，内容会发到它上面。',
+    // 事前说：读者按「分析」前要知道系统会做什么。
+    //
+    // 只说「会遮蔽」而不说蔽什么，就是一句无法核对的承诺 —— 所以它把
+    // 规则的边界写出来（已知前缀的凭据、口令、token），而具体蔽了几处
+    // 在答案旁边报数（答案回来之后才能报）。
+    redactsCredentials: '发出去之前，已知前缀的凭据、口令与 token 会被替成 ***。',
     askQuestionLabel: '问题',
     askConfigure: '去配置模型',
     answerLabel: '回答',
     answerMeta: '{model} · {seconds} 秒',
+    // 本次遮蔽了几处疑似凭据。
+    //
+    // 读者问的从来不是「你有没有遮蔽」，而是「你遮蔽了什么」——这个数要能
+    // 当场核对。措辞用「疑似」：规则是窄的，没蔽的不一定干净，蔽了的也不
+    // 一定是真凭据。
+    redactedNotice: '已遮蔽 {count} 处疑似凭据',
     answerCopy: '复制',
     answerCopied: '已复制',
     // 还回来的上一条答案旁边那个出口。误触 Esc 之后答案还在，但读者需要

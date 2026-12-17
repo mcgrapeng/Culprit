@@ -782,6 +782,11 @@ export interface components {
             input_tokens?: number | null;
             /** Output Tokens */
             output_tokens?: number | null;
+            /**
+             * Redacted Count
+             * @default 0
+             */
+            redacted_count: number;
         };
         /**
          * AIContextOut

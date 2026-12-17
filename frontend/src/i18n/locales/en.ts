@@ -715,10 +715,18 @@ export default {
     endpointLocalNoAddress: '. It goes to a default endpoint on this machine, so content does not go off it.',
     endpointDefaultRoute: '. It goes through LiteLLM\u2019s default route (the vendor endpoint for the provider, usually a public API).',
     endpointExternal: '. {host} looks like it is outside your network, so content is sent there.',
+    // Said up front: the reader decides whether to press "分析", so what the
+    // server does to the payload has to be on screen before they do.
+    redactsCredentials: 'Before sending, credentials with a known prefix, passwords and tokens are replaced with ***.',
     askQuestionLabel: 'Question',
     askConfigure: 'Configure a model',
     answerLabel: 'Answer',
     answerMeta: '{model} · {seconds}s',
+    // How many suspected credentials were masked before sending.
+    //
+    // The reader is not asking "do you mask" — they are asking "what did you
+    // mask". The number is the thing they can check on the spot.
+    redactedNotice: '{count} suspected credentials masked',
     answerCopy: 'Copy',
     answerCopied: 'Copied',
     // The exit next to a restored answer. After a stray Esc the answer is
