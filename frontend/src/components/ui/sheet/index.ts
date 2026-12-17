@@ -27,7 +27,7 @@ export const sheetVariants = cva(
   // `inline` 变体本身已删：它现在两个分支都是空串，而「给不给动画」由
   // SheetContent 的 `animate` 算出来（停靠 / 键盘唤起都不给）。留一个空变体
   // 只会让下一个人以为改它有用。
-  "fixed z-50 gap-4 bg-background p-6 shadow-lg transition-[transform,opacity] ease-app",
+  "fixed z-50 gap-4 bg-background p-6 shadow-lg transition-[transform,opacity] ease-app flex flex-col",
   {
     variants: {
       side: {
