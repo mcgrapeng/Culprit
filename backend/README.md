@@ -49,6 +49,13 @@ kubeconfig credentials.
   surface), `viewer` (read-only, deliberately **without** `pods.logs` — log
   content is the sensitive half of a cluster read). Seeded on startup; `admin`
   is immutable.
+- **A new code is backfilled into the stored built-in roles.** Built-in roles
+  cannot be edited through the API, so a code added to the catalog would never
+  reach an existing database's `user` / `viewer` row if seeding only inserted
+  missing roles. `seed_builtin_roles` therefore adds the codes from the
+  built-in definition that the stored row is missing (add-only: an operator's
+  own additions and the description stay). The cost is written down: a code an
+  operator deliberately removed is restored on the next start.
 - A username nobody assigned a role to keeps today's behaviour: the `user`
   role. Locking somebody out is an explicit act (`disabled`).
 - `ADMIN_USERS=alice,bob` in `.env` grants the admin role to those

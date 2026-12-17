@@ -27,6 +27,11 @@ from app.application.dto.logs import (
     LogStreamParams,
 )
 from app.application.dto.pods import ContainerOut, PodFacetsOut, PodListOut, PodOut
+from app.application.dto.services import (
+    ServiceListOut,
+    ServiceOut,
+    ServicePortOut,
+)
 from app.application.dto.permissions import (
     MeOut,
     PermissionOut,

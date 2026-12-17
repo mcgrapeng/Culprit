@@ -415,3 +415,124 @@ def test_age_seconds_is_monotone_for_ordered_timestamps():
         newer = older + 1
         assert _age_seconds(datetime.fromtimestamp(newer, tz=timezone.utc), _NOW) <= \
             _age_seconds(datetime.fromtimestamp(older, tz=timezone.utc), _NOW)
+
+
+# ── Service / Endpoints mapper ──────────────────────────────────────────
+
+
+def _service() -> NS:
+    return NS(
+        metadata=NS(
+            name="web", namespace="default",
+            creation_timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            labels={"tier": "front"},
+        ),
+        spec=NS(
+            type="ClusterIP", cluster_ip="10.96.0.10", external_ips=None,
+            ports=[NS(name="http", port=80, target_port="8080",
+                      protocol="TCP", node_port=None)],
+            selector={"app": "web"},
+        ),
+    )
+
+
+def _endpoints(addresses=None, not_ready=None) -> NS:
+    """一个 Endpoints 对象的最小子集：一个 subset，带两种地址。"""
+    subset = NS(
+        addresses=[NS(ip=f"10.0.0.{i}") for i in range(addresses or 0)],
+        not_ready_addresses=[NS(ip=f"10.0.1.{i}") for i in range(not_ready or 0)],
+    )
+    return NS(subsets=[subset] if (addresses or not_ready) else [])
+
+
+def test_map_service_reads_ports_and_selector():
+    from app.infrastructure.k8s.mapper.mappers import map_service
+
+    svc = map_service(_service(), endpoint_count=2, cluster="prod")
+    assert svc.name == "web"
+    assert svc.namespace == "default"
+    assert svc.type == "ClusterIP"
+    assert svc.cluster_ip == "10.96.0.10"
+    assert svc.selector == {"app": "web"}
+    assert len(svc.ports) == 1
+    assert svc.ports[0].port == 80
+    # target_port 在 SDK 里可能是 int 或 str —— 我们统一成 str。
+    assert svc.ports[0].target_port == "8080"
+    assert svc.ports[0].protocol == "TCP"
+    assert svc.endpoint_count == 2
+    assert svc.cluster == "prod"
+
+
+def test_map_service_defaults_the_endpoint_count_to_unreadable_not_zero():
+    """不传 endpoint_count → None（没读到），**不是** 0。
+
+    这是这个 mapper 最重要的一条：漏填时得到的是一句「不知道」，而不是
+    「这个 Service 后面没有 Pod」这种假话。
+    """
+    from app.infrastructure.k8s.mapper.mappers import map_service
+
+    svc = map_service(_service())
+    assert svc.endpoint_count is None
+    assert svc.not_ready_endpoint_count is None
+
+
+def test_map_service_handles_a_headless_service_cluster_ip_none():
+    """`clusterIP: None` 是 headless Service —— 合法且常见。"""
+    from app.infrastructure.k8s.mapper.mappers import map_service
+
+    raw = _service()
+    raw.spec.cluster_ip = None
+    svc = map_service(raw)
+    assert svc.cluster_ip is None
+
+
+def test_map_service_tolerates_a_missing_ports_list():
+    """`spec.ports` 可以是 None（ExternalName 就是这样）—— 不能崩。"""
+    from app.infrastructure.k8s.mapper.mappers import map_service
+
+    raw = _service()
+    raw.spec.ports = None
+    raw.spec.selector = None
+    svc = map_service(raw)
+    assert svc.ports == ()
+    assert svc.selector == {}
+
+
+def test_endpoint_counts_counts_ready_and_not_ready_separately():
+    from app.infrastructure.k8s.mapper.mappers import endpoint_counts
+
+    assert endpoint_counts(_endpoints(addresses=3)) == (3, 0)
+    assert endpoint_counts(_endpoints(addresses=2, not_ready=1)) == (2, 1)
+    # subsets 为空 = 真的 0（读了，没有地址）—— 不是「读不到」。
+    assert endpoint_counts(_endpoints()) == (0, 0)
+
+
+def test_endpoint_counts_tolerates_missing_fields():
+    from app.infrastructure.k8s.mapper.mappers import endpoint_counts
+
+    # subsets 为 None、subset 里没有 addresses —— 都当 0，不崩。
+    assert endpoint_counts(NS(subsets=None)) == (0, 0)
+    assert endpoint_counts(NS(subsets=[NS(addresses=None, not_ready_addresses=None)])) == (0, 0)
+
+
+def test_map_services_batch_attaches_counts_and_marks_unreadable():
+    from app.infrastructure.k8s.mapper.mappers import map_services_batch
+
+    a, b, c = _service(), _service(), _service()
+    b.metadata.name = "api"
+    c.metadata.name = "worker"
+
+    out = map_services_batch(
+        [a, b, c],
+        endpoint_counts_by_service={("default", "web"): (3, 0), ("default", "api"): (0, 2)},
+        endpoints_unreadable={("default", "worker")},
+        endpoints_errors_by_service={("default", "worker"): "403 Forbidden"},
+        cluster="prod",
+    )
+    by_name = {s.name: s for s in out}
+    assert by_name["web"].endpoint_count == 3
+    assert by_name["api"].endpoint_count == 0
+    assert by_name["api"].not_ready_endpoint_count == 2
+    # 读不到的那个：None + 原因带上。
+    assert by_name["worker"].endpoint_count is None
+    assert by_name["worker"].endpoints_error == "403 Forbidden"

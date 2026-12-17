@@ -13,7 +13,7 @@ from typing import AsyncIterator, Iterator, Protocol, runtime_checkable
 from app.domain.entities.ai import AIProviderConfig
 from app.domain.entities.ai import AIAnalysisRequest, AIAnalysisResult, Favorite
 from app.domain.entities.permissions import AppUser, Role
-from app.domain.entities.resources import Cluster, K8sEvent, LogEntry, Namespace, Node, Pod
+from app.domain.entities.resources import Cluster, K8sEvent, LogEntry, Namespace, Node, Pod, Service
 from app.domain.value_objects.primitives import LabelSelector, ResourceRef
 
 
@@ -33,6 +33,9 @@ class K8sRepositoryPort(Protocol):
         involved_name: str | None, limit: int,
     ) -> list[K8sEvent]: ...
     async def list_nodes(self, cluster: str | None) -> list[Node]: ...
+    async def list_services(
+        self, cluster: str | None, namespace: str | None,
+    ) -> list[Service]: ...
 
     async def read_logs(
         self, ref: ResourceRef, container: str | None,

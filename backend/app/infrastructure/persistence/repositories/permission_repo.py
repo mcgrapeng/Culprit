@@ -1,6 +1,7 @@
 """Async SQLAlchemy repository for roles and user assignments."""
 from __future__ import annotations
 
+import dataclasses
 import json
 
 from sqlalchemy import select
@@ -142,16 +143,46 @@ class SQLPermissionRepository(PermissionRepositoryPort):
 
 
 async def seed_builtin_roles(session: AsyncSession) -> int:
-    """Insert the built-in roles that are missing. Idempotent.
+    """Insert the built-in roles that are missing, and backfill new codes.
 
     Called on startup so a fresh database already knows `admin`, `user` and
-    `viewer`. Built-in roles are only seeded when absent — an operator who
-    tuned the `viewer` role keeps their edit across restarts.
+    `viewer`.
+
+    ## 为什么已存在的行也要动（这条是 2026-12 加的）
+
+    内置角色不可编辑（`BuiltinRoleError`），而这个函数的旧行为是「存在就跳过」。
+    两件事合起来就是一个升级陷阱：新加一个权限码（比如 `services.read`）后，
+    **存量数据库里的 `user` / `viewer` 行永远不会得到它** —— 运维也无法把
+    它加上去（内置角色改不了），只能新建一个自定义角色。
+
+    所以这里补上**内置定义里新增的码**：
+
+    * 只增不减 —— 已有的码不动，运维之前手工加的码也不动；
+    * 只碰 `permissions` 一列 —— `description` 等其它列的调优保留。
+
+    ## 它不做什么
+
+    不把「运维特意删掉的码」力回。这是本函数区分不了的事（两种情况都是“存储里
+    没有这个码”），而「补回去」比「不补」更坏：一个故意收紧了 `viewer` 的
+    部署会把它们的收紧悄悄改回去。宁可让人发现新功能对自己不可见（它在
+    权限目录里能看到），也不要替他们做主。
+
+    返回新建的角色数（与旧语义一致；补码不计数）。
     """
     repo = SQLPermissionRepository(session)
     created = 0
     for name, permissions in BUILTIN_ROLES.items():
-        if await repo.get_role_by_name(name) is not None:
+        existing = await repo.get_role_by_name(name)
+        if existing is not None:
+            # 补上内置定义里新增的码（只增不减）。
+            missing = [p for p in permissions if p not in existing.permissions]
+            if missing:
+                await repo.update_role(
+                    dataclasses.replace(
+                        existing,
+                        permissions=tuple(sorted(set(existing.permissions) | set(missing))),
+                    )
+                )
             continue
         await repo.add_role(
             Role(

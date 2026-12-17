@@ -10,6 +10,8 @@ from app.domain.entities.resources import (
     Node,
     OwnerReference,
     Pod,
+    Service,
+    ServicePort,
 )
 from app.domain.value_objects.enums import ContainerState, NodeStatus, PodPhase
 
@@ -108,6 +110,109 @@ def map_namespace(ns_obj, *, cluster: str = "", now: datetime | None = None) -> 
         age_seconds=_age_seconds(ns_obj.metadata.creation_timestamp, now or datetime.now(timezone.utc)),
         cluster=cluster,
     )
+
+
+def map_service(
+    svc_obj,
+    *,
+    endpoint_count: int | None = None,
+    not_ready_endpoint_count: int | None = None,
+    endpoints_error: str | None = None,
+    cluster: str = "",
+    now: datetime | None = None,
+) -> Service:
+    """Map a Service.
+
+    `endpoint_count` 默认是 `None` —— **没读到**，不是 0。调用方拿到 Endpoints
+    之后才填。这个默认值是故意的：漏填时得到的是「不知道」，而不是一句
+    关于集群的假话（「这个 Service 后面没有 Pod」）。
+    """
+    spec = svc_obj.spec
+    ports: list[ServicePort] = []
+    for p in (getattr(spec, "ports", None) or []):
+        # `target_port` 在 SDK 里是 str（可以是端口号也可以是名字）。
+        # 它可能是 None（没填就是 port 本身）。
+        tp = getattr(p, "target_port", None)
+        ports.append(ServicePort(
+            name=getattr(p, "name", None) or None,
+            port=p.port,
+            target_port=str(tp) if tp is not None else None,
+            protocol=(getattr(p, "protocol", None) or "TCP"),
+            node_port=getattr(p, "node_port", None),
+        ))
+    ext = getattr(spec, "external_ips", None) or []
+    cip = getattr(spec, "cluster_ip", None) or None
+    # `clusterIP: None` 是 headless Service —— 合法且常见。它没有可连的 VIP，
+    # 但这个词本身不是问题；拿 None 表示「没有 cluster IP」就行。
+    return Service(
+        name=svc_obj.metadata.name,
+        namespace=svc_obj.metadata.namespace,
+        type=getattr(spec, "type", None) or "ClusterIP",
+        cluster_ip=cip,
+        external_ips=tuple(ext),
+        ports=tuple(ports),
+        selector=dict(getattr(spec, "selector", None) or {}),
+        age_seconds=_age_seconds(svc_obj.metadata.creation_timestamp, now or datetime.now(timezone.utc)),
+        created_at=(
+            svc_obj.metadata.creation_timestamp.isoformat()
+            if svc_obj.metadata.creation_timestamp else None
+        ),
+        labels=dict(svc_obj.metadata.labels or {}),
+        cluster=cluster,
+        endpoint_count=endpoint_count,
+        not_ready_endpoint_count=not_ready_endpoint_count,
+        endpoints_error=endpoints_error,
+    )
+
+
+def endpoint_counts(endpoints_obj) -> tuple[int, int]:
+    """一个 Endpoints 对象的地址计数 → (就绪, 未就绪)。
+
+    `subsets` 是列表，每个 subset 各有 `addresses` 与 `not_ready_addresses`。
+    两个都为 None 是合法的（一个没有任何 Pod 匹配的 Service 就是那个形状）——
+    那是真的 0，不是读不到。
+
+    没有 Endpoints 对象（404）由调用方处理：那可能是「确实没有」也可能是
+    「读不到」，而区分的依据在调用方拿到的异常上，不在这里编。
+    """
+    ready = 0
+    not_ready = 0
+    for s in (getattr(endpoints_obj, "subsets", None) or []):
+        ready += len(getattr(s, "addresses", None) or [])
+        not_ready += len(getattr(s, "not_ready_addresses", None) or [])
+    return ready, not_ready
+
+
+def map_services_batch(
+    items,
+    *,
+    endpoint_counts_by_service: dict[tuple[str, str], tuple[int, int]] | None = None,
+    endpoints_errors_by_service: dict[tuple[str, str], str] | None = None,
+    endpoints_unreadable: set[tuple[str, str]] | None = None,
+    cluster: str = "",
+) -> list:
+    """批量 map —— hoist `now` 一次，并挂上 Endpoints 计数。
+
+    三份字典的键都是 (namespace, name)：Service 与 Endpoints 同名同命名空间。
+    """
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    counts = endpoint_counts_by_service or {}
+    errs = endpoints_errors_by_service or {}
+    unreadable = endpoints_unreadable or set()
+    out = []
+    for svc in items:
+        key = (svc.metadata.namespace, svc.metadata.name)
+        ready, not_ready = counts.get(key, (0, 0))
+        out.append(map_service(
+            svc,
+            endpoint_count=None if key in unreadable else ready,
+            not_ready_endpoint_count=None if key in unreadable else not_ready,
+            endpoints_error=errs.get(key),
+            cluster=cluster,
+            now=now,
+        ))
+    return out
 
 
 def map_node(

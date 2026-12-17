@@ -47,7 +47,7 @@ def test_viewer_is_read_only():
     viewer = set(builtin_permissions(ROLE_VIEWER))
     assert viewer == {
         "clusters.read", "namespaces.read", "pods.read",
-        "nodes.read", "events.read", "favorites.read",
+        "nodes.read", "services.read", "events.read", "favorites.read",
     }
     # A viewer must not be able to read logs, use AI or change anything.
     assert "pods.logs" not in viewer

@@ -151,3 +151,107 @@ async def test_builtin_roles_list_before_custom_ones():
         names = [r.name for r in await repo.list_roles()]
         assert names[-1] == "zz-custom"
         assert names[:-1] == sorted(names[:-1])
+
+
+# ── 新权限码要能补进已存在的内置角色行 ─────────────────────────────────
+
+
+async def test_a_new_permission_code_is_backfilled_into_an_existing_builtin_role():
+    """升级路径：新加的权限码必须出现在已存在的 `user` / `viewer` 行里。
+
+    ## 为什么这条测试存在
+
+    内置角色**不可编辑**（`BuiltinRoleError`），而 `seed_builtin_roles`
+    原来的行为是「已存在就跳过」。两件事合起来就是一个升级陷阱：
+
+    1. 这个版本新加 `services.read` 到 `viewer` 的目录里；
+    2. 一个已经跑过旧的版本的数据库里，`viewer` 行存着旧的那一份权限；
+    3. 启动时 seed 跳过它（因为存在）；
+    4. 运维也无法把它加上去（内置角色改不了）。
+
+    于是所有人都永远看不到 Service 页 —— 而权限目录里明明有那个码。
+
+    这条测试就是那个场景：先造一份**旧版本**的 `viewer`（不含新码），
+    再跑一次 seed，然后断言新码被补上了。
+    """
+    async with in_memory_session() as session:
+        repo = SQLPermissionRepository(session)
+        # 旧版本留下的那一行：viewer 的旧权限（没有 services.read）。
+        old_viewer = ["clusters.read", "namespaces.read", "pods.read",
+                      "nodes.read", "events.read", "favorites.read"]
+        await repo.add_role(Role(
+            id=None, name="viewer", description="旧版本的 viewer",
+            permissions=tuple(old_viewer), builtin=True,
+        ))
+
+        await seed_builtin_roles(session)
+
+        row = await repo.get_role_by_name("viewer")
+        assert "services.read" in row.permissions, (
+            "新加的权限码没有被补进已存在的内置角色 —— 升级后没人能看到 Service 页"
+        )
+        # 旧的码一个都不能丢。
+        for code in old_viewer:
+            assert code in row.permissions
+
+
+async def test_backfilling_keeps_the_operators_own_edits():
+    """补码只增不减 —— 运维之前手工加的码、改的描述都保留。"""
+    async with in_memory_session() as session:
+        repo = SQLPermissionRepository(session)
+        await repo.add_role(Role(
+            id=None, name="viewer", description="我们特意改过的描述",
+            permissions=("clusters.read", "pods.read", "custom.kept"),
+            builtin=True,
+        ))
+
+        await seed_builtin_roles(session)
+
+        row = await repo.get_role_by_name("viewer")
+        # 手工加的码还在（虽然它不在目录里 —— seed 不删东西）。
+        assert "custom.kept" in row.permissions
+        # 描述没被覆盖。
+        assert row.description == "我们特意改过的描述"
+        # 内置定义里有的都补上了。
+        assert "services.read" in row.permissions
+
+
+async def test_seeding_also_restores_a_code_the_operator_removed():
+    """**已知的代价，写下来**：运维特意删掉的码也会被补回。
+
+    这个函数区分不了「新加的码」与「运维删掉的码」—— 两种情况在存储里
+    都是「没有这个码」。我们选择补（否则新功能永远不可见），代价是：
+    一个故意收紧了内置角色的部署，重启后会被补回内置定义里那几个。
+
+    这条测试存在的意义是**把这个代价钉死**：哪天有人改成「不补」，
+    它会红，而那是个需要重新想一遍的决定（改「不补」就得回答「那新加
+    的权限码怎么进存量数据库」）。
+
+    要真正收紧某个内置角色，正确的做法是建一个自定义角色 ——
+    内置角色按设计不可编辑。
+    """
+    async with in_memory_session() as session:
+        repo = SQLPermissionRepository(session)
+        # 一个部署把 viewer 收窄到只剩两个码。
+        await repo.add_role(Role(
+            id=None, name="viewer", description="",
+            permissions=("clusters.read", "namespaces.read"),
+            builtin=True,
+        ))
+
+        await seed_builtin_roles(session)
+
+        row = await repo.get_role_by_name("viewer")
+        # 补回了内置定义里的那些（这是上面说的代价）。
+        assert "pods.read" in row.permissions
+        assert "services.read" in row.permissions
+
+
+async def test_seeding_a_fresh_database_still_creates_all_three():
+    """全新数据库的路径不变：三个内置角色都建出来。"""
+    async with in_memory_session() as session:
+        created = await seed_builtin_roles(session)
+        assert created == len(BUILTIN_ROLES)
+        repo = SQLPermissionRepository(session)
+        for name in BUILTIN_ROLES:
+            assert await repo.get_role_by_name(name) is not None
