@@ -128,3 +128,9 @@ class AIAnalyzeOut(BaseModel):
     latency_ms: int
     input_tokens: Optional[int] = None
     output_tokens: Optional[int] = None
+    # 本次遮蔽了几处疑似凭据。
+    #
+    # 读者问的从来不是「你有没有遮蔽」，而是「你遮蔽了什么」—— 而那个数
+    # 要能当场核对。「我们会遮蔽凭据」是一句承诺，「本次遮蔽了 3 处」是
+    # 一件可以验证的事。
+    redacted_count: int = 0

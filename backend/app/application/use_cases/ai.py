@@ -15,6 +15,7 @@ from typing import AsyncIterator, Callable
 from app.application.dto import AIAnalyzeOut
 from app.application.ports.outbound import AIRepositoryPort
 from app.domain.entities.ai import AIAnalysisRequest, AIProviderConfig
+from app.domain.services.log_redact import PreparedEvidence, prepare_evidence
 from app.domain.value_objects.primitives import ResourceRef
 
 
@@ -169,11 +170,12 @@ class AIUseCases:
         # picking 500 silently sent 200, contradicting the product promise
         # that the reader decides what leaves their machine. Keep the largest
         # preset; the DTO's 2000-line ceiling still guards the transport.
-        bounded = self._bounded(log_lines)
+        evidence = self.prepare_evidence(self._bounded(log_lines), context)
         req = AIAnalysisRequest(
-            provider_id=provider_id, pod_ref=ref, log_lines=bounded,
+            provider_id=provider_id, pod_ref=ref, log_lines=evidence.log_lines,
             question=question, scope=scope,
-            context=context, context_is_user_supplied=context_is_user_supplied,
+            context=evidence.context,
+            context_is_user_supplied=context_is_user_supplied,
         )
         result = await self._repo.analyze(cfg, req)
         return AIAnalyzeOut(
@@ -182,11 +184,26 @@ class AIUseCases:
             latency_ms=result.latency_ms or 0,
             input_tokens=result.input_tokens,
             output_tokens=result.output_tokens,
+            redacted_count=evidence.redacted_count,
         )
 
     @staticmethod
     def _bounded(log_lines: list[str]) -> list[str]:
         return log_lines[-500:]
+
+    def prepare_evidence(
+        self, log_lines: list[str], context: str = "",
+    ) -> PreparedEvidence:
+        """遮蔽要发出去的那份证据。
+
+        **这里是把关的那一道门。** 遮蔽必须在服务端发生：日志片段是浏览器
+        读出来再 POST 上来的，客户端能改 —— 只在界面上做的话，任何一个绕过
+        界面的客户端都能把明文凭据送给模型。
+
+        路由也调它一次，为的是在流开始前把「遮蔽了几处」告诉读者（见
+        `routes/ai.py` 的 `evidence` 帧）—— 幂等，所以调两次不会翻倍。
+        """
+        return prepare_evidence(log_lines, context)
 
     async def check_analyze(self, provider_id: int) -> AIProviderConfig:
         """Validate the provider BEFORE the stream starts.
@@ -215,10 +232,12 @@ class AIUseCases:
         cluster, not a line the app printed).
         """
         cfg = await self._require_enabled_provider(provider_id)
+        evidence = self.prepare_evidence(self._bounded(log_lines), context)
         req = AIAnalysisRequest(
-            provider_id=provider_id, pod_ref=ref, log_lines=self._bounded(log_lines),
+            provider_id=provider_id, pod_ref=ref, log_lines=evidence.log_lines,
             question=question, scope=scope,
-            context=context, context_is_user_supplied=context_is_user_supplied,
+            context=evidence.context,
+            context_is_user_supplied=context_is_user_supplied,
         )
         async for text in self._repo.stream_analyze(cfg, req):
             yield text

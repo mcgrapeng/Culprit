@@ -517,6 +517,7 @@ async def analyze_logs(
     return AIAnalyzeOut(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+        redacted_count=result.redacted_count,
     )
 
 
@@ -556,7 +557,30 @@ async def analyze_stream(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
+    # 遮蔽在流开始前做，因为**遮蔽了几处、哪几行变了**要先告诉读者。
+    # 幂等，所以 `uc.analyze_stream` 内部再算一次不会翻倍。
+    #
+    # 索引的坐标系是**客户端发来的那份列表**（它知道自己在第几行发出去的）。
+    # 发送上限是 500 行，而进了这个函数的列表可能更长 —— `_bounded` 会从
+    # 头部切掉。所以先用偏移量把界内行的编号对上去，不然行号会整体错位。
+    offset = max(0, len(payload.log_lines) - 500)
+    window = payload.log_lines[offset:]
+    prepared = uc.prepare_evidence(window, payload.context)
+    masked_lines = {
+        str(offset + i): new
+        for i, (old, new) in enumerate(zip(window, prepared.log_lines))
+        if old != new
+    }
+
     async def event_gen() -> AsyncIterator[dict]:
+        # 先发坐标，再发答案：角标的坐标系必须已经就位。
+        yield {
+            "event": "evidence",
+            "data": json.dumps(
+                {"redacted_count": prepared.redacted_count, "masked_lines": masked_lines},
+                ensure_ascii=False,
+            ),
+        }
         try:
             async for text in uc.analyze_stream(
                 payload.provider_id, ref, payload.log_lines,
