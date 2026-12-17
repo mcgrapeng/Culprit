@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { Tooltip } from '@/components/ui/tooltip'
-import { TooltipProvider } from 'reka-ui'
+import { PopoverAnchor, TooltipProvider } from 'reka-ui'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import { foldRuns, normalize, insertDateSeparators } from '@/lib/logFold'
@@ -3649,27 +3649,44 @@ const helpRows = computed(() => [
         `title` —— 与旁边的暂停 / 跟随（Tooltip）机制不同。四枚视觉上不可区分，
         而触屏上只有前两枚能拿到说明（原生 title 在触屏不出现）。
 
-        Tooltip 的 trigger slot 用 `as-child`，而它自己也是 `as-child` 的
-        `PopoverTrigger` 的父级 —— 两层 as-child 叠起来，DOM 上仍只有那枚 Button，
-        不多任何盒子。顺序必须是 Popover > Tooltip > PopoverTrigger：反过来
-        （Tooltip 在 Popover 外面）会把 `PopoverTrigger` 移出 `Popover` 的上下文，
-        PopoverContent 就找不到触发器了。
+        **这里必须有一个显式的 `PopoverAnchor`。** `PopoverTrigger` 内部渲染
+        `PopperAnchor`，而 `PopperAnchor` 用 `injectPopperRootContext()` **无参数**
+        —— 它拿**最近的祖先** PopperRoot。`TooltipRoot` 自己也渲染一个 PopperRoot，
+        所以 `Popover > Tooltip > PopoverTrigger` 这个顺序下，anchor 被注册进
+        **Tooltip 的**那个，Popover 的 anchor 永远是 `undefined`：`PopperContent`
+        读不到 reference，`isPositioned` 恒为 false，菜单停在
+        `translate(0, -200%)` —— 屏幕上方两倍处，视口外。
+
+        实测（CI 的 8 个 e2e 失败）：`popoverAnchor` 从 `BUTTON` 变成 `undefined`，
+        trace 里 15/15 快照停在那个占位 transform、`--reka-popper-anchor-width`
+        缺失（floating-ui 从未拿到 reference）。菜单**能开、项都在**（Playwright
+        的 `toBeVisible` 不看视口），只是永远点不到。
+
+        `PopoverAnchor` 显式包一层后，`PopoverTrigger` 不再自建 `PopperAnchor`
+        （`hasCustomAnchor`），而 `PopoverAnchor` 自己在 Popover 上下文里 ——
+        两边都拿到正确的 anchor，DOM 一个盒子不多。
+
+        **反过来把 Tooltip 移到 Popover 外面不行**：`Primitive/Slot` 会把
+        `PopoverTrigger` 挂在 Button 上的 ref 删掉，Tooltip 拿不到触发器，说明气泡
+        静默消失 —— 比菜单坏掉更隐蔽。
       -->
       <Popover v-model:open="moreOpen">
-        <Tooltip :content="t('log.moreActions')" :standalone="false">
-          <template #trigger>
-            <PopoverTrigger as-child>
-              <Button
-                variant="ghost"
-                size="xs"
-                class="touch-target-x"
-                :aria-label="t('log.moreActions')"
-              >
-                <MoreHorizontal :size="14" :stroke-width="1.75" />
-              </Button>
-            </PopoverTrigger>
-          </template>
-        </Tooltip>
+        <PopoverAnchor as-child>
+          <Tooltip :content="t('log.moreActions')" :standalone="false">
+            <template #trigger>
+              <PopoverTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  class="touch-target-x"
+                  :aria-label="t('log.moreActions')"
+                >
+                  <MoreHorizontal :size="14" :stroke-width="1.75" />
+                </Button>
+              </PopoverTrigger>
+            </template>
+          </Tooltip>
+        </PopoverAnchor>
         <PopoverContent class="w-[260px] p-0" align="end">
           <div v-if="recentSearches.length > 0" class="py-1">
             <div class="px-3 py-1 text-xs label-caps text-muted-foreground">
@@ -3748,28 +3765,31 @@ const helpRows = computed(() => [
         </PopoverContent>
       </Popover>
       <Popover v-model:open="helpOpen">
-        <Tooltip :content="t('log.shortcutsTitle')" :standalone="false">
-          <template #trigger>
-            <PopoverTrigger as-child>
-              <!--
-                ponytail: 触屏上没有快捷键，这枚按钮在窄屏不出现。
+        <!-- 与「⋯」同一个理由：Tooltip 的 PopperRoot 会截走 PopoverTrigger 的 anchor（见上面那段注释）。 -->
+        <PopoverAnchor as-child>
+          <Tooltip :content="t('log.shortcutsTitle')" :standalone="false">
+            <template #trigger>
+              <PopoverTrigger as-child>
+                <!--
+                  ponytail: 触屏上没有快捷键，这枚按钮在窄屏不出现。
 
-                390 宽时它把工具栏顶成三行（芯片 / 开关+菜单+帮助 / 搜索）。
-                用 max-sm:hidden 而不是 hidden sm:inline-flex —— Button 内部用
-                cn() 合并变体类，`hidden` 和变体里的 `inline-flex` 同属 display
-                组，会被 twMerge 静默删掉（这个坑在下面级别徽章那处踩过）。
-              -->
-              <Button
-                variant="ghost"
-                size="xs"
-                class="max-sm:hidden"
-                :aria-label="t('log.shortcutsHelpLabel')"
-              >
-                <HelpCircle :size="14" :stroke-width="1.75" />
-              </Button>
-            </PopoverTrigger>
-          </template>
-        </Tooltip>
+                  390 宽时它把工具栏顶成三行（芯片 / 开关+菜单+帮助 / 搜索）。
+                  用 max-sm:hidden 而不是 hidden sm:inline-flex —— Button 内部用
+                  cn() 合并变体类，`hidden` 和变体里的 `inline-flex` 同属 display
+                  组，会被 twMerge 静默删掉（这个坑在下面级别徽章那处踩过）。
+                -->
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  class="max-sm:hidden"
+                  :aria-label="t('log.shortcutsHelpLabel')"
+                >
+                  <HelpCircle :size="14" :stroke-width="1.75" />
+                </Button>
+              </PopoverTrigger>
+            </template>
+          </Tooltip>
+        </PopoverAnchor>
         <PopoverContent class="w-[260px] p-3" align="end">
           <div class="text-xs font-semibold label-caps text-muted-foreground mb-2">{{ t('log.shortcutsHeading') }}</div>
           <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs font-mono">
