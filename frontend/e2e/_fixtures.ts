@@ -397,6 +397,108 @@ export async function installApiMocks(page: Page) {
     }),
   )
 
+  // ── Services / Workloads / Access / Checks ─────────────────────────────
+  //
+  // 这四页是 2026-12 补的只读资源与检查器。形状与后端 DTO 一致（含
+  // `verdict_*` 与 `scope_total`）—— 页面只读字段，mock 里缺字段就会
+  // 变成「读不到」，那正好会让 smoke 看不到真的渲染问题。
+  const svcList = {
+    total: 2, scope_total: 2,
+    facets: { all: 2, error: 1, warning: 0, ok: 1 },
+    items: [
+      { name: 'webapp', namespace: 'default', type: 'ClusterIP',
+        cluster_ip: '10.96.0.10', external_ips: [],
+        ports: [{ name: 'http', port: 80, target_port: '8080', protocol: 'TCP', node_port: null }],
+        selector: { app: 'webapp' }, age: '3d', age_seconds: 259200,
+        labels: {}, endpoint_count: 2, not_ready_endpoint_count: 0,
+        endpoints_error: null, verdict_tone: 'success', verdict_issue: null,
+        verdict_unknown_dimensions: [] },
+      { name: 'ghost', namespace: 'default', type: 'ClusterIP',
+        cluster_ip: '10.96.0.11', external_ips: [], ports: [],
+        selector: {}, age: '1d', age_seconds: 86400, labels: {},
+        endpoint_count: 0, not_ready_endpoint_count: 0,
+        endpoints_error: null, verdict_tone: 'error', verdict_issue: 'no_endpoints',
+        verdict_unknown_dimensions: [] },
+    ],
+  }
+  await page.route((url) => new URL(url).pathname === '/api/v1/services', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(svcList) }),
+  )
+
+  const workloadItem = (kind: string, name: string, tone: string, issue: string | null) => ({
+    kind, name, namespace: 'default',
+    desired_replicas: 2, ready_replicas: issue ? 0 : 2,
+    available_replicas: issue ? 0 : 2, updated_replicas: 2,
+    conditions: [], images: ['nginx:1.25'], age: '3d', age_seconds: 259200,
+    labels: {}, verdict_tone: tone, verdict_issue: issue,
+    verdict_unknown_dimensions: [],
+  })
+  await page.route((url) => new URL(url).pathname === '/api/v1/workloads', (route) => {
+    const kind = new URL(route.request().url()).searchParams.get('kind') || 'Deployment'
+    const items = [
+      workloadItem(kind, 'webapp', 'success', null),
+      workloadItem(kind, 'broken', 'error', 'none_ready'),
+    ]
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        total: 2, items, scope_total: 2,
+        facets: { all: 2, error: 1, warning: 0, ok: 1 },
+      }),
+    })
+  })
+
+  const accessList = (items: unknown[]) => JSON.stringify({
+    total: items.length, scope_total: items.length,
+    facets: { all: items.length, error: 0, warning: 0, ok: items.length },
+    items,
+  })
+  await page.route((url) => new URL(url).pathname === '/api/v1/ingresses', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: accessList([
+      { name: 'webapp', namespace: 'default', class_name: 'nginx',
+        load_balancer_ips: ['203.0.113.5'], load_balancer_readable: true,
+        hosts: ['webapp.example.com'], tls_count: 1, backend_services: ['webapp'],
+        age: '3d', age_seconds: 259200, labels: {},
+        verdict_tone: 'success', verdict_issue: null, verdict_unknown_dimensions: [] },
+    ]) }),
+  )
+  await page.route((url) => new URL(url).pathname === '/api/v1/pvcs', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: accessList([
+      { name: 'data', namespace: 'default', phase: 'Bound', capacity: '10Gi',
+        access_modes: ['ReadWriteOnce'], storage_class_name: 'standard',
+        volume_name: 'pv-1', age: '3d', age_seconds: 259200, labels: {},
+        verdict_tone: 'success', verdict_issue: null, verdict_unknown_dimensions: [] },
+    ]) }),
+  )
+  await page.route((url) => new URL(url).pathname === '/api/v1/hpas', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: accessList([
+      { name: 'webapp', namespace: 'default', target_kind: 'Deployment',
+        target_name: 'webapp', min_replicas: 1, max_replicas: 10,
+        current_replicas: 2, desired_replicas: 2, metrics_unavailable: false,
+        age: '3d', age_seconds: 259200, labels: {},
+        verdict_tone: 'success', verdict_issue: null, verdict_unknown_dimensions: [] },
+    ]) }),
+  )
+
+  await page.route((url) => new URL(url).pathname === '/api/v1/checks', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      total: 1, scope_total: 12,
+      facets: { all: 1, error: 0, warning: 1, info: 0 },
+      rules_total: 38,
+      rules: [
+        { id: 'workload.image_latest_tag', severity: 'warning',
+          category: 'workload', title: 'Image tag is latest or missing' },
+      ],
+      items: [{
+        rule_id: 'workload.image_latest_tag', severity: 'warning',
+        category: 'workload', title: 'Image tag is latest or missing',
+        kind: 'Deployment', name: 'webapp', namespace: 'default',
+        message: 'container app: image nginx:latest has no pinned tag',
+        detail: {},
+      }],
+    }) }),
+  )
+
   // ── AI analyze (streamed) ───────────────────────────────────────────────
   // analyze 现在走 SSE（analyzeStream）：mock 必须说同一种语言，否则
   // 读不到 done 帧，loading 永远不结束（同截图流程踩过的坑）。
