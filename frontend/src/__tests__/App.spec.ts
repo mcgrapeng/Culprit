@@ -6,8 +6,23 @@ vi.mock('vue-sonner', () => ({
   Toaster: { name: 'Toaster', template: '<div />' },
 }))
 
+// App.vue 用 `watch(() => route.name, …)` 在换页时关掉 AI 面板，所以
+// `route.name` 必须是响应式的。
+//
+// 而 `useRoute()` **只能返回一个稳定对象** —— App.vue 在 setup 里只调一次，
+// 拿到什么就永久持有。返回新对象的话，`route.name` 就是那个快照上的普通属性，
+// 改了 ref 它也不变，watch 永不触发（这条测试当时就是这么红的）。
+const { routeName } = vi.hoisted(() => {
+  const { ref } = require('vue') as typeof import('vue')
+  return { routeName: ref('dashboard') }
+})
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ name: 'dashboard', fullPath: '/dashboard', path: '/dashboard' }),
+  __routeName: routeName,
+  useRoute: () => ({
+    get name() { return routeName.value },
+    get fullPath() { return `/${routeName.value}` },
+    get path() { return `/${routeName.value}` },
+  }),
 }))
 
 vi.mock('@/stores/cluster', () => {
@@ -20,6 +35,15 @@ vi.mock('@/stores/cluster', () => {
     }),
   }
 })
+
+// App.vue 换页时会关掉 AI 面板（`watch(() => route.name, …)`），所以它要拿到
+// 这个 store —— 不 mock 的话 `useAiStore()` 找不到 active Pinia。
+// `vi.mock` 会被提升到文件顶部，所以那个对象要用 `vi.hoisted` 一起提升，
+// 否则工厂里引用的是 TDZ 里的变量。返回**同一个**对象，断言才看得到 close()。
+const { aiStore } = vi.hoisted(() => ({ aiStore: { open: false, close: vi.fn() } }))
+vi.mock('@/stores/ai', () => ({
+  useAiStore: () => aiStore,
+}))
 
 vi.mock('@/components/layout/AppLayout.vue', () => ({
   default: { name: 'AppLayout', template: '<div><slot /></div>' },
@@ -34,6 +58,9 @@ vi.mock('@/components/ai/AIPanel.vue', () => ({
 import App from '@/App.vue'
 import { toast } from 'vue-sonner'
 import { getI18n } from '@/i18n'
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore — vi.mock 工厂里多吐出来的那个 ref
+import { __routeName } from 'vue-router'
 
 const i18n = getI18n()
 
@@ -87,5 +114,61 @@ describe('App — 未处理的 Promise 拒绝', () => {
 
     expect(toast.error).not.toHaveBeenCalled()
     spy.mockRestore()
+  })
+})
+
+/**
+ * 换页就关掉 AI 面板。
+ *
+ * 面板渲染在 App.vue（不是任何页面的子组件），所以它不会跟着 router-view
+ * 卸载 —— `ai.open` 是全局 store。而 `isDockedAi` 只在 pod-detail 为真，
+ * 于是离开详情页时面板从**停靠**变成**模态**：多出一层遮罩把新页面整块
+ * 盖暗，而面板里展示的证据还是上一个 Pod 的日志片段。
+ *
+ * 这里盯的是 App.vue 那句 `watch(() => route.name, …)`：它只该在 **route.name
+ * 变了**的时候关。同一页内换 Pod、改过滤、切 tab 都不关 —— 那些是「接着
+ * 看同一件事」。
+ */
+describe('App — 换页关掉 AI 面板', () => {
+  beforeEach(() => {
+    aiStore.open = false
+    aiStore.close.mockClear()
+    __routeName.value = 'pod-detail'
+  })
+
+  it('关掉一个开着的面板', async () => {
+    aiStore.open = true
+    const wrapper = mount(App, { global: { plugins: [i18n] } })
+    await flushPromises()
+    expect(aiStore.close).not.toHaveBeenCalled()
+
+    __routeName.value = 'settings'
+    await flushPromises()
+    expect(aiStore.close).toHaveBeenCalledTimes(1)
+
+    wrapper.unmount()
+  })
+
+  it('面板本来就没开时不多余地调 close', async () => {
+    const wrapper = mount(App, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    __routeName.value = 'settings'
+    await flushPromises()
+    expect(aiStore.close).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('route.name 没变就不关（同一页内换 Pod、切 tab）', async () => {
+    aiStore.open = true
+    const wrapper = mount(App, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    __routeName.value = 'pod-detail'
+    await flushPromises()
+    expect(aiStore.close).not.toHaveBeenCalled()
+
+    wrapper.unmount()
   })
 })
