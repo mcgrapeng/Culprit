@@ -67,6 +67,18 @@ to a model, so anyone who may use it could already read the logs. Enforced in
 code, not left to the built-in roles — a custom role can be built any way an
 operator likes.
 
+Credentials are masked before the payload leaves the machine
+(`app/domain/services/log_redact.py`): known provider prefixes (`AKIA…`,
+`ghp_…`), JWTs, a password inside a URL, `password=` / `token=` style pairs,
+and PEM private key blocks. The rules are deliberately narrow — a false
+positive turns the whole line into `***` and the model can say nothing about
+it — so nothing is guessed from shape alone. It happens on the **server**
+because the log lines arrive from the browser and a client can send anything;
+masking only in the UI would leave every other client unmasked. The count is
+reported back with the answer, and the streaming route also sends which
+lines changed, so the citation badges still resolve (the model quotes the
+masked text; the log panel only holds the original).
+
 | Endpoint (under `/api/v1`) | Needs |
 |---|---|
 | `GET /permissions/me` | any signed-in caller — the codes the UI should honour |

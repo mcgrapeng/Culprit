@@ -2,6 +2,7 @@
 
 Override DI with fake repositories — no K8s SDK, no DB, no network.
 """
+import re
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Iterator
@@ -437,3 +438,74 @@ def test_favorites_are_scoped_to_their_owner(client):
     assert other.delete(f"/api/v1/favorites/{fav_id}").status_code == 404
     # The owner's list still has it.
     assert len(client.get("/api/v1/favorites").json()) == 1
+
+
+def test_ai_analyze_stream_announces_what_it_redacted(client):
+    """流开始前先发 `evidence` 帧：遮蔽了几处、哪几行变了。
+
+    读者问的从来不是「你有没有遮蔽」，而是「你遮蔽了什么」—— 那个数要能
+    当场核对。
+    """
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    with client.stream("POST", "/api/v1/ai/analyze/default/p1/stream", json={
+        "provider_id": 1,
+        "question": "why?",
+        "log_lines": ["INFO starting", "password=hunter2 connecting", "done"],
+    }) as resp:
+        assert resp.status_code == 200
+        body = "".join(resp.iter_text())
+
+    assert "event: evidence" in body
+    # 证据帧在答案之前 —— 角标的坐标系要先就位。
+    assert body.index("event: evidence") < body.index("event: delta")
+
+    import json as _json
+    m = re.search(r"event: evidence\s*\ndata:\s*(.*)", body)
+    assert m, body[:500]
+    payload = _json.loads(m.group(1))
+    assert payload["redacted_count"] == 1
+    # 索引 1 是**客户端发来的那份列表**里的下标（0-based）—— 第 2 行。
+    assert payload["masked_lines"] == {"1": "password=*** connecting"}
+
+    # 模型真的没收到明文。
+    req = FakeAIProviderRepo.last_request
+    assert req is not None
+    assert "hunter2" not in "\n".join(req.log_lines)
+
+
+def test_ai_analyze_stream_sends_no_masked_lines_when_the_log_is_clean(client):
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    with client.stream("POST", "/api/v1/ai/analyze/default/p1/stream", json={
+        "provider_id": 1,
+        "question": "why?",
+        "log_lines": ["INFO starting", "ERROR OOMKilled container web"],
+    }) as resp:
+        body = "".join(resp.iter_text())
+
+    import json as _json
+    m = re.search(r"event: evidence\s*\ndata:\s*(.*)", body)
+    assert m, body[:500]
+    payload = _json.loads(m.group(1))
+    assert payload["redacted_count"] == 0
+    assert payload["masked_lines"] == {}
+
+
+def test_ai_analyze_reports_the_redaction_count_in_the_response(client):
+    """非流式那条路也要报数（`/ai/analyze` 仍然是对外的 API）。"""
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    r = client.post("/api/v1/ai/analyze/default/p1", json={
+        "provider_id": 1,
+        "question": "why?",
+        "log_lines": ["password=hunter2", "token=abcdef123456"],
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["redacted_count"] == 2

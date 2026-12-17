@@ -533,3 +533,109 @@ async def test_reader_supplied_context_is_marked_as_data_not_as_cluster_state():
     assert "not as verified cluster state" in reader
     # 自带的那段仍然要原样送到模型眼前。
     assert "EVENT: OOMKilled" in reader
+
+
+# ── 凭据遮蔽 ───────────────────────────────────────────────────────────
+async def test_credentials_never_reach_the_provider(uc):
+    """遮蔽发生在**离开这台机器之前**的那一份上。
+
+    日志片段是浏览器读出来 POST 上来的 —— 客户端能改。只在界面上做遮蔽
+    的话，任何一个绕过界面的客户端都能把明文凭据送给模型。所以这里断言
+    的是「模型收到的那份请求里没有凭据」。
+    """
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="OpenAI", provider="openai", model="gpt-4o-mini", api_key="k",
+    ))
+    await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        ["INFO starting", "password=hunter2 connecting", "AKIAIOSFODNN7EXAMPLE used"],
+        "?",
+    )
+    _, req = uc._repo.analysis_calls[-1]
+    joined = "\n".join(req.log_lines)
+    assert "hunter2" not in joined
+    assert "AKIAIOSFODNN7EXAMPLE" not in joined
+    assert "***" in joined
+
+
+async def test_credentials_are_masked_on_the_streaming_path_too(uc):
+    """流式是面板**实际**用的那条路 —— 只蔽非流式等于没蔽。"""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="OpenAI", provider="openai", model="gpt-4o-mini", api_key="k",
+    ))
+    async for _ in uc.analyze_stream(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        ["password=hunter2"], "?",
+    ):
+        pass
+    _, req = uc._repo.analysis_calls[-1]
+    assert "hunter2" not in "\n".join(req.log_lines)
+
+
+async def test_a_secret_in_the_context_block_is_masked_as_well(uc):
+    """context 是**读者带来的那段** —— 粘贴一段配置带上密码是最常见的情形。"""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="OpenAI", provider="openai", model="gpt-4o-mini", api_key="k",
+    ))
+    await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        [], "why?",
+        context="token: abcdef123456\nimage: web:1.2",
+    )
+    _, req = uc._repo.analysis_calls[-1]
+    assert "abcdef123456" not in req.context
+    assert "image: web:1.2" in req.context
+
+
+async def test_the_redaction_count_reaches_the_answer(uc):
+    """「遮蔽了几处」要随答案回到界面 —— 那是读者唯一能核对的那个数。"""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="OpenAI", provider="openai", model="gpt-4o-mini", api_key="k",
+    ))
+    out = await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        ["password=hunter2", "token=abcdef123456", "plain line"], "?",
+    )
+    assert out.redacted_count == 2
+
+
+async def test_a_clean_request_reports_zero_redactions(uc):
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="OpenAI", provider="openai", model="gpt-4o-mini", api_key="k",
+    ))
+    out = await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        ["INFO starting", "ERROR OOMKilled container web"], "?",
+    )
+    assert out.redacted_count == 0
+
+
+async def test_redaction_does_not_change_the_line_count(uc):
+    """行号是引用角标的坐标系 —— 遮蔽只能改行内文本，不能吃掉行。"""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="OpenAI", provider="openai", model="gpt-4o-mini", api_key="k",
+    ))
+    lines = ["plain", "password=hunter2", "also plain"]
+    await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        lines, "?",
+    )
+    _, req = uc._repo.analysis_calls[-1]
+    assert len(req.log_lines) == 3
+    assert req.log_lines[0] == "plain"
+    assert req.log_lines[2] == "also plain"
+
+
+async def test_prepare_evidence_is_idempotent(uc):
+    """路由先算一次（为了报出计数），用例内部再算一次 —— 不能翻倍。"""
+    first = uc.prepare_evidence(["password=hunter2"], "")
+    second = uc.prepare_evidence(first.log_lines, first.context)
+    assert first.redacted_count == 1
+    assert second.redacted_count == 0
+    assert second.log_lines == first.log_lines

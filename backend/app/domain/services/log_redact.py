@@ -1,0 +1,248 @@
+"""把疑似凭据从要发出去的文本里抹掉。
+
+## 为什么这件事必须发生在服务端
+
+日志片段是浏览器读出来再 POST 上来的 —— 客户端能改。如果遮蔽只在界面上
+做，那么任何绕过界面的人（curl、另一个客户端、改过的前端）都能把明文凭据
+发给模型，而服务端会照单全收。所以遮蔽在**离开这台机器前的最后一道门**：
+`AIUseCases` 组请求的那一刻，规则只有这一份。
+
+## 为什么规则是「窄」的
+
+假阳性会毁掉分析：整行替换成 `***` 之后模型什么也推不出来。所以只遮蔽那
+些**看起来就是凭据**的值 —— 已知前缀（`AKIA…`、`ghp_…`）、JWT、URL 里
+带的口令、`password=` / `token=` 这类明确的键值对。不猜「这串可能就是」。
+
+而且只换**值**，保留键：`password=***` 告诉模型这里原本有个口令，这本身
+就是根因线索；而 `***` 不会。
+
+## 为什么遮蔽次数要能报出来
+
+读者问的从来不是「你有没有遮蔽」，而是「你遮蔽了什么」。所以每遮蔽一处都
+计数，这个数随答案一起回到界面 —— 「本次遮蔽了 3 处疑似凭据」是一句可以
+当场核对的话，而「我们会遮蔽凭据」不是。
+
+## 幂等
+
+遮蔽过的文本再遮蔽一次不产生新的遮蔽（`***` 太短，也不是凭据的前缀）。
+所以「客户端先遮蔽、服务端再遮蔽一遍」不会把计数翻倍 —— 见
+`tests/unit/domain/test_log_redact.py::test_redacting_twice_does_not_double_count`。
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+# 遮蔽标记。用 ASCII：日志是机器写的，往里面插一个非 ASCII 括号会让读者
+# 以为是控制字符。`***` 和 API key 的遮蔽标记（`sk-a***b3cd`）是同一个词。
+MASK = "***"
+
+
+@dataclass(frozen=True, slots=True)
+class Redaction:
+    """遮蔽的结果。
+
+    `text` 是发得出去的文本，`count` 是遮蔽了几处 —— 计数是给读者看的
+    （「本次遮蔽了 3 处」），不是给日志看的。
+    """
+
+    text: str
+    count: int
+
+    @property
+    def changed(self) -> bool:
+        return self.count > 0
+
+
+# ── 已知前缀的凭据 ─────────────────────────────────────────────────────
+#
+# 这些前缀是厂商自己分配的，认出来就没有假阳性可言。长度下限取得宽一点：
+# 前缀本身已经足够特异（`AKIA` 后面跟 16 位大写字母数字）。
+_PREFIXED = re.compile(
+    r"\b(?:"
+    r"AKIA[0-9A-Z]{16}"                    # AWS access key id
+    r"|ASIA[0-9A-Z]{16}"                   # AWS 临时凭证
+    r"|gh[pousr]_[A-Za-z0-9]{20,}"         # GitHub token
+    r"|github_pat_[A-Za-z0-9_]{20,}"       # GitHub fine-grained PAT
+    r"|xox[baprs]-[A-Za-z0-9-]{10,}"       # Slack
+    r"|sk-[A-Za-z0-9_-]{16,}"              # OpenAI 风格
+    r"|AIza[0-9A-Za-z_-]{30,}"             # Google API key
+    r")"
+)
+
+# JWT：三段 base64url，头两段以 `eyJ` 开头（那是 `{"` 的 base64）。
+_JWT = re.compile(
+    r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
+)
+
+# `Authorization: Basic <base64>` / `Bearer <token>`。
+#
+# Bearer 后面跟的通常是不透明 token（不是 JWT），而 `Bearer` 这个词本身就
+# 说明了它是凭据，所以长度门槛可以低一些。
+_AUTH_SCHEME = re.compile(
+    r"\b(?P<scheme>Bearer|Basic)(?P<gap>\s+)(?P<value>[A-Za-z0-9._~+/=-]{8,})",
+    re.IGNORECASE,
+)
+
+# URL 里带的口令：`postgres://user:hunter2@db:5432/app`。
+#
+# 用户名留着（它是线索），口令换掉。
+_URL_CRED = re.compile(
+    r"(?P<head>\b[a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s@]+:)(?P<value>[^\s@]+)(?P<at>@)"
+)
+
+# 明确的键值对。键名是**白名单**：只有这些名字后面跟的值才当成凭据 ——
+# 泛化成「任何长得像随机串的值」就是假阳性地狱（UUID、trace id、sha 全中）。
+#
+# 值要求 4 个字符以上且不含空白/引号/括号：`token=` 后面什么都没跟不算，
+# 已经是 `***` 的也不算（3 个字符，且全是星号）。
+_KV = re.compile(
+    r"(?P<key>\b(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|apikey"
+    r"|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret"
+    r"|auth[_-]?token|session[_-]?id|credentials?)\b)"
+    r"(?P<quote>['\"]?)(?P<sep>\s*[=:]\s*)"
+    r"(?P<vq>['\"]?)(?P<value>[^\s'\",;&}\]]{4,})",
+    re.IGNORECASE,
+)
+
+# 这些值不是凭据：布尔、空、以及遮蔽标记本身。
+_NOT_SECRET_VALUES = frozenset({
+    "true", "false", "null", "none", "nil", "yes", "no", "unknown", "missing",
+    "****", "***",
+})
+
+# PEM 私钥块：`-----BEGIN RSA PRIVATE KEY-----` 到 `-----END ...`。
+#
+# 它跨行，所以整块都要抹 —— 只抹 BEGIN 那一行，下面的 base64 正文照样出去。
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+
+
+def _mask_kv(m: re.Match[str]) -> str:
+    value = m.group("value")
+    if value.lower() in _NOT_SECRET_VALUES or set(value) == {"*"}:
+        return m.group(0)
+    return (
+        m.group("key") + m.group("quote") + m.group("sep")
+        + m.group("vq") + MASK
+    )
+
+
+def _mask_prefixed(m: re.Match[str]) -> str:
+    return MASK
+
+
+def _mask_jwt(m: re.Match[str]) -> str:
+    return MASK
+
+
+def _mask_auth(m: re.Match[str]) -> str:
+    return m.group("scheme") + m.group("gap") + MASK
+
+
+def _mask_url_cred(m: re.Match[str]) -> str:
+    return m.group("head") + MASK + m.group("at")
+
+
+# 顺序有意义：先抹**结构化的**（URL 里的口令、Authorization 头），再抹裸的
+# 前缀与 JWT，最后才是键值对 —— 否则 `Authorization: Bearer eyJ…` 会先被
+# JWT 规则拆开，`Bearer` 后面的长度门槛就没得判了。
+_PASSES: tuple[tuple[re.Pattern[str], object], ...] = (
+    (_URL_CRED, _mask_url_cred),
+    (_AUTH_SCHEME, _mask_auth),
+    (_PREFIXED, _mask_prefixed),
+    (_JWT, _mask_jwt),
+    (_KV, _mask_kv),
+)
+
+
+def _apply(pattern: re.Pattern[str], fn, text: str) -> tuple[str, int]:
+    """按一条规则替换，**只数真的改过的**。
+
+    `subn` 把「匹配上但回调原样返回」（`password=true` 这种不是凭据的值）
+    也算一次替换 —— 那样报给读者的数就是假的。
+    """
+    hits = 0
+
+    def _repl(m: re.Match[str]) -> str:
+        nonlocal hits
+        before = m.group(0)
+        after = fn(m)
+        if after != before:
+            hits += 1
+        return after
+
+    return pattern.sub(_repl, text), hits
+
+
+def redact_text(text: str) -> Redaction:
+    """遮蔽一段文本里的疑似凭据，返回新文本与遮蔽处数。"""
+    if not text:
+        return Redaction(text=text, count=0)
+    count = 0
+    out = text
+    for pattern, repl in _PASSES:
+        out, n = _apply(pattern, repl, out)
+        count += n
+    return Redaction(text=out, count=count)
+
+
+def redact_lines(lines: list[str]) -> tuple[list[str], int]:
+    """遮蔽一组日志行。
+
+    **行数不变** —— 行号是引用角标的坐标系（`aiCitations.ts` 认的是「发出去
+    的第 N 行」），少一行会让读者点到的位置整体错位。所以遮蔽只在行内发生。
+
+    私钥块跨行，单独处理：从 BEGIN 那一行起，到 END 那一行止，中间每一行都
+    整行替换成 `***`。读者自己贴进来的 context 里也可能有这种块。
+    """
+    out: list[str] = []
+    count = 0
+    in_pem = False
+    for line in lines:
+        if in_pem:
+            if _PEM_END.search(line):
+                in_pem = False
+            out.append(MASK)
+            count += 1
+            continue
+        if _PEM_BEGIN.search(line):
+            in_pem = not _PEM_END.search(line)
+            out.append(MASK)
+            count += 1
+            continue
+        r = redact_text(line)
+        out.append(r.text)
+        count += r.count
+    return out, count
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedEvidence:
+    """要发出去的那份证据 —— 已遮蔽，并带着遮蔽了几处。
+
+    `redacted_count` 是给读者的一个数（「本次遮蔽了 3 处」），不是给日志
+    看的：读者问的从来不是「有没有遮蔽」，而是「遮蔽了什么」。
+    """
+
+    log_lines: list[str]
+    context: str
+    redacted_count: int
+
+
+def prepare_evidence(log_lines: list[str], context: str = "") -> PreparedEvidence:
+    """遮蔽证据的两份：日志行与 context。
+
+    **两份都要蔽**：context 里可能是事件原文（镜像名、内部对象名），也可能
+    是读者粘贴的一段配置 —— 后者带密码是最常见的情形。
+
+    幂等，所以「先算一次出计数、发送时再算一次」不会翻倍（见
+    `test_redacting_twice_does_not_double_count`）。
+    """
+    lines, n_lines = redact_lines(log_lines)
+    ctx = redact_text(context)
+    return PreparedEvidence(
+        log_lines=lines,
+        context=ctx.text,
+        redacted_count=n_lines + ctx.count,
+    )
