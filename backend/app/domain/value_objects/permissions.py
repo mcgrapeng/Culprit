@@ -45,6 +45,10 @@ PERMISSIONS: tuple[Permission, ...] = (
     Permission("ingresses.read", "查看 Ingress", "列出 Ingress 与它的入口地址"),
     Permission("pvcs.read", "查看 PVC", "列出 PersistentVolumeClaim 与绑定状态"),
     Permission("hpas.read", "查看 HPA", "列出 HorizontalPodAutoscaler 与当前副本"),
+    # 检查器：确定性规则集的发现清单。单独一个权限码 —— 它背后不是某个
+    # K8s 资源，而是一组跨资源的规则（容器写法、selector、废弃 API、
+    # NetworkPolicy 缺失）。角色可以给看 Pod 但不让跑这些规则。
+    Permission("checks.read", "查看检查器发现", "跑确定性检查器并查看发现清单"),
     Permission("events.read", "查看事件", "列出 Kubernetes 事件"),
     Permission("favorites.read", "查看收藏", "读取收藏列表"),
     Permission("favorites.write", "管理收藏", "新增与删除收藏"),
@@ -78,6 +82,7 @@ BUILTIN_ROLES: dict[str, tuple[str, ...]] = {
         "ingresses.read",
         "pvcs.read",
         "hpas.read",
+        "checks.read",
         "events.read",
         "favorites.read",
     ),

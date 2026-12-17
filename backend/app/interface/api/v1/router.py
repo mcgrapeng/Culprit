@@ -5,6 +5,7 @@ from app.interface.api.v1.dependencies import reject_legacy_cluster_param, requi
 from app.interface.api.v1.routes import (
     access,
     ai,
+    checks,
     auth,
     clusters,
     events,
@@ -37,6 +38,7 @@ v1_router.include_router(pods.router, dependencies=_context_auth)
 v1_router.include_router(services.router, dependencies=_context_auth)
 v1_router.include_router(workloads.router, dependencies=_context_auth)
 v1_router.include_router(access.router, dependencies=_context_auth)
+v1_router.include_router(checks.router, dependencies=_context_auth)
 v1_router.include_router(logs.router, dependencies=_context_auth)
 v1_router.include_router(events.router, dependencies=_context_auth)
 v1_router.include_router(favorites.router, dependencies=_auth)

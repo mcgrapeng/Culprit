@@ -582,6 +582,18 @@ class KubernetesAdapter(K8sRepositoryPort):
             )
         return map_hpas_batch(r.items, cluster=ctx)
 
+    # ── checkers ─────────────────────────────────────────────
+    async def read_check_snapshot(
+        self, cluster: Optional[str], namespace: Optional[str],
+    ):
+        """读一份检查器快照。实现在 `snapshot.py` —— 见那里的文档。"""
+        from app.infrastructure.k8s.snapshot import SnapshotReader
+
+        return await SnapshotReader(
+            self, self._pool, self._session_token, self._kubeconfig_path,
+            self._timeout,
+        ).read_check_snapshot(cluster, namespace)
+
     # ── logs ─────────────────────────────────────────────────
     async def read_logs(
         self, ref: ResourceRef, container: Optional[str],
