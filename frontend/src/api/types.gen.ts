@@ -258,6 +258,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ingresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ingresses
+         * @description List Ingresses with the backend's verdict.
+         *
+         *     Ingress 自身不处理流量 —— 它要被一个 controller 认领并分配地址。所以
+         *     `verdict_issue = no_load_balancer` 是「域名打不开」第一个要看的东西。
+         *
+         *     `load_balancer_ips` 为空 **且** `load_balancer_readable = true` 时才是
+         *     「真的没有地址」；读到空与没读到是两件事。
+         */
+        get: operations["list_ingresses_api_v1_ingresses_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pvcs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pvcs
+         * @description List PVCs with the backend's verdict.
+         *
+         *     `phase` 是 K8s 的原文（Pending / Bound / Lost）。**空串是没读到**，
+         *     不是 Pending —— 把它当 Pending 会说「这个 PVC 绑不上」，而真相是我们
+         *     没读到它的状态。
+         */
+        get: operations["list_pvcs_api_v1_pvcs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/hpas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Hpas
+         * @description List HPAs with the backend's verdict.
+         *
+         *     HPA 不会报错 —— 它只是什么也不做。所以 `metrics_unavailable` 必须能
+         *     在列表上看到（最常见的原因是 metrics-server 没装）。
+         */
+        get: operations["list_hpas_api_v1_hpas_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pods/{namespace}/{name}/logs": {
         parameters: {
             query?: never;
@@ -1113,6 +1186,63 @@ export interface components {
             /** Created At */
             created_at?: string | null;
         };
+        /** HPAListOut */
+        HPAListOut: {
+            /** Total */
+            total: number;
+            /** Facets */
+            facets?: {
+                [key: string]: number;
+            };
+            /** Scope Total */
+            scope_total: number;
+            /** Items */
+            items: components["schemas"]["HPAOut"][];
+        };
+        /** HPAOut */
+        HPAOut: {
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /**
+             * Target Kind
+             * @default
+             */
+            target_kind: string;
+            /**
+             * Target Name
+             * @default
+             */
+            target_name: string;
+            /** Min Replicas */
+            min_replicas?: number | null;
+            /** Max Replicas */
+            max_replicas?: number | null;
+            /** Current Replicas */
+            current_replicas?: number | null;
+            /** Desired Replicas */
+            desired_replicas?: number | null;
+            /** Metrics Unavailable */
+            metrics_unavailable?: boolean | null;
+            /** Age */
+            age?: string | null;
+            /** Age Seconds */
+            age_seconds?: number | null;
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            };
+            /**
+             * Verdict Tone
+             * @default success
+             */
+            verdict_tone: string;
+            /** Verdict Issue */
+            verdict_issue?: string | null;
+            /** Verdict Unknown Dimensions */
+            verdict_unknown_dimensions?: string[];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1156,6 +1286,61 @@ export interface components {
              * @default []
              */
             items: components["schemas"]["LogStreamParams"][];
+        };
+        /** IngressListOut */
+        IngressListOut: {
+            /** Total */
+            total: number;
+            /** Facets */
+            facets?: {
+                [key: string]: number;
+            };
+            /** Scope Total */
+            scope_total: number;
+            /** Items */
+            items: components["schemas"]["IngressOut"][];
+        };
+        /** IngressOut */
+        IngressOut: {
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Class Name */
+            class_name?: string | null;
+            /** Load Balancer Ips */
+            load_balancer_ips?: string[];
+            /**
+             * Load Balancer Readable
+             * @default true
+             */
+            load_balancer_readable: boolean;
+            /** Hosts */
+            hosts?: string[];
+            /**
+             * Tls Count
+             * @default 0
+             */
+            tls_count: number;
+            /** Backend Services */
+            backend_services?: string[];
+            /** Age */
+            age?: string | null;
+            /** Age Seconds */
+            age_seconds?: number | null;
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            };
+            /**
+             * Verdict Tone
+             * @default success
+             */
+            verdict_tone: string;
+            /** Verdict Issue */
+            verdict_issue?: string | null;
+            /** Verdict Unknown Dimensions */
+            verdict_unknown_dimensions?: string[];
         };
         /** LogHistoryOut */
         LogHistoryOut: {
@@ -1301,6 +1486,53 @@ export interface components {
             memory_headroom_pct?: number | null;
             /** Pod Capacity Pct */
             pod_capacity_pct?: number | null;
+        };
+        /** PVCListOut */
+        PVCListOut: {
+            /** Total */
+            total: number;
+            /** Facets */
+            facets?: {
+                [key: string]: number;
+            };
+            /** Scope Total */
+            scope_total: number;
+            /** Items */
+            items: components["schemas"]["PVCOut"][];
+        };
+        /** PVCOut */
+        PVCOut: {
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Phase */
+            phase: string;
+            /** Capacity */
+            capacity?: string | null;
+            /** Access Modes */
+            access_modes?: string[];
+            /** Storage Class Name */
+            storage_class_name?: string | null;
+            /** Volume Name */
+            volume_name?: string | null;
+            /** Age */
+            age?: string | null;
+            /** Age Seconds */
+            age_seconds?: number | null;
+            /** Labels */
+            labels?: {
+                [key: string]: string;
+            };
+            /**
+             * Verdict Tone
+             * @default success
+             */
+            verdict_tone: string;
+            /** Verdict Issue */
+            verdict_issue?: string | null;
+            /** Verdict Unknown Dimensions */
+            verdict_unknown_dimensions?: string[];
         };
         /**
          * PermissionOut
@@ -2115,6 +2347,126 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkloadListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_ingresses_api_v1_ingresses_get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+                /** @description namespace name or '_all' */
+                namespace?: string | null;
+                /** @description all|error|warning|ok，或一条具体 issue（no_load_balancer / pending / metrics_unavailable 等） */
+                status?: string;
+                search?: string | null;
+                /** @description name|namespace|age */
+                sort?: string;
+                /** @description asc|desc */
+                dir?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngressListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_pvcs_api_v1_pvcs_get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+                /** @description namespace name or '_all' */
+                namespace?: string | null;
+                /** @description all|error|warning|ok，或一条具体 issue（no_load_balancer / pending / metrics_unavailable 等） */
+                status?: string;
+                search?: string | null;
+                /** @description name|namespace|age */
+                sort?: string;
+                /** @description asc|desc */
+                dir?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PVCListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_hpas_api_v1_hpas_get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+                /** @description namespace name or '_all' */
+                namespace?: string | null;
+                /** @description all|error|warning|ok，或一条具体 issue（no_load_balancer / pending / metrics_unavailable 等） */
+                status?: string;
+                search?: string | null;
+                /** @description name|namespace|age */
+                sort?: string;
+                /** @description asc|desc */
+                dir?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HPAListOut"];
                 };
             };
             /** @description Validation Error */

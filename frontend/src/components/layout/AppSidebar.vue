@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  LayoutDashboard, Box, Boxes, Server, Network, Activity, Star, Settings, Search,
+  LayoutDashboard, Box, Boxes, Globe, Server, Network, Activity, Star, Settings, Search,
 } from '@lucide/vue'
 import { cn } from '@/lib/utils'
 import { eventsApi } from '@/api/endpoints'
@@ -167,6 +167,9 @@ const navItems = computed(() => [
   // 工作负载紧跟在 Service 后面：同一个问题的另一半 —— 「服务后面那几个
   // Pod 是哪个 Deployment 管的、它自己好了没有」。
   { path: '/workloads', label: t('nav.workloads'), icon: Boxes,      badge: 0 },
+  // 入口与容量：Ingress / PVC / HPA。排在后面 —— 排查路径的第三站
+  // （服务为什么不通 → 工作负载怎么了 → 域名/卷/扩缩容）。
+  { path: '/access',    label: t('nav.access'),    icon: Globe,      badge: 0 },
   {
     path: '/events',
     label: t('nav.events'),

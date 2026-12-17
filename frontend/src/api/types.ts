@@ -32,6 +32,12 @@ export type ServiceListOut = Schemas['ServiceListOut']
 export type WorkloadOut = Schemas['WorkloadOut']
 export type WorkloadConditionOut = Schemas['WorkloadConditionOut']
 export type WorkloadListOut = Schemas['WorkloadListOut']
+export type IngressOut = Schemas['IngressOut']
+export type IngressListOut = Schemas['IngressListOut']
+export type PVCOut = Schemas['PVCOut']
+export type PVCListOut = Schemas['PVCListOut']
+export type HPAOut = Schemas['HPAOut']
+export type HPAListOut = Schemas['HPAListOut']
 
 /** Wire name is LogStreamParams; call sites still say LogLineOut. */
 export type LogLineOut = LogStreamParams
