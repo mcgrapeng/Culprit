@@ -111,9 +111,19 @@ function onInteractOutside(e: Event): void {
       <slot />
 
       <!-- `focus-visible:` 而非 `focus:` —— 鼠标点击关闭按钮不该留下焦点环
-           （理由同 DialogContent）。 -->
+           （理由同 DialogContent）。
+
+           **命中区 44×44，图标 16px 不动。** 旧写法只有 `rounded-sm` + 一个
+           `w-4 h-4` 的图标，按钮就是图标本身：实测 16×16。390px 触屏上那
+           是 2.6 倍小于 WCAG 2.5.8 / Apple HIG 的 44pt 底线，而关面板是读者
+           在手机上最常做的动作之一。
+
+           不能用 `.touch-target`：它靠 `position: relative` + `::after` 伪元素
+           外扩，而 `relative` 会把这个按钮的 `absolute right-4 top-4` 覆盖掉，
+           按钮会跑到面板中间去。直接给 `min-w-11 min-h-11`（44px）加 flex
+           居中 —— 面板右上角本来就是空的，多出来的 28px 不可见。 -->
       <DialogClose
-        class="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity ease-app dur-fast hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary"
+        class="absolute right-2 top-2 flex min-h-11 min-w-11 items-center justify-center rounded-sm opacity-70 ring-offset-background transition-opacity ease-app dur-fast hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary"
       >
         <X class="w-4 h-4 text-muted-foreground" />
       </DialogClose>

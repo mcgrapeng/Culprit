@@ -61,9 +61,15 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
         `focus-visible:` 而不是 `focus:`：后者在**鼠标点击**时也出焦点环
         —— 点一下关闭按钮，环留在那里，而鼠标用户不需要它（他刚点的就是这个）。
         键盘用户照旧拿得到环（Tab 到达时 :focus-visible 成立）。
+
+        **命中区 44×44，图标 16px 不动。** 旧写法只有 `rounded-sm` + 一个
+        `w-4 h-4` 的图标，按钮就是图标本身：实测 16×16，390px 触屏上远低于
+        WCAG 2.5.8 / Apple HIG 的 44pt 底线。不能用 `.touch-target` ——
+        它靠 `position: relative` + `::after` 外扩，而 `relative` 会把这个
+        按钮的 `absolute right-4 top-4` 覆盖掉。
       -->
       <DialogClose
-        class="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity ease-app dur-fast hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground"
+        class="absolute right-2 top-2 flex min-h-11 min-w-11 items-center justify-center rounded-sm opacity-70 ring-offset-background transition-opacity ease-app dur-fast hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground"
       >
         <X class="w-4 h-4" />
         <span class="sr-only">Close</span>
