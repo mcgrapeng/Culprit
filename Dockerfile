@@ -137,9 +137,18 @@ RUN pip install --no-index --find-links=/wheels -r /tmp/requirements.txt \
  && rm -rf /wheels /tmp/requirements.txt
 
 # 后端代码 —— 保持仓库的目录形状（见文件头的「目录形状是契约」）。
+#
+# **`.dockerignore` 把这行要复制的目录里的 `data/` 除掉了** ——
+# `backend/app/data/` 里有加密主密钥与 SQLite 库（`ai_providers` 表存着
+# 封好的模型凭据）。没有那条排除时这两样真的进过镜像：旧的
+# `culprit:latest` 里 `.secret_key` 与仓库里那把哈希相同。
+# 删 `.dockerignore` 里那一行之前先读 `test_dockerignore.py`。
 COPY backend/app /app/backend/app
 
 # SQLite 库落在 `backend/app/data/`（settings.py 的默认路径）。
+#
+# 这个目录在镜像里是**空的** —— 它不该来自构建上下文（那会把本机的库与
+# 主密钥烤进去）。下面的 mkdir 建出空目录，首次启动时由 settings 建表。
 
 # 前端产物。
 COPY --from=frontend /build/dist /app/frontend/dist

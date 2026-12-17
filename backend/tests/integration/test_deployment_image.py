@@ -143,6 +143,37 @@ def test_the_image_builds(image):
     assert image == IMAGE_TAG
 
 
+def test_the_image_carries_no_secret_or_database(image):
+    """镜像里**没有** `.secret_key`，也没有 `*.db`。
+
+    这条是 `.dockerignore` 的**真判据**：`COPY backend/app` 是目录级复制，
+    而 `backend/app/data/` 在它里面 —— 装着加密主密钥（库里的 AI provider
+    key 用它封存）与本机的 SQLite 库。没有 `.dockerignore` 时这两样真的
+    进过镜像：实测旧的 `culprit:latest` 里 `.secret_key` 与仓库里那把
+    哈希相同。
+
+    单元测试（`test_dockerignore.py`）只能断言「那几行字在文件里」——
+    只有起真镜像才能证明 Docker 照做了。放在这里而不是那里：一次构建
+    就够（本模块建一次镜像，所有断言共用）。
+    """
+    r = _run([
+        "docker", "run", "--rm", "--entrypoint", "sh", image, "-c",
+        'find /app -name ".secret_key" -o -name "*.db" | head -5',
+    ])
+    assert r.stdout.strip() == "", f"镜像里仍然带着机密文件：\n{r.stdout}"
+
+    # 但 data 目录本身要在（运行时往那里写 SQLite），且是空的 ——
+    # 「空」说明它没从构建上下文带东西进来。
+    r2 = _run([
+        "docker", "run", "--rm", "--entrypoint", "sh", image, "-c",
+        "ls -A /app/backend/app/data | wc -l",
+    ])
+    assert r2.stdout.strip() == "0", (
+        f"镜像里的 data 目录不是空的（{r2.stdout.strip()} 个条目）—— "
+        ".dockerignore 没生效，本机的库与主密钥被烤进去了"
+    )
+
+
 def test_the_container_becomes_healthy(container):
     """docker 自己也要判定为 healthy —— 不只是 `/healthz` 有响应。
 
