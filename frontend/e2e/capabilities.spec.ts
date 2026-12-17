@@ -132,6 +132,52 @@ test.describe('行多选与 AI', () => {
     await expect(page.getByRole('heading', { name: 'AI 事件分析' })).toBeVisible()
     await expect(page.getByText('证据')).toBeVisible()
   })
+
+  test('答案的排版结构真的渲染出来了：章节是标题，子项连成一个列表', async ({ page }) => {
+    await openLogs(page)
+
+    // **这条测的是「读者看到的」，不是「面板能打开」。**
+    //
+    // 单测只覆盖到解析与组件，而真实浏览器里还有一个变量：模型写的
+    // Markdown 会不会被正确渲染。一个读者打开面板就能看到的排版缺陷
+    // （截图里四个章节没有层级、子项都从 1 重新开始）当时没被拦住 ——
+    // 因为测的层都停在了面板外。
+    //
+    // 用真实模型当天的答案形状喂给面板，然后看 DOM。
+    const ANSWER = [
+      '1. Root Cause', '',
+      'The provided logs show a successful startup sequence.', '',
+      '2. Suspicious Log Lines', '',
+      'No suspicious lines exist in the provided logs.', '',
+      '3. Severity', '',
+      'info', '',
+      '4. Next-Step Actions', '',
+      '1. Check pod events', '',
+      '1. Verify probe configuration', '',
+      '1. Review resource limits',
+    ].join('\n')
+    const frames =
+      `event: delta\ndata: ${JSON.stringify({ text: ANSWER })}\n\n` +
+      'event: done\ndata: [DONE]\n\n'
+
+    await page.route(/\/api\/v1\/ai\/analyze\/.*/, (route) =>
+      route.fulfill({ status: 200, contentType: 'text/event-stream', body: frames }),
+    )
+    await page.getByRole('button', { name: /AI 分析|AI Analyze/ }).click()
+    await expect(page.locator('#ai-analyze-question')).toBeVisible()
+    await page.getByRole('button', { name: '分析', exact: true }).click()
+
+    // 四个章节各自成一个标题（不是一个大列表）。
+    const panel = page.getByRole('dialog').filter({ hasText: 'Root Cause' })
+    await expect(panel.locator('h4').filter({ hasText: 'Root Cause' })).toBeVisible({ timeout: 10_000 })
+    await expect(panel.locator('h4').filter({ hasText: 'Next-Step Actions' })).toBeVisible()
+
+    // 三个子项连成**一个**列表，而不是三个各自从 1 开始的列表。
+    // 截图里最刺眼的那条：读者看到的是 1、1、1。
+    const lists = panel.locator('ol')
+    await expect(lists).toHaveCount(1, { timeout: 10_000 })
+    await expect(lists.locator(':scope > li')).toHaveCount(3)
+  })
 })
 
 test.describe('节点级 AI', () => {

@@ -27,7 +27,7 @@
  */
 import { computed, defineComponent, h, type PropType, type VNode } from 'vue'
 import { RouterLink } from 'vue-router'
-import { parseMarkdown, type Block, type InlineNode } from '@/utils/markdown'
+import { parseMarkdown, type Block, type InlineNode, type ListItem } from '@/utils/markdown'
 import { useI18n } from 'vue-i18n'
 import { findCitation, indexExcerpt } from '@/domain/services/aiCitations'
 
@@ -227,12 +227,43 @@ function renderBlock(block: Block): VNode {
         { class: 'font-semibold text-foreground mt-3 mb-1.5 first:mt-0' },
         [h(Inline, { nodes: block.children })],
       )
-    case 'list':
+    case 'list': {
+      // 列表项的文字与子列表。
+      //
+      // **两个真缺陷就住在这里。**
+      //
+      // 1. **起始编号**。之前用 CSS `list-decimal`，于是模型写的 `3.`
+      //    被渲染成 `1.` —— 编号是读者定位内容的唯一线索。
+      // 2. **嵌套**。之前把子项的文字拼进了父项的正文，读者看到的是一段
+      //    没有层级的文字。
+      const renderItem = (item: ListItem): VNode =>
+        h('li', [
+          h(Inline, { nodes: item.children }),
+          // 子列表：缩进一级。子项的编号从它自己的 `start` 重新数。
+          ...(item.items.length > 0
+            ? [h(
+                block.ordered ? 'ol' : 'ul',
+                {
+                  class: block.ordered
+                    ? 'list-decimal pl-5 mt-1 space-y-1'
+                    : 'list-disc pl-5 mt-1 space-y-1',
+                  ...(block.ordered && item.itemsStart !== 1 ? { start: item.itemsStart } : {}),
+                },
+                item.items.map(renderItem),
+              )]
+            : []),
+        ])
       return h(
         block.ordered ? 'ol' : 'ul',
-        { class: block.ordered ? 'list-decimal pl-5 space-y-1 mb-2' : 'list-disc pl-5 space-y-1 mb-2' },
-        block.items.map((item) => h('li', [h(Inline, { nodes: item })])),
+        {
+          class: block.ordered ? 'list-decimal pl-5 space-y-1 mb-2' : 'list-disc pl-5 space-y-1 mb-2',
+          // 起始编号：`start` 属性是 <ol> 自带的，CSS 的 `list-decimal`
+          // 只看它。不传的话它默认从 1 开始。
+          ...(block.ordered && block.start !== 1 ? { start: block.start } : {}),
+        },
+        block.items.map(renderItem),
       )
+    }
     case 'code':
       // 逐行渲染，而不是整块一个 text node。
       //

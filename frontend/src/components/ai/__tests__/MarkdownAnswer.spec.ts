@@ -112,3 +112,93 @@ describe('MarkdownAnswer — Pod 名链接化', () => {
     expect(w.find('img').exists()).toBe(false)
   })
 })
+
+/**
+ * 真实模型答案的渲染结果。
+ *
+ * 之前的测试只测了「面板能打开」「披露文案对」「提问框能填」—— 没测
+ * 「答案渲染出来长什么样」。于是一个读者打开面板就能看到的排版缺陷，
+ * 测试看不到：截图里四个章节没有层级、子项都从 1 重新开始。
+ */
+describe('MarkdownAnswer —— 真实模型答案的形状', () => {
+  // 一份按真实答案的形状写的样本（见线上截图）。
+  const ANSWER = [
+    '1. Root Cause',
+    '',
+    'The provided logs show a successful startup sequence.',
+    '',
+    '2. Suspicious Log Lines',
+    '',
+    'No suspicious lines exist in the provided logs.',
+    '',
+    '3. Severity',
+    '',
+    'info',
+    '',
+    '4. Next-Step Actions',
+    '',
+    '1. Check pod events',
+    '',
+    '1. Verify probe configuration',
+    '',
+    '1. Review resource limits',
+  ].join('\n')
+
+  it('四个章节各自成为一个标题，而不是一个有序列表', () => {
+    const w = render(ANSWER)
+    const headings = w.findAll('h4')
+    expect(headings.length).toBe(4)
+    expect(headings[0]!.text()).toContain('Root Cause')
+    expect(headings[3]!.text()).toContain('Next-Step Actions')
+  })
+
+  it('章节标题保留自己的编号', () => {
+    // 编号是读者说「第 4 节」的唯一依据。
+    const w = render(ANSWER)
+    const h = w.findAll('h4')
+    expect(h[0]!.text()).toMatch(/^1\./)
+    expect(h[3]!.text()).toMatch(/^4\./)
+  })
+
+  it('三个子项连成一个列表，不是三个各自从 1 开始的列表', () => {
+    // 截图里最刺眼的那条：读者看到的是 1、1、1。
+    const w = render(ANSWER)
+    const lists = w.findAll('ol')
+    expect(lists.length).toBe(1)
+    expect(lists[0]!.findAll('li').length).toBe(3)
+  })
+
+  it('有序列表的起始编号写进 DOM', () => {
+    // `3.` 不能渲染成 `1.`。
+    const w = render('3. third\n4. fourth')
+    const ol = w.find('ol')
+    expect(ol.exists()).toBe(true)
+    expect(ol.attributes('start')).toBe('3')
+  })
+
+  it('起始编号为 1 时不写 start 属性', () => {
+    const w = render('1. first\n2. second')
+    expect(w.find('ol').attributes('start')).toBeUndefined()
+  })
+
+  it('嵌套列表是嵌套的 <ol>，不是拍进父项的文字', () => {
+    const w = render('1. parent\n   1. child a\n   1. child b')
+    const outer = w.find('ol')
+    // 外层只有**一个** <li>（父项）；子项不在这一层。
+    expect(outer.element.children.length).toBe(1)
+    const item = outer.find('li')
+    // 父项自己的文字只是 parent，不含子项的文字。
+    expect(item.text()).toContain('parent')
+    // 子列表存在，且就在父项里。
+    const inner = item.find('ol')
+    expect(inner.exists()).toBe(true)
+    expect(inner.findAll('li').map((n) => n.text())).toEqual(['child a', 'child b'])
+  })
+
+  it('子列表的起始编号也保留', () => {
+    const w = render('1. parent\n   3. child from three')
+    const inner = w.find('li ol')
+    expect(inner.exists()).toBe(true)
+    expect(inner.attributes('start')).toBe('3')
+  })
+})
