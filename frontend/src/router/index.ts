@@ -13,6 +13,7 @@ const router = createRouter({
     { path: '/pods/:namespace/:name', name: 'pod-detail', component: () => import('@/views/PodDetailView.vue'), meta: { titleKey: 'route.podDetail' }, props: true },
     { path: '/nodes', name: 'nodes', component: () => import('@/views/NodesView.vue'), meta: { titleKey: 'route.nodes' } },
     { path: '/services', name: 'services', component: () => import('@/views/ServicesView.vue'), meta: { titleKey: 'route.services' } },
+    { path: '/workloads', name: 'workloads', component: () => import('@/views/WorkloadsView.vue'), meta: { titleKey: 'route.workloads' } },
     { path: '/events', name: 'events', component: () => import('@/views/EventsView.vue'), meta: { titleKey: 'route.events' } },
     { path: '/favorites', name: 'favorites', component: () => import('@/views/FavoritesView.vue'), meta: { titleKey: 'route.favorites' } },
     { path: '/ai-settings', redirect: '/ai' },

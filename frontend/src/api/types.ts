@@ -29,6 +29,9 @@ export type PodOut = Schemas['PodOut']
 export type ServiceOut = Schemas['ServiceOut']
 export type ServicePortOut = Schemas['ServicePortOut']
 export type ServiceListOut = Schemas['ServiceListOut']
+export type WorkloadOut = Schemas['WorkloadOut']
+export type WorkloadConditionOut = Schemas['WorkloadConditionOut']
+export type WorkloadListOut = Schemas['WorkloadListOut']
 
 /** Wire name is LogStreamParams; call sites still say LogLineOut. */
 export type LogLineOut = LogStreamParams

@@ -3,7 +3,7 @@ import { readSSE, TruncatedStreamError } from './sse'
 import type {
   AIAnalyzeOut, AIContextOut, AINodeContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
   EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
-  NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut,
+  NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
 } from '@/api/types'
 
 const ctx = (c?: string | null) => ({ params: { context: c || undefined } })
@@ -215,6 +215,36 @@ export const servicesApi = {
       params: {
         context: params.cluster || undefined,
         namespace: params.namespace || undefined,
+        status: params.status || 'all',
+        search: params.search || undefined,
+        sort: params.sort || undefined,
+        dir: params.dir || undefined,
+      },
+    }).then((r) => r.data),
+}
+
+export const workloadsApi = {
+  /**
+   * 工作负载列表（Deployment / StatefulSet / DaemonSet / ReplicaSet），
+   * 带后端算的判定。
+   *
+   * `kind` 是筛选的一部分，不是路由的一部分：四个资源在「能不能用」上是
+   * 同一个形状，共用一份判定与一条链路。
+   */
+  list: (params: {
+    cluster?: string | null
+    namespace?: string | null
+    kind?: string
+    status?: string
+    search?: string
+    sort?: string
+    dir?: string
+  }) =>
+    http.get<WorkloadListOut>('/workloads', {
+      params: {
+        context: params.cluster || undefined,
+        namespace: params.namespace || undefined,
+        kind: params.kind || undefined,
         status: params.status || 'all',
         search: params.search || undefined,
         sort: params.sort || undefined,
