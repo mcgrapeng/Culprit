@@ -168,9 +168,17 @@ test.describe('行多选与 AI', () => {
     await page.getByRole('button', { name: '分析', exact: true }).click()
 
     // 四个章节各自成一个标题（不是一个大列表）。
+    //
+    // **h5，不是 h4。** 标题层级跟着面板的嵌套走：页面 h1 → 面板标题 h2（reka
+    // DialogTitle）→ 面板小节 h3 → 答案正文 h4 / h5。答案在「答案」那个小节
+    // **里面**，所以它必须比 h3 深（`MarkdownAnswer.vue` 映射 `level <= 2 ? 'h4' : 'h5'`）。
+    //
+    // 这份 ANSWER 的章节是 `1. Root Cause` 这种有序编号行，markdown.ts 把它们
+    // 解析成 `level: 3` 的 heading（不是 `#` 形式）→ 落在 h5。与单测
+    // `MarkdownAnswer.spec.ts` 断言的 `findAll('h5')` 是同一份输入。
     const panel = page.getByRole('dialog').filter({ hasText: 'Root Cause' })
-    await expect(panel.locator('h4').filter({ hasText: 'Root Cause' })).toBeVisible({ timeout: 10_000 })
-    await expect(panel.locator('h4').filter({ hasText: 'Next-Step Actions' })).toBeVisible()
+    await expect(panel.locator('h5').filter({ hasText: 'Root Cause' })).toBeVisible({ timeout: 10_000 })
+    await expect(panel.locator('h5').filter({ hasText: 'Next-Step Actions' })).toBeVisible()
 
     // 三个子项连成**一个**列表，而不是三个各自从 1 开始的列表。
     // 截图里最刺眼的那条：读者看到的是 1、1、1。
