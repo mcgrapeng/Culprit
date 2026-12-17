@@ -685,6 +685,14 @@ export default {
     evidenceWindow: '引用的行号来自这一段输出：{window}。更早的运行不在片段里。',
     analyzePrompt: '请分析这些日志的根因、异常点和建议',
     analyzeQuestionHint: '留空则默认分析根因、异常点与建议。也可以就这些行提问——某个时间段、某个错误、某个 trace。',
+    // 提问框的话要对着**实际发出去的那份证据**说。
+    //
+    // 日志的措辞（“这些行”“某个错误”“某个 trace”）说的是日志行。节点分析
+    // 发的是事实清单，事件分析发的是事件原文 —— 两者都没有“行”，而让读者
+    // 去问“某个 trace”，描述的是一个并不存在的控件。
+    nodeQuestionHint: '留空则默认分析节点。也可以就这些事实提问——某个维度、Pod 数量、该盯什么。',
+    eventsAnalyzePrompt: '这些事件说明了什么，该怎么处理',
+    eventsQuestionHint: '留空则默认分析事件。也可以就这些事件提问——某个 reason、某条 message、某种规律。',
     scopeLabel: '范围：',
     analyzeFailed: '分析失败',
     // 流被代理干净掐断（无 done 帧）：答案在屏上，但可能只写了一半。

@@ -691,6 +691,15 @@ export default {
     evidenceWindow: 'The cited line numbers come from this run: {window}. Earlier runs are not in the excerpt.',
     analyzePrompt: 'Find the root cause, the anomalies and what to do about them',
     analyzeQuestionHint: 'Leave empty for the default root-cause analysis. Or ask anything about these lines — a time window, one error, one trace.',
+    // The question box speaks to the EVIDENCE that is actually being sent.
+    //
+    // The log wording ("these lines", "one error", "one trace") is about log
+    // lines. A node analysis sends a facts list and an event analysis sends
+    // event records — neither has lines, and telling the reader to ask
+    // about "one trace" is a description of a control that is not there.
+    nodeQuestionHint: 'Leave empty for the default node analysis. Or ask anything about these facts — a dimension, a pod count, what to watch.',
+    eventsAnalyzePrompt: 'What do these events say, and what should be done about them',
+    eventsQuestionHint: 'Leave empty for the default event analysis. Or ask anything about these events — a reason, a message, a pattern.',
     scopeLabel: 'Scope:',
     analyzeFailed: 'The analysis failed',
     // A proxy cut the stream cleanly (no done frame): what is on screen may
