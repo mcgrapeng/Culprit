@@ -148,6 +148,36 @@ const sendsBothKinds = computed(() =>
 )
 
 /**
+ * 提问框的话要对着**实际发出去的那份证据**说。
+ *
+ * 日志的措辞（“这些行”“某个错误”“某个 trace”）说的是日志行。节点分析发的
+ * 是事实清单，事件分析发的是事件原文 —— 两者都没有“行”。让读者去问“某个
+ * trace”，描述的是一个并不存在的控件；而在事件那条路上，“这些行”指的是
+ * 日志行，读者要问的却是事件本身。
+ *
+ * 所以标题与描述切换模式时，**提问框也得跟着切**。
+ */
+const isEventTarget = computed(() =>
+  !isNodeTarget.value && !!(ai.pod?.context && !ai.pod?.logContent),
+)
+
+const questionPlaceholder = computed(() =>
+  isNodeTarget.value
+    ? t('ai.nodeAnalyzePrompt')
+    : (isEventTarget.value
+      ? t('ai.eventsAnalyzePrompt')
+      : t('ai.analyzePrompt')),
+)
+
+const questionHint = computed(() =>
+  isNodeTarget.value
+    ? t('ai.nodeQuestionHint')
+    : (isEventTarget.value
+      ? t('ai.eventsQuestionHint')
+      : t('ai.analyzeQuestionHint')),
+)
+
+/**
  * 面板开着时换了范围（顶栏的集群 / 命名空间）。
  *
  * 证据是按**打开面板时**的集群取的，而请求按当前集群发出去 —— 换了集群
@@ -877,11 +907,11 @@ const citedExcerpt = computed<string>(() => {
               id="ai-analyze-question"
               v-model="question"
               :rows="3"
-              :placeholder="t('ai.analyzePrompt')"
+              :placeholder="questionPlaceholder"
               :aria-label="t('ai.askQuestionLabel')"
               @keydown="onQuestionKeydown"
             />
-            <p class="mt-1 text-xs text-muted-foreground">{{ t('ai.analyzeQuestionHint') }}</p>
+            <p class="mt-1 text-xs text-muted-foreground">{{ questionHint }}</p>
           </div>
         </template>
 

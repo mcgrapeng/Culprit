@@ -744,3 +744,66 @@ describe('AIPanel 两份证据的披露', () => {
     expect(text).not.toContain('这会把这条 Pod 的事件原文')
   })
 })
+
+describe('AIPanel 提问框对着实际发出去的证据说话', () => {
+  /** 提问框的 placeholder 与下面那行提示。 */
+  function questionBox(): { placeholder: string; hint: string } {
+    const input = document.querySelector('#ai-analyze-question') as HTMLInputElement
+    if (!input) throw new Error('no question box in the DOM')
+    const hint = Array.from(document.querySelectorAll('p'))
+      .map((p) => p.textContent || '')
+      .find((t) => t.startsWith('留空') || t.startsWith('Leave empty'))
+    return { placeholder: input.placeholder, hint: hint || '' }
+  }
+
+  it('日志分析说的是「这些行」', async () => {
+    const store = useAiStore()
+    mountPanel()
+    await flushPromises()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+
+    const { placeholder, hint } = questionBox()
+    expect(placeholder).toContain('日志')
+    expect(hint).toContain('这些行')
+  })
+
+  it('节点分析说的是「这些事实」，不是「这些行」', async () => {
+    // 节点的事实清单里没有「行」，也没有「trace」。提问框若还在讲日志，
+    // 描述的是一个不存在的控件。
+    const store = useAiStore()
+    mountPanel()
+    await flushPromises()
+    store.openNode({
+      kind: 'node', namespace: 'default', name: 'worker-1',
+      logContent: '', context: '# Nodes: 1',
+    })
+    await flushPromises()
+
+    const { placeholder, hint } = questionBox()
+    expect(placeholder).toContain('节点')
+    expect(hint).toContain('这些事实')
+    expect(hint).not.toContain('这些行')
+    expect(hint).not.toContain('trace')
+  })
+
+  it('事件分析说的是「这些事件」，不是「这些行」', async () => {
+    // 事件原文不是日志行 —— 读者要问的是事件，不是行号。
+    const store = useAiStore()
+    mountPanel()
+    await flushPromises()
+    store.openAnalyze({
+      namespace: 'default', name: 'p',
+      logContent: '',
+      context: 'Warning OOMKilled\nBack-off restarting failed container',
+      contextIsUserSupplied: true,
+    })
+    await flushPromises()
+
+    const { placeholder, hint } = questionBox()
+    expect(placeholder).toContain('事件')
+    expect(hint).toContain('这些事件')
+    expect(hint).not.toContain('这些行')
+    expect(hint).not.toContain('trace')
+  })
+})
