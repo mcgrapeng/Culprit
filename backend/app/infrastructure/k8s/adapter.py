@@ -513,6 +513,75 @@ class KubernetesAdapter(K8sRepositoryPort):
             result = await run_in_threadpool(lambda: all_fn(**kw))
         return map_workloads_batch(result.items, kind=kind, cluster=ctx)
 
+    # ── Ingress / PVC / HPA ───────────────────────────────────────
+    async def list_ingresses(
+        self, cluster: Optional[str], namespace: Optional[str],
+    ) -> list:
+        """列出 Ingress。NetworkingV1Api（与 Deployment 不同组）。"""
+        from kubernetes import client as k8s_client
+
+        from app.infrastructure.k8s.mapper.mappers import map_ingresses_batch
+
+        api, ctx = self._pool.get_api(
+            k8s_client.NetworkingV1Api, self._session_token,
+            self._kubeconfig_path, cluster,
+        )
+        kw: dict = {"_request_timeout": self._timeout}
+        if namespace and namespace != "_all":
+            r = await run_in_threadpool(
+                lambda: api.list_namespaced_ingress(namespace=namespace, **kw)
+            )
+        else:
+            r = await run_in_threadpool(lambda: api.list_ingress_for_all_namespaces(**kw))
+        return map_ingresses_batch(r.items, cluster=ctx)
+
+    async def list_pvcs(
+        self, cluster: Optional[str], namespace: Optional[str],
+    ) -> list:
+        """列出 PVC。回到 CoreV1Api —— 所以用 `pool.get` 而不是 get_api。"""
+        from app.infrastructure.k8s.mapper.mappers import map_pvcs_batch
+
+        api, ctx = self._pool.get(self._session_token, self._kubeconfig_path, cluster)
+        kw: dict = {"_request_timeout": self._timeout}
+        if namespace and namespace != "_all":
+            r = await run_in_threadpool(
+                lambda: api.list_namespaced_persistent_volume_claim(
+                    namespace=namespace, **kw)
+            )
+        else:
+            r = await run_in_threadpool(
+                lambda: api.list_persistent_volume_claim_for_all_namespaces(**kw)
+            )
+        return map_pvcs_batch(r.items, cluster=ctx)
+
+    async def list_hpas(
+        self, cluster: Optional[str], namespace: Optional[str],
+    ) -> list:
+        """列出 HPA（autoscaling/v2）。
+
+        用 v2 而不是 v1：conditions 与 currentMetrics 只在 v2 上有，而判定
+        要看它们。v1 在旧集群上仍然存在，但 v2 从 1.23 就是稳定的。
+        """
+        from kubernetes import client as k8s_client
+
+        from app.infrastructure.k8s.mapper.mappers import map_hpas_batch
+
+        api, ctx = self._pool.get_api(
+            k8s_client.AutoscalingV2Api, self._session_token,
+            self._kubeconfig_path, cluster,
+        )
+        kw: dict = {"_request_timeout": self._timeout}
+        if namespace and namespace != "_all":
+            r = await run_in_threadpool(
+                lambda: api.list_namespaced_horizontal_pod_autoscaler(
+                    namespace=namespace, **kw)
+            )
+        else:
+            r = await run_in_threadpool(
+                lambda: api.list_horizontal_pod_autoscaler_for_all_namespaces(**kw)
+            )
+        return map_hpas_batch(r.items, cluster=ctx)
+
     # ── logs ─────────────────────────────────────────────────
     async def read_logs(
         self, ref: ResourceRef, container: Optional[str],

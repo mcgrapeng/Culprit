@@ -44,7 +44,7 @@ plus the roles granted to it. The codes are about *Culprit*, not about the
 cluster behind it — the K8s side is already limited by each session's own
 kubeconfig credentials.
 
-- Catalog: `app/domain/value_objects/permissions.py` — the 14 codes that exist.
+- Catalog: `app/domain/value_objects/permissions.py` — the 17 codes that exist.
 - Built-in roles: `admin` (everything), `user` (everything but the admin
   surface), `viewer` (read-only, deliberately **without** `pods.logs` — log
   content is the sensitive half of a cluster read). Seeded on startup; `admin`
@@ -89,7 +89,8 @@ masked text; the log panel only holds the original).
 `GET /auth/status` also carries the caller's `permissions`, so the frontend
 needs one call on boot instead of two. The server enforces the same codes on
 the routes that already existed (`/clusters`, `/pods`, `/pods/{ns}/{name}/logs`,
-`/nodes`, `/services`, `/workloads`, `/events`, `/favorites`, `/ai/*`); the frontend only uses them
+`/nodes`, `/services`, `/workloads`, `/ingresses`, `/pvcs`, `/hpas`, `/events`,
+`/favorites`, `/ai/*`); the frontend only uses them
 to hide what the caller cannot do.
 
 ## Services
@@ -133,6 +134,33 @@ still empty (controller has not filled it in yet) reports `readyReplicas=null`
 — that is not zero, and reporting it as zero would describe a workload that
 has not started as one that is failing. `desired=0` is a deliberate scale-down,
 not a failure.
+
+## Ingress, PVC, HPA
+
+Three more read-only lists, each with its own verdict because the three answer
+different questions:
+
+| Endpoint | `verdict_issue` values | What it answers |
+|---|---|---|
+| `GET /ingresses` | `no_load_balancer`, `no_class`, `no_hosts` | has a controller claimed it? |
+| `GET /pvcs` | `pending`, `lost`, `unknown_phase` | did the volume bind? |
+| `GET /hpas` | `metrics_unavailable`, `at_max_replicas`, `no_target_replicas`, `replicas_unreadable` | can it actually scale? |
+
+An Ingress is a declaration — it does no traffic handling of its own, so
+`load_balancer_ips` being empty is the first thing to look at when a hostname
+will not resolve. `load_balancer_readable` separates "we read it and it is
+empty" from "we could not read the status at all". No `class_name` is only a
+warning: clusters can have a default IngressClass.
+
+A PVC is judged on `status.phase` alone, because that is Kubernetes' own
+conclusion. An empty phase is *unreadable*, not `Pending` — reading it as
+Pending would say the volume cannot bind when the truth is that we never saw
+its status.
+
+An HPA never errors — it just does nothing. `metrics_unavailable` names the
+most common reason it does nothing (metrics-server not installed), and `None`
+there means "we did not read that field", which is not the same as "no
+metrics at all".
 
 ## Auth plugins
 

@@ -41,6 +41,15 @@ class K8sRepositoryPort(Protocol):
     async def list_workloads(
         self, cluster: str | None, namespace: str | None, kind: str,
     ) -> list[Workload]: ...
+    async def list_ingresses(
+        self, cluster: str | None, namespace: str | None,
+    ) -> list: ...
+    async def list_pvcs(
+        self, cluster: str | None, namespace: str | None,
+    ) -> list: ...
+    async def list_hpas(
+        self, cluster: str | None, namespace: str | None,
+    ) -> list: ...
 
     async def read_logs(
         self, ref: ResourceRef, container: str | None,

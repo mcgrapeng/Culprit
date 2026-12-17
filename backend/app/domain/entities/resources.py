@@ -238,6 +238,125 @@ class Workload:
 
 
 @dataclass(frozen=True, slots=True)
+class Ingress:
+    """一个 Ingress。
+
+    ## 判定要看的是「它有没有被接住」
+
+    Ingress 自己不处理流量 —— 它是一份声明，要有一个 controller（nginx
+    / traefik / cilium）把它变成配置。所以判定要看的不是 `spec` 里写了什
+    么，而是 **它有没有拿到一个地址**：
+
+    - `load_balancer_ips` 为空 → 还没有 controller 认领它，或者还没分配地址。
+      客户部署完 Ingress 说「域名打不开」，这是第一个要看的东西。
+    - `class_name` 为空且没有 default class → 没有 controller 会处理它。
+
+    `load_balancer_ips` 的 `None` 与空 tuple 不同：前者是没读到，后者是读
+    到了确实是空的。
+    """
+
+    name: str
+    namespace: str
+    # ingressClassName（或旧的 annotation）。None = 没写（不等于「没有
+    # controller」—— 集群可能配了 default class）。
+    class_name: str | None = None
+    # `status.loadBalancer.ingress[].ip` / `.hostname`。
+    load_balancer_ips: tuple[str, ...] = ()
+    # `spec.rules[].host`。空串表示没写 host（泛域名）。
+    hosts: tuple[str, ...] = ()
+    # `spec.tls` 的条数。0 = 没配 TLS（大仪上是没配）。
+    tls_count: int = 0
+    # 后端服务名（`spec.rules[].http.paths[].backend.service.name`）。
+    # 判定要拿它去查「那个 Service 存不存在」，— 检查器要用。
+    backend_services: tuple[str, ...] = ()
+    # `status.loadBalancer` 本身是否读到。None = 没读到（那与「读到但是空的」
+    # 是两件事）。
+    load_balancer_readable: bool = True
+    age_seconds: int | None = None
+    created_at: str | None = None
+    labels: dict[str, str] = field(default_factory=dict)
+    cluster: str = ""
+
+    @property
+    def age(self) -> str | None:
+        return format_age(self.age_seconds)
+
+
+@dataclass(frozen=True, slots=True)
+class PersistentVolumeClaim:
+    """一个 PVC。
+
+    ## 判定看的是「它到底绑上没有」
+
+    PVC 的状态只有一个问题：**绑上了吗**。一个 Pending 的 PVC 会让所有
+    挂它的 Pod 一直 Pending，而 `kubectl get pod` 只会说「未调度」——
+    根因在这一层。
+
+    `phase` 是 K8s 的原文（Pending / Bound / Lost）；判断看它，不猜。
+    """
+
+    name: str
+    namespace: str
+    # Pending | Bound | Lost
+    phase: str
+    # 请求的大小（如 "10Gi"）与访问模式（ReadWriteOnce…）。
+    capacity: str | None = None
+    access_modes: tuple[str, ...] = ()
+    storage_class_name: str | None = None
+    # 绑上的 PV 名。None = 还没绑。
+    volume_name: str | None = None
+    age_seconds: int | None = None
+    created_at: str | None = None
+    labels: dict[str, str] = field(default_factory=dict)
+    cluster: str = ""
+
+    @property
+    def age(self) -> str | None:
+        return format_age(self.age_seconds)
+
+
+@dataclass(frozen=True, slots=True)
+class HorizontalPodAutoscaler:
+    """一个 HPA。
+
+    ## 判定看的是「它能不能真的扩」
+
+    HPA 不干活，它只是个 feedback loop。三件事能让它白装：
+
+    - **一个指标都读不到**（`metrics` 里没有 current）：targets 不可用，
+      它什么也不做。最常见的原因是 metrics-server 没装。
+    - **贴在 0 个副本上**（`scale_target_ref` 指不到、或 scaleTarget 是 0）：
+      没有东西可扩。
+    - **已经顶到 maxReplicas**：扩不动了，这时该看的是它为什么这么忙。
+
+    `current_replicas` 与 `desired_replicas` 都是 `None` 可为 —— 没读到
+    就是没读到。
+    """
+
+    name: str
+    namespace: str
+    # scaleTargetRef 指向的那个对象。
+    target_kind: str = ""
+    target_name: str = ""
+    min_replicas: int | None = None
+    max_replicas: int | None = None
+    current_replicas: int | None = None
+    desired_replicas: int | None = None
+    # 读不到任何指标 → true。`None` = 没读到这个信息。
+    metrics_unavailable: bool | None = None
+    # `status.conditions` 里 `AbleToScale=False` 之类。保留原文的 type/status。
+    conditions: tuple[WorkloadCondition, ...] = ()
+    age_seconds: int | None = None
+    created_at: str | None = None
+    labels: dict[str, str] = field(default_factory=dict)
+    cluster: str = ""
+
+    @property
+    def age(self) -> str | None:
+        return format_age(self.age_seconds)
+
+
+@dataclass(frozen=True, slots=True)
 class Namespace:
     name: str
     status: str

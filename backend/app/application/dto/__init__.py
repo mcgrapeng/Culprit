@@ -37,6 +37,14 @@ from app.application.dto.workloads import (
     WorkloadListOut,
     WorkloadOut,
 )
+from app.application.dto.access import (
+    HPAOut,
+    HPAListOut,
+    IngressListOut,
+    IngressOut,
+    PVCListOut,
+    PVCOut,
+)
 from app.application.dto.permissions import (
     MeOut,
     PermissionOut,
