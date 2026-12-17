@@ -838,9 +838,9 @@ const citedExcerpt = computed<string>(() => {
               想多发。三档，写进个人偏好。
             -->
             <div class="mb-2 flex items-center gap-2">
-              <h4 class="text-xs font-semibold text-muted-foreground label-caps">
+              <h3 class="text-xs font-semibold text-muted-foreground label-caps">
                 {{ t('ai.logExcerpt', { count: logExcerpt.chars, lines: logExcerpt.lines }) }}
-              </h4>
+              </h3>
               <div
                 class="ml-auto inline-flex items-center rounded-md border border-border p-0.5"
                 role="group"
@@ -876,18 +876,18 @@ const citedExcerpt = computed<string>(() => {
             把 `Warning OOMKilled` 当成一行应用输出。
           -->
           <div v-if="isNodeTarget">
-            <h4 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
+            <h3 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
               {{ t('ai.nodeFactsLabel') }}
-            </h4>
+            </h3>
             <p v-if="contextSummary" class="text-base text-foreground mb-1.5">
               {{ contextSummary }}
             </p>
             <pre class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap">{{ ai.pod.context }}</pre>
           </div>
           <div v-else-if="ai.pod?.context">
-            <h4 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
+            <h3 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
               {{ t('ai.contextEvidenceLabel') }}
-            </h4>
+            </h3>
             <p v-if="contextSummary" class="text-base text-foreground mb-1.5">
               {{ contextSummary }}
             </p>
@@ -930,7 +930,7 @@ const citedExcerpt = computed<string>(() => {
             {{ t('ai.restoredAnswer') }}
           </p>
           <div class="flex items-center gap-2 mb-2">
-            <h4 class="text-xs font-semibold text-muted-foreground label-caps">{{ t('ai.answerLabel') }}</h4>
+            <h3 class="text-xs font-semibold text-muted-foreground label-caps">{{ t('ai.answerLabel') }}</h3>
             <!--
               还回来的上一条要能看出来，并能主动丢掉。
               没有这个出口，读者就被锁在上一条里 —— 而他重开面板往往是因为
