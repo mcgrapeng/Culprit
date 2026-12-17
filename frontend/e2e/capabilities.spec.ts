@@ -231,6 +231,37 @@ test.describe('行多选与 AI', () => {
       .toBe(true)
     await expect(scroller.getByText('THE FINAL LINE OF THE ANSWER.')).toBeInViewport()
   })
+
+  test('换页就关面板：设置页不能被上一个 Pod 的面板盖住', async ({ page }) => {
+    await openLogs(page)
+
+    // **这条测的是「面板不属于任何页面，所以不能跨页活着」。**
+    //
+    // 面板渲染在 App.vue（不是某个页面的子组件），所以它不会跟着 router-view
+    // 卸载 —— `ai.open` 是全局 store。而 `isDockedAi` 只在 pod-detail 为真，
+    // 于是离开详情页时面板从**停靠**变成**模态**：多出一层遮罩把新页面整块
+    // 盖暗，而面板里展示的证据还是上一个 Pod 的日志片段。
+    //
+    // 实测（缺陷活体）：Pod 详情打开面板 → 点侧栏「设置」→ 设置页被盖住，
+    // 问的却是另一个页面的事。读者既看不到设置页，也无从知道那个证据是哪来的。
+    //
+    // 必须走**应用内路由**（点链接）而不是 `page.goto`：后者整页刷新，
+    // store 被重置，缺陷就不出现 —— 这正是它一直没被拦住的原因。
+    await page.getByRole('button', { name: /AI 分析|AI Analyze/ }).click()
+    await expect(page.locator('#ai-analyze-question')).toBeVisible()
+    await expect(page.getByRole('dialog')).toBeVisible()
+
+    await page.locator('a[href="/settings"]').first().click()
+    await expect(page).toHaveURL(/\/settings/)
+
+    // 面板没了，遮罩也没了。
+    await expect(page.locator('#ai-analyze-question')).toHaveCount(0)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.locator('.overlay-scrim')).toHaveCount(0)
+
+    // 设置页自己的内容真的能看。
+    await expect(page.getByRole('heading', { name: /设置|Settings/ })).toBeVisible()
+  })
 })
 
 test.describe('节点级 AI', () => {
