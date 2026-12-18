@@ -5,7 +5,7 @@ import type {
   EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
   NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
   IngressListOut, PVCListOut, HPAListOut,
-  ChecksOut,
+  ChecksOut, TimelineOut,
 } from '@/api/types'
 
 const ctx = (c?: string | null) => ({ params: { context: c || undefined } })
@@ -335,6 +335,22 @@ export const checksApi = {
         search: params.search || undefined,
         sort: params.sort || undefined,
         dir: params.dir || undefined,
+      },
+    }).then((r) => r.data),
+}
+
+export const timelineApi = {
+  /** 变更时间线 —— 事件、发布、容器启动对齐到一条轴。 */
+  whatChanged: (params: {
+    cluster?: string | null
+    namespace?: string | null
+    limit?: number
+  }) =>
+    http.get<TimelineOut>('/timeline', {
+      params: {
+        context: params.cluster || undefined,
+        namespace: params.namespace || undefined,
+        limit: params.limit || undefined,
       },
     }).then((r) => r.data),
 }

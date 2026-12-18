@@ -41,6 +41,8 @@ export type HPAListOut = Schemas['HPAListOut']
 export type ChecksOut = Schemas['ChecksOut']
 export type FindingOut = Schemas['FindingOut']
 export type RuleOut = Schemas['RuleOut']
+export type TimelineOut = Schemas['TimelineOut']
+export type TimelineFactOut = Schemas['TimelineFactOut']
 
 /** Wire name is LogStreamParams; call sites still say LogLineOut. */
 export type LogLineOut = LogStreamParams

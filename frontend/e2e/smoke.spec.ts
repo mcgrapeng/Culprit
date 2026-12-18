@@ -31,6 +31,7 @@ const pages = [
   { path: '/workloads', name: '工作负载', expectTitle: /^工作负载$/ },
   { path: '/access', name: '入口与容量', expectTitle: /^入口与容量$/ },
   { path: '/checks', name: '检查器', expectTitle: /^检查器$/ },
+  { path: '/timeline', name: '变更时间线', expectTitle: /^变更时间线$/ },
   { path: '/events', name: '事件', expectTitle: /^事件$/ },
   { path: '/favorites', name: '收藏夹', expectTitle: /^收藏夹$/ },
   { path: '/ai', name: 'AI 模型', expectTitle: /^AI 模型$/ },
