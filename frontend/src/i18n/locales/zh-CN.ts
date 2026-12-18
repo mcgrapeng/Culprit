@@ -1024,6 +1024,7 @@ export default {
     // 当场核对。措辞用「疑似」：规则是窄的，没蔽的不一定干净，蔽了的也不
     // 一定是真凭据。
     redactedNotice: '已遮蔽 {count} 处疑似凭据',
+    denoisedNotice: '已折叠 {count} 行重复日志',
     answerCopy: '复制',
     answerCopied: '已复制',
     // 还回来的上一条答案旁边那个出口。误触 Esc 之后答案还在，但读者需要
