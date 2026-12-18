@@ -1211,6 +1211,11 @@ export interface components {
              */
             truncated: boolean;
             /**
+             * Redacted Count
+             * @default 0
+             */
+            redacted_count: number;
+            /**
              * Selector Readable
              * @default true
              */
