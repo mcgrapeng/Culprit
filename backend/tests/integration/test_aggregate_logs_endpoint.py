@@ -134,6 +134,27 @@ def test_an_unknown_kind_is_a_400(client):
     assert r.status_code == 400
 
 
+def test_a_credential_is_masked_on_the_aggregate_path():
+    """聚合是一条新的日志出口 —— 不得绕开服务端脱敏。
+
+    这是约束的硬要求：新增的导出/聚合/MCP 路径不得绕开 `log_redact.py`。
+    """
+    body = _client(
+        workloads=[_workload()],
+        pods=[_pod("web-1")],
+        logs={"web-1": [_entry("password=hunter2 api_key=sk-secret-1234567890")]},
+    ).get(URL).json()
+    content = body["items"][0]["content"]
+    assert "hunter2" not in content
+    assert "sk-secret" not in content
+    assert body["redacted_count"] >= 2
+
+
+def test_the_redacted_count_is_reported_even_when_zero(client):
+    """蔽了几处是读者能核对的数 —— 没蔽也要明确给 0，不能是缺字段。"""
+    assert client.get(URL).json()["redacted_count"] == 0
+
+
 def test_tail_lines_is_bounded(client):
     assert client.get(URL + "&tail_lines=1").status_code == 422
     assert client.get(URL + "&tail_lines=99999").status_code == 422
