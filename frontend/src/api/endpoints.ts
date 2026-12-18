@@ -5,7 +5,7 @@ import type {
   EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
   NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
   IngressListOut, PVCListOut, HPAListOut,
-  ChecksOut, TimelineOut,
+  ChecksOut, TimelineOut, AggregatedLogsOut,
 } from '@/api/types'
 
 const ctx = (c?: string | null) => ({ params: { context: c || undefined } })
@@ -177,6 +177,31 @@ export const logsApi = {
     qs.set('tail_lines', String(tail))
     return `/api/v1/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs/stream?${qs.toString()}`
   },
+
+  /**
+   * 一个工作负载的聚合日志 —— 多副本合成一条轴，每行带 pod / 容器归属。
+   *
+   * 权限与单 Pod 日志相同（pods.logs）。`tail_lines` 是**每个 Pod** 的，
+   * 与 `kubectl logs --all-containers --tail=N` 一个口径。
+   */
+  aggregate: (params: {
+    cluster?: string | null
+    namespace: string
+    name: string
+    kind?: string
+    container?: string | null
+    tailLines?: number
+  }) =>
+    http.get<AggregatedLogsOut>('/logs/aggregate', {
+      params: {
+        context: params.cluster || undefined,
+        namespace: params.namespace,
+        name: params.name,
+        kind: params.kind || 'Deployment',
+        container: params.container || undefined,
+        tail_lines: params.tailLines || undefined,
+      },
+    }).then((r) => r.data),
 }
 
 export const eventsApi = {
