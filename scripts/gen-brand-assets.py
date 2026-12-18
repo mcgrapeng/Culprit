@@ -232,6 +232,22 @@ def text_width(text: str, *, face: Face, size: float, tracking: float = 0.0) -> 
 WORDMARK_FONT = BRAND_FONTS / "dm-serif-display-regular.ttf"
 TAGLINE_FONT = BRAND_FONTS / "kaushan-script-regular.ttf"
 
+# The Latin the app renders in the wordmark face: the wordmark itself, the
+# Latin capitals and digits (K8s terms, counts), and the punctuation that
+# appears next to them.
+WORDMARK_WEBFONT_CHARSET = (
+    "Culprit"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    "abcdefghijklmnopqrstuvwxyz"
+    "0123456789"
+    " .,:;!?()[]{}'\"&@#%*+-=/<>_|~`^$"
+)
+
+# The source face's own `head` timestamps, pinned so the generated woff2 is
+# byte-for-byte reproducible. fontTools would otherwise stamp the wall clock
+# into `head.modified` and `--check` would never come out clean.
+SOURCE_HEAD_TIMESTAMPS = (3642440244, 3654063773)
+
 WORD = "Culprit"
 TAGLINE = "Name the culprit."
 
@@ -361,6 +377,57 @@ def gen_favicon() -> str:
     )
 
 
+def gen_wordmark_webfont() -> bytes:
+    """frontend/public/fonts/dm-serif-display-regular.woff2 — the wordmark face
+    as the app serves it.
+
+    The app renders its wordmark in text, not as an SVG path, so it needs the
+    font itself. It is **self-hosted** like the rest of the app's type (the
+    product runs on 内网 with no CDN), so the woff2 is built here rather than
+    hand-placed: `--check` then covers it, and a change to the source face
+    cannot leave a stale binary behind.
+
+    Subset, not the whole face: the app's Latin text is the wordmark and a
+    few K8s terms. The Reserved Font Name is `Source` and this font does not
+    use it — the family stays `DM Serif Display`, and the OFL's copyright
+    line (which mentions the reserved name) is kept verbatim in the name
+    table, as the licence requires.
+    """
+    from fontTools.subset import Options, Subsetter
+
+    font = TTFont(str(WORDMARK_FONT))
+    opts = Options()
+    opts.layout_features = ["*"]
+    opts.name_IDs = ["*"]
+    opts.name_legacy = True
+    opts.notdef_outline = True
+    opts.recalc_bounds = True
+    opts.drop_tables = []
+    opts.hinting = True
+    opts.desubroutinize = False
+    opts.glyph_names = False
+    opts.retain_gids = False
+
+    subsetter = Subsetter(options=opts)
+    subsetter.populate(text=WORDMARK_WEBFONT_CHARSET)
+    subsetter.subset(font)
+
+    font.flavor = "woff2"
+    import io
+
+    # `head.modified` is the wall clock: fontTools stamps it at compile time
+    # unless `recalcTimestamp` is off. Two runs of this script would then
+    # produce different bytes and `--check` would never come out clean. Pin
+    # the timestamps to the source face's own values and turn the stamp off.
+    font.recalcTimestamp = False
+    font["head"].created = SOURCE_HEAD_TIMESTAMPS[0]
+    font["head"].modified = SOURCE_HEAD_TIMESTAMPS[1]
+
+    buf = io.BytesIO()
+    font.save(buf)
+    return buf.getvalue()
+
+
 ASSETS = {
     "logo-mark.svg": gen_logo_mark,
     "logo-lockup.svg": gen_logo_lockup,
@@ -371,6 +438,7 @@ ASSETS = {
 # Same construction, one file that lives with the app.
 EXTRA = {
     ROOT / "frontend" / "public" / "logo.svg": gen_favicon,
+    ROOT / "frontend" / "public" / "fonts" / "dm-serif-display-regular.woff2": gen_wordmark_webfont,
 }
 
 
@@ -389,13 +457,18 @@ def main() -> int:
             print(f"wrote {path.relative_to(ROOT)} ({len(new)} bytes)")
     for path, fn in EXTRA.items():
         new = fn()
+        if isinstance(new, str):
+            new_bytes = new.encode()
+        else:
+            new_bytes = new
         if check:
-            old = path.read_text() if path.exists() else ""
-            if old != new:
+            old = path.read_bytes() if path.exists() else b""
+            if old != new_bytes:
                 stale.append(str(path.relative_to(ROOT)))
         else:
-            path.write_text(new)
-            print(f"wrote {path.relative_to(ROOT)} ({len(new)} bytes)")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(new_bytes)
+            print(f"wrote {path.relative_to(ROOT)} ({len(new_bytes)} bytes)")
     if check:
         if stale:
             print("out of date:", ", ".join(stale), file=sys.stderr)

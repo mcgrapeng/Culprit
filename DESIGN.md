@@ -242,8 +242,15 @@ components:
 **Display Font:** Geist（自托管可变字重 woff2，回退 PingFang SC / Microsoft YaHei）
 **Body Font:** Geist（同上）
 **Label/Mono Font:** Geist Mono（自托管可变字重）
+**Wordmark Font:** DM Serif Display（自托管子集 woff2，回落 Songti SC / STSong）——**只给字标用**
 
-**Character:** 单一无衬线家族承担全部文本角色——这是产品界面，不是品牌页，不需要 display/body 的字体配对。中文回落 PingFang SC，而 PingFang 没有真正的 600 字重，所以 `font-synthesis: none` 关掉了合成粗体，否则中文标题会比同级的英文标题看着更重。等宽字体只给"是字面量"的场合：Pod 名、节点名、IP、容器名、重启次数——这些值在表格里要能上下对齐，而那是按 Geist Mono 的度量设计的。
+**Character:** 界面文字由单一无衬线家族承担——这是产品界面，不是品牌页，不需要 display/body 的字体配对。中文回落 PingFang SC，而 PingFang 没有真正的 600 字重，所以 `font-synthesis: none` 关掉了合成粗体，否则中文标题会比同级的英文标题看着更重。等宽字体只给"是字面量"的场合：Pod 名、节点名、IP、容器名、重启次数——这些值在表格里要能上下对齐，而那是按 Geist Mono 的度量设计的。
+
+**唯一的例外是字标。** 顶栏的 "Culprit" 和登录页的标题用 DM Serif Display，与 README 头图的字标同一张脸、同一字距（-0.008em）。在这之前，应用里的字标是 Geist 600 —— 于是同一个产品在 README 里是一副衬线字标、在应用里是另一副，和标志那两档是同一个毛病。
+
+**为什么只有字标：** DM Serif Display 是 **display face，没有中文**（0 个 CJK 字形），而应用界面九成是中文（总览 / 节点 / 工作负载）。所以正文和标题换成它**没有任何可见变化**，只会把 Geist 的可变字重压成单字重、把中英混排割裂（"Pod 详情" 会变成衬线 Pod + 黑体 详情）。字标是唯一一处纯拉丁、且需要「像名字」的地方。
+
+参考实现 FreeHand 也是这么分的：它的界面是 `--sans`，衬线只作为输入框的**可选阅读模式**，而衬线字标在 README 头图里。
 
 **为什么是 Geist 而不是 Inter：** Inter 是"每个 AI 生成的界面都用它"的那张脸；一个凌晨三点要被人记住的值班工具需要一点性格。Geist 是一副有棱角的新无衬线，Geist Mono 与它同源，等宽列的度量仍然对得上。
 
@@ -579,7 +586,7 @@ components:
 
 - **不要 emoji。** 实测零命中。唯一的例外是日志内容里 pod 自己吐出来的（`ansiToHtml` 只处理 SGR，emoji 属于原文字符）。
 - **不要 Inter。** 实测零命中。Geist + Geist Mono 自托管（`main.css` 的 `@font-face`）。
-- **不要通用衬线体**（Times New Roman / Georgia / Garamond / Palatino）。实测零命中 —— 产品界面里衬线体一律不要。
+- **不要通用衬线体**（Times New Roman / Georgia / Garamond / Palatino）。实测零命中 —— 产品界面里衬线体一律不要。**唯一的例外是字标**：DM Serif Display 是品牌自己的脸（字标专用，见 Typography），它不在这个名单里；名单上的是「随手挑一副系统衬线」——那是没想过的字体，不是品牌。
 - **不要纯黑（`#000`）或纯白（`#fff`）做表面与前景。** 实测零命中。纯黑在 OLED 上边缘发硬，纯白在暗底上会发光。
 - **不要霓虹 / 外发光阴影。** 实测零命中。唯一的发光是 `--lamp-glow`（暗色下 `0 0 10px hsl(var(--lamp) / 0.55)`），而它是「下一个」光标的一部分 —— 它不是装饰，它**就是**那个光标。
 - **不要渐变文字。** 实测零命中。`PodListView.vue` 里那一条 `bg-gradient-to-l` 是表格横向溢出的渐隐提示，不是文字。
