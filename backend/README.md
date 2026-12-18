@@ -44,7 +44,7 @@ plus the roles granted to it. The codes are about *Culprit*, not about the
 cluster behind it — the K8s side is already limited by each session's own
 kubeconfig credentials.
 
-- Catalog: `app/domain/value_objects/permissions.py` — the 19 codes that exist.
+- Catalog: `app/domain/value_objects/permissions.py` — the 20 codes that exist.
 - Built-in roles: `admin` (everything), `user` (everything but the admin
   surface), `viewer` (read-only, deliberately **without** `pods.logs` — log
   content is the sensitive half of a cluster read). Seeded on startup; `admin`
@@ -278,6 +278,33 @@ model saw, which is what makes a verbatim quote still match its citation
 badge. Both counts reach the reader (`redacted_count`, `denoised_count`),
 because “we masked 3 things” is a claim you can check and “we mask
 credentials” is not.
+
+## Evidence pack — one offline file
+
+`POST /api/v1/pods/{namespace}/{name}/evidence` returns a **single HTML file**
+(`text/html`, `Content-Disposition: attachment`). One incident, one file: the
+verdict, the resource facts, events, the last 200 log lines, the checker
+findings for that object, an optional AI conclusion, and a data-flow section
+that says which of those went to a model and which did not.
+
+- **No external reference.** No CDN, no remote font, no `<script>` — styles are
+  inline and the font stack is the system one. A report that will not open on
+  an air-gapped laptop is not a report.
+- **Masked before the file is built.** Log lines and the AI answer both go
+  through `log_redact` server-side, and the count lands on the page. The AI
+  text is also masked: it may quote a log line verbatim.
+- **Escaped at every interpolation.** Log lines and model answers are
+  untrusted text, and this is a file someone will open.
+- **Two permission codes.** `evidence.export` gates the export;
+  `pods.logs` decides whether the log section is in it. Holding the first
+  without the second is not a way around the second — the section then says
+  "not included: the caller has no pods.logs permission", not "no logs".
+- **The AI answer is a POST body, not a query string.** It is the one piece of
+  free text; in a URL it would be written to the access log before the masker
+  ever saw it.
+
+It is a POST that mutates nothing: the verb is about where that text travels,
+not about the cluster.
 
 ## Auth plugins
 

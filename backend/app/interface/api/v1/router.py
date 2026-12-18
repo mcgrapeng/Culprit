@@ -10,6 +10,7 @@ from app.interface.api.v1.routes import (
     auth,
     clusters,
     events,
+    evidence,
     favorites,
     logs,
     permissions,
@@ -45,6 +46,7 @@ v1_router.include_router(timeline.router, dependencies=_context_auth)
 v1_router.include_router(logs.router, dependencies=_context_auth)
 v1_router.include_router(aggregate_logs.router, dependencies=_context_auth)
 v1_router.include_router(events.router, dependencies=_context_auth)
+v1_router.include_router(evidence.router, dependencies=_context_auth)
 v1_router.include_router(favorites.router, dependencies=_auth)
 v1_router.include_router(ai.router, dependencies=_context_auth)
 # /permissions/me + /permissions/catalog are readable by any signed-in
