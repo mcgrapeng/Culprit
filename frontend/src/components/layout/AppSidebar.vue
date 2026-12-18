@@ -2,9 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import {
-  LayoutDashboard, Box, Boxes, Globe, ShieldCheck, History, Server, Network, Activity, Star, Settings, Search,
-} from '@lucide/vue'
+import { Settings, Search } from '@lucide/vue'
 import { cn } from '@/lib/utils'
 import { eventsApi } from '@/api/endpoints'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
@@ -12,6 +10,7 @@ import LocaleSwitcher from '@/i18n/LocaleSwitcher.vue'
 import { useClusterStore } from '@/stores/cluster'
 import { useCachedFetch } from '@/composables/useCachedFetch'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
+import { NAV_ENTRIES } from './navigation'
 import { STORAGE_KEYS } from '@/storage-keys'
 import dayjs from '@/utils/dayjs'
 
@@ -156,44 +155,28 @@ useRefreshOnVisible({ refresh: () => refreshEventBadge(true) })
 watch(() => cluster.activeCluster, () => { void refreshEventBadge() })
 watch(() => cluster.activeNamespace, () => { void refreshEventBadge() })
 
-// ponytail: 导航只放「工作面」。AI 模型是配置页，住在设置里（`/ai` 路径不动，
-// 书签不失效），不跟总览 / Pods 这类每天干活的面并排。
-const navItems = computed(() => [
-  { path: '/dashboard', label: t('nav.dashboard'), icon: LayoutDashboard, badge: 0 },
-  { path: '/pods',      label: t('nav.pods'),      icon: Box,        badge: 0 },
-  { path: '/nodes',     label: t('nav.nodes'),     icon: Server,     badge: 0 },
-  // Service 排在节点之后：现场那句「服务怎么不通了」的排查入口。
-  { path: '/services',  label: t('nav.services'),  icon: Network,    badge: 0 },
-  // 工作负载紧跟在 Service 后面：同一个问题的另一半 —— 「服务后面那几个
-  // Pod 是哪个 Deployment 管的、它自己好了没有」。
-  { path: '/workloads', label: t('nav.workloads'), icon: Boxes,      badge: 0 },
-  // 入口与容量：Ingress / PVC / HPA。排在后面 —— 排查路径的第三站
-  // （服务为什么不通 → 工作负载怎么了 → 域名/卷/扩缩容）。
-  { path: '/access',    label: t('nav.access'),    icon: Globe,      badge: 0 },
-  // 检查器：一组确定性规则跑出的发现清单。放在资源之后 —— 它是读完全部
-  // 资源之后问的那个问题（「这些写法有没有毛病」）。
-  { path: '/checks',    label: t('nav.checks'),    icon: ShieldCheck, badge: 0 },
-  // 变更时间线：排查路径的第四站 —— 「昨天还好好的，今天不行了」。
-  // 排在检查器之后、事件之前：它把事件与发布、容器启动对齐到一条轴上。
-  { path: '/timeline',  label: t('nav.timeline'),  icon: History,     badge: 0 },
-  {
-    path: '/events',
-    label: t('nav.events'),
-    icon: Activity,
-    badge: eventBadge.value,
-    // ponytail: 徽标点进去就该是告警。
-    //
-    // 徽标写着「1」，读者点它的心理预期是「带我去看那 1 条」。之前跳转
-    // 到 /events，而那一页默认列 500 条事件（真实集群：498 条 Normal、
-    // 2 条 Warning），告警排在很后面。于是徽标说的是「有 1 条告警」，
-    // 点进去看到的却是一屏调度完成的流水账。
-    //
-    // 没有徽标（没有告警）的时候还是普通的一页 —— 那时候读者要的就是
-    // 全部事件。
-    query: eventBadge.value > 0 ? { type: 'Warning' } : undefined,
-  },
-  { path: '/favorites', label: t('nav.favorites'), icon: Star,       badge: 0 },
-])
+// ponytail: 导航项的唯一清单在 `./navigation` —— 命令面板（⌘K）读的是同一份。
+// 之前两边各自硬编码，侧栏加了 services / workloads / access / checks /
+// timeline，命令面板还停在六项，那些页面在 ⌘K 里搜不到。
+//
+// AI 模型是配置页，住在设置里（`/ai` 路径不动，书签不失效），不跟总览 /
+// Pods 这类每天干活的面并排。
+//
+// 徽标那个筛选是写在这里、不放在 navigation.ts 里的：清单是静态的，
+// 而徽标数是每个渲染周期都在变的运行时值。
+//
+// **徽标点进去就该是告警。**徽标写着「1」，读者点它的心理预期是「带我去
+// 看那 1 条」。之前跳转到 /events，而那一页默认列 500 条事件（真实集群：
+// 498 条 Normal、2 条 Warning），告警排在很后面。于是徽标说的是「有 1 条
+// 告警」，点进去看到的却是一屏调度完成的流水账。没有徽标（没有告警）的
+// 时候还是普通的一页 —— 那时候读者要的就是全部事件。
+const navItems = computed(() => NAV_ENTRIES.filter(e => e.inSidebar).map(e => ({
+  path: e.path,
+  label: t(e.labelKey),
+  icon: e.icon,
+  badge: e.path === '/events' ? eventBadge.value : 0,
+  query: e.path === '/events' && eventBadge.value > 0 ? { type: 'Warning' } : undefined,
+})))
 
 const isActive = (path: string) =>
   route.path === path || route.path.startsWith(path + '/')

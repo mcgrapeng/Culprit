@@ -3,7 +3,7 @@ import type { ListboxRootEmits, ListboxRootProps } from "reka-ui"
 import type { HTMLAttributes } from "vue"
 import { reactiveOmit } from "@vueuse/core"
 import { ListboxRoot, useFilter, useForwardPropsEmits } from "reka-ui"
-import { reactive, ref, watch } from "vue"
+import { nextTick, reactive, ref, watch } from "vue"
 import { cn } from '@/lib/utils'
 import { provideCommandContext } from "."
 
@@ -85,9 +85,29 @@ watch(() => filterState.search, () => {
   filterItems()
 })
 
+/**
+ * 条目变了要重算 —— 不只是搜索词变了。
+ *
+ * 只有 `watch(search)` 那一份的话：先打字、后到的条目（异步拉回来的 Pod）
+ * 从未被计分，`filtered.count` 停在 0 → `<CommandEmpty>` 说「没找到」，
+ * 而列表里明明列着结果。两句话同时出现在一个面板上。
+ *
+ * 批量到一个微任务：一次挂载 20 条不该算 20 遍整张表。
+ */
+let recomputeQueued = false
+function recompute() {
+  if (recomputeQueued) return
+  recomputeQueued = true
+  void nextTick(() => {
+    recomputeQueued = false
+    filterItems()
+  })
+}
+
 provideCommandContext({
   allItems,
   allGroups,
+  recompute,
   filterState,
 })
 </script>

@@ -66,7 +66,14 @@ const permissionDenied = computed(() => errorStatus.value === 403)
 const items = computed(() => data.value?.items ?? [])
 
 async function load() {
-  if (!cluster.activeCluster || !name.value) return
+  // 没有 name（直接敲 `/logs/aggregate`、旧书签、从命令面板进入）时
+  // **不是加载中，是没东西可加载**。之前这里直接 return，而 `loading` 的初值
+  // 是 true —— 页面永久停在「Reading aggregated logs…」，既不报错也不给
+  // 出路。这一页必须先说清「你要看哪个工作负载」，并给一个回列表的入口。
+  if (!cluster.activeCluster || !name.value) {
+    loading.value = false
+    return
+  }
   fetchHandle.rekey(
     `agglogs:${cluster.activeCluster}:${namespace.value}:${kind.value}:${name.value}`,
   )
@@ -88,6 +95,7 @@ watch(() => [name.value, namespace.value, kind.value], () => { void load() }, { 
 
 const subtitle = computed(() => {
   if (permissionDenied.value) return t('aggregatedLogs.subtitleDenied')
+  if (!name.value) return t('aggregatedLogs.needsTarget')
   if (!data.value) return ''
   const parts: string[] = [t('aggregatedLogs.subtitlePods', {
     read: data.value.pods_read, total: data.value.pods_total,
@@ -179,6 +187,17 @@ function back() {
       :description="t('aggregatedLogs.permissionDescription')"
       :hint="t('aggregatedLogs.permissionHint')"
     />
+
+    <!-- 没有目标工作负载（直接敲地址 / 旧书签）：先说清要什么，不是「空日志」。 -->
+    <EmptyState
+      v-else-if="!name"
+      :title="t('aggregatedLogs.needsTargetTitle')"
+      :description="t('aggregatedLogs.needsTarget')"
+    >
+      <template #icon>
+        <ScrollText :size="32" :stroke-width="1.5" class="text-muted-foreground" />
+      </template>
+    </EmptyState>
 
     <ErrorState v-else-if="error && !items.length" :message="error" @retry="load" />
 
