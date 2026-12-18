@@ -24,6 +24,7 @@ import { readApiError, isFetchNetworkError } from '@/lib/apiError'
 import { readItem, writeItem } from '@/lib/safeStorage'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { isComposingEvent } from '@/composables/useKeyboardShortcuts'
+import { applyCollapse, originalFromCollapsed } from '@/domain/services/logDenoise'
 
 /**
  * Docked beside the content instead of floating over it.
@@ -271,6 +272,16 @@ const sentExcerpt = ref('')
  */
 const maskedLines = ref<Record<string, string>>({})
 const redactedCount = ref(0)
+/**
+ * 服务端降噪折掉了哪些行（`[原下标, 次数]`）与共折了几行。
+ *
+ * 服务端折叠了相邻重复行（`log_denoise.py`）—— 模型看到的是折叠后的
+ * `boom  (x3)`，而客户端手里是原始的 500 行。不发回来的话，模型引用的
+ * 那一句就永远匹配不上（`aiCitations.ts` 只认整行精确相等），角标不会
+ * 出现。折叠记录让客户端能重现「模型看到的那份」。
+ */
+const collapsed = ref<[number, number][]>([])
+const denoisedCount = ref(0)
 
 /**
  * 读不到 provider 有两种成因：「还没配」和「没权限读」。
@@ -485,6 +496,8 @@ async function runRequest(): Promise<void> {
   // 上一次的遮蔽信息不属于这一次。
   maskedLines.value = {}
   redactedCount.value = 0
+  collapsed.value = []
+  denoisedCount.value = 0
   const timer = setTimeout(() => controller.abort(), ASK_TIMEOUT_MS)
   loading.value = true
   error.value = ''
@@ -540,6 +553,8 @@ async function runRequest(): Promise<void> {
         if (mine !== answerSeq) return
         maskedLines.value = info.maskedLines
         redactedCount.value = info.redactedCount
+        collapsed.value = info.collapsed ?? []
+        denoisedCount.value = info.denoisedCount ?? 0
       },
     )
     // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。
@@ -710,16 +725,17 @@ const citedExcerpt = computed<string>(() => {
   if (restored.value) return ''
   const text = sentExcerpt.value
   const keys = Object.keys(maskedLines.value)
-  if (!keys.length) return text
   // 模型看到的是**遮蔽后**的那份。不把遮蔽过的行换成它看到的样子，
   // 模型引用的那句就和这里的索引对不上 —— 角标永远不会出现。
   //
   // 行数不变，所以下标仍然就是「发出去的第 N 行」。
-  const lines = text.split('\n')
+  let lines = text.split('\n')
   for (const k of keys) {
     const i = Number(k)
     if (i >= 0 && i < lines.length) lines[i] = maskedLines.value[k]!
   }
+  // 再把重复行按服务端的折叠记录折一遍 —— 模型看到的是折叠后的那份。
+  lines = applyCollapse(lines, collapsed.value)
   return lines.join('\n')
 })
 
@@ -731,16 +747,19 @@ const citedExcerpt = computed<string>(() => {
  * 反向映回原文：读者点「L42」目的是看那个位置的真实内容。
  */
 function originalLineFor(text: string): string {
+  // 折叠过的那一行：把服务端加的 `  (xN)` 标记剥掉就回到原文（折叠时用的
+  // 正是那第一行）。遮蔽的那一行还要再映回原文。
+  const unCollapsed = originalFromCollapsed(text)
   const entries = Object.entries(maskedLines.value)
-  if (!entries.length) return text
+  if (!entries.length) return unCollapsed
   const lines = sentExcerpt.value.split('\n')
   for (const [k, masked] of entries) {
-    if (masked.trim() === text.trim()) {
+    if (masked.trim() === unCollapsed.trim()) {
       const original = lines[Number(k)]
       if (original !== undefined) return original
     }
   }
-  return text
+  return unCollapsed
 }
 </script>
 
@@ -1066,6 +1085,14 @@ function originalLineFor(text: string): string {
               v-if="redactedCount > 0"
               class="text-xs text-muted-foreground tabular-nums"
             >{{ t('ai.redactedNotice', { count: redactedCount }) }}</span>
+            <!--
+              这次折掉了几行重复。与遮蔽数同一条纪律：读者可以核对的数。
+              只在真的折了的时候出现。
+            -->
+            <span
+              v-if="denoisedCount > 0"
+              class="text-xs text-muted-foreground tabular-nums"
+            >{{ t('ai.denoisedNotice', { count: denoisedCount }) }}</span>
             <Button
               variant="ghost"
               size="xs"

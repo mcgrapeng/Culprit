@@ -1009,6 +1009,7 @@ export default {
     // The reader is not asking "do you mask" — they are asking "what did you
     // mask". The number is the thing they can check on the spot.
     redactedNotice: '{count} suspected credentials masked',
+    denoisedNotice: '{count} repeated log lines folded',
     answerCopy: 'Copy',
     answerCopied: 'Copied',
     // The exit next to a restored answer. After a stray Esc the answer is

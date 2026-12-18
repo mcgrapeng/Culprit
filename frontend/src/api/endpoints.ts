@@ -490,7 +490,12 @@ export const aiApi = {
     // 文本）。行号是引用角标的坐标系，而模型引用的是**遮蔽后**的那一行 ——
     // 不发回来的话，带凭据的日志行永远得不到角标，而那恰好是生产环境里
     // 最需要定位的行。
-    onEvidence?: (info: { redactedCount: number; maskedLines: Record<string, string> }) => void,
+    onEvidence?: (info: {
+      redactedCount: number
+      maskedLines: Record<string, string>
+      denoisedCount: number
+      collapsed: [number, number][]
+    }) => void,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -532,10 +537,14 @@ export const aiApi = {
         const info = JSON.parse(frame.data) as {
           redacted_count?: number
           masked_lines?: Record<string, string>
+          denoised_count?: number
+          collapsed?: [number, number][]
         }
         onEvidence?.({
           redactedCount: info.redacted_count ?? 0,
           maskedLines: info.masked_lines ?? {},
+          denoisedCount: info.denoised_count ?? 0,
+          collapsed: info.collapsed ?? [],
         })
       } else if (frame.event === 'error') {
         const { detail } = JSON.parse(frame.data) as { detail: string }
