@@ -465,6 +465,8 @@ export default {
     permissionTitle: '没有权限查看日志',
     permissionDescription: '这个账号缺少 pods.logs 权限。',
     permissionHint: '请管理员在角色里授予 pods.logs。',
+    needsTargetTitle: '没有选定工作负载',
+    needsTarget: '这一页聚合一个工作负载的日志。从工作负载列表进去 —— 或者点那一行里的聚合日志。',
   },
   timeline: {
     subtitleTotal: '{total} 条变更',

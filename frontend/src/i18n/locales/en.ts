@@ -439,6 +439,8 @@ export default {
     permissionTitle: 'No permission to read logs',
     permissionDescription: 'This account lacks the pods.logs permission.',
     permissionHint: 'Ask an admin to grant pods.logs in a role.',
+    needsTargetTitle: 'No workload selected',
+    needsTarget: 'This page aggregates one workload\'s logs. Pick it from the workloads list — or follow a link from a workload.',
   },
   timeline: {
     subtitleTotal: '{total} changes',
