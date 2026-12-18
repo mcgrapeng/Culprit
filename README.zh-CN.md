@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme-header-dark.svg">
-    <img src="assets/readme-header-light.svg" alt="Culprit —— 指名道姓，告诉你为什么的 Kubernetes 控制台。" width="640">
+    <img src="assets/readme-header-light.svg" alt="Culprit —— 指名道姓。" width="640">
   </picture>
 </p>
 
@@ -318,7 +318,7 @@ Culprit/
 │   │   ├── i18n/              en-US · zh-CN
 │   │   └── api/               axios 端点 + 生成的 OpenAPI 类型
 │   └── e2e/                   Playwright —— mock 界面的规格 + 真实后端的规格
-├── assets/                    品牌 SVG（生成）· README 截图
+├── assets/                    品牌 SVG（生成）· 品牌字体 · README 截图
 ├── scripts/                   start.sh · up.sh · gen-brand-assets.py
 ├── Dockerfile · docker-compose.yml · DEPLOY.md
 ├── DESIGN.md · PRODUCT.md     设计系统与产品定位
@@ -345,3 +345,5 @@ Culprit 与 The Linux Foundation、Mirantis、k9s 项目以及本文提到的任
 ## 许可
 
 Apache License 2.0，见 [LICENSE](LICENSE)。
+
+`assets/fonts/` 里的两款品牌字体是独立作品，按 SIL Open Font License 1.1 授权：[DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt) 与 [Kaushan Script](assets/fonts/OFL-KaushanScript.txt)。它们只用来把字标和标语画成轮廓，SVG 本身不依赖任何字体。

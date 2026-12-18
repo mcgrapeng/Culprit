@@ -10,10 +10,17 @@ withDefaults(defineProps<{ size?: number | string }>(), { size: 24 })
     The ring is `currentColor`, so it follows the theme (both call sites wrap
     it in `text-foreground`); the cell is the one vermillion thing in the
     interface, in either theme.
-    The geometry is the 256-unit construction in scripts/gen-brand-assets.py
-    (MARK_VB / RING_R / RING_W / CUT_X / CELL): the path below is that
-    script's `ring_path()` verbatim, and /public/logo.svg (the favicon) is
-    the same mark on a plate.
+
+    This is the **functional tier** of the mark, and it is flat on purpose:
+    the ring is `currentColor`, so it follows the theme for free, and the app
+    chrome keeps its hues for status (DESIGN.md's Signal Rule) — a coloured
+    ring here would spend them. The **brand tier** — the same C and the same
+    cell, painted with the brand sweep — is what the README header and the
+    lockup use. It is not a small-size fallback: the sweep reads at 26px
+    too. Both tiers come from the 256-unit construction in
+    scripts/gen-brand-assets.py (MARK_VB / RING_R / RING_W / CUT_X / CELL):
+    the path below is that script's `ring_path()` verbatim, and
+    /public/logo.svg (the favicon) is the same flat mark on a plate.
   -->
   <svg
     xmlns="http://www.w3.org/2000/svg"
