@@ -465,6 +465,8 @@ export default {
     permissionTitle: '没有权限查看日志',
     permissionDescription: '这个账号缺少 pods.logs 权限。',
     permissionHint: '请管理员在角色里授予 pods.logs。',
+    needsTargetTitle: '没有选定工作负载',
+    needsTarget: '这一页聚合一个工作负载的日志。从工作负载列表进去 —— 或者点那一行里的聚合日志。',
   },
   timeline: {
     subtitleTotal: '{total} 条变更',
@@ -1432,13 +1434,11 @@ export default {
       openPalette: '打开命令面板',
       quickNav: '快速跳转：先按 g，再按 d 总览 / p Pod / n 节点 / e 事件 / f 收藏夹',
       showPanel: '显示快捷键面板',
-      openAi: '打开 AI 助手',
       searchNative: 'LogViewer 搜索（保留原生行为）',
       logPanelScope: '仅在日志面板内生效',
     },
     actions: {
       refresh: '刷新当前页面',
-      ai: '打开 AI 助手',
       jumpToPod: '跳到 Pod',
       shortcuts: '显示快捷键面板',
     },

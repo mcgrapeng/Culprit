@@ -439,6 +439,8 @@ export default {
     permissionTitle: 'No permission to read logs',
     permissionDescription: 'This account lacks the pods.logs permission.',
     permissionHint: 'Ask an admin to grant pods.logs in a role.',
+    needsTargetTitle: 'No workload selected',
+    needsTarget: 'This page aggregates one workload\'s logs. Pick it from the workloads list — or follow a link from a workload.',
   },
   timeline: {
     subtitleTotal: '{total} changes',
@@ -1422,13 +1424,11 @@ export default {
       openPalette: 'Open the command palette',
       quickNav: 'Quick jump — press g, then d overview / p pods / n nodes / e events / f favorites',
       showPanel: 'Show the shortcuts panel',
-      openAi: 'Open the AI assistant',
       searchNative: 'Search (browser default)',
       logPanelScope: 'Only inside the log panel',
     },
     actions: {
       refresh: 'Refresh the current page',
-      ai: 'Open AI assistant',
       jumpToPod: 'Jump to a pod',
       shortcuts: 'Show the shortcuts panel',
     },

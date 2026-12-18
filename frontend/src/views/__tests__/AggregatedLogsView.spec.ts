@@ -150,4 +150,25 @@ describe('AggregatedLogsView', () => {
     expect(w.text()).toContain('没有权限查看日志')
     expect(w.text()).toContain('pods.logs')
   })
+
+  it('says what it needs when opened without a workload (no ?name)', async () => {
+    // 直接敲 `/logs/aggregate`、旧书签、从命令面板进入：这一页聚合的是
+    // **一个**工作负载的日志，没名字就没有可显示的东西。
+    //
+    // 之前 `load()` 在 `!name` 时直接 return，而 `loading` 的初值是 true ——
+    // 页面永久停在「正在读取聚合日志…」，不报错、不说要什么、也没出口。
+    routeRef.query = {}
+    const w = await mountView()
+    expect(aggregate, '没有目标时不该发请求').not.toHaveBeenCalled()
+    expect(w.text(), '停在「正在读取」上').not.toContain('正在读取聚合日志')
+    expect(w.text()).toContain('没有选定工作负载')
+    expect(w.text()).toContain('工作负载')
+    // 不能说「没有日志」—— 那是另一回事（读了，但确实没日志）。
+    expect(w.text()).not.toContain('没有日志')
+    // 刷新按钮不能一直转：`loading` 的初值是 true，不复位的话它永远
+    // 停在 aria-busy 上（按钮带着 spinner）。
+    const refresh = w.findAll('button').find(b => (b.attributes('aria-label') ?? '').includes('刷新'))
+    expect(refresh, '找不到刷新按钮').toBeTruthy()
+    expect(refresh!.attributes('aria-busy'), '按钮还停在加载态').toBeUndefined()
+  })
 })
