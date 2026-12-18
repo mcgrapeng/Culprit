@@ -229,6 +229,15 @@ class Workload:
     images: tuple[str, ...] = ()
     age_seconds: int | None = None
     created_at: str | None = None
+    # ReplicaSet 的 `deployment.kubernetes.io/revision` 注解 —— Deployment
+    # 的第几版。`None` = 没读到这个注解（手工建的 RS 没有它），不是 0：
+    # 把读不到当成 rev 0 会让一条轴出现一个不存在的「第 0 版发布」。
+    # 只有 ReplicaSet 有这一项，其它三个 kind 恒为 None。
+    revision: int | None = None
+    # 它的属主（ReplicaSet 的属主是 Deployment）。时间线要能说「这一版是
+    # 哪个 Deployment 的」，判定不需要它，所以可选。
+    owner_kind: str | None = None
+    owner_name: str | None = None
     labels: dict[str, str] = field(default_factory=dict)
     cluster: str = ""
 

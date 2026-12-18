@@ -61,6 +61,7 @@ from app.application.dto.ai import (
     AIProviderIn,
     AIProviderOut,
 )
+from app.application.dto.timeline import TimelineFactOut, TimelineOut
 
 __all__ = [
     "ClusterOut",
@@ -96,4 +97,6 @@ __all__ = [
     "RoleOut",
     "UserAssignmentIn",
     "UserOut",
+    "TimelineFactOut",
+    "TimelineOut",
 ]
