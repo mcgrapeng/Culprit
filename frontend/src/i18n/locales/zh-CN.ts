@@ -459,6 +459,7 @@ export default {
     unreadableTitle: '{n} 个 Pod 的日志读不到',
     skippedTitle: '{n} 个 Pod 超过上限被跳过',
     selectorUnreadable: '没读到这个工作负载的 selector —— 无从得知它有哪些 Pod，不能说它没有 Pod。',
+    redactedNotice: '已遮蔽 {count} 处疑似凭据',
     emptyTitle: '没有日志',
     emptyDescription: '这个工作负载的 Pod 没有可读的日志行。',
     permissionTitle: '没有权限查看日志',

@@ -201,6 +201,67 @@ class TestGatherPods:
         assert out.truncated is True
 
 
+class TestRedactionOnTheAggregateAxis:
+    """聚合是一条新的日志出口 —— 不得绕开 `log_redact` 那一份实现。"""
+
+    async def test_a_credential_never_reaches_the_axis(self):
+        pods = [_pod("web-1")]
+
+        async def read_one(pod):
+            return [_entry("password=hunter2")]
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert "hunter2" not in out.lines[0].content
+        assert "password=***" in out.lines[0].content
+
+    async def test_the_count_is_reported(self):
+        pods = [_pod("web-1")]
+
+        async def read_one(pod):
+            return [
+                _entry("api_key=sk-secret-1234567890"),
+                _entry("Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc"),
+            ]
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert out.redacted_count >= 2
+
+    async def test_redaction_preserves_the_line_count(self):
+        """遮蔽只在行内发生 —— 行数是读者看到的行数。"""
+        pods = [_pod("web-1")]
+
+        async def read_one(pod):
+            return [_entry("password=a"), _entry("ok"), _entry("token=b")]
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert len(out.lines) == 3
+        assert out.total == 3
+
+    async def test_a_clean_line_has_no_count(self):
+        pods = [_pod("web-1")]
+
+        async def read_one(pod):
+            return [_entry("listening on :8080")]
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert out.redacted_count == 0
+        assert out.lines[0].content == "listening on :8080"
+
+    async def test_a_pem_block_is_masked_across_lines(self):
+        """私钥块跨行 —— 逐行蔽会漏掉 BEGIN 之后那些行。"""
+        pods = [_pod("web-1")]
+
+        async def read_one(pod):
+            return [
+                _entry("-----BEGIN RSA PRIVATE KEY-----"),
+                _entry("MIIEowIBAAKCAQEA"),
+                _entry("-----END RSA PRIVATE KEY-----"),
+            ]
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert all("MIIEowIBAAKCAQEA" not in l.content for l in out.lines)
+
+
 async def _tick():
     """Yield to the loop once —— 让并发窗口真的能重叠。"""
     import asyncio

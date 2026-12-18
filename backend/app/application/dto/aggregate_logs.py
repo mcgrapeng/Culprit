@@ -39,6 +39,9 @@ class AggregatedLogsOut(BaseModel):
 
     total: int
     truncated: bool = False
+    #: 服务端遮蔽了几处疑似凭据。与 AI 证据那条路同一个数：聚合是一条新的
+    #: 日志出口，遮蔽必须在这一层做（`log_redact.py` 是唯一实现）。
+    redacted_count: int = 0
     selector_readable: bool = True
     pods_total: int = 0
     pods_read: int = 0

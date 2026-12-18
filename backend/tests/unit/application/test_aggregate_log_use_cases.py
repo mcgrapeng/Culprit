@@ -162,6 +162,32 @@ class TestUnreadable:
         assert out.total == 0
 
 
+class TestRedactionOnTheAggregatePath:
+    """聚合日志不得绕开服务端脱敏（约束的硬要求）。"""
+
+    async def test_a_credential_is_masked_before_it_reaches_the_caller(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("password=hunter2")]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web")
+        assert "hunter2" not in out.items[0].content
+        assert out.redacted_count >= 1
+
+    async def test_a_clean_workload_reports_zero(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("listening on :8080")]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web")
+        assert out.redacted_count == 0
+        assert out.items[0].content == "listening on :8080"
+
+
 class TestTailPerPod:
     async def test_tail_lines_is_passed_per_pod(self):
         """tail 是按 Pod 的 —— 与 kubectl logs --all-containers --tail=N 同口径。"""

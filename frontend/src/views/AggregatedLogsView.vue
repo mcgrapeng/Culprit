@@ -101,6 +101,10 @@ const subtitle = computed(() => {
   if (data.value.truncated) {
     parts.push(t('aggregatedLogs.subtitleTruncated', { shown: items.value.length }))
   }
+  // 蔽了几处是一个可核对的数 —— 只在真的蔽了时出现。
+  if (data.value.redacted_count > 0) {
+    parts.push(t('aggregatedLogs.redactedNotice', { count: data.value.redacted_count }))
+  }
   return parts.join(' · ')
 })
 
