@@ -470,6 +470,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/logs/aggregate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Aggregate Logs
+         * @description One workload's logs, merged into a single time-ordered axis.
+         *
+         *     Each line carries `pod` and `container`, because that attribution is the
+         *     whole point: "why is this service failing" is usually answered by a line
+         *     from a *different* replica than the one you were reading.
+         *
+         *     `tail_lines` is per Pod — the same convention as
+         *     `kubectl logs --all-containers --tail=N`. Truncating the merged axis
+         *     instead would let a chatty replica evict a quiet one, and the quiet
+         *     container's lines would silently disappear.
+         *
+         *     Four Pod counts are returned together: `pods_total`, `pods_read`,
+         *     `unreadable_pods` (read failed — that is not "no logs"), `skipped_pods`
+         *     (over the cap and therefore never read).
+         *
+         *     Permission is `pods.logs`: aggregated logs are still logs.
+         */
+        get: operations["aggregate_logs_api_v1_logs_aggregate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -1095,6 +1130,76 @@ export interface components {
             };
             /** Api Key Masked */
             api_key_masked: string;
+        };
+        /**
+         * AggregatedLineOut
+         * @description 一条带归属的日志行。
+         *
+         *     `pod` 是它与普通 `/pods/{ns}/{name}/logs` 那条路的区别 —— 没有它，
+         *     多副本的行拼在一起就没有主人。
+         */
+        AggregatedLineOut: {
+            /** Timestamp */
+            timestamp: string;
+            /** Content */
+            content: string;
+            /** Pod */
+            pod: string;
+            /** Container */
+            container: string;
+            /**
+             * Severity
+             * @default unknown
+             */
+            severity: string;
+        };
+        /**
+         * AggregatedLogsOut
+         * @description `GET /logs/aggregate` 的响应。
+         *
+         *     ## 四个 Pod 计数必须一起看
+         *
+         *     - `pods_total`：selector 选中了几个 Pod；
+         *     - `pods_read`：真读到了几个（哪怕它是 0 行日志 —— 那也是一个读到的
+         *       空结果）；
+         *     - `unreadable_pods`：读失败的那些。**读不到 ≠ 没有日志** —— 一个只
+         *       读了 2 个副本的轴不可以说「整个工作负载只在这两个副本上说话」；
+         *     - `skipped_pods`：超过上限被跳过的那些（没读，不是读不到）。
+         *
+         *     `selector_readable` 是另一档：False = 没读到这个工作负载的 selector，
+         *     于是根本无从得知它有哪些 Pod。那与「它选不中任何 Pod」是两个事实。
+         *
+         *     `total` 是截断**前**的条数，`truncated` 说这次是不是被截了。
+         */
+        AggregatedLogsOut: {
+            /** Total */
+            total: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Selector Readable
+             * @default true
+             */
+            selector_readable: boolean;
+            /**
+             * Pods Total
+             * @default 0
+             */
+            pods_total: number;
+            /**
+             * Pods Read
+             * @default 0
+             */
+            pods_read: number;
+            /** Unreadable Pods */
+            unreadable_pods?: string[];
+            /** Skipped Pods */
+            skipped_pods?: string[];
+            /** Items */
+            items?: components["schemas"]["AggregatedLineOut"][];
         };
         /**
          * ChecksOut
@@ -2867,6 +2972,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    aggregate_logs_api_v1_logs_aggregate_get: {
+        parameters: {
+            query: {
+                namespace: string;
+                name: string;
+                /** @description Deployment|StatefulSet|DaemonSet|ReplicaSet */
+                kind?: string;
+                context?: string | null;
+                /** @description only this container name (across all matched Pods) */
+                container?: string | null;
+                tail_lines?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AggregatedLogsOut"];
                 };
             };
             /** @description Validation Error */

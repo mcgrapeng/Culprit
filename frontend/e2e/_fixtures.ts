@@ -520,6 +520,22 @@ export async function installApiMocks(page: Page) {
     }) }),
   )
 
+  // ── 聚合日志 ─────────────────────────────────────────────────────
+  await page.route((url) => new URL(url).pathname === '/api/v1/logs/aggregate',
+    (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        total: 2, truncated: false, selector_readable: true,
+        pods_total: 2, pods_read: 2,
+        unreadable_pods: [], skipped_pods: [],
+        items: [
+          { timestamp: '2026-01-01T00:00:01Z', content: 'error from replica two',
+            pod: 'webapp-002', container: 'app', severity: 'error' },
+          { timestamp: '2026-01-01T00:00:02Z', content: 'ok from replica one',
+            pod: 'webapp-001', container: 'app', severity: 'info' },
+        ],
+      }) }),
+  )
+
   // ── AI analyze (streamed) ───────────────────────────────────────────────
   // analyze 现在走 SSE（analyzeStream）：mock 必须说同一种语言，否则
   // 读不到 done 帧，loading 永远不结束（同截图流程踩过的坑）。
