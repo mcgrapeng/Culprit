@@ -387,6 +387,41 @@ export const favoritesApi = {
   remove: (id: number) => http.delete(`/favorites/${id}`),
 }
 
+/**
+ * 证据包导出 —— 一次排查的现场，一个能离线打开的 HTML 文件。
+ *
+ * 返回的不是 JSON，是**整份文件的文本**（响应是 `text/html`）。所以这里
+ * 用 `responseType: 'text'` 拿原文，并在浏览器里包成 Blob 下载 —— 服务端
+ * 的 `Content-Disposition` 在 XHR 里拿不到（跨域/同源都一样，浏览器不
+ * 暴露它），文件名就按同样的规则在本地拼。
+ *
+ * `aiAnswer` 走请求体而不是 query：那段文字会被服务端脱敏后写进报告，
+ * 放进 URL 就等于先把它写进了访问日志。
+ */
+export const evidenceApi = {
+  exportPod: (
+    cluster: string | null | undefined,
+    namespace: string,
+    name: string,
+    opts?: { aiAnswer?: string; aiModel?: string; aiEndpoint?: string },
+  ) =>
+    http.post<string>(
+      `/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/evidence`,
+      {
+        ai_answer: opts?.aiAnswer ?? '',
+        ai_model: opts?.aiModel ?? '',
+        ai_endpoint: opts?.aiEndpoint ?? '',
+      },
+      {
+        params: { context: cluster || undefined },
+        responseType: 'text',
+        // 组装 + 读集群 + 读日志要时间；别在 30s 把一份正在生成的报告
+        // 掐断（它不会成功重试，只会让用户以为导出坏了）。
+        timeout: 120_000,
+      },
+    ).then((r) => r.data),
+}
+
 export const aiApi = {
   listProviders: () => http.get<AIProviderOut[]>('/ai/providers').then((r) => r.data),
   addProvider: (p: AIProviderIn) => http.post<AIProviderOut>('/ai/providers', p).then((r) => r.data),

@@ -882,6 +882,10 @@ export default {
     },
   },
   pod: {
+    exportEvidence: 'Export evidence pack',
+    evidenceExported: 'Evidence pack exported',
+    evidenceFailed: 'Could not export the evidence pack',
+    evidenceNeedsPermission: 'Missing permission: {permission}',
     backToPods: 'Back to Pods',
     notFoundTitle: 'This pod does not exist or was deleted',
     notFoundMessage: 'It may have been removed, or rebuilt — a ReplicaSet rollout changes the hash in the name.',

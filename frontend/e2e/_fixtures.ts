@@ -296,6 +296,22 @@ export async function installApiMocks(page: Page) {
     }),
   )
 
+  // ── Evidence pack export ────────────────────────────────────────────────
+  // 导出证据包：服务端回一份 HTML 文件（text/html，不是 JSON）。这里给一份
+  // 最小但结构完整的，按钮点下去能看到「下载」发生。
+  await page.route((url) => {
+    const u = new URL(url)
+    return u.pathname === '/api/v1/pods/default/webapp-001/evidence'
+  }, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!DOCTYPE html><html><head><meta charset="utf-8">'
+        + '<title>Culprit evidence — Pod default/webapp-001</title></head>'
+        + '<body><h1>Culprit evidence</h1></body></html>',
+    }),
+  )
+
   // ── Pod history logs ────────────────────────────────────────────────────
   // Match by URL pathname + accept any query string. Playwright regex anchors
   // are subtle; using a function filter is unambiguous.

@@ -522,6 +522,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/pods/{namespace}/{name}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Evidence
+         * @description 导出一次排查的现场 —— 单文件、离线可开、导出前脱敏。
+         *
+         *     返回的是完整 HTML 文档。没有外链（无 CDN、无外部字体、无 `<script>`），
+         *     导出时间与数据流向写在页面上，日志与 AI 结论都在服务端过遮蔽。
+         *
+         *     日志那一节取决于调用者是否有 `pods.logs`：没有的话那一节写明「未包含：
+         *     调用者没有 pods.logs 权限」，而不是渲染成「没有日志」。
+         */
+        post: operations["export_evidence_api_v1_pods__namespace___name__evidence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/favorites": {
         parameters: {
             query?: never;
@@ -981,6 +1007,11 @@ export interface components {
              * @default 0
              */
             redacted_count: number;
+            /**
+             * Denoised Count
+             * @default 0
+             */
+            denoised_count: number;
         };
         /**
          * AIContextOut
@@ -1332,6 +1363,27 @@ export interface components {
             first_seen?: string | null;
             /** Last Seen */
             last_seen?: string | null;
+        };
+        /**
+         * EvidenceIn
+         * @description 导出请求体 —— 只有那段可选 AI 结论是自由文本，其余都在路径/查询里。
+         */
+        EvidenceIn: {
+            /**
+             * Ai Answer
+             * @default
+             */
+            ai_answer: string;
+            /**
+             * Ai Model
+             * @default
+             */
+            ai_model: string;
+            /**
+             * Ai Endpoint
+             * @default
+             */
+            ai_endpoint: string;
         };
         /** FavoriteCreate */
         FavoriteCreate: {
@@ -3045,6 +3097,43 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EventOut"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_evidence_api_v1_pods__namespace___name__evidence_post: {
+        parameters: {
+            query?: {
+                /** @description cluster context */
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                namespace: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EvidenceIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
