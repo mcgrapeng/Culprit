@@ -2,9 +2,9 @@
 import { computed, onMounted, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, RefreshCw, Bot, Clock, Star, Search } from '@lucide/vue'
+import { ArrowLeft, RefreshCw, Bot, Clock, Star, Search, Download } from '@lucide/vue'
 import { toast } from 'vue-sonner'
-import { podsApi, eventsApi, favoritesApi } from '@/api/endpoints'
+import { podsApi, eventsApi, favoritesApi, evidenceApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useRelativeTime } from '@/composables/useRelativeTime'
 import { usePodLogs } from '@/composables/usePodLogs'
@@ -25,6 +25,7 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ReasonChip from '@/components/common/ReasonChip.vue'
 import { readApiError } from '@/lib/apiError'
+import { downloadTextFile, evidenceFilename } from '@/lib/download'
 import { shortenMiddle, workloadPrefix } from '@/lib/podName'
 import { cn, formatNumber } from '@/lib/utils'
 import { containerDotClass, containerTone } from '@/lib/container'
@@ -241,6 +242,42 @@ const logPreviousInstance = ref(false)
 // 之前这里是独立的一套 analyze/loading/result 三件套加一个自己的抽屉，
 // 于是「AI 会思考」这件事在两个地方各长了一套实现，而全局入口根本不存在。
 const ai = useAiStore()
+
+/**
+ * 导出证据包 —— 一次排查的现场，一个能离线打开的 HTML 文件。
+ *
+ * 导出的是**服务端生成的那一份**：日志由服务端读、遮蔽也在服务端做
+ * （浏览器这边改不了自己收到的那份，所以它说了不算）。这里只把那段
+ * 可选的 AI 结论带上 —— 屏幕上刚问出来的那一段，不是另生成一份。
+ *
+ * 没有 AI 结论也可以导：那报告里就只有集群原文。
+ */
+const exporting = ref(false)
+
+async function exportEvidence() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const html = await evidenceApi.exportPod(
+      cluster.activeCluster, namespace.value, name.value,
+      {
+        aiAnswer: ai.lastAnswer,
+        aiModel: ai.lastAnswerModel,
+      },
+    )
+    downloadTextFile(evidenceFilename(namespace.value, name.value), html)
+    toast.success(t('pod.evidenceExported'))
+  } catch (e) {
+    const { status, message, permission } = readApiError(e)
+    toast.error(
+      permission
+        ? t('pod.evidenceNeedsPermission', { permission })
+        : message ?? (status ? `HTTP ${status}` : t('pod.evidenceFailed')),
+    )
+  } finally {
+    exporting.value = false
+  }
+}
 
 function openAIAnalyzer() {
   // 选中了行就分析选中行 —— 「我就想问这几行」是最直接的分析范围。
@@ -818,6 +855,20 @@ function searchByName() {
       >
         <template #icon>
           <Bot :size="14" :stroke-width="1.75" />
+        </template>
+      </Button>
+      <!--
+        导出证据包。与「问 AI」并排：两者都是「把这份现场带走」的动作 ——
+        一个是发出去问，一个是存下来给别人看。
+      -->
+      <Button
+        variant="ghost" size="xs" class="touch-target-y min-w-11"
+        :loading="exporting"
+        :aria-label="t('pod.exportEvidence')"
+        @click="exportEvidence"
+      >
+        <template #icon>
+          <Download :size="14" :stroke-width="1.75" />
         </template>
       </Button>
       </div>

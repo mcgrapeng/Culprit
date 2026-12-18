@@ -441,6 +441,8 @@ function flushDeltas(mine: number): void {
   if (!deltaBuffer) return
   result.value += deltaBuffer
   deltaBuffer = ''
+  // 导出按钮在别处读 store 里的这一份 —— 它必须与屏幕上的答案一致。
+  ai.setLastAnswer(result.value, answerModel.value)
 }
 
 function onDelta(text: string, mine: number): void {
@@ -466,6 +468,7 @@ async function submit(): Promise<void> {
   result.value = ''
   answerModel.value = ''
   elapsedMs.value = null
+  ai.setLastAnswer('', '')
   await runRequest()
 }
 
@@ -533,6 +536,7 @@ async function runRequest(): Promise<void> {
       result.value = res.answer
       answerModel.value = res.model
       elapsedMs.value = Date.now() - started
+      ai.setLastAnswer(result.value, answerModel.value)
       return
     }
     await aiApi.analyzeStream(
@@ -562,6 +566,7 @@ async function runRequest(): Promise<void> {
     if (mine !== answerSeq) return
     answerModel.value = p.model
     elapsedMs.value = Date.now() - started
+    ai.setLastAnswer(result.value, answerModel.value)
   } catch (e: any) {
     if (mine !== answerSeq) return
     // fetch 断掉是 AbortError，axios 断掉是 CanceledError —— 同一个动作。

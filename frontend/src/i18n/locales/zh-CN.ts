@@ -904,6 +904,10 @@ export default {
     },
   },
   pod: {
+    exportEvidence: '导出证据包',
+    evidenceExported: '证据包已导出',
+    evidenceFailed: '导出证据包失败',
+    evidenceNeedsPermission: '没有权限：{permission}',
     backToPods: '返回 Pod 列表',
     notFoundTitle: 'Pod 不存在或已被删除',
     notFoundMessage: '它可能已经被删掉，或者被重建了 —— ReplicaSet 滚动会换掉名字里的哈希后缀。',
