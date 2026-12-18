@@ -185,6 +185,7 @@ class AIUseCases:
             input_tokens=result.input_tokens,
             output_tokens=result.output_tokens,
             redacted_count=evidence.redacted_count,
+            denoised_count=evidence.denoised_count,
         )
 
     @staticmethod
@@ -194,16 +195,21 @@ class AIUseCases:
     def prepare_evidence(
         self, log_lines: list[str], context: str = "",
     ) -> PreparedEvidence:
-        """遮蔽要发出去的那份证据。
+        """遮蔽 + 降噪要发出去的那份证据。
 
         **这里是把关的那一道门。** 遮蔽必须在服务端发生：日志片段是浏览器
         读出来再 POST 上来的，客户端能改 —— 只在界面上做的话，任何一个绕过
         界面的客户端都能把明文凭据送给模型。
 
-        路由也调它一次，为的是在流开始前把「遮蔽了几处」告诉读者（见
-        `routes/ai.py` 的 `evidence` 帧）—— 幂等，所以调两次不会翻倍。
+        降噪也在服务端：折叠重复行这个决定不该由浏览器说了算（它可以让服务
+        端少发或者多大发），而且折叠后的坐标映射必须与遮蔽后的文本是同一份
+        来源。遮蔽**先**做，所以折叠判定是在模型看得到的那份上做的。
+
+        路由也调它一次，为的是在流开始前把「遮蔽了几处、折了几行、折了哪些」
+        告诉读者（见 `routes/ai.py` 的 `evidence` 帧）—— 幂等，所以调两次不
+        会翻倍。
         """
-        return prepare_evidence(log_lines, context)
+        return prepare_evidence(log_lines, context, denoise=True)
 
     async def check_analyze(self, provider_id: int) -> AIProviderConfig:
         """Validate the provider BEFORE the stream starts.
