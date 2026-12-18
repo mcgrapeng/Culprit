@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Generate Culprit's brand SVGs from one shared construction.
 
-Every asset draws the SAME mark the app renders (`LogoMark.vue`): a C-shaped
-ring with one square cell sitting in its aperture. The ring is the console;
-the cell is the one object in it that stands out — the culprit, and the only
-vermillion thing in the system. Flat fills: no gradients, no glow, no strokes.
+The mark has **one geometry and two tiers**:
 
-Text is drawn as paths via the self-hosted Geist variable font, so the SVGs
-render identically everywhere — GitHub sanitises repo-served SVG and will not
-load an external font, so a `font-family` stack would silently fall back to
-whatever the viewer's machine has.
+- The **functional mark** is flat: the C is a single fill, the cell a single
+  vermillion square. That is what the app renders (`LogoMark.vue`) and what
+  the favicon uses. The ring is `currentColor` there, so it follows the
+  theme, and the app chrome keeps its hues for status.
+- The **brand mark** is the same C and the same cell, painted with the brand
+  sweep. That is what the README header and the lockup use.
+
+Text is drawn as paths, never as `<text>` with a font stack: GitHub
+sanitises repo-served SVG and will not load an external font, so a
+`font-family` stack would silently fall back to whatever the viewer's
+machine has. The wordmark and the tagline come from the two OFL faces in
+`assets/fonts/`; the app's own Geist face stays where it is.
 
     python3 scripts/gen-brand-assets.py            # writes assets/*.svg
     python3 scripts/gen-brand-assets.py --check    # exits 1 if out of date
@@ -25,23 +30,26 @@ from pathlib import Path
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont
 
 ROOT = Path(__file__).resolve().parent.parent
-FONTS = ROOT / "frontend" / "public" / "fonts"
+BRAND_FONTS = ROOT / "assets" / "fonts"
 OUT = ROOT / "assets"
 
 # The app's palette (DESIGN.md → Colors).
 INK = "#0B0E13"        # cockpit-dark      — page ground, and the mark on light surfaces
-DIM = "#A6ADB9"        # cockpit-ink-dim   — secondary text on dark
-DAY_DIM = "#4E4E56"    # daylight-ink-dim  — secondary text on light
 
-# The brand palette — brand surfaces only (mark, lockup, README header). Ink,
-# paper, one vermillion. The app UI keeps DESIGN.md's signal colours.
+# The brand palette — brand surfaces only (README header, lockup). Ink, paper,
+# one vermillion, and the sweep the brand mark is painted with. The app UI
+# keeps DESIGN.md's signal colours.
 PAPER = "#F4F1EA"      # the paper — the mark and text on dark surfaces
 RED = "#E5482C"        # the cell — the only accent
 EDGE = "#3E4042"       # PAPER at 22% over INK, as a flat fill: a tile's
                        # hairline without a stroke
+
+# The sweep: the vermillion the cell wears, carried on to magenta, violet and
+# blue. One set of stops for both plates — on paper the lightest step is
+# 3.5:1 and on ink 4.9:1. That is graphic, not body copy.
+SWEEP = ("#E5482C", "#E0407F", "#9B4DFF", "#3A78FF")
 
 # ── the mark, as the app draws it ────────────────────────────────────────────
 # A 256-unit box (the same numbers LogoMark.vue carries, so the two cannot
@@ -49,6 +57,8 @@ EDGE = "#3E4042"       # PAPER at 22% over INK, as a flat fill: a tile's
 # right of centre. Cell: 64×64, its left edge on that face, its right edge on
 # the ring's outer extent, centred on the horizontal axis. The mark's bounding
 # box is 224×224 and centred in the box — 6.25% clear space on every side.
+#
+# This geometry is shared by both tiers. Only the paint differs.
 MARK_VB = 256.0
 M = MARK_VB / 2         # centre
 RING_R = 112.0          # outer radius
@@ -79,12 +89,16 @@ def ring_path() -> str:
 RING_D = ring_path()
 
 
-def mark_group(cx: float, cy: float, size: float, *, ring: str, cell: str = RED) -> str:
-    """The mark as an SVG <g>, scaled so the 256-unit box becomes `size`."""
+def mark_group(cx: float, cy: float, size: float, *, fill: str, cell: str = RED) -> str:
+    """The mark as an SVG <g>, scaled so the 256-unit box becomes `size`.
+
+    `fill` is either a colour (the functional mark) or a `url(#id)` (the brand
+    mark, painted with the sweep).
+    """
     s = size / MARK_VB
     return (
         f'<g transform="translate({n(cx - size / 2)} {n(cy - size / 2)}) scale({s:.5f})">'
-        f'<path fill="{ring}" d="{RING_D}"/>'
+        f'<path fill="{fill}" d="{RING_D}"/>'
         f'<rect x="{n(CUT_X)}" y="{n(M - CELL / 2)}" width="{n(CELL)}" height="{n(CELL)}" fill="{cell}"/>'
         "</g>"
     )
@@ -100,28 +114,73 @@ def tile(x: float, y: float, size: float, radius: float, edge: float) -> str:
     )
 
 
+def sweep_def(gid: str, *, horizontal: bool = False) -> str:
+    """The brand sweep as a gradient over the element's own bounding box.
+
+    `objectBoundingBox`, not `userSpaceOnUse`: the mark is drawn inside a
+    transformed group, and a user-space gradient would be measured in the
+    group's coordinates instead of in the shape's.
+    """
+    stops = "".join(
+        f'<stop offset="{i / (len(SWEEP) - 1)}" stop-color="{c}"/>'
+        for i, c in enumerate(SWEEP)
+    )
+    if horizontal:
+        return f'<linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="0">{stops}</linearGradient>'
+    return f'<linearGradient id="{gid}" x1="0.5" y1="0" x2="0.5" y2="1">{stops}</linearGradient>'
+
+
 # ── text as paths ────────────────────────────────────────────────────────────
-_font_cache: dict[str, TTFont] = {}
+_faces: dict[Path, "Face"] = {}
 
 
-def load_font(name: str, weight: int) -> TTFont:
-    """Geist variable font, pinned to one weight."""
-    key = f"{name}:{weight}"
-    font = _font_cache.get(key)
-    if font is None:
-        font = instantiateVariableFont(TTFont(str(FONTS / name)), {"wght": weight})
-        _font_cache[key] = font
-    return font
+class Face:
+    """A font plus the two metrics the logo work needs.
+
+    A wordmark is sized against its cap height and a tagline against its
+    x-height — both as a fraction of the em — because that is what the eye
+    compares, not the em.
+    """
+
+    def __init__(self, path: Path) -> None:
+        font = TTFont(str(path))
+        self.font = font
+        self.upm = font["head"].unitsPerEm
+        os2 = font["OS/2"]
+        self.cap = os2.sCapHeight or round(0.7 * self.upm)
+        self.xh = getattr(os2, "sxHeight", 0) or round(0.5 * self.upm)
+        self.glyphs = font.getGlyphSet()
+        self.cmap = font.getBestCmap()
+        self.hmtx = font["hmtx"]
+
+    @property
+    def cap_ratio(self) -> float:
+        return self.cap / self.upm
+
+    @property
+    def x_ratio(self) -> float:
+        return self.xh / self.upm
 
 
-def cap_ratio(name: str, weight: int) -> float:
-    """Cap height as a fraction of the em — the optical measure a wordmark is
-    centred against."""
-    f = load_font(name, weight)
-    return f["OS/2"].sCapHeight / f["head"].unitsPerEm
+def face(path: Path) -> Face:
+    if path not in _faces:
+        _faces[path] = Face(path)
+    return _faces[path]
 
 
-def text_path(text: str, *, font: str, weight: int, size: float,
+def rounded(n: float) -> str:
+    """A coordinate with at most two decimals and no trailing zeros.
+
+    A scaled copy of the font's own outlines is fractional everywhere, and
+    SVGPathPen writes every digit: the header grows by 40 KB and nobody can
+    read it. Rounding a control point moves the curve by at most a hundredth
+    of a pixel, which is under the size of the pixels it is drawn on.
+    """
+    s = f"{n:.2f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+def text_path(text: str, *, face: Face, size: float,
               x: float, y: float, tracking: float = 0.0) -> str:
     """`text` as one <path>, baseline at `y`, starting at `x`.
 
@@ -133,54 +192,62 @@ def text_path(text: str, *, font: str, weight: int, size: float,
     position; drawing them all into one pen without it would stack every
     glyph on the origin.
 
-    The cursor is kept in **font units**, because that is the coordinate space
-    the glyphs are drawn in — the outer `scale()` does the px conversion once,
-    for the whole run. Tracking is em-relative, so it is converted to font
-    units here (`tracking * upm`) rather than to px.
+    The scale and the flip are **baked into the coordinates** rather than left
+    as a `transform` on the element. The tagline is filled with a gradient
+    over its own bounding box, and a transform on the element would put that
+    box in the wrong coordinate space.
     """
-    f = load_font(font, weight)
-    upm = f["head"].unitsPerEm
-    gs = f.getGlyphSet()
-    cmap = f.getBestCmap()
-    hmtx = f["hmtx"]
+    upm = face.upm
     scale = size / upm
-
-    pen = SVGPathPen(gs)
+    pen = SVGPathPen(face.glyphs, ntos=rounded)
     cursor = 0.0
     for ch in text:
-        gname = cmap.get(ord(ch))
+        gname = face.cmap.get(ord(ch))
         if gname is None:
             continue
-        gs[gname].draw(TransformPen(pen, (1, 0, 0, 1, cursor, 0)))
-        cursor += hmtx[gname][0] + tracking * upm
-    d = pen.getCommands()
-    return (
-        f'<path transform="translate({x:.2f} {y:.2f}) scale({scale:.5f} {-scale:.5f})" '
-        f'd="{d}" />'
-    )
+        face.glyphs[gname].draw(
+            TransformPen(pen, (scale, 0, 0, -scale, x + cursor * scale, y))
+        )
+        cursor += face.hmtx[gname][0] + tracking * upm
+    return pen.getCommands()
 
 
-def text_width(text: str, *, font: str, weight: int, size: float,
-               tracking: float = 0.0) -> float:
+def text_width(text: str, *, face: Face, size: float, tracking: float = 0.0) -> float:
     """Advance width of `text` in px, matching `text_path`'s layout."""
-    f = load_font(font, weight)
-    upm = f["head"].unitsPerEm
-    cmap = f.getBestCmap()
-    hmtx = f["hmtx"]
+    upm = face.upm
     scale = size / upm
     w = 0.0
     for ch in text:
-        gname = cmap.get(ord(ch))
+        gname = face.cmap.get(ord(ch))
         if gname is None:
             continue
-        w += (hmtx[gname][0] + tracking * upm) * scale
+        w += (face.hmtx[gname][0] + tracking * upm) * scale
     return w
 
 
 # ── assets ───────────────────────────────────────────────────────────────────
-SANS = "geist-variable.woff2"
-WORDMARK_TRACKING = -0.035
+# The brand's two faces live beside the brand assets, in `assets/fonts/`,
+# with their OFL texts. The app's own Geist face stays where it is: the app
+# has no brand typography.
+WORDMARK_FONT = BRAND_FONTS / "dm-serif-display-regular.ttf"
+TAGLINE_FONT = BRAND_FONTS / "kaushan-script-regular.ttf"
+
+WORD = "Culprit"
+TAGLINE = "Name the culprit."
+
+WORDMARK_TRACKING = -0.008
+TAGLINE_TRACKING = 0.0
 GLYPH = 224.0 / MARK_VB    # the mark's ink inside its 256-unit box
+
+# Proportions, in the reference's terms: the mark and the wordmark are centred
+# as one group, the tagline is centred beneath it.
+MARK_PX = 132             # the mark's box in the header
+WORD_CAP = 74             # the wordmark's cap height
+TAG_X = 30                # the tagline's x-height
+HEADER_GAP = 26           # between the mark and the wordmark
+TAG_GAP = 34              # between the group and the tagline
+HEADER_PAD = 40
+HEADER_W = 1280
 
 
 def gen_logo_mark() -> str:
@@ -189,7 +256,8 @@ def gen_logo_mark() -> str:
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" '
         'role="img" aria-label="Culprit"><title>Culprit</title>'
         f'{tile(0, 0, 256, 56, 4)}'
-        f'{mark_group(M, M, 176, ring=PAPER)}'
+        f'{sweep_def("mk")}'
+        f'{mark_group(M, M, 176, fill="url(#mk)")}'
         "</svg>\n"
     )
 
@@ -197,30 +265,29 @@ def gen_logo_mark() -> str:
 def gen_logo_lockup() -> str:
     """Mark + wordmark on a dark plate, for places that want the name next to
     the symbol."""
-    h, pad, mark, gap, size = 132, 30, 84, 24, 84
-    word = "Culprit"
-    w = text_width(word, font=SANS, weight=700, size=size, tracking=WORDMARK_TRACKING)
+    word_face = face(WORDMARK_FONT)
+    h, pad, mark, gap = 140, 32, 92, 22
+    size = WORD_CAP / word_face.cap_ratio
+    w = text_width(WORD, face=word_face, size=size, tracking=WORDMARK_TRACKING)
     width = pad + mark + gap + w + pad
     word_d = text_path(
-        word, font=SANS, weight=700, size=size,
-        x=pad + mark + gap, y=h / 2 + size * cap_ratio(SANS, 700) / 2, tracking=WORDMARK_TRACKING,
+        WORD, face=word_face, size=size,
+        x=pad + mark + gap, y=h / 2 + WORD_CAP / 2, tracking=WORDMARK_TRACKING,
     )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.0f} {h}" '
         f'width="{width:.0f}" height="{h}" role="img" aria-label="Culprit"><title>Culprit</title>'
         f'<rect width="{width:.0f}" height="{h}" fill="{INK}"/>'
-        f'{mark_group(pad + mark / 2, h / 2, mark, ring=PAPER)}'
-        f'<g fill="{PAPER}">{word_d}</g>'
+        f'{sweep_def("mk")}'
+        f'{mark_group(pad + mark / 2, h / 2, mark, fill="url(#mk)")}'
+        f'<path fill="{PAPER}" d="{word_d}"/>'
         "</svg>\n"
     )
 
 
-HEADER_CLAIM = "The Kubernetes dashboard that names the culprit."
-
-
 def gen_header(dark: bool) -> str:
-    """The README hero: mark and wordmark on one baseline axis, the claim
-    centred beneath, on its own plate.
+    """The README hero: the painted mark and the wordmark centred as one
+    group, the tagline centred beneath, on its own plate.
 
     The plate is not decoration. GitHub's theme is a site setting, while
     `<picture>` chooses on the browser's `prefers-color-scheme`, and the two
@@ -228,41 +295,42 @@ def gen_header(dark: bool) -> str:
     a plate under each, all four combinations are legible. The old banner
     carried one for the same reason.
     """
-    W = 1280
-    mark, gap, size = 176, 36, 180
-    glyph = mark * GLYPH
-    cap = size * cap_ratio(SANS, 700)
-    word = "Culprit"
-    word_w = text_width(word, font=SANS, weight=700, size=size, tracking=WORDMARK_TRACKING)
-    pad = 40
+    word_face = face(WORDMARK_FONT)
+    tag_face = face(TAGLINE_FONT)
 
-    group_w = glyph + gap + word_w
-    x0 = (W - group_w) / 2
-    cy = pad + glyph / 2
+    word_size = WORD_CAP / word_face.cap_ratio
+    tag_size = TAG_X / tag_face.x_ratio
+    word_w = text_width(WORD, face=word_face, size=word_size, tracking=WORDMARK_TRACKING)
+    tag_w = text_width(TAGLINE, face=tag_face, size=tag_size, tracking=TAGLINE_TRACKING)
+
+    glyph = MARK_PX * GLYPH
+    group_w = glyph + HEADER_GAP + word_w
+    x0 = (HEADER_W - group_w) / 2
+    top = HEADER_PAD
+    cy = top + MARK_PX / 2
+
     word_d = text_path(
-        word, font=SANS, weight=700, size=size,
-        x=x0 + glyph + gap, y=cy + cap / 2, tracking=WORDMARK_TRACKING,
+        WORD, face=word_face, size=word_size,
+        x=x0 + glyph + HEADER_GAP, y=cy + WORD_CAP / 2, tracking=WORDMARK_TRACKING,
     )
-
-    claim_size, claim_tracking, claim_gap = 36, 0.006, 44
-    claim_cap = claim_size * cap_ratio(SANS, 400)
-    claim_w = text_width(HEADER_CLAIM, font=SANS, weight=400, size=claim_size, tracking=claim_tracking)
-    claim_y = pad + glyph + claim_gap + claim_cap
-    claim_d = text_path(
-        HEADER_CLAIM, font=SANS, weight=400, size=claim_size,
-        x=(W - claim_w) / 2, y=claim_y, tracking=claim_tracking,
+    tag_d = text_path(
+        TAGLINE, face=tag_face, size=tag_size,
+        x=(HEADER_W - tag_w) / 2, y=top + MARK_PX + TAG_GAP + TAG_X, tracking=TAGLINE_TRACKING,
     )
-    H = round(claim_y + claim_size * 0.21 + pad)
+    height = round(top + MARK_PX + TAG_GAP + TAG_X + tag_size * 0.28 + HEADER_PAD)
 
-    fg, dim = (PAPER, DIM) if dark else (INK, DAY_DIM)
-    label = f"Culprit. {HEADER_CLAIM}"
+    fg = PAPER if dark else INK
+    label = f"Culprit. {TAGLINE}"
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
-        f'role="img" aria-label="{label}"><title>{label}</title>'
-        f'<rect width="{W}" height="{H}" rx="28" fill="{INK if dark else PAPER}"/>'
-        f'{mark_group(x0 + glyph / 2, cy, mark, ring=fg)}'
-        f'<g fill="{fg}">{word_d}</g>'
-        f'<g fill="{dim}">{claim_d}</g>'
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {HEADER_W} {height}" '
+        f'width="{HEADER_W}" height="{height}" role="img" aria-label="{label}">'
+        f'<title>{label}</title>'
+        f'<rect width="{HEADER_W}" height="{height}" rx="28" fill="{INK if dark else PAPER}"/>'
+        f'{sweep_def("mk")}'
+        f'{sweep_def("tag", horizontal=True)}'
+        f'{mark_group(x0 + glyph / 2, cy, MARK_PX, fill="url(#mk)")}'
+        f'<path fill="{fg}" d="{word_d}"/>'
+        f'<path fill="url(#tag)" d="{tag_d}"/>'
         "</svg>\n"
     )
 
@@ -276,13 +344,14 @@ def gen_readme_header_dark() -> str:
 
 
 def gen_favicon() -> str:
-    """frontend/public/logo.svg — the browser tab. The mark on a plate, so it
-    survives a light tab strip."""
+    """frontend/public/logo.svg — the browser tab. The flat mark on a plate: a
+    16px tab has no room for a sweep, and it has to survive a light tab
+    strip."""
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" '
         'role="img" aria-label="Culprit"><title>Culprit</title>'
         f'{tile(0, 0, 32, 7, 0.75)}'
-        f'{mark_group(16, 16, 24, ring=PAPER)}'
+        f'{mark_group(16, 16, 24, fill=PAPER)}'
         "</svg>\n"
     )
 

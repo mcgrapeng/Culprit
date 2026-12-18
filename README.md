@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme-header-dark.svg">
-    <img src="assets/readme-header-light.svg" alt="Culprit. The Kubernetes dashboard that names the culprit." width="640">
+    <img src="assets/readme-header-light.svg" alt="Culprit. Name the culprit." width="640">
   </picture>
 </p>
 
@@ -318,7 +318,7 @@ Culprit/
 │   │   ├── i18n/              en-US · zh-CN
 │   │   └── api/               axios endpoints + generated OpenAPI types
 │   └── e2e/                   Playwright — mocked UI specs + live-backend specs
-├── assets/                    brand SVGs (generated) · README screenshots
+├── assets/                    brand SVGs (generated) · brand fonts · README screenshots
 ├── scripts/                   start.sh · up.sh · gen-brand-assets.py
 ├── Dockerfile · docker-compose.yml · DEPLOY.md
 ├── DESIGN.md · PRODUCT.md     design system and product position
@@ -345,3 +345,5 @@ Culprit is not affiliated with or endorsed by The Linux Foundation, Mirantis, th
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+The two brand faces in `assets/fonts/` are separate works under the SIL Open Font License 1.1: [DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt) and [Kaushan Script](assets/fonts/OFL-KaushanScript.txt). They are used to draw the wordmark and the tagline as outlines; the SVGs carry no font dependency.

@@ -429,7 +429,9 @@ components:
 
 `src/__tests__/strokeWidth.spec.ts` 守的是这两件事：不出现 1.5 / 1.75 / 2 之外的孤值（上一轮有 7 处 2.5），以及文档不再声称「统一 1.75」。
 
-（`LogoMark` 是手绘 SVG 标志，不走 Lucide 的描边体系——它是纯色块，没有描边。）
+（`LogoMark` 是手绘 SVG 标志，不走 Lucide 的描边体系——它是纯色块，没有描边。标志有两档，**同一套 256 单位构造**（`scripts/gen-brand-assets.py` 的 `MARK_VB` / `RING_R` / `RING_W` / `CUT_X` / `CELL`），只差颜料：**功能档**（应用内、favicon）是平的，环用 `currentColor` 跟着主题走，只有方块是朱红；**品牌档**（README 头图、lockup）是同一个 C 加同一块方块，用品牌渐变上色。
+
+两档的理由有两条，都不是「小尺寸看不清」——26px 上渐变环其实读得清。**一是 Signal Rule**：界面里 99% 的像素不带语义色相，彩色环会把留给状态色的色相花掉；**二是主题跟随**：平环用 `currentColor` 自动跟着明暗主题走，彩色环做不到这一点，而 favicon 又只有 16px 的余地。）
 
 ## Components
 
