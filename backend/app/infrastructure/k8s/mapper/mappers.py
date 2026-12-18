@@ -470,6 +470,14 @@ def map_workload(
     # 属主：时间线要把一条 RS 归到它的 Deployment 上。
     owner_kind: str | None = None
     owner_name: str | None = None
+    # selector（`spec.selector.matchLabels`）—— 聚合日志靠它找出
+    # 「这个工作负载的那些 Pod」。空 dict = 没读到 / 没写。
+    selector_labels: dict[str, str] = {}
+    spec = getattr(obj, "spec", None)
+    sel = getattr(spec, "selector", None) if spec is not None else None
+    match = getattr(sel, "match_labels", None) if sel is not None else None
+    if isinstance(match, dict):
+        selector_labels = dict(match)
     refs = getattr(meta, "owner_references", None) or []
     if refs:
         owner_kind = getattr(refs[0], "kind", None)
@@ -492,6 +500,7 @@ def map_workload(
         revision=revision,
         owner_kind=owner_kind,
         owner_name=owner_name,
+        selector_labels=selector_labels,
         labels=dict(meta.labels or {}),
         cluster=cluster,
     )

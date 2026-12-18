@@ -1,0 +1,120 @@
+"""聚合日志的用例：一个工作负载的多个 Pod → 一条轴。
+
+## 为什么要找一个工作负载而不是直接给 Pod 列表
+
+前端从 Pod 详情页读日志时，它知道一个 Pod 名；但「为什么这个服务在报错」
+的入口在工作负载页 —— 那里知道的是 Deployment 名。所以这个接口以
+`(kind, name)` 为入口，自己解析出 Pod 集合：
+
+    workload.selector_labels  ──匹配──►  Pod 的 labels
+
+**不能用 Pod 的 owner 链**：Deployment 的 Pod 属主是 ReplicaSet（
+`web-7d9f8c-abc`），不是 Deployment（`web`）。而 selector 是那次选择唯一
+正确的判据 —— 它也是 apiserver 自己用的那个。
+
+## 读不到的两档
+
+- **工作负载本身读不到**（404 / 403）→ 让它往上抛，由 `k8s_call` 映射。
+  这时候连「这个工作负载有哪些 Pod」都不知道，回一个空轴就是在编。
+- **某些 Pod 的日志读不到** → 进 `unreadable_pods`，其它 Pod 的行照常给。
+
+## 权限
+
+沿用 `pods.logs` —— 聚合日志就是日志，不因为「跨了几个 Pod」而多一道门，
+也不该少一道。
+
+## 不做缓存
+
+日志不该被缓存：读者打开这一页通常是因为刚刚发生了一件事，而他刷新
+期待看到新的几行。缓存 TTL 在这里的收益（省一次 apiserver 读）与代价
+（刚发生的崩溃看不到）不成比例。
+"""
+from __future__ import annotations
+
+from app.application.dto.aggregate_logs import AggregatedLineOut, AggregatedLogsOut
+from app.application.use_cases.logs import LogUseCases
+from app.application.ports.outbound import K8sRepositoryPort
+from app.domain.services.aggregate_logs import (
+    MAX_CONCURRENT_PODS,
+    MAX_LINES,
+    MAX_PODS,
+    gather_pods,
+    pods_for,
+)
+from app.domain.value_objects.primitives import LabelSelector, ResourceRef
+
+#: 可聚合的 kind。与 Workloads 页的四个资源同词汇。
+KINDS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet")
+
+#: 每个 Pod 读多少行。与 `/pods/{ns}/{name}/logs` 同一个区间（10..5000），
+#: 默认 500 —— 它是「一个 Pod 最多能贡献多少行」。
+DEFAULT_TAIL = 500
+MIN_TAIL = 10
+MAX_TAIL = 5000
+
+
+class AggregateLogUseCases:
+    def __init__(self, scope: str, repo: K8sRepositoryPort, logs: LogUseCases):
+        self._scope = scope
+        self._repo = repo
+        # 复用单 Pod 的读 —— 它已经做了容器展开（apiserver 要求多容器必须
+        # 指定容器名，`read_logs` 自己展开它）、时间戳、严重度分类。重写
+        # 那件事必然漏掉其中一条。
+        self._logs = logs
+
+    async def read_workload_logs(
+        self, cluster: str | None, namespace: str, kind: str,
+        name: str, tail_lines: int = DEFAULT_TAIL,
+        container: str | None = None,
+    ) -> AggregatedLogsOut:
+        if kind not in KINDS:
+            raise ValueError(f"unknown workload kind: {kind}")
+
+        # 找到这个工作负载（拿它的 selector）。读不到就往上抛。
+        workloads = await self._repo.list_workloads(cluster, namespace, kind)
+        target = next(
+            (w for w in workloads if w.name == name and w.namespace == namespace),
+            None,
+        )
+        if target is None:
+            raise LookupError(f"{kind} {namespace}/{name} not found")
+
+        # selector 读不到（空 dict）→ 不能匹配任何 Pod，也不能说「它没有 Pod」。
+        # 用一个显式的标志说出来：`selector_readable=False` 让前端区分
+        # 「这个工作负载确实没选出 Pod」与「我们没读到它的 selector」。
+        if not target.selector_labels:
+            return AggregatedLogsOut(
+                total=0, truncated=False,
+                pods_total=0, pods_read=0,
+                selector_readable=False,
+                items=[],
+            )
+
+        pods = await self._repo.list_pods(
+            cluster, namespace, LabelSelector(), None, None,
+        )
+        mine = pods_for(target.selector_labels, pods)
+
+        async def _read_one(pod):
+            ref = ResourceRef(
+                cluster=cluster or "", namespace=pod.namespace,
+                kind="Pod", name=pod.name,
+            )
+            return await self._logs.read_history(
+                ref, container, tail_lines,
+            )
+
+        result = await gather_pods(
+            mine, read_one=_read_one,
+            max_pods=MAX_PODS, concurrency=MAX_CONCURRENT_PODS,
+            max_lines=MAX_LINES,
+        )
+        return AggregatedLogsOut(
+            total=result.total,
+            truncated=result.truncated,
+            pods_total=result.pods_total,
+            pods_read=result.pods_read,
+            unreadable_pods=list(result.unreadable_pods),
+            skipped_pods=list(result.skipped_pods),
+            items=[AggregatedLineOut.model_validate(l) for l in result.lines],
+        )

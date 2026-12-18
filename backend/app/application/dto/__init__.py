@@ -62,6 +62,7 @@ from app.application.dto.ai import (
     AIProviderOut,
 )
 from app.application.dto.timeline import TimelineFactOut, TimelineOut
+from app.application.dto.aggregate_logs import AggregatedLineOut, AggregatedLogsOut
 
 __all__ = [
     "ClusterOut",
@@ -99,4 +100,6 @@ __all__ = [
     "UserOut",
     "TimelineFactOut",
     "TimelineOut",
+    "AggregatedLineOut",
+    "AggregatedLogsOut",
 ]

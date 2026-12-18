@@ -185,6 +185,30 @@ every Ingress backend "missing", an unreadable `loadBalancer` status is not an
 empty one, and `deprecated_api_served = None` (discovery failed) is not "no
 deprecated APIs".
 
+## Aggregated logs — one workload, one axis
+
+`GET /logs/aggregate?namespace=&name=&kind=` merges a workload's Pods into a
+single time-ordered axis where **every line carries `pod` and `container`**.
+That attribution is the point: "why is this service failing" is usually
+answered by a line from a *different* replica than the one you were reading.
+
+Pods are resolved through the workload's `selector.matchLabels` — not through
+Pod owner references, because a Deployment's Pods are owned by a ReplicaSet.
+An unreadable selector is reported (`selector_readable: false`) rather than
+being treated as "no Pods".
+
+`tail_lines` is **per Pod**, the same convention as `kubectl logs
+--all-containers --tail=N`. Cutting the merged axis instead would let a
+chatty replica evict a quiet one.
+
+Four Pod counts come back together: `pods_total`, `pods_read`,
+`unreadable_pods` (read failed — that is not "no logs"), `skipped_pods` (over
+the 40-Pod cap and therefore never read). Concurrency is capped at 8 Pods at
+a time, because a 200-replica Deployment is not a reason to hold 200 apiserver
+connections open.
+
+Permission is `pods.logs`: aggregated logs are still logs.
+
 ## Timeline — what changed
 
 `GET /timeline` answers "it was fine yesterday, today it is not" by putting
