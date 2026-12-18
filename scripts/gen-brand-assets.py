@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
 """Generate Culprit's brand SVGs from one shared construction.
 
-The mark has **one geometry and two tiers**:
-
-- The **functional mark** is flat: the C is a single fill, the cell a single
-  vermillion square. That is what the app renders (`LogoMark.vue`) and what
-  the favicon uses. The ring is `currentColor` there, so it follows the
-  theme, and the app chrome keeps its hues for status.
-- The **brand mark** is the same C and the same cell, painted with the brand
-  sweep. That is what the README header and the lockup use.
+The mark has **one geometry and one paint**: a C-shaped ring wearing the
+brand sweep — vermillion at the top, carried on to magenta, violet and blue —
+with one vermillion square cell sitting in its aperture. Every surface
+carries that same mark: the README header, the lockup, the avatar plate, the
+favicon, and the app itself (`LogoMark.vue`).
 
 Text is drawn as paths, never as `<text>` with a font stack: GitHub
 sanitises repo-served SVG and will not load an external font, so a
@@ -38,17 +35,19 @@ OUT = ROOT / "assets"
 # The app's palette (DESIGN.md → Colors).
 INK = "#0B0E13"        # cockpit-dark      — page ground, and the mark on light surfaces
 
-# The brand palette — brand surfaces only (README header, lockup). Ink, paper,
-# one vermillion, and the sweep the brand mark is painted with. The app UI
-# keeps DESIGN.md's signal colours.
-PAPER = "#F4F1EA"      # the paper — the mark and text on dark surfaces
+# The brand palette. Ink, paper, one vermillion, and the sweep the mark is
+# painted with. The app UI keeps DESIGN.md's signal colours — the mark is
+# the one place the brand's hues are allowed to show, and they are the same
+# hues in every surface.
+PAPER = "#F4F1EA"      # the paper — text on dark surfaces
 RED = "#E5482C"        # the cell — the only accent
 EDGE = "#3E4042"       # PAPER at 22% over INK, as a flat fill: a tile's
                        # hairline without a stroke
 
 # The sweep: the vermillion the cell wears, carried on to magenta, violet and
-# blue. One set of stops for both plates — on paper the lightest step is
-# 3.5:1 and on ink 4.9:1. That is graphic, not body copy.
+# blue. One set of stops for every surface — the README plate, the app's
+# header, the favicon. On paper the lightest step is 3.5:1 and on ink 4.9:1.
+# That is graphic, not body copy.
 SWEEP = ("#E5482C", "#E0407F", "#9B4DFF", "#3A78FF")
 
 # ── the mark, as the app draws it ────────────────────────────────────────────
@@ -92,8 +91,9 @@ RING_D = ring_path()
 def mark_group(cx: float, cy: float, size: float, *, fill: str, cell: str = RED) -> str:
     """The mark as an SVG <g>, scaled so the 256-unit box becomes `size`.
 
-    `fill` is either a colour (the functional mark) or a `url(#id)` (the brand
-    mark, painted with the sweep).
+    `fill` is a `url(#id)` pointing at the sweep — every surface paints the
+    mark the same way. The parameter stays open so the geometry can be
+    reused for a flat fill if a surface ever needs one.
     """
     s = size / MARK_VB
     return (
@@ -344,14 +344,19 @@ def gen_readme_header_dark() -> str:
 
 
 def gen_favicon() -> str:
-    """frontend/public/logo.svg — the browser tab. The flat mark on a plate: a
-    16px tab has no room for a sweep, and it has to survive a light tab
-    strip."""
+    """frontend/public/logo.svg — the browser tab.
+
+    The same painted mark as every other surface, on a plate. A 16px tab is
+    small, but the sweep survives it: four stops over the ring's own
+    bounding box still read as four at that size, and a flat mark would be
+    the one surface carrying an identity the app itself no longer uses.
+    """
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" '
         'role="img" aria-label="Culprit"><title>Culprit</title>'
         f'{tile(0, 0, 32, 7, 0.75)}'
-        f'{mark_group(16, 16, 24, fill=PAPER)}'
+        f'{sweep_def("mk")}'
+        f'{mark_group(16, 16, 24, fill="url(#mk)")}'
         "</svg>\n"
     )
 
