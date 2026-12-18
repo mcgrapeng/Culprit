@@ -205,6 +205,13 @@ def create_app() -> FastAPI:
                  "if the frontend is served from another origin",
         )
     app.include_router(v1_router)
+    # 只读 MCP 端点。挂在 `/mcp`（规范约定的路径，客户端默认就找它），
+    # 不进 `/api/v1` —— 接入时要填的就是这一行 URL。它必须在
+    # `mount_frontend` 之前注册：SPA 的 `/{full_path:path}` 回退是最后
+    # 一道。这个端点自己带鉴权与权限检查，与 v1 路由同源。
+    from app.interface.api.mcp.router import router as mcp_router
+
+    app.include_router(mcp_router)
 
     @app.exception_handler(UnknownContextError)
     async def _unknown_context(_: Request, e: UnknownContextError) -> JSONResponse:
