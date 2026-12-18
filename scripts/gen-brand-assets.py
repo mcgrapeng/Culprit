@@ -220,7 +220,14 @@ HEADER_CLAIM = "The Kubernetes dashboard that names the culprit."
 
 def gen_header(dark: bool) -> str:
     """The README hero: mark and wordmark on one baseline axis, the claim
-    centred beneath. Transparent, so it sits on the page in either theme."""
+    centred beneath, on its own plate.
+
+    The plate is not decoration. GitHub's theme is a site setting, while
+    `<picture>` chooses on the browser's `prefers-color-scheme`, and the two
+    are independent: a dark GitHub on a light OS gets the light header. With
+    a plate under each, all four combinations are legible. The old banner
+    carried one for the same reason.
+    """
     W = 1280
     mark, gap, size = 176, 36, 180
     glyph = mark * GLYPH
@@ -252,6 +259,7 @@ def gen_header(dark: bool) -> str:
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
         f'role="img" aria-label="{label}"><title>{label}</title>'
+        f'<rect width="{W}" height="{H}" rx="28" fill="{INK if dark else PAPER}"/>'
         f'{mark_group(x0 + glyph / 2, cy, mark, ring=fg)}'
         f'<g fill="{fg}">{word_d}</g>'
         f'<g fill="{dim}">{claim_d}</g>'
