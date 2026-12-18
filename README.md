@@ -516,7 +516,8 @@ anything security related, see [`SECURITY.md`](./SECURITY.md) instead of an
 issue.
 
 Per-package guides: [`backend/README.md`](./backend/README.md) ·
-[`frontend/README.md`](./frontend/README.md) · [`frontend/e2e/README.md`](./frontend/e2e/README.md)
+[`frontend/README.md`](./frontend/README.md) · [`frontend/e2e/README.md`](./frontend/e2e/README.md) ·
+[`MCP.md`](./MCP.md) (the read-only MCP endpoint)
 
 <details>
 <summary>Project layout</summary>
