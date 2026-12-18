@@ -1,523 +1,300 @@
-<div align="center">
-
-<img src="assets/banner.svg" alt="Culprit — A Kubernetes dashboard that names the culprit." width="100%" />
-
-<p>
-  <a href="#quick-start"><img src="https://img.shields.io/badge/Quick_start-0B0E13?style=for-the-badge&logoColor=white&labelColor=0B0E13&color=5996F7" alt="Quick start" /></a>
-  <a href="https://github.com/mcgrapeng/Culprit/issues"><img src="https://img.shields.io/badge/Issues-0B0E13?style=for-the-badge&logoColor=white&labelColor=0B0E13&color=151A22" alt="Issues" /></a>
-  <a href="./README.zh-CN.md"><img src="https://img.shields.io/badge/简体中文-0B0E13?style=for-the-badge&logoColor=white&labelColor=0B0E13&color=151A22" alt="简体中文" /></a>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme-header-dark.svg">
+    <img src="assets/readme-header-light.svg" alt="Culprit. The Kubernetes dashboard that names the culprit." width="640">
+  </picture>
 </p>
 
-<p>
-  <img src="https://img.shields.io/badge/license-Apache_2.0-0B0E13?style=flat-square&labelColor=0B0E13" alt="Apache 2.0" />
-  <img src="https://img.shields.io/badge/python-3.11%2B-326CE5?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/node-%E2%89%A520-42b883?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node 20+" />
-  <img src="https://img.shields.io/badge/kubernetes-1.29%2B-326CE5?style=flat-square&logo=kubernetes&logoColor=white" alt="Kubernetes 1.29+" />
-  <img src="https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
-  <img src="https://img.shields.io/badge/Vue-3-42b883?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3" />
+<p align="center">
+  <a href="https://github.com/mcgrapeng/Culprit/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/mcgrapeng/Culprit?style=for-the-badge&labelColor=0B0E13&color=E5482C"></a>
+  <a href="https://github.com/mcgrapeng/Culprit/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/mcgrapeng/Culprit/ci.yml?branch=master&style=for-the-badge&labelColor=0B0E13&color=2EA043"></a>
+  <a href=".github/workflows/ci.yml"><img alt="Python 3.13+" src="https://img.shields.io/badge/python-3.13%2B-3A78FF?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0E13"></a>
+  <a href="frontend/package.json"><img alt="Node 22" src="https://img.shields.io/badge/node-22-5FA04E?style=for-the-badge&logo=nodedotjs&logoColor=white&labelColor=0B0E13"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/mcgrapeng/Culprit?style=for-the-badge&labelColor=0B0E13&color=0E9FD8"></a>
 </p>
 
-**English** · [简体中文](./README.zh-CN.md)
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
-</div>
+# Culprit
 
----
+**A self-hosted Kubernetes console that names the culprit, and tells you why.**
 
-`kubectl` tells you **what** is happening.
-Kubernetes Dashboard tells you **where** it is.
-Culprit names ***who*** — and tells you *why*.
+`kubectl` tells you what is happening. A dashboard tells you where it is. Culprit works out which pod is at fault, says what is wrong with it, and shows the log lines behind that claim.
 
-> A pod was crash-looping. `kubectl logs` showed 21,320 restarts. The Dashboard
-> cheerfully reported it as `Running`. Neither said why — the `OOMKilled` line
-> was buried at position 88 of a 200-line dump. That gap, *dashboard without
-> diagnosis*, is what Culprit closes.
+It runs on your own machine and reads the kubeconfig `kubectl` already uses, so nothing is deployed into the cluster and there is no desktop client to install. It is read-only: no restart, no scale, no delete. There is no SaaS, no account and no telemetry.
 
-It runs on your laptop, against your kubeconfig — nothing deployed into the
-cluster, no desktop client to install. Self-hosted: no SaaS, no telemetry, no
-account. Your cluster, your data, your model.
+[Quick start](#quick-start) · [Screens](#screens) · [The idea](#the-idea) · [AI](#ai-end-to-end) · [Comparison](#how-it-compares) · [Security](#security) · [Deploy](DEPLOY.md) · [MCP](MCP.md) · [Contributing](CONTRIBUTING.md)
 
-<br/>
+> **Log analysis sends log text to the model you configure**, and that endpoint may be a public API. The panel names the model and its endpoint before anything is sent, and the server replaces suspected credentials with `***` first. Without a model configured, Culprit is a plain read-only console.
 
-## What it looks like
+<p align="center">
+  <img src="assets/screenshots/diagnosis-dark.jpeg" width="100%" alt="The pod detail page in the dark theme. On the left, the log viewer with severity chips, a JSON field filter and eight log lines. On the right, the AI log analysis panel with a root-cause answer that cites lines L3, L4 and L5, and a suggested fix.">
+</p>
 
-<img src="assets/screenshots/diagnosis-dark.jpeg" alt="The Pod detail page in dark theme: the log stage on the left with severity chips and a JSON field filter, the AI log analysis panel docked on the right — the excerpt to be sent, a root-cause answer citing lines L3, L4 and L5, and a suggested fix." width="100%" />
+## News
 
-<sub>Logs, the model's answer and its evidence on one screen. Every quoted line is a
-citation badge (L3 · L4 · L5) that jumps the log panel to that line.</sub>
+- **[2026.12.18]** v3.2.8 fixes what a full click-through QA of 3.2.7 found: the command palette showed "No results found" next to real results, and six pages were missing from it.
+- **[2026.12.18]** v3.2.7 adds a read-only MCP endpoint (13 tools), a what-changed timeline, aggregated logs for a whole workload, evidence denoising and evidence pack export.
+- **[2026.12.17]** v3.2.6 masks suspected credentials before anything leaves for the model, and adds `scripts/up.sh` for one-command deployment.
+- **[2026.12.16]** v3.2.0 makes every AI answer carry its evidence, gives nodes a verdict, and ships one Docker image for the API and the frontend.
+- **[2026.12.09]** v2.4.0 introduces cited AI answers and relicenses the project from MIT to Apache-2.0.
 
-**The Overview page** answers one question — what to look at first — instead of
-listing everything at once.
+## Install
 
-<img src="assets/screenshots/dashboard-dark.jpeg" alt="Culprit's Overview page: a triage board that names the three pods restarting most, the warning count, and the pod phase distribution — on one screen." width="100%" />
+Requirements: Python 3.13 or 3.14 (the versions CI tests), Node 22 and pnpm 9 for the frontend, or Docker 20.10+ with Compose v2 for the image. The scripts are bash, so macOS or Linux.
 
-Every context in your kubeconfig, switchable live. No restart, no rebuild.
-
-<details>
-<summary>More screens</summary>
-
-**The log stage, with AI docked beside it.** Reading logs and asking about them
-are the same task, so the panel does not cover the logs.
-
-<img src="assets/screenshots/analyze-dark.jpeg" alt="The Pod detail page: a full-viewport log viewer with severity chips, JSON field filters and a severity strip on the right edge, with the AI panel docked beside it showing the exact log excerpt that will be sent." width="100%" />
-
-**An answer you can check.** Every log line the model quotes verbatim becomes a
-`L42`-style badge; click it and the log panel jumps to that line.
-
-<img src="assets/screenshots/answer-dark.jpeg" alt="The AI panel showing a root-cause answer with L3, L4 and L5 citation badges next to the quoted log lines." width="100%" />
-
-**Keyboard-first.** `⌘K` for anything, `g d/p/n/e/f` to jump between pages.
-
-<img src="assets/screenshots/palette-dark.jpeg" alt="The command palette open over the Overview page, listing navigation targets and actions." width="100%" />
-
-**Light theme is a first-class citizen, not an inversion.**
-
-<img src="assets/screenshots/dashboard-light.jpeg" alt="The same Overview page in the light theme." width="100%" />
-
-</details>
-
-## Why it exists
-
-Kubernetes' own fields lie. `phase` reports `Running` for a pod whose container
-is in `CrashLoopBackOff`. So a dashboard that prints fields is a dashboard that
-prints the wrong answer for the exact case you opened it for.
-
-Culprit computes a **verdict** from the container states, events and restart
-counts, and shows the verdict — not the field — everywhere. When the data says
-nothing is wrong, it says nothing. When you lack permission to read something,
-it says *you cannot read this* rather than *this cluster has no nodes*, because
-the second is a false fact about a cluster.
-
-It is also **read-only on purpose**. No restart, no scale, no delete. It never
-writes to your cluster; the only thing it writes is its own favourites. That is
-a product boundary, not a missing feature — it is what makes this safe to point
-at production at 3 a.m.
-
-## Features
-
-**Diagnosis**
-
-- **Verdict over fields** — one shared function decides whether a pod is healthy, needs a look, or is broken. The same verdict appears everywhere, so a row never says two things at once.
-- **AI log analysis, any model** — OpenAI · Anthropic · Azure · Gemini · Ollama · DeepSeek, or any OpenAI-compatible endpoint, via LiteLLM. Cluster-level questions ("which pod is restarting in a loop?") and pod-level log analysis in one panel.
-- **Citations you can click** — a quoted log line becomes a badge that jumps the log panel to that line. An AI answer is the one surface that used to be unverifiable.
-- **It tells you where the data goes** — before you send anything, the panel names the model and whether its endpoint is inside your network.
-- **41 Kubernetes terms explained** — `CrashLoopBackOff`, `OOMKilled`, `ImagePullBackOff` and friends can be clicked for a plain-language explanation, in English or Chinese. Handing a read-only account to an application developer should not require a Kubernetes vocabulary test.
-
-**Reading the cluster**
-
-- **Multi-cluster, one UI** — every context in your kubeconfig, switchable live.
-- **Real-time log stream** — SSE, all containers of a pod including init containers, ANSI colour preserved, deduplicated across reconnects, downloadable.
-- **Query language for the filter box** — `level:err container:app -healthz "connection refused"`: level as threshold, container exact, trace precise, `-` excludes, quotes for phrases, all AND-ed. Regex (`.*`) and match-case (`Aa`) switches; invalid regex falls back to literal and says so.
-- **Walk the hits** — a running n/N counter next to the search box; `n`/`N` jump through matches with wraparound, opening folded runs on the exact line.
-- **Time window** — all / 5m / 15m / 1h / 6h / 24h. Changing the window re-backfills through the same path as loadEarlier, never duplicating the replay.
-- **Trace panel** — one row per request in the window: id, line count, error count, first→last activity, same colour as the row stripes. Click to filter to that trace.
-- **Severity strip** — a minimap of the whole stream on the right edge; click or arrow-key to the next error.
-- **Events that fold** — the same sentence on six pods is one row, not six.
-- **Three table densities** — because a table you use for eight hours should fit the day you are having.
-- **Full dark theme, token-level** — not inverted CSS. 3 a.m. is when this gets opened.
-
-**Running it**
-
-- **Pluggable auth** — open mode · shared token · Teleport `tsh` · bring-your-own-kubeconfig · bastion via SSH tunnel · your own plugin in one file.
-- **Three built-in roles** — `admin` / `user` / `viewer`. `viewer` deliberately has no `pods.logs`: log content is the sensitive half of a cluster read.
-- **Type-safe end to end** — Pydantic v2 → OpenAPI → `openapi-typescript`. A route change without regenerated types fails CI.
-- **Accessible by gate, not by intention** — axe-core scans 7 pages × light/dark × desktop/mobile; any `critical` or `serious` violation fails the build.
-- **No CDN, no telemetry** — fonts are self-hosted and nothing phones home. It runs in a room with no internet; the only outbound request it ever makes is to the model you configure.
-
-## Quick start
-
-**Development** (two processes):
+From source, as two processes for development:
 
 ```bash
 git clone https://github.com/mcgrapeng/Culprit.git && cd Culprit
 bash scripts/start.sh
 ```
 
-**Production** (one process, after a frontend build):
+The script creates `backend/.venv`, installs the requirements, writes `backend/.env` and `frontend/.env` if they are missing, then starts the backend on `http://127.0.0.1:8002` and the Vite dev server. Open the URL Vite prints: it takes the next free port when the default one is busy.
+
+As one process, with the frontend built:
 
 ```bash
 bash scripts/start.sh --prod
 # Open http://127.0.0.1:8002
 ```
 
-Or by hand — backend first, frontend second:
+As a container:
 
 ```bash
-# 1 · backend
-cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-python -m app.server --reload --port 8002
-```
-
-```bash
-# 2 · frontend, in a second terminal
-cd frontend
-pnpm install
-```
-
-The default proxy target matches the backend's default port (`8002`). If you
-changed the backend port, tell the frontend in `frontend/.env`:
-
-```bash
-# frontend/.env
-VITE_API_PROXY=http://127.0.0.1:8002
-```
-
-```bash
-pnpm dev
-```
-
-Open the URL Vite prints. It picks a free port rather than failing on a busy
-one, so do not assume `5173`.
-
-<details>
-<summary>macOS: the backend needs <code>no_proxy</code></summary>
-
-The Kubernetes Python SDK seeds its HTTP client from your **system** proxy
-settings, so a request to a local cluster at `127.0.0.1` goes out through the
-proxy and comes back as a 500 with an SSL EOF. A local apiserver address is not
-in the system's exception list — and k3d writes `0.0.0.0` as the server, which
-is not either.
-
-```bash
-no_proxy=127.0.0.1,localhost,0.0.0.0 python -m app.server --reload --port 8002
-```
-
-The symptom is a 500 on `/api/v1/pods` while `/api/v1/clusters` still answers
-200: the cluster list comes from the kubeconfig on disk, everything else goes
-over the network.
-
-</details>
-
-<details>
-<summary>Behind a reverse proxy? Set <code>TRUSTED_PROXY_IPS</code></summary>
-
-Without it, the login rate limiter sees only the proxy's IP, so every user
-shares one bucket and the 11th login in five minutes gets a 429 no matter who
-they are.
-
-```bash
-# backend/.env
-TRUSTED_PROXY_IPS=10.0.0.0/8,192.168.0.0/16
-```
-
-It is a uvicorn setting, so it only takes effect through the bundled entrypoint
-(`python -m app.server`). The bare `uvicorn app.main:app` form ignores it.
-
-Never use `*` or an internet-facing range: any client could then forge
-`X-Forwarded-For` and walk past the rate limiter.
-
-</details>
-
-### Authentication
-
-Pick one. All five are real and supported.
-
-| Mode | Set | What it means |
-|---|---|---|
-| **Open** | nothing | Reads `$KUBECONFIG` on the server. No login. For a laptop or a single-team tool. |
-| **Shared token** | `API_TOKEN` | Callers send `Authorization: Bearer <token>`. Decides who may enter, not what they may see. |
-| **Teleport** | `TELEPORT_PROXY` + `TELEPORT_AUTH` + `AUTH_PROVIDER=teleport` | Each browser session gets its own `tsh login` state and kubeconfig. Real per-user RBAC. |
-| **Bring your own** | `AUTH_PROVIDER=credentials` | The user pastes a kubeconfig, or an API server plus a token or account/password. Per-session, never logged, never falls back to the operator's own kubeconfig. |
-| **Bastion / SSH tunnel** | `AUTH_PROVIDER=ssh_tunnel` | The user logs into your jump host over SSH (key or password, any SSH server — JumpServer included); the target API server is forwarded to a local port per session and the kubeconfig points there. Host keys are verified unless the user explicitly opts out. |
-
-Modes 1 and 2 share one Kubernetes identity. If you need each engineer to see
-only their own RBAC scope, use Teleport or the credentials plugin.
-
-Cloud-cluster kubeconfigs with exec credential plugins (EKS / GKE / AKS /
-Teleport) work through the credentials plugin; the plugin binaries must be on
-the machine that runs Culprit. See `docs/exec-plugins.md` for copy-paste
-snippets and the login-time preflight.
-
-<details>
-<summary>Bastion mode, in detail</summary>
-
-Built on [asyncssh](https://github.com/ronf/asyncssh): one SSH local port
-forward per browser session, torn down when the session dies (expiry,
-logout, restart). The form takes the bastion host/user plus a key **or**
-password, a `known_hosts` line (`ssh-keyscan <host>` prints one) — or an
-explicit "skip host key check" checkbox, because an unverified bastion is
-an unverified cluster — and the target API server with its bearer token.
-
-The tunnel opens the network path only; Kubernetes authentication is still
-yours (the bearer token). TLS to the API server stays verified against the
-target's real hostname (`tls-server-name`); downgrading that is a separate
-opt-in, since the SSH tunnel already encrypts the hop.
-
-</details>
-
-<details>
-<summary>Writing your own auth plugin</summary>
-
-Implement `AuthPlugin` in `backend/app/infrastructure/auth/plugins/`, register
-it in that package's `REGISTRY`, and set `AUTH_PROVIDER=<your-plugin-id>`. The
-login form adapts to the plugin's `form_fields()`. `acquire()` returns the
-kubeconfig to write into the session's private directory — per-session
-isolation, client pooling and cleanup are already handled.
-
-Or ship it as a pip package without touching this repo: declare an entry point
-in group `culprit.auth` and the plugin is discovered automatically. See
-`docs/plugin-auth.md` for the contract, error-code table and a worked
-example (`backend/examples/auth_plugin_example.py`).
-
-</details>
-
-## AI, end to end
-
-Configure a model in **Settings → AI**. There is no `AI_PROVIDER` environment
-variable: switching models is a UI action, no restart, no rebuild. The API key
-is encrypted at rest; the key lives in `SECRET_KEY` or a generated
-`data/.secret_key`.
-
-The panel opens from the bot button on a pod, or from a node card. There is
-no global shortcut and no cluster-wide entry: a question needs evidence, and
-the evidence lives where the question is.
-
-- **Analyze a pod** — its last 100 / 200 / 500 log lines. You choose how much to send; the panel says how many lines and characters that is, and where they are going.
-- **Analyze a node** — its facts: status, why it is not ready, resource pressure, CPU/memory headroom, pod density. The backend assembles that list from the same verdict the node page reads, so the reader and the model see the same thing.
-
-**You decide what the analysis sees.** By default it is the filtered view you opened
-it with; as you refine filters (level / container / trace / time window) the excerpt
-follows. Select lines and it is only those lines. Leave the question empty for the
-default root-cause pass, or ask about a time window, one error, one trace.
-
-The events tab has its own **Ask AI about these events** entry: the event stream
-(reason / message / count / time) is sent as context, never mixed with log lines.
-
-Analysis streams: the answer appears as it is written, and what was already written
-survives a timeout or a dropped connection.
-
-```
-▸ AI · claude-3-5-sonnet · 1.42s · tokens 412 in / 286 out
-
-  Root cause
-    The container is being OOMKilled. RSS reached the 512 MiB limit at
-    17:42:08, the kernel sent SIGKILL (exit 137), and Kubernetes restarted
-    it 21,320 times in the last five minutes. The pod still reports
-    Running because that is the phase of the last container state.
-
-  Evidence
-    connection refused  L3
-    retry failed        L4
-    giving up           L5
-
-  Suggested fix
-    1. Raise memory.limit to 768 MiB in the Helm values, or
-    2. Drop WAL retention from 24h to 6h in the ingester config, or
-    3. Shard the tenant across 3 replicas.
-```
-
-Every badge is a real jump target. The match is exact — a quoted line either is
-in the excerpt you sent or it is not a badge — because a citation that points at
-the wrong line is worse than no citation.
-
-## How it compares
-
-| | `kubectl` | Dashboard | Lens | k9s | **Culprit** |
-|---|:---:|:---:|:---:|:---:|:---:|
-| Live multi-cluster switch | via `kubectx` | manual | yes | yes | **yes** |
-| Real-time log stream | `-f` | yes | yes | yes | **yes, deduplicated** |
-| AI diagnosis with citations | — | — | — | — | **yes, any LLM** |
-| Verdict instead of raw `phase` | — | — | — | — | **yes** |
-| Pluggable auth | — | — | partial | — | **yes, one file** |
-| Type-safe API → UI | — | — | — | — | **yes, Pydantic → TS** |
-| Usable on a cluster you cannot deploy to | yes | no | yes | yes | **yes** |
-| Install into the cluster | — | required, once per cluster | none | none | **none** |
-| Where it runs | your terminal | inside the cluster | desktop app | your terminal | **your laptop, in a browser** |
-| Self-hosted, no account | yes | yes | yes | yes | **yes** |
-
-Culprit does not replace `kubectl` — it sits on top of it, and hands you the
-diagnosis. k9s is the fastest thing in a terminal; Lens is a full IDE. Culprit
-is the web dashboard with diagnosis in the middle.
-
-The deployment row is the one that decides where you can point it. The official
-Dashboard must be deployed into every cluster it shows — on a cluster someone
-else administers, seeing one log line starts with a change request. KubeSphere
-installs into each cluster; Rancher runs a management server and drops an agent
-into every cluster it manages. Lens and k9s also ask nothing of the cluster, but
-one is a desktop app and the other is a terminal. Culprit is the third shape:
-a browser UI on your laptop that reads the same kubeconfig `kubectl` does — no
-install into the cluster, no install on your machine beyond this repo.
-
-## Architecture
-
-Hexagonal. The domain and application layers know nothing about Kubernetes,
-HTTP or LLMs; infrastructure adapters do.
-
-```mermaid
-flowchart TB
-  classDef ui    fill:#151A22,stroke:#5996F7,stroke-width:1.5px,color:#EEF1F5
-  classDef api   fill:#151A22,stroke:#5996F7,stroke-width:1.5px,color:#EEF1F5
-  classDef app   fill:#151A22,stroke:#F5B13D,stroke-width:1.5px,color:#EEF1F5
-  classDef port  fill:#0B0E13,stroke:#2B323D,stroke-width:1px,color:#A6ADB9
-  classDef dom   fill:#0B0E13,stroke:#2B323D,stroke-width:1px,color:#A6ADB9
-  classDef infra fill:#0B0E13,stroke:#2B323D,stroke-width:1px,color:#A6ADB9
-  classDef store fill:#0B0E13,stroke:#F5B13D,stroke-width:1px,color:#F5B13D
-
-  subgraph Browser["Browser · Vue 3"]
-    UI["shadcn-vue · Pinia · Router · Sonner"]:::ui
-  end
-
-  subgraph Edge["Interface · HTTP + SSE"]
-    API["FastAPI routers · deps · CORS"]:::api
-    SSE["SSE routes · log streaming"]:::api
-  end
-
-  subgraph App["Application · use cases"]
-    UC["commands · queries · handlers"]:::app
-    PK["port: K8s"]:::port
-    PL["port: LLM"]:::port
-  end
-
-  subgraph Dom["Domain · pure"]
-    ENT["entities · value objects · services"]:::dom
-  end
-
-  subgraph Infra["Infrastructure · adapters"]
-    K8S["multi-context k8s pool"]:::infra
-    LLM["LiteLLM — any provider"]:::infra
-    DB[("SQLite")]:::store
-  end
-
-  UI <-->|"axios + OpenAPI · type-safe"| API
-  UI <-->|SSE| SSE
-  API --> UC
-  SSE --> UC
-  UC --> ENT
-  UC --> PK & PL
-  PK -. implemented by .-> K8S
-  PL -. implemented by .-> LLM
-  K8S --> DB
-  LLM --> DB
-```
-
-**One rule:** `domain/` and `application/` never import `kubernetes` or
-`litellm`. Everything crosses a port declared in `application/ports/`. To add
-an auth provider, an LLM or a log source, implement the matching adapter in
-`infrastructure/` and register it. Nothing else moves.
-
-**Stack** — backend: FastAPI · Pydantic v2 · kubernetes-python · LiteLLM ·
-SQLAlchemy (async + aiosqlite) · structlog. Frontend: Vue 3 · Vite · Tailwind
-CSS · shadcn-vue · Pinia · axios. Tests: pytest · Vitest · Playwright · axe-core.
-
-## Keyboard
-
-| Keys | Does |
-|---|---|
-| `⌘K` / `Ctrl+K` | Command palette — pages, pods, actions |
-| `g d` `g p` `g n` `g e` `g f` | Overview · Pods · Nodes · Events · Favorites |
-| `?` | The shortcuts panel |
-| `f` `/` | Focus the log search |
-| `e` | Only what needs attention |
-| `g` / `G` | Next / previous error |
-| `j` / `k` | Line by line |
-| `p` `c` | Pause the stream · clear it |
-
-## Roadmap
-
-- [x] **v2.0** — multi-cluster kubeconfig, SSE log streaming, LiteLLM, hexagonal backend
-- [x] **v2.1** — bring-your-own cluster credentials · severity map on the log stream
-- [x] **v2.2** — log filters and search share one row · permissions and roles
-- [x] **v2.3** — events that fold
-- [x] **v2.4** — cited AI answers · a docked panel that survives a click · text that follows the reader's font size · a way back that keeps your filters
-- [ ] **v2.5** — Helm chart · single-binary mode · SQLite → Postgres
-- [x] **v3.0** — plugin SDK (bearer / session / Teleport `tsh` / exec-credential / SSH tunnel)
-- [ ] authenticated read-only share links
-
-Open an issue if something matters to you — the roadmap follows what people
-actually use.
-
-## FAQ
-
-<details>
-<summary><b>Is it production-ready?</b></summary>
-
-Yes for everything except the AI analyser, which depends entirely on the model
-you point it at. The rest — hexagonal backend, typed API contracts, SSE log
-streaming, an axe-core accessibility gate, and tests that drive real
-subprocesses, real HTTP servers and the real Kubernetes SDK — runs entirely
-offline.
-
-</details>
-
-<details>
-<summary><b>Can I use my own model endpoint?</b></summary>
-
-Yes. **Settings → AI → Add provider**, then pick a provider and paste the base
-URL of any OpenAI-compatible endpoint — Ollama, vLLM, LM Studio. The panel
-tells you whether that address is inside your network before you send anything.
-Saved to SQLite, used on the next call, no restart.
-
-</details>
-
-<details>
-<summary><b>Does it store my cluster credentials?</b></summary>
-
-No. Culprit reads `KUBECONFIG` at runtime and never persists cluster
-credentials. With the credentials plugin, your kubeconfig lives in a
-per-session `0700` directory and is deleted on logout or when the process
-reaps orphans. `API_TOKEN` sits in `backend/.env`, which is gitignored.
-
-</details>
-
-<details>
-<summary><b>Does it write to my cluster?</b></summary>
-
-Never. There is no code path in the backend that calls a mutating Kubernetes
-API. Favourites are written to Culprit's own database.
-
-</details>
-
-<details>
-<summary><b>Is there a Docker image?</b></summary>
-
-Yes — **one image** serving both the backend and the frontend, in a single
-process on a single port:
-
-```bash
-cp .env.example .env && $EDITOR .env   # set API_TOKEN and the kubeconfig path
+cp .env.example .env      # set API_TOKEN and KUBECONFIG_HOST_PATH
 docker compose up -d
 ```
 
-Or one command that does both and waits until the container is healthy:
+`bash scripts/up.sh ~/deploy/kubeconfig` does the same in one command: it generates `API_TOKEN` if the file has none, refuses a busy port and waits until the container is healthy. [DEPLOY.md](DEPLOY.md) has the on-site steps, including the read-only ServiceAccount to create in the cluster.
 
-```bash
-bash scripts/up.sh ~/deploy/kubeconfig   # generates API_TOKEN if empty, waits for healthy
-```
+## Quick start
 
-Non-root, the kubeconfig mounted read-only, a healthcheck and graceful
-shutdown. The full on-site steps are in [DEPLOY.md](DEPLOY.md).
+1. Start Culprit and open the URL it prints. With neither `AUTH_PROVIDER` nor `API_TOKEN` set, it runs in open mode: no login, and a startup warning says so.
+2. Pick a context in the cluster switcher. Every context in the kubeconfig is listed, and switching needs no restart.
+3. Open a pod and its **Logs** tab. The stream is live, and the filter box takes queries such as `level:err container:app -healthz "connection refused"`.
+4. Optional: add a model on the **AI Models** page, then press the bot button in the log toolbar. The panel shows the excerpt and where it is going before anything is sent.
 
-Local development is unchanged: `bash scripts/start.sh` (or `--prod` for the
-single-process mode). A Helm chart is still on the roadmap.
+## Screens
 
-</details>
+<p align="center">
+  <img src="assets/screenshots/dashboard-dark.jpeg" width="100%" alt="The Overview page in the dark theme: 287 pods on 3 of 3 nodes ready, 25 warning events, the pod phase distribution (258 running, 17 pending, 12 succeeded), the two pods running now, and the three pods restarting most, with 21,320, 21,320 and 21,302 restarts.">
+</p>
+
+<sub>The Overview page names the pods restarting most instead of listing everything at once.</sub>
 
 <details>
-<summary><b>Why does the UI keep Kubernetes terms in English?</b></summary>
+<summary>More screens</summary>
 
-Because you need to be able to copy `CrashLoopBackOff` and paste it into a
-search or a `kubectl` command. Culprit's own judgements — "needs a look",
-"broken" — are translated; Kubernetes' vocabulary is not. The interface follows
-your browser language (English or Chinese) and explains 41 of those terms
-inline.
+<img src="assets/screenshots/disclosure-dark.jpeg" width="100%" alt="The pod detail page with the AI panel open before sending: the disclosure line names the model gpt-4o-mini and says it goes through LiteLLM's default route, the log excerpt shows the last 8 lines and 258 characters, and the question box holds the default root-cause prompt.">
+
+<sub>Before anything is sent: the exact excerpt, how many lines and characters it is, the model, and whether its endpoint is inside your network.</sub>
+
+<img src="assets/screenshots/palette-dark.jpeg" width="100%" alt="The command palette open over the Overview page, listing Overview, Pods, Nodes, Services, Workloads, Ingress & Storage, Checks, What changed, Events, Favorites, AI Models and Settings.">
+
+<sub>Every page is in ⌘K: the palette and the sidebar read one list, so a page cannot exist in one and be missing from the other.</sub>
+
+<img src="assets/screenshots/checks-dark.jpeg" width="100%" alt="The Checks page: 12 objects checked, 0 errors, 1 warning, 0 info; one finding for the container app, 'image nginx:latest has no pinned tag'; the rule catalogue lists 38 rules.">
+
+<sub>38 deterministic checks. Each rule is a pure function of one cluster snapshot, and no model is involved.</sub>
+
+<img src="assets/screenshots/timeline-dark.jpeg" width="100%" alt="The What changed page with 3 changes: a BackOff event that happened 3 times, a rollout of webapp revision 7, and the api container of webapp-001 starting.">
+
+<sub>What changed: events, rollout revisions and container starts on one time axis.</sub>
+
+<img src="assets/screenshots/aggregate-logs-dark.jpeg" width="100%" alt="The aggregated logs page for the webapp Deployment: 2 of 2 pods with logs, two lines on one time axis, each attributed to its pod and container.">
+
+<sub>One workload, one axis. Every line carries its pod and container, because the line that explains a failure often comes from a different replica than the one you were reading.</sub>
+
+<img src="assets/screenshots/dashboard-light.jpeg" width="100%" alt="The Overview page in the light theme, with the same content as the dark one.">
+
+<sub>The light theme is a second set of tokens, not an inversion.</sub>
 
 </details>
 
-## Contributing
+## The idea
 
-Any-size contribution is welcome — bugs, docs, code, provider adapters.
+Kubernetes' own fields can be wrong for the question you are asking. `status.phase` reports `Running` for a pod whose container is in `CrashLoopBackOff`, because phase describes the pod, not the container. A dashboard that prints fields prints the wrong answer in exactly the case you opened it for.
 
-[`CONTRIBUTING.md`](./CONTRIBUTING.md) is the full guide: setup, the checks CI
-runs, and the rules the code depends on (verdict over fields, read-only, a pure
-`domain/` and `application/`, untrusted text stays untrusted, both locales). For
-anything security related, see [`SECURITY.md`](./SECURITY.md) instead of an
-issue.
+Culprit computes a verdict from the container states, their reasons and the restart count, and shows that verdict everywhere: in the list, on the detail page, on the node page, and in the facts sent to the model. One function decides, so a row cannot say two things at once. A pod that restarted 21,320 times is still `Running`; Culprit marks it "needs a look" rather than "broken", because it has not failed.
 
-Per-package guides: [`backend/README.md`](./backend/README.md) ·
-[`frontend/README.md`](./frontend/README.md) · [`frontend/e2e/README.md`](./frontend/e2e/README.md) ·
-[`MCP.md`](./MCP.md) (the read-only MCP endpoint)
+The second rule is that a refusal is not an empty list. "Nothing here", "you may not read this" and "the read failed" are three different facts, and only the first is about the cluster. Every page that permissions can filter says which one it is showing.
+
+The third rule is that the console is read-only. It never writes to your cluster; the only thing it writes is its own favourites and settings.
+
+| Question | What the API field says | What Culprit says |
+|---|---|---|
+| Is this pod OK? | `status.phase: Running`, also for a container in `CrashLoopBackOff` | a verdict from container state, reason and restarts: broken, needs a look, or nothing to report |
+| Why is this Service unreachable? | `spec.selector`, `spec.ports` | how many ready endpoints are behind the selector, or that the Endpoints could not be read |
+| Is this rollout finished? | `status.replicas`, `status.updatedReplicas` | ready against desired, and whether the updated batch is stalled |
+| What changed since yesterday? | the current replica count, with no history | events, ReplicaSet revisions and container starts on one time axis |
+| What did we not see? | an empty list | "could not be read", named |
+
+## What it does
+
+| Area | What you get |
+|---|---|
+| Triage | An Overview that names the pods restarting most, the warning count and the phase distribution. Three table densities. |
+| Verdicts | One function decides whether a pod is broken, needs a look, or has nothing to report. Nodes, Services, workloads, Ingresses, PVCs and HPAs each get a verdict for the question they answer. |
+| Logs | A live SSE stream of every container in the pod, init containers included, with ANSI colour, folding of repeated lines, download, and a time window from 5 minutes to 24 hours or all of it. |
+| Finding a line | A query language in the filter box (`level:err container:app -healthz "connection refused"`), regex and case switches, an n/N counter that walks the hits, a trace panel and a severity strip. |
+| Checks | 38 deterministic rules over one cluster snapshot: no probes, `latest` tags, a single replica with no PDB, a selector that matches nothing, a deprecated API still served. No model is involved. |
+| What changed | Events, rollout revisions and container starts on one time axis. |
+| Aggregated logs | One workload's pods on one axis, every line attributed to its pod and container. |
+| Evidence pack | One incident as a single HTML file that opens offline. |
+| AI | Any model through LiteLLM, with line citations, a disclosure before sending, and server-side masking and denoising. |
+| MCP | 13 read-only tools at `POST /mcp`, with the same permission codes as the HTTP routes. |
+| Access | Five ways to authenticate, three built-in roles and 20 permission codes. |
+| Languages | English and Chinese interfaces, chosen by the browser. 41 Kubernetes terms explained inline, in both. |
+| Accessibility | axe-core scans 7 pages in light and dark, on desktop and mobile; any `critical` or `serious` violation fails the build. |
+
+### Keyboard
+
+| Keys | Does |
+|---|---|
+| `⌘K` / `Ctrl+K` | Command palette: every page, pods, actions |
+| `g` then `d` `p` `n` `e` `f` | Overview, Pods, Nodes, Events, Favorites |
+| `?` | The shortcuts panel |
+| In the log panel: `f` `/` | Focus the search |
+| `e` | Only what needs attention |
+| `n` `N` | Next, previous search hit |
+| `g` `G` | Next, previous error |
+| `j` `k` | Line by line |
+| `p` `c` | Pause the stream, clear it |
+
+## AI, end to end
+
+Add a model on the **AI Models** page. The provider list is OpenAI, Anthropic, Azure, Gemini, Ollama and DeepSeek, and the base URL can be any OpenAI-compatible endpoint. Switching models is a UI action, with no restart. The API key is encrypted at rest with `SECRET_KEY`, or with a generated key in `data/.secret_key`.
+
+The panel opens from the bot button on a pod, or from a node card. A question always arrives with evidence:
+
+- A pod's logs: its last 100, 200 or 500 lines. You choose how much to send.
+- A pod's events: reason, message, count and time, sent as events rather than as log lines.
+- A node: its facts, namely status, why it is not ready, resource pressure, CPU and memory headroom, pod density. The backend assembles them from the same verdict the node page shows.
+
+What is sent is the filtered view you opened the panel with. Refine the filters and the excerpt follows; select lines and it is only those lines. Leave the question empty for the default root-cause pass, or ask about a time window, one error, one trace.
+
+Before the request leaves, the server does two things to the excerpt and reports both counts:
+
+1. Masking. Known credential prefixes, JWTs, a password inside a URL, `password=` / `token=` pairs and PEM blocks become `***`. The rules are narrow on purpose: a false positive turns a whole line into `***`, and the model can then say nothing about it.
+2. Denoising. Adjacent repeated lines fold into one line with a count. On a real cluster this took 518 lines to 197.
+
+The answer streams as it is written. Every log line the model quotes verbatim becomes a badge (`L42`) that jumps the log panel to that line. The match is exact, so a quoted line is either in the excerpt or it is not a badge. The footer names the model and how long the answer took.
+
+## How it compares
+
+| | `kubectl` | Kubernetes Dashboard | Headlamp | Lens | k9s | Culprit |
+|---|---|---|---|---|---|---|
+| Where it runs | your terminal | inside the cluster | in a cluster, or as a desktop app | desktop app | your terminal | your machine, in a browser |
+| Needs in the cluster | nothing | a deployment in every cluster it shows | a deployment, or nothing on the desktop | nothing for basic access | nothing | nothing |
+| Writes to the cluster | yes | yes | yes | yes | yes | no |
+| Account required | no | no | no | Lens ID | no | no |
+| Licence | Apache-2.0 | Apache-2.0 | Apache-2.0 | commercial; the open-source edition is retired | Apache-2.0 | Apache-2.0 |
+
+Culprit does not replace `kubectl`; it sits on top of the same kubeconfig. k9s is the fastest way to work in a terminal, and Headlamp and Lens manage resources as well as showing them. The difference is the diagnosis layer: a verdict instead of the raw `phase`, a refusal instead of an empty list, and AI answers that cite the log lines they rest on.
+
+The Kubernetes Dashboard was archived in January 2026, and the Kubernetes project has published guides for moving to Headlamp. Its shape is the one Culprit avoids: it has to be deployed into every cluster it shows, so reading one log line from a cluster someone else administers starts with a change request.
+
+## Authentication
+
+| Mode | Set | What it means |
+|---|---|---|
+| Open | nothing | Reads the server's kubeconfig (`KUBECONFIG_PATH`, `$KUBECONFIG` or `~/.kube/config`). No login, and a startup warning says so. For a laptop or a single-team tool. |
+| Shared token | `API_TOKEN` | Callers send `Authorization: Bearer <token>`, or sign in once for a session cookie. Decides who may enter, not what they may see. |
+| Teleport | `TELEPORT_PROXY`, `TELEPORT_AUTH`, `AUTH_PROVIDER=teleport` | Each browser session runs its own `tsh login` and gets its own kubeconfig. Real per-user RBAC. |
+| Bring your own | `AUTH_PROVIDER=credentials` | The user pastes a kubeconfig, or an API server with a token or an account and password. Per session, never logged, never falling back to the operator's kubeconfig. |
+| Bastion | `AUTH_PROVIDER=ssh_tunnel` | The user logs into your jump host over SSH; the API server is forwarded to a local port for that session. Host keys are verified unless the user opts out. |
+| Your own | `AUTH_PROVIDER=<your-plugin-id>` | One file implementing `AuthPlugin`, or a pip package that declares a `culprit.auth` entry point. See [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py). |
+
+Open mode and the shared token share one Kubernetes identity: the server's kubeconfig. For per-user RBAC, use Teleport or the credentials plugin.
+
+Three roles are built in: `admin` (everything), `user` (everything but the admin surface) and `viewer` (read-only, and deliberately without `pods.logs`, because log content is the sensitive half of a cluster read). Roles are sets of 20 permission codes, and a custom role can combine them any way you like. Log analysis requires both `ai.use` and `pods.logs`: it sends log content to a model, so anyone who may use it could already read the logs.
+
+Cloud kubeconfigs with exec credential plugins (EKS, GKE, AKS, Teleport) work through the credentials plugin. The plugin binaries must be on the machine that runs Culprit, and only an allowlist of plugin names is accepted; a shell is never run as a credential plugin.
+
+## Security
+
+- Read-only. No code path in `backend/app` calls a mutating Kubernetes API, and a test fails the build if one appears. A second test scans the MCP tool list for write verbs. Favourites and settings are written to Culprit's own SQLite file.
+- No telemetry. Outbound traffic goes to the API servers in your kubeconfig, to the credential plugins that kubeconfig names, to the jump host in bastion mode, to the model you configure, and to a historical log backend if you set one. Culprit's own code makes no other request: fonts are self-hosted, and there is no CDN, analytics or update check.
+- Model endpoints. A model's base URL must be HTTPS. Plain HTTP is accepted only for a loopback address, unless the operator sets `AI_ALLOW_INSECURE_API_BASE`. Metadata and link-local addresses are refused.
+- Sessions. The cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` when the request is HTTPS. Per-session credentials live in a `0700` directory, are never written to the database or the logs, and are removed on logout.
+- Login rate limit. Ten attempts per five minutes per client IP. Behind a reverse proxy, set `TRUSTED_PROXY_IPS` to the proxy's address, or every user shares one bucket. Never `*`: any client could then forge `X-Forwarded-For`.
+- The image. It runs as a non-root user, mounts the kubeconfig read-only, keeps SQLite on a volume, declares a health check and shuts down on SIGTERM. Compose refuses to start without `API_TOKEN`.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Architecture
+
+Hexagonal. `domain/` and `application/` never import `kubernetes` or `litellm`; everything crosses a port declared in `application/ports/`. To add an auth provider, a model or a log source, implement the adapter in `infrastructure/` and register it. A test enforces the import rule.
+
+```mermaid
+flowchart TB
+  subgraph Browser["Browser · Vue 3"]
+    UI["shadcn-vue · Pinia · Router"]
+  end
+
+  subgraph Edge["Interface · HTTP + SSE"]
+    API["FastAPI routers · DTOs · auth"]
+    SSE["SSE routes · log streaming"]
+    MCP["MCP · 13 read-only tools"]
+  end
+
+  subgraph App["Application · use cases"]
+    UC["commands · queries"]
+    PK["port: Kubernetes"]
+    PL["port: AI providers"]
+    PS["port: favourites · roles"]
+  end
+
+  subgraph Dom["Domain · pure"]
+    ENT["entities · value objects · verdicts · checks"]
+  end
+
+  subgraph Infra["Infrastructure · adapters"]
+    K8S["multi-context Kubernetes pool"]
+    LLM["LiteLLM · any provider"]
+    DB[("SQLite")]
+    AUTH["auth plugins · per-session kubeconfig"]
+  end
+
+  UI <-->|"axios · types generated from OpenAPI"| API
+  UI <-->|SSE| SSE
+  API --> UC
+  SSE --> UC
+  MCP --> UC
+  API --> AUTH
+  UC --> ENT
+  UC --> PK & PL & PS
+  PK -. implemented by .-> K8S
+  PL -. implemented by .-> LLM & DB
+  PS -. implemented by .-> DB
+```
+
+Backend: FastAPI, Pydantic v2, kubernetes-python, LiteLLM, SQLAlchemy (async, aiosqlite), structlog. Frontend: Vue 3, Vite, Tailwind CSS, shadcn-vue, Pinia, axios. Tests: pytest, Vitest, Playwright, axe-core.
+
+## Development
+
+```bash
+git clone https://github.com/mcgrapeng/Culprit.git && cd Culprit
+
+cd backend
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+pytest -q
+
+cd ../frontend
+pnpm install
+pnpm test
+```
+
+Every push and pull request runs three jobs:
+
+| Job | Command | Gate |
+|---|---|---|
+| backend tests | `pytest -q --cov=app` | Python 3.13 and 3.14 |
+| frontend unit | `pnpm exec vitest run --coverage` | coverage thresholds (68/71/57/55) |
+| frontend types | `pnpm exec vue-tsc --noEmit` | clean |
+| e2e | `pnpm exec playwright test` | Chromium against a live backend and two fake API servers; the generated OpenAPI types must match the live spec |
 
 <details>
 <summary>Project layout</summary>
@@ -527,55 +304,44 @@ Culprit/
 ├── backend/                   FastAPI · hexagonal architecture
 │   ├── app/
 │   │   ├── application/       use cases + ports
-│   │   ├── domain/            entities · value objects · services
-│   │   ├── infrastructure/    adapters: ai, auth, cache, config, crypto, k8s, logging, persistence
-│   │   ├── interface/         api/v1/ (routers · DTOs · deps)
-│   │   └── main.py
+│   │   ├── domain/            entities · value objects · verdicts · checks
+│   │   ├── infrastructure/    adapters: ai · auth · crypto · k8s · logs · persistence
+│   │   └── interface/         api/v1 routers · mcp
 │   ├── tests/                 pytest — unit + integration
 │   └── requirements.txt
-├── frontend/                  Vue 3 + Vite + Tailwind + shadcn-vue
+├── frontend/                  Vue 3 · Vite · Tailwind CSS · shadcn-vue
 │   ├── src/
-│   │   ├── components/        ui/, layout/, common/, pod/, log/, ai/
-│   │   ├── views/             10 pages
-│   │   ├── stores/            Pinia
-│   │   ├── domain/            pure services: log folding, citations, formatting
+│   │   ├── components/        ui/ · layout/ · common/ · log/ · ai/
+│   │   ├── views/             16 pages
+│   │   ├── composables/       data fetching · log stream · keyboard
+│   │   ├── domain/            pure services
 │   │   ├── i18n/              en-US · zh-CN
-│   │   └── styles/            design tokens
-│   ├── e2e/                   Playwright — mocked UI specs + live-backend specs
-│   └── package.json
-├── assets/                    brand SVGs (generated) + README screenshots
-├── scripts/gen-brand-assets.py
+│   │   └── api/               axios endpoints + generated OpenAPI types
+│   └── e2e/                   Playwright — mocked UI specs + live-backend specs
+├── assets/                    brand SVGs (generated) · README screenshots
+├── scripts/                   start.sh · up.sh · gen-brand-assets.py
+├── Dockerfile · docker-compose.yml · DEPLOY.md
 ├── DESIGN.md · PRODUCT.md     design system and product position
-├── LICENSE                    Apache-2.0
-└── README.md · README.zh-CN.md
+├── MCP.md · SECURITY.md · CONTRIBUTING.md
+└── LICENSE                    Apache-2.0
 ```
 
 </details>
 
-## Star history
+## Contributing
 
-<div align="center">
+Culprit has one maintainer. Issues and pull requests of any size are welcome: a bug report, a doc fix, a test, a provider adapter.
 
-<a href="https://star-history.com/#mcgrapeng/Culprit&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=mcgrapeng/Culprit&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=mcgrapeng/Culprit&type=Date" />
-    <img alt="Star history for mcgrapeng/Culprit" src="https://api.star-history.com/svg?repos=mcgrapeng/Culprit&type=Date" width="100%" />
-  </picture>
-</a>
+[CONTRIBUTING.md](CONTRIBUTING.md) covers setup, what CI runs, and the rules the code depends on. `master` is protected, so a change lands through a pull request. For anything security related, read [SECURITY.md](SECURITY.md) instead of opening an issue.
 
-</div>
+Per-package guides: [backend/README.md](backend/README.md) · [frontend/README.md](frontend/README.md) · [frontend/e2e/README.md](frontend/e2e/README.md) · [MCP.md](MCP.md) · [DEPLOY.md](DEPLOY.md)
 
----
+## Trademarks
 
-<div align="center">
+Kubernetes® is a trademark of The Linux Foundation. See the [LF trademark list](https://www.linuxfoundation.org/legal/trademarks).
 
-[Apache License 2.0](./LICENSE) © Culprit contributors
+Culprit is not affiliated with or endorsed by The Linux Foundation, Mirantis, the k9s project, or any model provider named here. Kubernetes, Headlamp, Lens, k9s, OpenAI, Anthropic, Azure, Gemini, Ollama and DeepSeek are named only to describe compatibility and comparison.
 
-<br/>
+## License
 
-[Issues](https://github.com/mcgrapeng/Culprit/issues) ·
-[Releases](https://github.com/mcgrapeng/Culprit/releases) ·
-[简体中文](./README.zh-CN.md)
-
-</div>
+Apache License 2.0. See [LICENSE](LICENSE).

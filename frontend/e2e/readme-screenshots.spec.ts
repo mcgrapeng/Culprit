@@ -63,6 +63,18 @@ async function open(url: string, scheme: 'dark' | 'light') {
   })
   const page = await ctx.newPage()
   await installApiMocks(page)
+  // The shared fixture answers the SSE stream with an empty body, which the
+  // browser reads as EOF, so every mocked page shows "Log stream disconnected".
+  // A README screenshot has to show the product as it runs: the stream answers
+  // with the heartbeat the backend sends (`event: ping`, routes/logs.py) and
+  // the log panel reports itself live.
+  await page.route(/\/api\/v1\/pods\/.*\/logs\/stream/, (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+      body: 'event: ping\ndata: \n\n',
+    }),
+  )
   await page.addInitScript((t) => { localStorage.setItem('culprit.theme-mode', t) }, scheme)
   await page.goto(BASE + url, { waitUntil: 'networkidle', timeout: 45_000 })
   await page.waitForTimeout(1500)
@@ -89,9 +101,9 @@ test('readme screenshots', async () => {
 
   await shot('dashboard-dark', '/dashboard')
   await shot('dashboard-light', '/dashboard', 'light')
-  await shot('pods-dark', '/pods')
-  await shot('events-dark', '/events')
-  await shot('nodes-dark', '/nodes')
+  await shot('checks-dark', '/checks')
+  await shot('timeline-dark', '/timeline')
+  await shot('aggregate-logs-dark', '/logs/aggregate?kind=Deployment&namespace=default&name=webapp')
 
   await shot('palette-dark', '/dashboard', 'dark', async (page) => {
     await page.keyboard.press('Meta+k')
@@ -100,14 +112,14 @@ test('readme screenshots', async () => {
 
   // Pod detail: the log-first stage, with the AI panel docked beside the logs.
   // That pairing IS the product, so the screenshot has to show both at once.
-  await shot('pod-detail-dark', '/pods/default/webapp-001')
-
-  await shot('analyze-dark', '/pods/default/webapp-001', 'dark', async (page) => {
+  // `disclosure-dark` is the panel before anything is sent (it shows the exact
+  // excerpt and where it goes); `diagnosis-dark` is the answer that comes back.
+  await shot('disclosure-dark', '/pods/default/webapp-001', 'dark', async (page) => {
     await page.locator('main button[aria-label*="naly"]').first().click({ force: true })
     await page.waitForTimeout(1500)
   })
 
-  await shot('answer-dark', '/pods/default/webapp-001', 'dark', async (page) => {
+  await shot('diagnosis-dark', '/pods/default/webapp-001', 'dark', async (page) => {
     await page.route(/\/api\/v1\/ai\/analyze\/.*/, (route) =>
       route.fulfill({
         status: 200,
