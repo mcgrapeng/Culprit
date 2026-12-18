@@ -70,6 +70,24 @@ if `src/api/types.gen.ts` has drifted from the live routes. Start a backend
 first. That same check gates the e2e job, so a route change without its
 generated types cannot merge.
 
+## How a change lands
+
+`master` is a protected branch. You cannot push to it directly — not even as
+the owner. Open a pull request and let CI green it up.
+
+The four CI jobs above are **required** to merge: GitHub refuses the merge
+until every one of them has succeeded on the PR's head commit. The branch must
+also be up to date with `master`, so rebase before asking for a merge.
+
+Two settings are deliberately not in force, and both are worth knowing about:
+
+- **No required approving review.** GitHub does not let an author approve their
+  own pull request, so requiring one approval would mean the repository could
+  never be merged by the person who maintains it. Review is welcome and
+  happens on the PR, but it is not a merge gate.
+- **Force-push and branch deletion are blocked** on `master`, and admins are
+  held to the same rules as everyone else.
+
 ## Rules the code depends on
 
 Most of what used to be here is now a test. A rule that only exists in prose is
