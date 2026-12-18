@@ -168,7 +168,12 @@ async function onRetryClusters() {
           >
             <LogoMark :size="36" />
           </div>
-          <h1 class="text-2xl font-bold tracking-tight">Culprit</h1>
+          <!--
+            字标，和顶栏同一个字标：同一张脸（DM Serif Display）、同一个字距
+            （-0.008em）。副标题「集群驾驶舱」是界面文案，用正文字体 —— 它要
+            和下面的输入框、按钮读作同一层，不是品牌。
+          -->
+          <h1 class="font-wordmark text-2xl tracking-[-0.008em]">Culprit</h1>
           <p class="text-base text-muted-foreground mt-1">{{ t('nav.tagline') }}</p>
           <p
             v-if="auth.status?.session?.username"
