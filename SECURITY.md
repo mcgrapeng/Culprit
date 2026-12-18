@@ -73,6 +73,15 @@ hold:
   (which picks a backend that computes its own endpoint), `model_list`,
   `mock_response` (which makes the panel show an answer no model wrote) — is in
   scope.
+- **An exported evidence pack that leaks or executes.** The pack is a single
+  self-contained HTML file that leaves the browser as an attachment, so what
+  it contains is what the recipient trusts. Two properties have to hold: log
+  text and AI answers are masked on the server *before* the file is built (a
+  pack that carries a credential the console itself would have masked is a
+  leak), and every value interpolated into the document is escaped (a pack
+  built from a log line containing markup is a script that runs on the
+  recipient's machine). A way to get either one past the masker or the
+  escaper — or an external reference in the file — is in scope.
 - **Rate-limiter bypass.** The login limiter identifies callers by client IP and
   trusts `X-Forwarded-For` only from `TRUSTED_PROXY_IPS`. A way to evade it, or
   to forge a forwarded address, is in scope.
