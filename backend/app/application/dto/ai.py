@@ -134,3 +134,7 @@ class AIAnalyzeOut(BaseModel):
     # 要能当场核对。「我们会遮蔽凭据」是一句承诺，「本次遮蔽了 3 处」是
     # 一件可以验证的事。
     redacted_count: int = 0
+    # 本次降噪折掉了几行（相邻重复折叠）。0 = 没有重复可折。
+    #
+    # 与 `redacted_count` 同一条纪律：读者可以核对的那个数。
+    denoised_count: int = 0

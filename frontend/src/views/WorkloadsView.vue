@@ -395,6 +395,7 @@ function clearFilters() {
               </th>
               <th class="text-left px-3 py-2 font-medium">{{ t('workloads.colImages') }}</th>
               <th class="text-left px-3 py-2 font-medium">{{ t('workloads.colAge') }}</th>
+              <th class="text-right px-3 py-2 font-medium">{{ t('workloads.colLogs') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -438,6 +439,13 @@ function clearFilters() {
                 <span v-if="!(w.images ?? []).length">—</span>
               </td>
               <td class="px-3 py-2 tabular-nums text-muted-foreground">{{ w.age ?? '—' }}</td>
+              <td class="px-3 py-2 text-right">
+                <router-link
+                  :to="{ path: '/logs/aggregate', query: { kind: w.kind, namespace: w.namespace, name: w.name } }"
+                  class="text-xs text-info hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  :aria-label="t('workloads.viewLogs', { name: w.name })"
+                >{{ t('workloads.colLogs') }}</router-link>
+              </td>
             </tr>
           </tbody>
         </table>

@@ -125,11 +125,12 @@ async def test_analyze_bounds_input(uc):
     await uc.analyze_logs(
         saved.id,
         ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
-        ["l"] * 800, "?",
+        [f"l{i}" for i in range(800)], "?",
     )
     _, req = uc._repo.analysis_calls[-1]
     # The largest UI preset is 500 lines; more than that is cut from the
-    # front (oldest first), never silently halved.
+    # front (oldest first), never silently halved. Distinct lines so that
+    # denoising folds nothing out of the 500.
     assert len(req.log_lines) == 500
 
 
@@ -254,12 +255,13 @@ async def test_analyze_stream_yields_the_answer_in_pieces(uc):
     async for text in uc.analyze_stream(
         saved.id,
         ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
-        ["l"] * 600, "why?", scope="level>=error",
+        [f"l{i}" for i in range(600)], "why?", scope="level>=error",
     ):
         pieces.append(text)
     assert "".join(pieces) == "mock answer streamed"
     _, req = uc._repo.analysis_calls[-1]
     # 流式与非流式同一个契约：同样的行数上限、同样的范围声明。
+    # 不同行 —— 降噪不折它们，于是上限仍然是 500。
     assert len(req.log_lines) == 500
     assert req.scope == "level>=error"
     assert req.question == "why?"

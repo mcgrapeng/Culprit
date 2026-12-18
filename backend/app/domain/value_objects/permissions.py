@@ -50,6 +50,18 @@ PERMISSIONS: tuple[Permission, ...] = (
     # NetworkPolicy 缺失）。角色可以给看 Pod 但不让跑这些规则。
     Permission("checks.read", "查看检查器发现", "跑确定性检查器并查看发现清单"),
     Permission("events.read", "查看事件", "列出 Kubernetes 事件"),
+    # 时间线：把事件、发布（ReplicaSet revision）与容器启动时间对齐到
+    # 一条轴。单独一个权限码 —— 它不是某个 K8s 资源，而是几个来源的
+    # 合并视图（同 checks.read 那一档的理由）。
+    Permission("timeline.read", "查看变更时间线", "把事件、发布与容器启动对齐到一条时间轴"),
+    # 证据包：导出一次排查的现场（判定、资源、事件、日志、发现）。单独一个
+    # 权限码 —— 它跨好几个资源，是合并导出（同时 checks.read / timeline.read
+    # 那一档的理由）。
+    #
+    # **故意不进 viewer 角色**：包里带日志行，而 viewer 没有 pods.logs
+    # （日志是集群读取里敏感的那一半）。给 viewer evidence.export 就是给
+    # 了一条绕过 pods.logs 的侧门 —— 导出一份报告就能看到日志。
+    Permission("evidence.export", "导出证据包", "把一次排查的判定、资源、事件与日志导成离线报告"),
     Permission("favorites.read", "查看收藏", "读取收藏列表"),
     Permission("favorites.write", "管理收藏", "新增与删除收藏"),
     Permission("ai.use", "使用 AI 解读", "调用 AI 分析日志"),
@@ -84,6 +96,7 @@ BUILTIN_ROLES: dict[str, tuple[str, ...]] = {
         "hpas.read",
         "checks.read",
         "events.read",
+        "timeline.read",
         "favorites.read",
     ),
 }

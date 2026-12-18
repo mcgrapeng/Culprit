@@ -154,6 +154,24 @@ export const useAiStore = defineStore('ai', () => {
   const citeLine = ref<string | null>(null)
   const citeSeq = ref(0)
 
+  /**
+   * 面板上那份答案与它的模型名 —— 给「导出证据包」带上。
+   *
+   * 不放在面板自己身上：导出按钮在 Pod 详情页的工具栏，面板是 App.vue 里
+   * 的兄弟组件（同一开始提到的理由）。答案放在 store 里，两处读的是同
+   * 一份，而 **导出报告里写的「AI 结论」就是屏幕上看的那一段** —— 不是
+   * 另一份重新生成的。
+   *
+   * 面板关掉时清空：上一问的答案不该被下一次导出当成本次的结论。
+   */
+  const lastAnswer = ref('')
+  const lastAnswerModel = ref('')
+
+  function setLastAnswer(answer: string, model: string) {
+    lastAnswer.value = answer
+    lastAnswerModel.value = model
+  }
+
   /** Ask the log viewer to reveal a quoted line. */
   function requestCite(text: string) {
     const q = text.trim()
@@ -232,10 +250,13 @@ export const useAiStore = defineStore('ai', () => {
     // The excerpt can be hundreds of lines; it does not outlive the panel.
     pod.value = null
     prefill.value = null
+    lastAnswer.value = ''
+    lastAnswerModel.value = ''
   }
 
   return {
     open, pod, requestId, prefill, instant,
+    lastAnswer, lastAnswerModel, setLastAnswer,
     citeLine, citeSeq, requestCite, clearCite,
     openAnalyze, openNode, close, refreshAnalyzeSource,
   }
