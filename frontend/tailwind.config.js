@@ -196,6 +196,11 @@ export default {
       fontFamily: {
         sans: ['Geist', '-apple-system', 'BlinkMacSystemFont', 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', 'sans-serif'],
         mono: ['Geist Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+        // 字标专用：DM Serif Display，和 README 头图的字标同一张脸。
+        // 中文回落宋体（Songti SC / STSong）—— DM Serif Display 没有 CJK
+        // 字形，字标里若出现中文，字标是拉丁的而中文是宋体的，缺一次回落
+        // 就会变成「半衬线半黑体」。
+        wordmark: ['DM Serif Display', 'Songti SC', 'STSong', 'SimSun', 'serif'],
       },
       boxShadow: {
         xs: '0 1px 2px 0 rgba(0, 0, 0, 0.04)',

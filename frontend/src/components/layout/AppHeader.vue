@@ -119,7 +119,16 @@ onUnmounted(() => {
           撑成两行、占掉 ~120px 宽，而它说的事情每一页的 h1 都在说。字标本身
           留着 —— 侧栏折成轨之后，这是全站唯一写着产品名的地方。
         -->
-        <span class="hidden sm:inline text-base font-semibold tracking-tight text-foreground">Culprit</span>
+        <!--
+          字标：DM Serif Display，和 README 头图的字标同一张脸（`font-wordmark`）。
+          字距 -0.008em 也是同一套 —— README 里的字标是 `gen-brand-assets.py`
+          按这个值画成路径的，两边差一点点就是两个产品的字标。
+
+          原来这里是 `font-semibold tracking-tight`：Geist 的 600 与 -0.025em。
+          换成衬线后不能再加字重（这张脸只有 400 一个字重），而 tracking-tight
+          是给无衬线调的紧字距，衬线上会显得挤 —— 所以换成字标自己的 -0.008。
+        -->
+        <span class="hidden sm:inline font-wordmark text-base tracking-[-0.008em] text-foreground">Culprit</span>
       </router-link>
 
       <!--

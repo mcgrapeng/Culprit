@@ -49,6 +49,31 @@
   src: url('/fonts/geist-mono-variable.woff2') format('woff2');
 }
 
+/*
+ * DM Serif Display —— 只给**字标**用。
+ *
+ * 应用内的字标（顶栏的 "Culprit"、登录页的标题）用的是这张脸，和 README
+ * 头图里的字标同一张。之前应用里的字标是 Geist，于是同一个产品在 README
+ * 里是一副衬线、在应用里是另一副 —— 和标志那两档是同一个毛病。
+ *
+ * 为什么只有字标：这张脸**没有中文**（0 个 CJK 字形），而应用界面九成是
+ * 中文（总览 / 节点 / 工作负载），所以正文和标题换成它不会有任何可见变化，
+ * 只会把 Geist 的可变字重压成单字重、把中英混排割裂。它是个 display face
+ * ——给名字用的，不是给界面用的。
+ *
+ * 同样自托管：内网环境挂 CDN 是常见的翻车点。这份 woff2 是子集，由
+ * scripts/gen-brand-assets.py 从 assets/fonts/ 的原字体生成（子集是
+ * OFL 允许的；保留字体名是 'Source'，这张脸没用这个名字，家族名仍然是
+ * DM Serif Display，版权行按许可原样留在 name 表里）。
+ */
+@font-face {
+  font-family: 'DM Serif Display';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/dm-serif-display-regular.woff2') format('woff2');
+}
+
 @layer base {
   /*
    * ponytail: hidden 属性必须真的隐藏。
