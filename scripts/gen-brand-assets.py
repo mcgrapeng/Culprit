@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Generate Culprit's brand SVGs from one shared construction.
 
-Every asset draws the SAME mark the app renders (`LogoMark.vue`): three lines
-of a redacted case file — the noise is blacked out, one line is left standing
-in vermillion: the one that names the culprit. Printed matter, not screen
-light: flat fills, no gradients, no glow.
+Every asset draws the SAME mark the app renders (`LogoMark.vue`): a C-shaped
+ring with one square cell sitting in its aperture. The ring is the console;
+the cell is the one object in it that stands out — the culprit, and the only
+vermillion thing in the system. Flat fills: no gradients, no glow, no strokes.
 
 Text is drawn as paths via the self-hosted Geist variable font, so the SVGs
 render identically everywhere — GitHub sanitises repo-served SVG and will not
@@ -18,6 +18,7 @@ Needs `fonttools` + `brotli` (pip install fonttools brotli).
 """
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 
@@ -30,55 +31,73 @@ ROOT = Path(__file__).resolve().parent.parent
 FONTS = ROOT / "frontend" / "public" / "fonts"
 OUT = ROOT / "assets"
 
-# The app's palette (DESIGN.md → Colors). Dark theme only: the banner is the
-# one place a brand colour appears, and dark is the product's primary scene.
-INK = "#0B0E13"        # cockpit-dark   — page ground
-CARD = "#151A22"       # cockpit-card   — raised surface
-LINE = "#2B323D"       # cockpit-line   — hairlines
-TEXT = "#EEF1F5"       # cockpit-ink    — primary text
-DIM = "#A6ADB9"        # cockpit-ink-dim — secondary text
-OK = "#4ACF7B"         # signal-ok      — ready
-WATCH = "#F5B13D"      # signal-watch   — needs a look (also the mark's focus)
-INFO = "#5996F7"       # signal-info    — links / focus
+# The app's palette (DESIGN.md → Colors).
+INK = "#0B0E13"        # cockpit-dark      — page ground, and the mark on light surfaces
+DIM = "#A6ADB9"        # cockpit-ink-dim   — secondary text on dark
+DAY_DIM = "#4E4E56"    # daylight-ink-dim  — secondary text on light
 
-# The brand palette — brand surfaces only (mark, lockup, banner). A dossier:
-# ink, paper, one vermillion mark. Three colours, flat; the vermillion only
-# ever marks the culprit. The app UI keeps DESIGN.md's signal colours.
-DOSSIER_INK = "#17171B"    # the case file's ground
-DOSSIER_PAPER = "#F4F1EA"  # the paper — text and redacted lines
-DOSSIER_RED = "#E5482C"    # the one line kept — the only accent
+# The brand palette — brand surfaces only (mark, lockup, README header). Ink,
+# paper, one vermillion. The app UI keeps DESIGN.md's signal colours.
+PAPER = "#F4F1EA"      # the paper — the mark and text on dark surfaces
+RED = "#E5482C"        # the cell — the only accent
+EDGE = "#3E4042"       # PAPER at 22% over INK, as a flat fill: a tile's
+                       # hairline without a stroke
 
 # ── the mark, as the app draws it ────────────────────────────────────────────
-# LogoMark.vue: 24×24 viewBox, plate rx=5. Three redaction lines (h=2.7,
-# rx=0.8): two blacked out at 35% paper (x=4.4, w=10.2 / w=7.6) and one kept
-# in vermillion (x=3, w=18) — the line that names the culprit, breaking out
-# of the block on both sides.
-MARK_VB = 24.0
+# A 256-unit box (the same numbers LogoMark.vue carries, so the two cannot
+# drift). Ring: outer radius 112, stroke 40, cut by a vertical face 48 units
+# right of centre. Cell: 64×64, its left edge on that face, its right edge on
+# the ring's outer extent, centred on the horizontal axis. The mark's bounding
+# box is 224×224 and centred in the box — 6.25% clear space on every side.
+MARK_VB = 256.0
+M = MARK_VB / 2         # centre
+RING_R = 112.0          # outer radius
+RING_W = 40.0           # stroke
+CUT_X = 176.0           # the cut: 48 right of centre
+CELL = 64.0             # the culprit
 
 
-def mark_group(cx: float, cy: float, size: float, *, plate: bool = True,
-               plate_fill: str = CARD) -> str:
-    """The mark as an SVG <g>, scaled so the 24-unit box becomes `size`.
+def n(v: float) -> str:
+    """A coordinate with at most two decimals and no trailing zeros — so the
+    path the app's LogoMark.vue carries is byte-for-byte this one."""
+    s = f"{v:.2f}".rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
 
-    Three lines of a redacted case file: the noise blacked out, one line left
-    standing in vermillion — the one that names the culprit. Flat fills only;
-    the kept line breaks out of the block on both sides, because the culprit
-    is the line that will not be silenced.
-    """
+
+def ring_path() -> str:
+    """The ring as one closed outline: outer arc counter-clockwise from the
+    top of the cut to the bottom, the cut's lower face, inner arc back."""
+    ro, ri = RING_R, RING_R - RING_W
+    d = CUT_X - M
+    yo, yi = math.sqrt(ro * ro - d * d), math.sqrt(ri * ri - d * d)
+    return (
+        f"M{n(CUT_X)} {n(M - yo)} A{n(ro)} {n(ro)} 0 1 0 {n(CUT_X)} {n(M + yo)} "
+        f"L{n(CUT_X)} {n(M + yi)} A{n(ri)} {n(ri)} 0 1 1 {n(CUT_X)} {n(M - yi)} Z"
+    )
+
+
+RING_D = ring_path()
+
+
+def mark_group(cx: float, cy: float, size: float, *, ring: str, cell: str = RED) -> str:
+    """The mark as an SVG <g>, scaled so the 256-unit box becomes `size`."""
     s = size / MARK_VB
-    out = [f'<g transform="translate({cx - size / 2:.2f} {cy - size / 2:.2f}) scale({s:.5f})">']
-    if plate:
-        # The plate needs an edge: without one it disappears into any dark
-        # surface (the app header taught us that).
-        out.append(
-            f'<rect width="{MARK_VB:.0f}" height="{MARK_VB:.0f}" rx="5" fill="{plate_fill}" '
-            f'stroke="{DOSSIER_PAPER}" stroke-opacity="0.22" stroke-width="0.8" />'
-        )
-    out.append(f'<rect x="4.4" y="6.4" width="10.2" height="2.7" rx="0.8" fill="{DOSSIER_PAPER}" opacity="0.55" />')
-    out.append(f'<rect x="3" y="10.65" width="18" height="2.7" rx="0.8" fill="{DOSSIER_RED}" />')
-    out.append(f'<rect x="4.4" y="14.9" width="7.6" height="2.7" rx="0.8" fill="{DOSSIER_PAPER}" opacity="0.55" />')
-    out.append("</g>")
-    return "".join(out)
+    return (
+        f'<g transform="translate({n(cx - size / 2)} {n(cy - size / 2)}) scale({s:.5f})">'
+        f'<path fill="{ring}" d="{RING_D}"/>'
+        f'<rect x="{n(CUT_X)}" y="{n(M - CELL / 2)}" width="{n(CELL)}" height="{n(CELL)}" fill="{cell}"/>'
+        "</g>"
+    )
+
+
+def tile(x: float, y: float, size: float, radius: float, edge: float) -> str:
+    """A rounded plate with a hairline edge, as two flat fills. Without the
+    edge a dark plate disappears into any dark surface."""
+    return (
+        f'<rect x="{n(x)}" y="{n(y)}" width="{n(size)}" height="{n(size)}" rx="{n(radius)}" fill="{EDGE}"/>'
+        f'<rect x="{n(x + edge)}" y="{n(y + edge)}" width="{n(size - 2 * edge)}" height="{n(size - 2 * edge)}" '
+        f'rx="{n(radius - edge)}" fill="{INK}"/>'
+    )
 
 
 # ── text as paths ────────────────────────────────────────────────────────────
@@ -88,11 +107,18 @@ _font_cache: dict[str, TTFont] = {}
 def load_font(name: str, weight: int) -> TTFont:
     """Geist variable font, pinned to one weight."""
     key = f"{name}:{weight}"
-    if key not in _font_cache:
-        f = TTFont(str(FONTS / name))
-        f = instantiateVariableFont(f, {"wght": weight})
-        _font_cache[key] = f
-    return _font_cache[key]
+    font = _font_cache.get(key)
+    if font is None:
+        font = instantiateVariableFont(TTFont(str(FONTS / name)), {"wght": weight})
+        _font_cache[key] = font
+    return font
+
+
+def cap_ratio(name: str, weight: int) -> float:
+    """Cap height as a fraction of the em — the optical measure a wordmark is
+    centred against."""
+    f = load_font(name, weight)
+    return f["OS/2"].sCapHeight / f["head"].unitsPerEm
 
 
 def text_path(text: str, *, font: str, weight: int, size: float,
@@ -152,173 +178,103 @@ def text_width(text: str, *, font: str, weight: int, size: float,
 
 
 # ── assets ───────────────────────────────────────────────────────────────────
+SANS = "geist-variable.woff2"
+WORDMARK_TRACKING = -0.035
+GLYPH = 224.0 / MARK_VB    # the mark's ink inside its 256-unit box
+
+
 def gen_logo_mark() -> str:
-    """128×128 favicon-grade mark."""
+    """256×256 plate — avatars, app icons, anywhere the mark stands alone."""
     return (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" '
-        'role="img" aria-label="Culprit">'
-        f'<rect width="128" height="128" rx="28" fill="{INK}" '
-        f'stroke="{DOSSIER_PAPER}" stroke-opacity="0.22" stroke-width="3" />'
-        f'{mark_group(64, 64, 96, plate=False)}'
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" '
+        'role="img" aria-label="Culprit"><title>Culprit</title>'
+        f'{tile(0, 0, 256, 56, 4)}'
+        f'{mark_group(M, M, 176, ring=PAPER)}'
         "</svg>\n"
     )
 
 
 def gen_logo_lockup() -> str:
-    """Mark + wordmark, for places that want the name next to the symbol."""
-    h = 120
-    mark = 72
-    pad = 24
+    """Mark + wordmark on a dark plate, for places that want the name next to
+    the symbol."""
+    h, pad, mark, gap, size = 132, 30, 84, 24, 84
     word = "Culprit"
-    size = 62
-    tracking = -0.035
-    font = "geist-variable.woff2"
-    w = text_width(word, font=font, weight=700, size=size, tracking=tracking)
-    width = pad + mark + 22 + w + pad
+    w = text_width(word, font=SANS, weight=700, size=size, tracking=WORDMARK_TRACKING)
+    width = pad + mark + gap + w + pad
     word_d = text_path(
-        word, font=font, weight=700, size=size,
-        x=pad + mark + 22, y=h / 2 + size * 0.35, tracking=tracking,
+        word, font=SANS, weight=700, size=size,
+        x=pad + mark + gap, y=h / 2 + size * cap_ratio(SANS, 700) / 2, tracking=WORDMARK_TRACKING,
     )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.0f} {h}" '
-        f'width="{width:.0f}" height="{h}" role="img" aria-label="Culprit">'
-        f'<rect width="{width:.0f}" height="{h}" fill="{INK}" />'
-        f'{mark_group(pad + mark / 2, h / 2, mark, plate=False)}'
-        f'<g fill="{TEXT}">{word_d}</g>'
+        f'width="{width:.0f}" height="{h}" role="img" aria-label="Culprit"><title>Culprit</title>'
+        f'<rect width="{width:.0f}" height="{h}" fill="{INK}"/>'
+        f'{mark_group(pad + mark / 2, h / 2, mark, ring=PAPER)}'
+        f'<g fill="{PAPER}">{word_d}</g>'
         "</svg>\n"
     )
 
 
-def gen_banner() -> str:
-    """The README hero. A night-shift case file: ink, paper, one red line.
+HEADER_CLAIM = "The Kubernetes dashboard that names the culprit."
 
-    Editorial, printed-matter discipline — flat fills, hairlines, a rubber
-    stamp. No gradients, no glow, no beam: the mark's redaction motif carries
-    the story at every size. Left: the mark, the name, the claim. Right: the
-    triage verdict as a stamped case card.
-    """
-    W, H = 1280, 360
-    pad = 72
-    sans = "geist-variable.woff2"
-    mono = "geist-mono-variable.woff2"
-    PAPER = DOSSIER_PAPER
-    RED = DOSSIER_RED
 
-    # Top rail: kicker + hairline — the frame of a printed page.
-    eyebrow = "KUBERNETES DIAGNOSTICS"
-    eyebrow_d = text_path(eyebrow, font=mono, weight=500, size=12,
-                          x=pad, y=64, tracking=0.28)
-    rail = (
-        f'<g fill="{PAPER}" opacity="0.55">{eyebrow_d}</g>'
-        f'<rect x="{pad}" y="82" width="{W - 2 * pad}" height="1" fill="{PAPER}" opacity="0.14" />'
-    )
-
-    # Left block: the mark (three redaction lines), the name, the claim.
-    mark = 120
-    mark_cx, mark_cy = pad + mark / 2, 138
+def gen_header(dark: bool) -> str:
+    """The README hero: mark and wordmark on one baseline axis, the claim
+    centred beneath. Transparent, so it sits on the page in either theme."""
+    W = 1280
+    mark, gap, size = 176, 36, 180
+    glyph = mark * GLYPH
+    cap = size * cap_ratio(SANS, 700)
     word = "Culprit"
-    word_d = text_path(word, font=sans, weight=700, size=88,
-                       x=pad, y=266, tracking=-0.035)
-    tagline = "A Kubernetes dashboard that names the culprit."
-    tagline_d = text_path(tagline, font=sans, weight=400, size=24,
-                          x=pad, y=314, tracking=0.006)
-    left = [
-        mark_group(mark_cx, mark_cy, mark, plate=False),
-        f'<g fill="{PAPER}">{word_d}</g>',
-        f'<g fill="{PAPER}" opacity="0.62">{tagline_d}</g>',
-    ]
+    word_w = text_width(word, font=SANS, weight=700, size=size, tracking=WORDMARK_TRACKING)
+    pad = 40
 
-    # Right block: the case card — flat panel, hairlines, mono figures.
-    card_w, card_h = 470, 236
-    card_x = W - pad - card_w
-    card_y = 62
-
-    head_d = text_path("CASE FILE", font=mono, weight=500, size=12,
-                       x=card_x + 28, y=card_y + 42, tracking=0.22)
-    rows = [
-        ("POD", "loki-write-0", PAPER),
-        ("RESTARTS", "21,320", RED),
-        ("REASON", "OOMKilled \u00b7 exit 137", PAPER),
-    ]
-    row_y = card_y + 86
-    row_gap = 52
-    row_svg = []
-    for i, (label, value, colour) in enumerate(rows):
-        y = row_y + i * row_gap
-        label_d = text_path(label, font=mono, weight=500, size=12.5,
-                            x=card_x + 28, y=y, tracking=0.12)
-        value_d = text_path(value, font=mono, weight=600, size=20,
-                            x=card_x + 152, y=y + 1)
-        row_svg.append(
-            f'<g fill="{PAPER}" opacity="0.5">{label_d}</g>'
-            f'<g fill="{colour}">{value_d}</g>'
-        )
-        if i < len(rows) - 1:
-            row_svg.append(
-                f'<rect x="{card_x + 28}" y="{y + 18}" width="{card_w - 56}" height="1" '
-                f'fill="{PAPER}" opacity="0.12" />'
-            )
-
-    # The stamp: rubber-stamped across the card's top-right corner, the way a
-    # verdict lands on a case file.
-    stamp_w, stamp_h = 176, 40
-    stamp_cx, stamp_cy = card_x + card_w - 88, card_y + 12
-    stamp_text_d = text_path("NEEDS A LOOK", font=mono, weight=600, size=14,
-                             x=stamp_cx - 66, y=stamp_cy + 5, tracking=0.14)
-    stamp = (
-        f'<g transform="rotate(-3 {stamp_cx} {stamp_cy})">'
-        f'<rect x="{stamp_cx - stamp_w / 2}" y="{stamp_cy - stamp_h / 2}" '
-        f'width="{stamp_w}" height="{stamp_h}" rx="5" fill="{DOSSIER_INK}" '
-        f'stroke="{RED}" stroke-width="2.2" />'
-        f'<g fill="{RED}">{stamp_text_d}</g></g>'
+    group_w = glyph + gap + word_w
+    x0 = (W - group_w) / 2
+    cy = pad + glyph / 2
+    word_d = text_path(
+        word, font=SANS, weight=700, size=size,
+        x=x0 + glyph + gap, y=cy + cap / 2, tracking=WORDMARK_TRACKING,
     )
 
-    card = [
-        f'<rect x="{card_x}" y="{card_y}" width="{card_w}" height="{card_h}" rx="10" '
-        f'fill="#202027" stroke="#3A3A42" stroke-width="1" />',
-        f'<g fill="{PAPER}" opacity="0.45">{head_d}</g>',
-        f'<rect x="{card_x + 28}" y="{card_y + 58}" width="{card_w - 56}" height="1" '
-        f'fill="{PAPER}" opacity="0.12" />',
-        *row_svg,
-        stamp,
-    ]
+    claim_size, claim_tracking, claim_gap = 36, 0.006, 44
+    claim_cap = claim_size * cap_ratio(SANS, 400)
+    claim_w = text_width(HEADER_CLAIM, font=SANS, weight=400, size=claim_size, tracking=claim_tracking)
+    claim_y = pad + glyph + claim_gap + claim_cap
+    claim_d = text_path(
+        HEADER_CLAIM, font=SANS, weight=400, size=claim_size,
+        x=(W - claim_w) / 2, y=claim_y, tracking=claim_tracking,
+    )
+    H = round(claim_y + claim_size * 0.21 + pad)
 
+    fg, dim = (PAPER, DIM) if dark else (INK, DAY_DIM)
+    label = f"Culprit. {HEADER_CLAIM}"
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
-        f'role="img" aria-label="Culprit \u2014 A Kubernetes dashboard that names the culprit.">'
-        f"<title>Culprit \u2014 A Kubernetes dashboard that names the culprit.</title>"
-        f'<rect width="{W}" height="{H}" fill="{DOSSIER_INK}" />'
-        + rail
-        + "".join(left)
-        + "".join(card)
-        + "</svg>\n"
+        f'role="img" aria-label="{label}"><title>{label}</title>'
+        f'{mark_group(x0 + glyph / 2, cy, mark, ring=fg)}'
+        f'<g fill="{fg}">{word_d}</g>'
+        f'<g fill="{dim}">{claim_d}</g>'
+        "</svg>\n"
     )
+
+
+def gen_readme_header_light() -> str:
+    return gen_header(dark=False)
+
+
+def gen_readme_header_dark() -> str:
+    return gen_header(dark=True)
 
 
 def gen_favicon() -> str:
-    """frontend/public/logo.svg — the browser tab. Same mark, one tile with an
-    edge so the shape survives light tab strips."""
+    """frontend/public/logo.svg — the browser tab. The mark on a plate, so it
+    survives a light tab strip."""
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" '
-        'role="img" aria-label="Culprit">'
-        f'<rect width="32" height="32" rx="7" fill="{INK}" '
-        f'stroke="{DOSSIER_PAPER}" stroke-opacity="0.22" stroke-width="1" />'
-        f'{mark_group(16, 16, 26, plate=False)}'
-        "</svg>\n"
-    )
-
-
-def gen_divider() -> str:
-    """A 1px hairline that fades at both ends — for long READMEs."""
-    return (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 2" width="1200" height="2" '
-        'role="presentation">'
-        "<defs><linearGradient id=\"f\" x1=\"0%\" x2=\"100%\">"
-        f'<stop offset="0%" stop-color="{LINE}" stop-opacity="0" />'
-        f'<stop offset="50%" stop-color="{LINE}" stop-opacity="1" />'
-        f'<stop offset="100%" stop-color="{LINE}" stop-opacity="0" />'
-        "</linearGradient></defs>"
-        '<rect width="1200" height="2" fill="url(#f)" />'
+        'role="img" aria-label="Culprit"><title>Culprit</title>'
+        f'{tile(0, 0, 32, 7, 0.75)}'
+        f'{mark_group(16, 16, 24, ring=PAPER)}'
         "</svg>\n"
     )
 
@@ -326,8 +282,8 @@ def gen_divider() -> str:
 ASSETS = {
     "logo-mark.svg": gen_logo_mark,
     "logo-lockup.svg": gen_logo_lockup,
-    "banner.svg": gen_banner,
-    "divider.svg": gen_divider,
+    "readme-header-light.svg": gen_readme_header_light,
+    "readme-header-dark.svg": gen_readme_header_dark,
 }
 
 # Same construction, one file that lives with the app.
