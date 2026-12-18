@@ -256,6 +256,29 @@ cluster has none".
 
 Setup, auth and the full tool table: [`MCP.md`](../MCP.md).
 
+## AI evidence — masked, then denoised
+
+Before anything leaves for the model, the evidence passes two steps, both
+**server-side** (a client can change what a client does):
+
+1. **Masking** (`log_redact.py`). Suspected credentials in the log lines and
+   in `context` become `***`; line count is unchanged, because line numbers
+   are the citation coordinate system. `redacted_count` says how many places.
+2. **Denoising** (`log_denoise.py`). Adjacent repeated lines fold into one
+   line plus a count: `msg="regenerating endpoints"  (x30)`. The comparison
+   key masks timestamps only — real logs carry a timestamp on nearly every
+   line, so a byte-for-byte comparison folded nothing at all (measured on a
+   real cluster: 518 lines → 197, 62% drop, 63% fewer characters).
+
+Denoising does not lose information: “this happened 30 times in a row” is
+itself usually the root-cause clue. It does move line numbers, so the
+`evidence` frame carries `denoised_count` and `collapsed` (`[original index,
+run length]`) — the client reapplies the same folding to reproduce what the
+model saw, which is what makes a verbatim quote still match its citation
+badge. Both counts reach the reader (`redacted_count`, `denoised_count`),
+because “we masked 3 things” is a claim you can check and “we mask
+credentials” is not.
+
 ## Auth plugins
 
 Three plugins ship in `app/infrastructure/auth/plugins/`: `token` (shared

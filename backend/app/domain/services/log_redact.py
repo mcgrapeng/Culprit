@@ -31,7 +31,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 # 遮蔽标记。用 ASCII：日志是机器写的，往里面插一个非 ASCII 括号会让读者
 # 以为是控制字符。`***` 和 API key 的遮蔽标记（`sk-a***b3cd`）是同一个词。
@@ -219,30 +219,68 @@ def redact_lines(lines: list[str]) -> tuple[list[str], int]:
 
 @dataclass(frozen=True, slots=True)
 class PreparedEvidence:
-    """要发出去的那份证据 —— 已遮蔽，并带着遮蔽了几处。
+    """要发出去的那份证据 —— 已遮蔽、已降噪，并带着两个可核对的数。
 
     `redacted_count` 是给读者的一个数（「本次遮蔽了 3 处」），不是给日志
     看的：读者问的从来不是「有没有遮蔽」，而是「遮蔽了什么」。
+
+    `denoise_source` 让「发出去的第 i 行」能映回**原始**下标 —— 降噪把重复
+    行折掉之后，行号不再等于原行号。没有这张表，引用角标会整体错位：
+    模型引用的第 3 行在原文里可能是第 14 行。
+
+    `collapsed` 是 `(原下标, 次数)` 的列表：折叠住的那几行，前端靠它把
+    自己那份片段重现成模型看到的样子（模型引用的那句带 `(xN)` 标记）。
     """
 
     log_lines: list[str]
     context: str
     redacted_count: int
+    #: `log_lines[i]` 在**原始**列表里的下标（已含截断偏移【调用方处理））。
+    denoise_source: list[int] = field(default_factory=list)
+    #: 被折叠的 `(原下标, 连续次数)`。
+    collapsed: tuple[tuple[int, int], ...] = ()
+    #: 降噪前有多少行（被折掉的行数 = 它 - `len(log_lines)`）。
+    lines_before: int = 0
+
+    @property
+    def denoised_count(self) -> int:
+        """降噪折掉了多少行。"""
+        return max(0, self.lines_before - len(self.log_lines))
 
 
-def prepare_evidence(log_lines: list[str], context: str = "") -> PreparedEvidence:
+def prepare_evidence(
+    log_lines: list[str], context: str = "", *,
+    denoise: bool = False,
+) -> PreparedEvidence:
     """遮蔽证据的两份：日志行与 context。
 
     **两份都要蔽**：context 里可能是事件原文（镜像名、内部对象名），也可能
     是读者粘贴的一段配置 —— 后者带密码是最常见的情形。
+
+    `denoise=True` 的下一步是把相邻的重复行折成一行 + 次数（见
+    `log_denoise.py`）—— 遮蔽**先**做，所以折叠判定是在模型看得到的那份
+    上做的。
 
     幂等，所以「先算一次出计数、发送时再算一次」不会翻倍（见
     `test_redacting_twice_does_not_double_count`）。
     """
     lines, n_lines = redact_lines(log_lines)
     ctx = redact_text(context)
+    if denoise:
+        from app.domain.services.log_denoise import denoise_lines
+
+        d = denoise_lines(lines)
+        lines = d.lines
+        source = list(d.source)
+        collapsed = d.collapsed
+    else:
+        source = list(range(len(lines)))
+        collapsed = ()
     return PreparedEvidence(
         log_lines=lines,
         context=ctx.text,
         redacted_count=n_lines + ctx.count,
+        denoise_source=source,
+        collapsed=collapsed,
+        lines_before=len(log_lines),
     )

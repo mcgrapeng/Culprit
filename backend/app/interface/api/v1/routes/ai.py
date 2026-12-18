@@ -30,6 +30,7 @@ from app.application.use_cases.permissions import (
 )
 from app.domain.entities.ai import AIProviderConfig
 from app.domain.value_objects.permissions import FALLBACK_READ_ONLY
+from app.domain.services.log_redact import prepare_evidence
 from app.domain.value_objects.primitives import ResourceRef
 from app.infrastructure.ai.providers.litellm_provider import LLMTimeoutError
 from app.infrastructure.logging import get_logger
@@ -518,6 +519,7 @@ async def analyze_logs(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         redacted_count=result.redacted_count,
+        denoised_count=result.denoised_count,
     )
 
 
@@ -565,19 +567,35 @@ async def analyze_stream(
     # 头部切掉。所以先用偏移量把界内行的编号对上去，不然行号会整体错位。
     offset = max(0, len(payload.log_lines) - 500)
     window = payload.log_lines[offset:]
-    prepared = uc.prepare_evidence(window, payload.context)
+    # 先把遮蔽算出来：**它的行数与传入的一致**，所以 `zip` 不会错位
+    # （降噪会折行，折过的列表再与 `window` zip 就会把后一行对到前一行）。
+    # 这一次不开降噪（纯遮蔽）—— 幂等，所以与下面那次降噪后的遮蔽一致。
+    redacted = prepare_evidence(window, payload.context)
     masked_lines = {
         str(offset + i): new
-        for i, (old, new) in enumerate(zip(window, prepared.log_lines))
+        for i, (old, new) in enumerate(zip(window, redacted.log_lines))
         if old != new
     }
+    # 降噪在服务端做：折叠重复行是「发给模型的行数」这条路的一部分，客户端
+    # 能改自己的那份，但改不了服务端实际送出去的那份。坐标一起发回去 ——
+    # 折叠之后模型引用的第 3 行在原文里已经不是第 3 行（见 log_denoise.py）。
+    prepared = uc.prepare_evidence(window, payload.context)
+    # `collapsed` 的坐标与 `masked_lines` 同一套（客户端列表里的下标）。
+    collapsed = [
+        [offset + idx, count] for idx, count in prepared.collapsed
+    ]
 
     async def event_gen() -> AsyncIterator[dict]:
         # 先发坐标，再发答案：角标的坐标系必须已经就位。
         yield {
             "event": "evidence",
             "data": json.dumps(
-                {"redacted_count": prepared.redacted_count, "masked_lines": masked_lines},
+                {
+                    "redacted_count": prepared.redacted_count,
+                    "masked_lines": masked_lines,
+                    "denoised_count": prepared.denoised_count,
+                    "collapsed": collapsed,
+                },
                 ensure_ascii=False,
             ),
         }
