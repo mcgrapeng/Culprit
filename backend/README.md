@@ -44,7 +44,7 @@ plus the roles granted to it. The codes are about *Culprit*, not about the
 cluster behind it — the K8s side is already limited by each session's own
 kubeconfig credentials.
 
-- Catalog: `app/domain/value_objects/permissions.py` — the 18 codes that exist.
+- Catalog: `app/domain/value_objects/permissions.py` — the 20 codes that exist.
 - Built-in roles: `admin` (everything), `user` (everything but the admin
   surface), `viewer` (read-only, deliberately **without** `pods.logs` — log
   content is the sensitive half of a cluster read). Seeded on startup; `admin`
@@ -185,6 +185,53 @@ every Ingress backend "missing", an unreadable `loadBalancer` status is not an
 empty one, and `deprecated_api_served = None` (discovery failed) is not "no
 deprecated APIs".
 
+## Aggregated logs — one workload, one axis
+
+`GET /logs/aggregate?namespace=&name=&kind=` merges a workload's Pods into a
+single time-ordered axis where **every line carries `pod` and `container`**.
+That attribution is the point: "why is this service failing" is usually
+answered by a line from a *different* replica than the one you were reading.
+
+Pods are resolved through the workload's `selector.matchLabels` — not through
+Pod owner references, because a Deployment's Pods are owned by a ReplicaSet.
+An unreadable selector is reported (`selector_readable: false`) rather than
+being treated as "no Pods".
+
+`tail_lines` is **per Pod**, the same convention as `kubectl logs
+--all-containers --tail=N`. Cutting the merged axis instead would let a
+chatty replica evict a quiet one.
+
+Four Pod counts come back together: `pods_total`, `pods_read`,
+`unreadable_pods` (read failed — that is not "no logs"), `skipped_pods` (over
+the 40-Pod cap and therefore never read). Concurrency is capped at 8 Pods at
+a time, because a 200-replica Deployment is not a reason to hold 200 apiserver
+connections open.
+
+Permission is `pods.logs`: aggregated logs are still logs.
+
+## Timeline — what changed
+
+`GET /timeline` answers "it was fine yesterday, today it is not" by putting
+three sources that actually carry a time on one axis:
+
+| Source | Time field | Says what |
+|---|---|---|
+| Event | `last_seen` (falling back to `first_seen`) | what happened — and why it happened again and again |
+| ReplicaSet with a `revision` annotation | `created_at` | a Deployment rollout: which revision, when |
+| Container | `started_at` | when this turn of the container came up |
+
+There is deliberately **no "replica count changed" fact**: Kubernetes keeps no
+history of that — only the current value. Answering it would take Prometheus
+or audit logs, neither of which is here, so inventing one would be a false
+statement about the cluster. A changed image shows up as a new ReplicaSet,
+which the rollout row already expresses.
+
+`unreadable` names the source that could **not** be read (`events` /
+`workloads` / `pods`) — "we could not read the events" and "there were no
+events" are different answers to the same question. `total` counts before
+truncation and `truncated` says whether anything was cut; `undated` counts
+objects that carry no timestamp and therefore could not be placed on the axis.
+
 ## MCP — 13 read-only tools
 
 `POST /mcp` is a read-only Model Context Protocol server over Streamable HTTP
@@ -208,6 +255,56 @@ must be visible to the model — an empty result would have it say "the
 cluster has none".
 
 Setup, auth and the full tool table: [`MCP.md`](../MCP.md).
+
+## AI evidence — masked, then denoised
+
+Before anything leaves for the model, the evidence passes two steps, both
+**server-side** (a client can change what a client does):
+
+1. **Masking** (`log_redact.py`). Suspected credentials in the log lines and
+   in `context` become `***`; line count is unchanged, because line numbers
+   are the citation coordinate system. `redacted_count` says how many places.
+2. **Denoising** (`log_denoise.py`). Adjacent repeated lines fold into one
+   line plus a count: `msg="regenerating endpoints"  (x30)`. The comparison
+   key masks timestamps only — real logs carry a timestamp on nearly every
+   line, so a byte-for-byte comparison folded nothing at all (measured on a
+   real cluster: 518 lines → 197, 62% drop, 63% fewer characters).
+
+Denoising does not lose information: “this happened 30 times in a row” is
+itself usually the root-cause clue. It does move line numbers, so the
+`evidence` frame carries `denoised_count` and `collapsed` (`[original index,
+run length]`) — the client reapplies the same folding to reproduce what the
+model saw, which is what makes a verbatim quote still match its citation
+badge. Both counts reach the reader (`redacted_count`, `denoised_count`),
+because “we masked 3 things” is a claim you can check and “we mask
+credentials” is not.
+
+## Evidence pack — one offline file
+
+`POST /api/v1/pods/{namespace}/{name}/evidence` returns a **single HTML file**
+(`text/html`, `Content-Disposition: attachment`). One incident, one file: the
+verdict, the resource facts, events, the last 200 log lines, the checker
+findings for that object, an optional AI conclusion, and a data-flow section
+that says which of those went to a model and which did not.
+
+- **No external reference.** No CDN, no remote font, no `<script>` — styles are
+  inline and the font stack is the system one. A report that will not open on
+  an air-gapped laptop is not a report.
+- **Masked before the file is built.** Log lines and the AI answer both go
+  through `log_redact` server-side, and the count lands on the page. The AI
+  text is also masked: it may quote a log line verbatim.
+- **Escaped at every interpolation.** Log lines and model answers are
+  untrusted text, and this is a file someone will open.
+- **Two permission codes.** `evidence.export` gates the export;
+  `pods.logs` decides whether the log section is in it. Holding the first
+  without the second is not a way around the second — the section then says
+  "not included: the caller has no pods.logs permission", not "no logs".
+- **The AI answer is a POST body, not a query string.** It is the one piece of
+  free text; in a URL it would be written to the access log before the masker
+  ever saw it.
+
+It is a POST that mutates nothing: the verb is about where that text travels,
+not about the cluster.
 
 ## Auth plugins
 

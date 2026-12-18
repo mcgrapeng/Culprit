@@ -5,7 +5,7 @@ import type {
   EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
   NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
   IngressListOut, PVCListOut, HPAListOut,
-  ChecksOut,
+  ChecksOut, TimelineOut, AggregatedLogsOut,
 } from '@/api/types'
 
 const ctx = (c?: string | null) => ({ params: { context: c || undefined } })
@@ -177,6 +177,31 @@ export const logsApi = {
     qs.set('tail_lines', String(tail))
     return `/api/v1/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs/stream?${qs.toString()}`
   },
+
+  /**
+   * 一个工作负载的聚合日志 —— 多副本合成一条轴，每行带 pod / 容器归属。
+   *
+   * 权限与单 Pod 日志相同（pods.logs）。`tail_lines` 是**每个 Pod** 的，
+   * 与 `kubectl logs --all-containers --tail=N` 一个口径。
+   */
+  aggregate: (params: {
+    cluster?: string | null
+    namespace: string
+    name: string
+    kind?: string
+    container?: string | null
+    tailLines?: number
+  }) =>
+    http.get<AggregatedLogsOut>('/logs/aggregate', {
+      params: {
+        context: params.cluster || undefined,
+        namespace: params.namespace,
+        name: params.name,
+        kind: params.kind || 'Deployment',
+        container: params.container || undefined,
+        tail_lines: params.tailLines || undefined,
+      },
+    }).then((r) => r.data),
 }
 
 export const eventsApi = {
@@ -339,11 +364,62 @@ export const checksApi = {
     }).then((r) => r.data),
 }
 
+export const timelineApi = {
+  /** 变更时间线 —— 事件、发布、容器启动对齐到一条轴。 */
+  whatChanged: (params: {
+    cluster?: string | null
+    namespace?: string | null
+    limit?: number
+  }) =>
+    http.get<TimelineOut>('/timeline', {
+      params: {
+        context: params.cluster || undefined,
+        namespace: params.namespace || undefined,
+        limit: params.limit || undefined,
+      },
+    }).then((r) => r.data),
+}
+
 export const favoritesApi = {
   list: () => http.get<FavoriteOut[]>('/favorites').then((r) => r.data),
   add: (payload: Omit<FavoriteOut, 'id' | 'created_at'>) =>
     http.post<FavoriteOut>('/favorites', payload).then((r) => r.data),
   remove: (id: number) => http.delete(`/favorites/${id}`),
+}
+
+/**
+ * 证据包导出 —— 一次排查的现场，一个能离线打开的 HTML 文件。
+ *
+ * 返回的不是 JSON，是**整份文件的文本**（响应是 `text/html`）。所以这里
+ * 用 `responseType: 'text'` 拿原文，并在浏览器里包成 Blob 下载 —— 服务端
+ * 的 `Content-Disposition` 在 XHR 里拿不到（跨域/同源都一样，浏览器不
+ * 暴露它），文件名就按同样的规则在本地拼。
+ *
+ * `aiAnswer` 走请求体而不是 query：那段文字会被服务端脱敏后写进报告，
+ * 放进 URL 就等于先把它写进了访问日志。
+ */
+export const evidenceApi = {
+  exportPod: (
+    cluster: string | null | undefined,
+    namespace: string,
+    name: string,
+    opts?: { aiAnswer?: string; aiModel?: string; aiEndpoint?: string },
+  ) =>
+    http.post<string>(
+      `/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/evidence`,
+      {
+        ai_answer: opts?.aiAnswer ?? '',
+        ai_model: opts?.aiModel ?? '',
+        ai_endpoint: opts?.aiEndpoint ?? '',
+      },
+      {
+        params: { context: cluster || undefined },
+        responseType: 'text',
+        // 组装 + 读集群 + 读日志要时间；别在 30s 把一份正在生成的报告
+        // 掐断（它不会成功重试，只会让用户以为导出坏了）。
+        timeout: 120_000,
+      },
+    ).then((r) => r.data),
 }
 
 export const aiApi = {
@@ -449,7 +525,12 @@ export const aiApi = {
     // 文本）。行号是引用角标的坐标系，而模型引用的是**遮蔽后**的那一行 ——
     // 不发回来的话，带凭据的日志行永远得不到角标，而那恰好是生产环境里
     // 最需要定位的行。
-    onEvidence?: (info: { redactedCount: number; maskedLines: Record<string, string> }) => void,
+    onEvidence?: (info: {
+      redactedCount: number
+      maskedLines: Record<string, string>
+      denoisedCount: number
+      collapsed: [number, number][]
+    }) => void,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -491,10 +572,14 @@ export const aiApi = {
         const info = JSON.parse(frame.data) as {
           redacted_count?: number
           masked_lines?: Record<string, string>
+          denoised_count?: number
+          collapsed?: [number, number][]
         }
         onEvidence?.({
           redactedCount: info.redacted_count ?? 0,
           maskedLines: info.masked_lines ?? {},
+          denoisedCount: info.denoised_count ?? 0,
+          collapsed: info.collapsed ?? [],
         })
       } else if (frame.event === 'error') {
         const { detail } = JSON.parse(frame.data) as { detail: string }

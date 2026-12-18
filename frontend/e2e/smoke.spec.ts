@@ -31,6 +31,8 @@ const pages = [
   { path: '/workloads', name: '工作负载', expectTitle: /^工作负载$/ },
   { path: '/access', name: '入口与容量', expectTitle: /^入口与容量$/ },
   { path: '/checks', name: '检查器', expectTitle: /^检查器$/ },
+  { path: '/timeline', name: '变更时间线', expectTitle: /^变更时间线$/ },
+  { path: '/logs/aggregate?kind=Deployment&namespace=default&name=webapp', name: '聚合日志', expectTitle: /聚合日志/ },
   { path: '/events', name: '事件', expectTitle: /^事件$/ },
   { path: '/favorites', name: '收藏夹', expectTitle: /^收藏夹$/ },
   { path: '/ai', name: 'AI 模型', expectTitle: /^AI 模型$/ },
@@ -81,4 +83,30 @@ test('⌘K opens the command palette', async ({ page }) => {
   // placeholder "输入命令、页面或操作…" — wait for it to appear.
   await page.keyboard.press('Meta+K')
   await expect(page.getByPlaceholder('输入命令、页面或操作…')).toBeVisible({ timeout: 3_000 })
+})
+test('the evidence export button downloads a file', async ({ page }) => {
+  /**
+   * 证据包导出：点一下 → 浏览器收到下载 → 文件名带 Pod 名。
+   *
+   * 这一层守的是「按钮连着真正的导出请求」—— 它上面的单元测试用 mock
+   * 验了逻辑，这里验的是它在真实页面里存在且真的触发了一次下载。
+   */
+  await installApiMocks(page)
+  await page.route('**/api/v1/nodes**', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
+  )
+
+  const errors: string[] = []
+  page.on('pageerror', (err) => errors.push(err.message))
+
+  await page.goto('/pods/default/webapp-001', { waitUntil: 'networkidle' })
+  const button = page.locator('[aria-label="导出证据包"]')
+  await expect(button).toBeVisible({ timeout: 5_000 })
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 10_000 }),
+    button.click(),
+  ])
+  expect(download.suggestedFilename()).toMatch(/culprit-evidence-default-webapp-001\.html/)
+  expect(errors.filter((e) => !e.includes('favicon'))).toHaveLength(0)
 })

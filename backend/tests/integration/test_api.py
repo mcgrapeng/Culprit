@@ -509,3 +509,103 @@ def test_ai_analyze_reports_the_redaction_count_in_the_response(client):
     })
     assert r.status_code == 200, r.text
     assert r.json()["redacted_count"] == 2
+
+
+# ── 上下文降噪 ──────────────────────────────────────────────────────────────
+
+
+def test_ai_analyze_folds_adjacent_repeats_before_sending_to_the_model(client):
+    """500 行同样的 `connection refused` 折成一行 + (x500)。"""
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    r = client.post("/api/v1/ai/analyze/default/p1", json={
+        "provider_id": 1, "question": "why?",
+        "log_lines": ["dial tcp 10.0.0.1:80: connection refused"] * 500,
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["denoised_count"] == 499
+    req = FakeAIProviderRepo.last_request
+    assert req is not None
+    assert len(req.log_lines) == 1
+    assert "(x500)" in req.log_lines[0]
+
+
+def test_ai_analyze_does_not_fold_distinct_lines(client):
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    r = client.post("/api/v1/ai/analyze/default/p1", json={
+        "provider_id": 1, "question": "why?",
+        "log_lines": ["INFO starting", "ERROR OOMKilled", "done"],
+    })
+    assert r.status_code == 200, r.text
+    assert r.json()["denoised_count"] == 0
+    req = FakeAIProviderRepo.last_request
+    assert req is not None
+    assert len(req.log_lines) == 3
+
+
+def test_the_evidence_frame_carries_the_collapsed_records(client):
+    """流开始前告诉读者：折了几行、折在哪 —— 坐标才能对上。"""
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    with client.stream("POST", "/api/v1/ai/analyze/default/p1/stream", json={
+        "provider_id": 1, "question": "why?",
+        "log_lines": ["boom", "boom", "ok", "boom", "boom", "boom"],
+    }) as resp:
+        body = "".join(resp.iter_text())
+
+    import json as _json
+    m = re.search(r"event: evidence\s*\ndata:\s*(.*)", body)
+    assert m, body[:500]
+    payload = _json.loads(m.group(1))
+    # 第一段 2 行折在 index 0，第二段 3 行折在 index 3。
+    assert payload["denoised_count"] == 3
+    assert sorted(payload["collapsed"]) == [[0, 2], [3, 3]]
+
+
+def test_denoise_still_redacts_and_still_reports_the_count(client):
+    """降噪之后再遮蔽 —— 两条纪律都不回退。"""
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    with client.stream("POST", "/api/v1/ai/analyze/default/p1/stream", json={
+        "provider_id": 1, "question": "why?",
+        "log_lines": ["password=hunter2"] * 3,
+    }) as resp:
+        body = "".join(resp.iter_text())
+
+    import json as _json
+    m = re.search(r"event: evidence\s*\ndata:\s*(.*)", body)
+    assert m, body[:500]
+    payload = _json.loads(m.group(1))
+    # 遮蔽了 3 处（每行一处）—— 降噪没有让计数回退。
+    assert payload["redacted_count"] == 3
+    # 折成一行，标记里能看到 3 次。
+    assert "(x3)" in payload["masked_lines"]["0"] or "***" in payload["masked_lines"]["0"]
+    req = FakeAIProviderRepo.last_request
+    assert req is not None
+    joined = "\n".join(req.log_lines)
+    assert "hunter2" not in joined
+
+
+def test_the_wire_reports_both_numbers_together(client):
+    """`redacted_count` 与 `denoised_count` 一起回来 —— 读者两个都能核对。"""
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    r = client.post("/api/v1/ai/analyze/default/p1", json={
+        "provider_id": 1, "question": "why?",
+        "log_lines": ["token=abc123"] * 4,
+    })
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["redacted_count"] == 4
+    assert body["denoised_count"] == 3

@@ -49,7 +49,7 @@ def test_viewer_is_read_only():
         "clusters.read", "namespaces.read", "pods.read",
         "nodes.read", "services.read", "workloads.read",
         "ingresses.read", "pvcs.read", "hpas.read", "checks.read",
-        "events.read", "favorites.read",
+        "events.read", "timeline.read", "favorites.read",
     }
     # A viewer must not be able to read logs, use AI or change anything.
     assert "pods.logs" not in viewer

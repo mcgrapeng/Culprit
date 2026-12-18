@@ -172,6 +172,25 @@ def test_map_pod_survives_a_container_status_without_a_state():
     assert (c.state, c.reason, c.message, c.started_at) == ("unknown", None, None, None)
 
 
+def test_map_pod_reads_started_at_from_a_terminated_container_too():
+    """已结束的容器也有 `startedAt` —— 只读 running 会把它说成没有开始时间。
+
+    真实集群上一轮 5 个容器里有 3 个是 terminated（Job 的 Pod、已完成的
+    定时任务），它们全进了时间线的 `undated` —— 那是读漏了，不是没时间。
+    """
+    pod = _pod()
+    started = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+    pod.status.container_statuses = [
+        NS(name="job", image="img:1", ready=False, restart_count=0,
+           state=NS(waiting=None, running=None,
+                    terminated=NS(started_at=started, finished_at=None,
+                                 reason="Completed", message=None))),
+    ]
+    c = map_pod(pod, now=_NOW).containers[0]
+    assert c.state == "terminated"
+    assert c.started_at == str(started)
+
+
 def test_map_pod_without_a_creation_timestamp_has_no_age():
     pod = _pod()
     pod.metadata.creation_timestamp = None

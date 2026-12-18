@@ -360,6 +360,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What Changed
+         * @description What changed, on one axis sorted by real timestamps.
+         *
+         *     Three sources that actually carry a time: Kubernetes Events (`last_seen`),
+         *     Deployment rollouts (a ReplicaSet's creation time plus its
+         *     `deployment.kubernetes.io/revision`) and container start times. There is
+         *     no "replica count changed" fact — Kubernetes keeps no history of that, so
+         *     inventing one would be a false statement about the cluster.
+         *
+         *     A source that could not be read lands in `unreadable` rather than
+         *     vanishing: "we could not read the events" and "there were no events" are
+         *     different answers to "what changed". `truncated` and `undated` say the
+         *     same thing about the axis itself.
+         */
+        get: operations["what_changed_api_v1_timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pods/{namespace}/{name}/logs": {
         parameters: {
             query?: never;
@@ -439,6 +470,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/logs/aggregate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Aggregate Logs
+         * @description One workload's logs, merged into a single time-ordered axis.
+         *
+         *     Each line carries `pod` and `container`, because that attribution is the
+         *     whole point: "why is this service failing" is usually answered by a line
+         *     from a *different* replica than the one you were reading.
+         *
+         *     `tail_lines` is per Pod — the same convention as
+         *     `kubectl logs --all-containers --tail=N`. Truncating the merged axis
+         *     instead would let a chatty replica evict a quiet one, and the quiet
+         *     container's lines would silently disappear.
+         *
+         *     Four Pod counts are returned together: `pods_total`, `pods_read`,
+         *     `unreadable_pods` (read failed — that is not "no logs"), `skipped_pods`
+         *     (over the cap and therefore never read).
+         *
+         *     Permission is `pods.logs`: aggregated logs are still logs.
+         */
+        get: operations["aggregate_logs_api_v1_logs_aggregate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -450,6 +516,32 @@ export interface paths {
         get: operations["list_events_api_v1_events_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pods/{namespace}/{name}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Evidence
+         * @description 导出一次排查的现场 —— 单文件、离线可开、导出前脱敏。
+         *
+         *     返回的是完整 HTML 文档。没有外链（无 CDN、无外部字体、无 `<script>`），
+         *     导出时间与数据流向写在页面上，日志与 AI 结论都在服务端过遮蔽。
+         *
+         *     日志那一节取决于调用者是否有 `pods.logs`：没有的话那一节写明「未包含：
+         *     调用者没有 pods.logs 权限」，而不是渲染成「没有日志」。
+         */
+        post: operations["export_evidence_api_v1_pods__namespace___name__evidence_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -915,6 +1007,11 @@ export interface components {
              * @default 0
              */
             redacted_count: number;
+            /**
+             * Denoised Count
+             * @default 0
+             */
+            denoised_count: number;
         };
         /**
          * AIContextOut
@@ -1066,6 +1163,76 @@ export interface components {
             api_key_masked: string;
         };
         /**
+         * AggregatedLineOut
+         * @description 一条带归属的日志行。
+         *
+         *     `pod` 是它与普通 `/pods/{ns}/{name}/logs` 那条路的区别 —— 没有它，
+         *     多副本的行拼在一起就没有主人。
+         */
+        AggregatedLineOut: {
+            /** Timestamp */
+            timestamp: string;
+            /** Content */
+            content: string;
+            /** Pod */
+            pod: string;
+            /** Container */
+            container: string;
+            /**
+             * Severity
+             * @default unknown
+             */
+            severity: string;
+        };
+        /**
+         * AggregatedLogsOut
+         * @description `GET /logs/aggregate` 的响应。
+         *
+         *     ## 四个 Pod 计数必须一起看
+         *
+         *     - `pods_total`：selector 选中了几个 Pod；
+         *     - `pods_read`：真读到了几个（哪怕它是 0 行日志 —— 那也是一个读到的
+         *       空结果）；
+         *     - `unreadable_pods`：读失败的那些。**读不到 ≠ 没有日志** —— 一个只
+         *       读了 2 个副本的轴不可以说「整个工作负载只在这两个副本上说话」；
+         *     - `skipped_pods`：超过上限被跳过的那些（没读，不是读不到）。
+         *
+         *     `selector_readable` 是另一档：False = 没读到这个工作负载的 selector，
+         *     于是根本无从得知它有哪些 Pod。那与「它选不中任何 Pod」是两个事实。
+         *
+         *     `total` 是截断**前**的条数，`truncated` 说这次是不是被截了。
+         */
+        AggregatedLogsOut: {
+            /** Total */
+            total: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Selector Readable
+             * @default true
+             */
+            selector_readable: boolean;
+            /**
+             * Pods Total
+             * @default 0
+             */
+            pods_total: number;
+            /**
+             * Pods Read
+             * @default 0
+             */
+            pods_read: number;
+            /** Unreadable Pods */
+            unreadable_pods?: string[];
+            /** Skipped Pods */
+            skipped_pods?: string[];
+            /** Items */
+            items?: components["schemas"]["AggregatedLineOut"][];
+        };
+        /**
          * ChecksOut
          * @description `GET /checks` 的响应。
          *
@@ -1196,6 +1363,27 @@ export interface components {
             first_seen?: string | null;
             /** Last Seen */
             last_seen?: string | null;
+        };
+        /**
+         * EvidenceIn
+         * @description 导出请求体 —— 只有那段可选 AI 结论是自由文本，其余都在路径/查询里。
+         */
+        EvidenceIn: {
+            /**
+             * Ai Answer
+             * @default
+             */
+            ai_answer: string;
+            /**
+             * Ai Model
+             * @default
+             */
+            ai_model: string;
+            /**
+             * Ai Endpoint
+             * @default
+             */
+            ai_endpoint: string;
         };
         /** FavoriteCreate */
         FavoriteCreate: {
@@ -1904,6 +2092,84 @@ export interface components {
              * @default []
              */
             permissions: string[];
+        };
+        /**
+         * TimelineFactOut
+         * @description 一条带时间的事实。
+         *
+         *     `kind` 是 `event` / `rollout` / `container_start` 之一 —— 前端按它选
+         *     图标与颜色，不靠猜标题。
+         */
+        TimelineFactOut: {
+            /** Kind */
+            kind: string;
+            /** At */
+            at: string;
+            /** Title */
+            title: string;
+            /**
+             * Subject Kind
+             * @default
+             */
+            subject_kind: string;
+            /**
+             * Subject Name
+             * @default
+             */
+            subject_name: string;
+            /**
+             * Namespace
+             * @default
+             */
+            namespace: string;
+            /** Severity */
+            severity?: string | null;
+            /** Count */
+            count?: number | null;
+            /** Revision */
+            revision?: number | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+        };
+        /**
+         * TimelineOut
+         * @description `GET /timeline` 的响应。
+         *
+         *     ## 三个数字必须一起看
+         *
+         *     - `total`：截断**前**的条数。`len(items) < total` 就是被截了。
+         *     - `truncated`：被截了没有。它与 `total` 是同一件事的两种说法，但
+         *       前端只读这一个布尔值（判「200 条就是全部」是个很容易犯的错）。
+         *     - `undated`：有实体但没时间戳、因此进不了轴的条数。它不是 0 的时候
+         *       读者应该知道 —— 一份在缺失 3 条时间点的轴上做出的「就是那一刻」
+         *       推论，在那 3 条上不成立。
+         *
+         *     ## `unreadable` 不是空数组
+         *
+         *     读不到的那个来源（`events` / `workloads`）会出现在这里。空数组 = 都
+         *     读到了。把「没权限读事件」显示成「没有事件」是关于集群的假话，而这一页
+         *     的存在前提就是那些话不能出现。
+         */
+        TimelineOut: {
+            /** Total */
+            total: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Undated
+             * @default 0
+             */
+            undated: number;
+            /** Unreadable */
+            unreadable?: string[];
+            /** Items */
+            items?: components["schemas"]["TimelineFactOut"][];
         };
         /**
          * UserAssignmentIn
@@ -2621,6 +2887,40 @@ export interface operations {
             };
         };
     };
+    what_changed_api_v1_timeline_get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+                /** @description namespace name or '_all' */
+                namespace?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_history_api_v1_pods__namespace___name__logs_get: {
         parameters: {
             query?: {
@@ -2737,6 +3037,44 @@ export interface operations {
             };
         };
     };
+    aggregate_logs_api_v1_logs_aggregate_get: {
+        parameters: {
+            query: {
+                namespace: string;
+                name: string;
+                /** @description Deployment|StatefulSet|DaemonSet|ReplicaSet */
+                kind?: string;
+                context?: string | null;
+                /** @description only this container name (across all matched Pods) */
+                container?: string | null;
+                tail_lines?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AggregatedLogsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_events_api_v1_events_get: {
         parameters: {
             query?: {
@@ -2759,6 +3097,43 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EventOut"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_evidence_api_v1_pods__namespace___name__evidence_post: {
+        parameters: {
+            query?: {
+                /** @description cluster context */
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                namespace: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EvidenceIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

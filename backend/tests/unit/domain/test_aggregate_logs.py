@@ -1,0 +1,208 @@
+"""聚合日志的纯函数 —— 选择器匹配、合并顺序、归属、截断。"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.domain.services.aggregate_logs import (
+    AggregatedLine,
+    gather_pods,
+    matches_selector,
+    merge,
+    pods_for,
+)
+
+
+def _pod(name="web-1", ns="default", labels=None):
+    return SimpleNamespace(name=name, namespace=ns, labels=labels or {"app": "web"})
+
+
+def _entry(content="line", ts="2026-01-01T00:00:01Z", container="app", severity="info"):
+    return SimpleNamespace(
+        timestamp=ts, content=content, container=container, severity=severity)
+
+
+class TestMatchesSelector:
+    def test_all_pairs_must_match(self):
+        assert matches_selector({"app": "web"}, {"app": "web", "tier": "front"})
+
+    def test_a_missing_label_does_not_match(self):
+        assert not matches_selector({"app": "web"}, {"tier": "front"})
+
+    def test_a_different_value_does_not_match(self):
+        assert not matches_selector({"app": "web"}, {"app": "api"})
+
+    def test_an_empty_selector_matches_nothing(self):
+        """空 selector 必须返回 False。
+
+        与 `checks/helpers.py::selector_matches` 的语义相反 —— 那里空 selector
+        是「整个 namespace」（PDB/Netpol 的 K8s 语义）。在这里空 selector 是
+        「没读到 selector」，此时匹配全部 Pod 会把整个命名空间的日志都算到
+        这个工作负载头上 —— 关于归属的假话。
+        """
+        assert not matches_selector({}, {"app": "web"})
+
+
+class TestPodsFor:
+    def test_returns_only_the_matching_pods(self):
+        pods = [
+            _pod("a", labels={"app": "web"}),
+            _pod("b", labels={"app": "api"}),
+            _pod("c", labels={"app": "web"}),
+        ]
+        assert [p.name for p in pods_for({"app": "web"}, pods)] == ["a", "c"]
+
+    def test_sorted_by_name_for_a_repeatable_axis(self):
+        pods = [_pod("c", labels={"app": "web"}),
+                _pod("a", labels={"app": "web"}),
+                _pod("b", labels={"app": "web"})]
+        assert [p.name for p in pods_for({"app": "web"}, pods)] == ["a", "b", "c"]
+
+    def test_an_empty_selector_selects_no_pods(self):
+        pods = [_pod("a")]
+        assert pods_for({}, pods) == []
+
+
+class TestMerge:
+    def test_lines_are_sorted_by_time(self):
+        lines = [
+            AggregatedLine("2026-01-01T00:00:03Z", "c", "web-2", "app"),
+            AggregatedLine("2026-01-01T00:00:01Z", "a", "web-1", "app"),
+            AggregatedLine("2026-01-01T00:00:02Z", "b", "web-1", "app"),
+        ]
+        assert [l.content for l in merge(lines).lines] == ["a", "b", "c"]
+
+    def test_each_line_keeps_its_pod_attribution(self):
+        lines = [
+            AggregatedLine("2026-01-01T00:00:01Z", "a", "web-1", "app"),
+            AggregatedLine("2026-01-01T00:00:02Z", "b", "web-2", "sidecar"),
+        ]
+        out = merge(lines).lines
+        assert [(l.pod, l.container) for l in out] == [
+            ("web-1", "app"), ("web-2", "sidecar")]
+
+    def test_total_is_the_count_before_truncation(self):
+        lines = [AggregatedLine(f"2026-01-01T00:00:0{i}Z", str(i), "web-1", "app")
+                 for i in range(5)]
+        out = merge(lines, limit=2)
+        assert len(out.lines) == 2
+        assert out.total == 5
+        assert out.truncated is True
+
+    def test_not_truncated_when_everything_fits(self):
+        lines = [AggregatedLine("2026-01-01T00:00:01Z", "a", "web-1", "app")]
+        out = merge(lines, limit=100)
+        assert out.total == 1
+        assert out.truncated is False
+
+    def test_ties_are_broken_deterministically(self):
+        same_ts = "2026-01-01T00:00:00Z"
+        lines = [
+            AggregatedLine(same_ts, "x", "web-2", "app"),
+            AggregatedLine(same_ts, "x", "web-1", "app"),
+        ]
+        first = [l.pod for l in merge(lines).lines]
+        second = [l.pod for l in merge(list(reversed(lines))).lines]
+        assert first == second
+
+
+class TestGatherPods:
+    async def test_lines_from_all_pods_land_on_one_axis(self):
+        pods = [_pod("web-1"), _pod("web-2")]
+
+        async def read_one(pod):
+            return [_entry(f"hello from {pod.name}")]
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert out.total == 2
+        assert out.pods_total == 2
+        assert out.pods_read == 2
+        assert {l.pod for l in out.lines} == {"web-1", "web-2"}
+
+    async def test_an_unreadable_pod_does_not_fail_the_batch(self):
+        pods = [_pod("web-1"), _pod("web-2")]
+
+        async def read_one(pod):
+            if pod.name == "web-2":
+                raise RuntimeError("forbidden")
+            return [_entry("ok")]
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert out.unreadable_pods == ("web-2",)
+        assert out.pods_read == 1
+        assert out.total == 1
+
+    async def test_a_pod_with_zero_lines_still_counts_as_read(self):
+        """读到 0 行 ≠ 读不到。两者在 `pods_read` 上必须分开。"""
+        pods = [_pod("web-1")]
+
+        async def read_one(pod):
+            return []
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert out.pods_read == 1
+        assert out.unreadable_pods == ()
+        assert out.total == 0
+
+    async def test_pods_over_the_cap_are_skipped_and_named(self):
+        pods = [_pod(f"web-{i}") for i in range(10)]
+        seen = []
+
+        async def read_one(pod):
+            seen.append(pod.name)
+            return []
+
+        out = await gather_pods(pods, read_one=read_one, max_pods=3)
+        assert out.pods_total == 10
+        assert out.pods_read == 3
+        assert len(out.skipped_pods) == 7
+        assert len(seen) == 3
+
+    async def test_concurrency_is_capped(self):
+        """同时读的 Pod 数不超过上限 —— 一个 200 副本的 Deployment 不能
+        同时占 apiserver 200 个连接。"""
+        pods = [_pod(f"web-{i}") for i in range(12)]
+        active = 0
+        peak = 0
+
+        async def read_one(pod):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await _tick()
+            active -= 1
+            return []
+
+        await gather_pods(pods, read_one=read_one, concurrency=3)
+        assert peak <= 3
+
+    async def test_the_axis_lines_are_sorted_by_time(self):
+        pods = [_pod("web-1"), _pod("web-2")]
+
+        async def read_one(pod):
+            if pod.name == "web-1":
+                return [_entry("late", ts="2026-01-01T00:00:10Z")]
+            return [_entry("early", ts="2026-01-01T00:00:01Z")]
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert [l.content for l in out.lines] == ["early", "late"]
+
+    async def test_max_lines_truncates_the_merged_axis(self):
+        pods = [_pod("web-1")]
+
+        async def read_one(pod):
+            return [_entry(str(i), ts=f"2026-01-01T00:00:{i:02d}Z")
+                    for i in range(20)]
+
+        out = await gather_pods(pods, read_one=read_one, max_lines=5)
+        assert len(out.lines) == 5
+        assert out.total == 20
+        assert out.truncated is True
+
+
+async def _tick():
+    """Yield to the loop once —— 让并发窗口真的能重叠。"""
+    import asyncio
+
+    await asyncio.sleep(0)

@@ -296,6 +296,22 @@ export async function installApiMocks(page: Page) {
     }),
   )
 
+  // ── Evidence pack export ────────────────────────────────────────────────
+  // 导出证据包：服务端回一份 HTML 文件（text/html，不是 JSON）。这里给一份
+  // 最小但结构完整的，按钮点下去能看到「下载」发生。
+  await page.route((url) => {
+    const u = new URL(url)
+    return u.pathname === '/api/v1/pods/default/webapp-001/evidence'
+  }, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!DOCTYPE html><html><head><meta charset="utf-8">'
+        + '<title>Culprit evidence — Pod default/webapp-001</title></head>'
+        + '<body><h1>Culprit evidence</h1></body></html>',
+    }),
+  )
+
   // ── Pod history logs ────────────────────────────────────────────────────
   // Match by URL pathname + accept any query string. Playwright regex anchors
   // are subtle; using a function filter is unambiguous.
@@ -497,6 +513,43 @@ export async function installApiMocks(page: Page) {
         detail: {},
       }],
     }) }),
+  )
+
+  await page.route((url) => new URL(url).pathname === '/api/v1/timeline', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      total: 3, truncated: false, undated: 0, unreadable: [],
+      items: [
+        { kind: 'event', at: '2026-01-01T03:00:00Z', title: 'BackOff',
+          subject_kind: 'Pod', subject_name: 'webapp-001', namespace: 'default',
+          severity: 'Warning', count: 3, revision: null,
+          detail: 'Back-off restarting failed container' },
+        { kind: 'rollout', at: '2026-01-01T02:00:00Z', title: 'webapp rev 7',
+          subject_kind: 'Deployment', subject_name: 'webapp', namespace: 'default',
+          severity: null, count: null, revision: 7,
+          detail: 'nginx:1.25' },
+        { kind: 'container_start', at: '2026-01-01T01:00:00Z',
+          title: 'webapp-001/app started',
+          subject_kind: 'Pod', subject_name: 'webapp-001', namespace: 'default',
+          severity: null, count: null, revision: null,
+          detail: 'restarts: 2' },
+      ],
+    }) }),
+  )
+
+  // ── 聚合日志 ─────────────────────────────────────────────────────
+  await page.route((url) => new URL(url).pathname === '/api/v1/logs/aggregate',
+    (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        total: 2, truncated: false, selector_readable: true,
+        pods_total: 2, pods_read: 2,
+        unreadable_pods: [], skipped_pods: [],
+        items: [
+          { timestamp: '2026-01-01T00:00:01Z', content: 'error from replica two',
+            pod: 'webapp-002', container: 'app', severity: 'error' },
+          { timestamp: '2026-01-01T00:00:02Z', content: 'ok from replica one',
+            pod: 'webapp-001', container: 'app', severity: 'info' },
+        ],
+      }) }),
   )
 
   // ── AI analyze (streamed) ───────────────────────────────────────────────

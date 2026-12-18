@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
-  LayoutDashboard, Box, Boxes, Globe, ShieldCheck, Server, Network, Activity, Star, Settings, Search,
+  LayoutDashboard, Box, Boxes, Globe, ShieldCheck, History, Server, Network, Activity, Star, Settings, Search,
 } from '@lucide/vue'
 import { cn } from '@/lib/utils'
 import { eventsApi } from '@/api/endpoints'
@@ -173,6 +173,9 @@ const navItems = computed(() => [
   // 检查器：一组确定性规则跑出的发现清单。放在资源之后 —— 它是读完全部
   // 资源之后问的那个问题（「这些写法有没有毛病」）。
   { path: '/checks',    label: t('nav.checks'),    icon: ShieldCheck, badge: 0 },
+  // 变更时间线：排查路径的第四站 —— 「昨天还好好的，今天不行了」。
+  // 排在检查器之后、事件之前：它把事件与发布、容器启动对齐到一条轴上。
+  { path: '/timeline',  label: t('nav.timeline'),  icon: History,     badge: 0 },
   {
     path: '/events',
     label: t('nav.events'),
