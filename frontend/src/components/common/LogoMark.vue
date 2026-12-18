@@ -4,34 +4,28 @@ withDefaults(defineProps<{ size?: number | string }>(), { size: 24 })
 
 <template>
   <!--
-    Brand mark — Culprit. Three lines of a redacted case file: the noise is
-    blacked out, one line is left standing in vermillion — the one that names
-    the culprit, breaking out of the block on both sides.
-    Printed matter, not screen light: flat fills, no gradients, no glow.
-    The plate carries a hairline edge — without one it disappears into any
-    dark surface (the app header taught us that).
-    Same geometry as scripts/gen-brand-assets.py and /public/logo.svg (the
-    favicon): plate rx=5, three bars h=2.7 rx=0.8 — dim (x=4.4, w=10.2),
-    vermillion (x=3, w=18), dim (x=4.4, w=7.6).
+    Brand mark — Culprit. A C-shaped ring with one square cell sitting in its
+    aperture: the console, and the one object in it that stands out. Flat
+    fills — no gradients, no glow, no strokes, no plate.
+    The ring is `currentColor`, so it follows the theme (both call sites wrap
+    it in `text-foreground`); the cell is the one vermillion thing in the
+    interface, in either theme.
+    The geometry is the 256-unit construction in scripts/gen-brand-assets.py
+    (MARK_VB / RING_R / RING_W / CUT_X / CELL): the path below is that
+    script's `ring_path()` verbatim, and /public/logo.svg (the favicon) is
+    the same mark on a plate.
   -->
   <svg
     xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 24 24"
+    viewBox="0 0 256 256"
     aria-hidden="true"
     :width="size"
     :height="size"
   >
-    <rect
-      width="24"
-      height="24"
-      rx="5"
-      fill="#222831"
-      stroke="#F4F1EA"
-      stroke-opacity="0.22"
-      stroke-width="0.8"
+    <path
+      fill="currentColor"
+      d="M176 26.81 A112 112 0 1 0 176 229.19 L176 181.67 A72 72 0 1 1 176 74.33 Z"
     />
-    <rect x="4.4" y="6.4" width="10.2" height="2.7" rx="0.8" fill="#F4F1EA" opacity="0.55" />
-    <rect x="3" y="10.65" width="18" height="2.7" rx="0.8" fill="#E5482C" />
-    <rect x="4.4" y="14.9" width="7.6" height="2.7" rx="0.8" fill="#F4F1EA" opacity="0.55" />
+    <rect x="176" y="96" width="64" height="64" fill="#E5482C" />
   </svg>
 </template>
