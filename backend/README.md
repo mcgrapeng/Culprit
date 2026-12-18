@@ -185,6 +185,30 @@ every Ingress backend "missing", an unreadable `loadBalancer` status is not an
 empty one, and `deprecated_api_served = None` (discovery failed) is not "no
 deprecated APIs".
 
+## MCP — 13 read-only tools
+
+`POST /mcp` is a read-only Model Context Protocol server over Streamable HTTP
+(stateless — no `Mcp-Session-Id`, because there is no per-session state to
+keep: identity comes from the cookie or Bearer, kubeconfig from the session
+object, both resolvable per request).
+
+Each tool wraps a use case that already exists, with the **same permission
+code as its HTTP route** — `list_pods` ↔ `pods.read`, `run_checks` ↔
+`checks.read`, `read_pod_logs` ↔ `pods.logs`. So "who may see it in the UI"
+and "who may let an agent read it" are one definition. There is **no write
+tool**; a test scans the tool names for write verbs.
+
+`read_pod_logs` masks suspected credentials **server-side** before the lines
+leave the backend — same rule as `POST /ai/analyze`, because a client can
+change what a client does. `redacted_count` says how many places.
+
+Tool failures come back as `result.isError = true` (an unknown tool or a
+malformed envelope is a protocol-level error instead). A missing permission
+must be visible to the model — an empty result would have it say "the
+cluster has none".
+
+Setup, auth and the full tool table: [`MCP.md`](../MCP.md).
+
 ## Auth plugins
 
 Three plugins ship in `app/infrastructure/auth/plugins/`: `token` (shared

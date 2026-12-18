@@ -116,6 +116,34 @@ def permission_uc(session: AsyncSession = Depends(get_session)) -> PermissionUse
     )
 
 
+async def effective_permissions_for(
+    request: Request,
+    uc: PermissionUseCases,
+) -> EffectivePermissions:
+    """Resolve a caller's effective permissions — the ONE implementation.
+
+    Extracted so the MCP endpoint checks permissions with exactly the same
+    rules as the HTTP routes: the same username derivation, the same
+    admin_users bootstrap, and the same read-only fallback when the
+    permission lookup itself fails. A second copy would drift, and a second
+    copy is how a viewer ends up with log access.
+
+    On a database failure this falls back to READ-ONLY access instead of
+    locking everybody out: reading the cluster is already limited by the
+    session's own kubeconfig, so refusing it would only turn a database
+    hiccup into an outage. Everything else — changing where an API key goes,
+    sending log content to a model, managing roles — is refused, because
+    substituting the whole default role handed a `viewer` the `user` role's
+    permissions (ai.manage included) for as long as SQLite was unhappy.
+    """
+    username = current_username(request)
+    try:
+        return await uc.effective_permissions(username)
+    except SQLAlchemyError as e:
+        log.warning("permissions.lookup_failed", error=str(e), username=username)
+        return EffectivePermissions(username, (), tuple(FALLBACK_READ_ONLY))
+
+
 def require_permission(code: str):
     """Dependency factory: reject callers without `code` (403).
 
@@ -134,12 +162,7 @@ def require_permission(code: str):
         request: Request,
         uc: PermissionUseCases = Depends(permission_uc),
     ) -> None:
-        username = current_username(request)
-        try:
-            effective = await uc.effective_permissions(username)
-        except SQLAlchemyError as e:
-            log.warning("permissions.lookup_failed", error=str(e), username=username)
-            effective = EffectivePermissions(username, (), tuple(FALLBACK_READ_ONLY))
+        effective = await effective_permissions_for(request, uc)
         if not effective.allows(code):
             raise HTTPException(
                 status_code=403,
@@ -181,12 +204,7 @@ def require_any_permission(*codes: str):
         request: Request,
         uc: PermissionUseCases = Depends(permission_uc),
     ) -> None:
-        username = current_username(request)
-        try:
-            effective = await uc.effective_permissions(username)
-        except SQLAlchemyError as e:
-            log.warning("permissions.lookup_failed", error=str(e), username=username)
-            effective = EffectivePermissions(username, (), tuple(FALLBACK_READ_ONLY))
+        effective = await effective_permissions_for(request, uc)
         if not any(effective.allows(code) for code in codes):
             raise HTTPException(
                 status_code=403,
