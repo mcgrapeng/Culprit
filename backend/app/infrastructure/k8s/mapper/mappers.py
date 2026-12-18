@@ -58,11 +58,17 @@ def map_pod(pod_obj, *, cluster: str = "", now: datetime | None = None) -> Pod:
     containers: list[Container] = []
     for c in cs:
         state_name, reason, msg = _container_state(c)
-        started_at = (
-            str(c.state.running.started_at)
-            if c.state is not None and c.state.running
-            else None
-        )
+        # `startedAt` 在 running 与 terminated 两种状态上都有 —— 只读 running
+        # 会把一个已完成的容器（Job 的 Pod、`kubectl logs --previous` 之前的
+        # 那一轮）说成「没有开始时间」。真实集群上一轮 5 个容器里有 3 个是
+        # terminated，全部落进了时间线的 `undated` —— 那是读漏了，不是没时间。
+        started_at: str | None = None
+        if c.state is not None:
+            if c.state.running is not None:
+                started_at = str(c.state.running.started_at)
+            elif c.state.terminated is not None:
+                raw = getattr(c.state.terminated, "started_at", None)
+                started_at = str(raw) if raw else None
         containers.append(
             Container(
                 name=c.name, image=c.image, ready=c.ready, state=state_name,
@@ -453,6 +459,22 @@ def map_workload(
         if kind == "DaemonSet" and available is None:
             available = _opt_int(getattr(status, "number_available", None))
 
+    # ReplicaSet 的 revision 注解（Deployment 的第几版）。读不到就留 None ——
+    # 不是 0：一条 rev 0 的「发布」在 Kubernetes 里不存在。
+    revision: int | None = None
+    if kind == "ReplicaSet":
+        anns = getattr(meta, "annotations", None) or {}
+        raw_rev = anns.get("deployment.kubernetes.io/revision")
+        if raw_rev is not None and str(raw_rev).isdigit():
+            revision = int(raw_rev)
+    # 属主：时间线要把一条 RS 归到它的 Deployment 上。
+    owner_kind: str | None = None
+    owner_name: str | None = None
+    refs = getattr(meta, "owner_references", None) or []
+    if refs:
+        owner_kind = getattr(refs[0], "kind", None)
+        owner_name = getattr(refs[0], "name", None)
+
     return Workload(
         kind=kind,
         name=meta.name,
@@ -467,6 +489,9 @@ def map_workload(
             meta.creation_timestamp, now or datetime.now(timezone.utc),
         ),
         created_at=str(meta.creation_timestamp) if meta.creation_timestamp else None,
+        revision=revision,
+        owner_kind=owner_kind,
+        owner_name=owner_name,
         labels=dict(meta.labels or {}),
         cluster=cluster,
     )

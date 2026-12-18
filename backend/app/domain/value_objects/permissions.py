@@ -50,6 +50,10 @@ PERMISSIONS: tuple[Permission, ...] = (
     # NetworkPolicy 缺失）。角色可以给看 Pod 但不让跑这些规则。
     Permission("checks.read", "查看检查器发现", "跑确定性检查器并查看发现清单"),
     Permission("events.read", "查看事件", "列出 Kubernetes 事件"),
+    # 时间线：把事件、发布（ReplicaSet revision）与容器启动时间对齐到
+    # 一条轴。单独一个权限码 —— 它不是某个 K8s 资源，而是几个来源的
+    # 合并视图（同 checks.read 那一档的理由）。
+    Permission("timeline.read", "查看变更时间线", "把事件、发布与容器启动对齐到一条时间轴"),
     Permission("favorites.read", "查看收藏", "读取收藏列表"),
     Permission("favorites.write", "管理收藏", "新增与删除收藏"),
     Permission("ai.use", "使用 AI 解读", "调用 AI 分析日志"),
@@ -84,6 +88,7 @@ BUILTIN_ROLES: dict[str, tuple[str, ...]] = {
         "hpas.read",
         "checks.read",
         "events.read",
+        "timeline.read",
         "favorites.read",
     ),
 }

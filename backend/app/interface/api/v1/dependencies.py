@@ -31,6 +31,7 @@ from app.application.use_cases.services import ServiceUseCases
 from app.application.use_cases.workloads import WorkloadUseCases
 from app.application.use_cases.access import AccessUseCases
 from app.application.use_cases.checks import ChecksUseCases
+from app.application.use_cases.timeline import TimelineUseCases
 from app.domain.value_objects.permissions import FALLBACK_READ_ONLY
 from app.infrastructure.ai.providers.litellm_provider import LiteLLMAIRepository
 from app.infrastructure.ai.providers.sql_provider import SQLAIProviderRepository
@@ -347,6 +348,11 @@ def access_uc(s: Session = Depends(current_session),
 def checks_uc(s: Session = Depends(current_session),
               k8s: KubernetesAdapter = Depends(k8s_repo)) -> ChecksUseCases:
     return ChecksUseCases(s.token, k8s)
+
+
+def timeline_uc(s: Session = Depends(current_session),
+                k8s: KubernetesAdapter = Depends(k8s_repo)) -> TimelineUseCases:
+    return TimelineUseCases(s.token, k8s)
 
 
 def dashboard_uc(s: Session = Depends(current_session),

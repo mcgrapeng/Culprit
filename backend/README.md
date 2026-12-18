@@ -44,7 +44,7 @@ plus the roles granted to it. The codes are about *Culprit*, not about the
 cluster behind it — the K8s side is already limited by each session's own
 kubeconfig credentials.
 
-- Catalog: `app/domain/value_objects/permissions.py` — the 18 codes that exist.
+- Catalog: `app/domain/value_objects/permissions.py` — the 19 codes that exist.
 - Built-in roles: `admin` (everything), `user` (everything but the admin
   surface), `viewer` (read-only, deliberately **without** `pods.logs` — log
   content is the sensitive half of a cluster read). Seeded on startup; `admin`
@@ -184,6 +184,29 @@ checked, so "zero findings" can be told apart from "zero objects".
 every Ingress backend "missing", an unreadable `loadBalancer` status is not an
 empty one, and `deprecated_api_served = None` (discovery failed) is not "no
 deprecated APIs".
+
+## Timeline — what changed
+
+`GET /timeline` answers "it was fine yesterday, today it is not" by putting
+three sources that actually carry a time on one axis:
+
+| Source | Time field | Says what |
+|---|---|---|
+| Event | `last_seen` (falling back to `first_seen`) | what happened — and why it happened again and again |
+| ReplicaSet with a `revision` annotation | `created_at` | a Deployment rollout: which revision, when |
+| Container | `started_at` | when this turn of the container came up |
+
+There is deliberately **no "replica count changed" fact**: Kubernetes keeps no
+history of that — only the current value. Answering it would take Prometheus
+or audit logs, neither of which is here, so inventing one would be a false
+statement about the cluster. A changed image shows up as a new ReplicaSet,
+which the rollout row already expresses.
+
+`unreadable` names the source that could **not** be read (`events` /
+`workloads` / `pods`) — "we could not read the events" and "there were no
+events" are different answers to the same question. `total` counts before
+truncation and `truncated` says whether anything was cut; `undated` counts
+objects that carry no timestamp and therefore could not be placed on the axis.
 
 ## MCP — 13 read-only tools
 
