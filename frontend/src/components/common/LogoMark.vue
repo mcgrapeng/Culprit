@@ -1,26 +1,38 @@
 <script setup lang="ts">
+import { useId } from 'vue'
+
 withDefaults(defineProps<{ size?: number | string }>(), { size: 24 })
+
+/**
+ * The gradient's id has to be unique per instance.
+ *
+ * The mark is painted with the brand sweep — four stops — and an SVG
+ * gradient is addressed by id. Two `LogoMark`s sharing an id would mean the
+ * second one's `url(#...)` resolves to the first one's gradient.
+ *
+ * Today the header and the login card never coexist (`/login` is a bare
+ * route that bypasses `AppLayout`), so nothing collides right now. But the
+ * component should not depend on that coincidence: `useId` (Vue 3.5) gives
+ * every instance its own id, stable across re-renders.
+ */
+const gid = `cmark-${useId()}`
 </script>
 
 <template>
   <!--
     Brand mark — Culprit. A C-shaped ring with one square cell sitting in its
-    aperture: the console, and the one object in it that stands out. Flat
-    fills — no gradients, no glow, no strokes, no plate.
-    The ring is `currentColor`, so it follows the theme (both call sites wrap
-    it in `text-foreground`); the cell is the one vermillion thing in the
-    interface, in either theme.
+    aperture: the console, and the one object in it that stands out.
 
-    This is the **functional tier** of the mark, and it is flat on purpose:
-    the ring is `currentColor`, so it follows the theme for free, and the app
-    chrome keeps its hues for status (DESIGN.md's Signal Rule) — a coloured
-    ring here would spend them. The **brand tier** — the same C and the same
-    cell, painted with the brand sweep — is what the README header and the
-    lockup use. It is not a small-size fallback: the sweep reads at 26px
-    too. Both tiers come from the 256-unit construction in
-    scripts/gen-brand-assets.py (MARK_VB / RING_R / RING_W / CUT_X / CELL):
-    the path below is that script's `ring_path()` verbatim, and
-    /public/logo.svg (the favicon) is the same flat mark on a plate.
+    The ring wears the brand sweep — vermillion at the top, carried on to
+    magenta, violet and blue — and the cell is the vermillion the sweep
+    starts from. The path below is `ring_path()` from
+    scripts/gen-brand-assets.py verbatim, so the app's mark and the README
+    header's mark cannot drift apart: same geometry, same paint.
+
+    The sweep is drawn over the ring's own bounding box
+    (`objectBoundingBox`), not over the 256-unit viewBox — a user-space
+    gradient inside the scaled group would be measured in the group's
+    coordinates and the four stops would land in the wrong places.
   -->
   <svg
     xmlns="http://www.w3.org/2000/svg"
@@ -29,8 +41,16 @@ withDefaults(defineProps<{ size?: number | string }>(), { size: 24 })
     :width="size"
     :height="size"
   >
+    <defs>
+      <linearGradient :id="gid" x1="0.5" y1="0" x2="0.5" y2="1">
+        <stop offset="0" stop-color="#E5482C" />
+        <stop offset="0.3333" stop-color="#E0407F" />
+        <stop offset="0.6667" stop-color="#9B4DFF" />
+        <stop offset="1" stop-color="#3A78FF" />
+      </linearGradient>
+    </defs>
     <path
-      fill="currentColor"
+      :fill="`url(#${gid})`"
       d="M176 26.81 A112 112 0 1 0 176 229.19 L176 181.67 A72 72 0 1 1 176 74.33 Z"
     />
     <rect x="176" y="96" width="64" height="64" fill="#E5482C" />
