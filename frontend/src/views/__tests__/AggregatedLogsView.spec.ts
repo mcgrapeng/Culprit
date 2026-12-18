@@ -52,6 +52,7 @@ function payload(items: unknown[], over: Record<string, unknown> = {}) {
   return {
     total: items.length,
     truncated: false,
+    redacted_count: 0,
     selector_readable: true,
     pods_total: 2,
     pods_read: 2,
@@ -122,6 +123,18 @@ describe('AggregatedLogsView', () => {
     aggregate.mockResolvedValue(payload([line()], { total: 900, truncated: true }))
     const w = await mountView()
     expect(w.text()).toContain('只显示最近 1 行')
+  })
+
+  it('says how many suspected credentials were masked', async () => {
+    aggregate.mockResolvedValue(payload([line()], { redacted_count: 3 }))
+    const w = await mountView()
+    expect(w.text()).toContain('已遮蔽 3 处疑似凭据')
+  })
+
+  it('says nothing about masking when nothing was masked', async () => {
+    aggregate.mockResolvedValue(payload([line()], { redacted_count: 0 }))
+    const w = await mountView()
+    expect(w.text()).not.toContain('疑似凭据')
   })
 
   it('shows an empty state when there are no lines', async () => {
