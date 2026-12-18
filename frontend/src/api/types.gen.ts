@@ -360,6 +360,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What Changed
+         * @description What changed, on one axis sorted by real timestamps.
+         *
+         *     Three sources that actually carry a time: Kubernetes Events (`last_seen`),
+         *     Deployment rollouts (a ReplicaSet's creation time plus its
+         *     `deployment.kubernetes.io/revision`) and container start times. There is
+         *     no "replica count changed" fact — Kubernetes keeps no history of that, so
+         *     inventing one would be a false statement about the cluster.
+         *
+         *     A source that could not be read lands in `unreadable` rather than
+         *     vanishing: "we could not read the events" and "there were no events" are
+         *     different answers to "what changed". `truncated` and `undated` say the
+         *     same thing about the axis itself.
+         */
+        get: operations["what_changed_api_v1_timeline_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pods/{namespace}/{name}/logs": {
         parameters: {
             query?: never;
@@ -1906,6 +1937,84 @@ export interface components {
             permissions: string[];
         };
         /**
+         * TimelineFactOut
+         * @description 一条带时间的事实。
+         *
+         *     `kind` 是 `event` / `rollout` / `container_start` 之一 —— 前端按它选
+         *     图标与颜色，不靠猜标题。
+         */
+        TimelineFactOut: {
+            /** Kind */
+            kind: string;
+            /** At */
+            at: string;
+            /** Title */
+            title: string;
+            /**
+             * Subject Kind
+             * @default
+             */
+            subject_kind: string;
+            /**
+             * Subject Name
+             * @default
+             */
+            subject_name: string;
+            /**
+             * Namespace
+             * @default
+             */
+            namespace: string;
+            /** Severity */
+            severity?: string | null;
+            /** Count */
+            count?: number | null;
+            /** Revision */
+            revision?: number | null;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+        };
+        /**
+         * TimelineOut
+         * @description `GET /timeline` 的响应。
+         *
+         *     ## 三个数字必须一起看
+         *
+         *     - `total`：截断**前**的条数。`len(items) < total` 就是被截了。
+         *     - `truncated`：被截了没有。它与 `total` 是同一件事的两种说法，但
+         *       前端只读这一个布尔值（判「200 条就是全部」是个很容易犯的错）。
+         *     - `undated`：有实体但没时间戳、因此进不了轴的条数。它不是 0 的时候
+         *       读者应该知道 —— 一份在缺失 3 条时间点的轴上做出的「就是那一刻」
+         *       推论，在那 3 条上不成立。
+         *
+         *     ## `unreadable` 不是空数组
+         *
+         *     读不到的那个来源（`events` / `workloads`）会出现在这里。空数组 = 都
+         *     读到了。把「没权限读事件」显示成「没有事件」是关于集群的假话，而这一页
+         *     的存在前提就是那些话不能出现。
+         */
+        TimelineOut: {
+            /** Total */
+            total: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Undated
+             * @default 0
+             */
+            undated: number;
+            /** Unreadable */
+            unreadable?: string[];
+            /** Items */
+            items?: components["schemas"]["TimelineFactOut"][];
+        };
+        /**
          * UserAssignmentIn
          * @description Grant a set of roles to a user (and optionally lock them out).
          */
@@ -2608,6 +2717,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChecksOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    what_changed_api_v1_timeline_get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+                /** @description namespace name or '_all' */
+                namespace?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelineOut"];
                 };
             };
             /** @description Validation Error */

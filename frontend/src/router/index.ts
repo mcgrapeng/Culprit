@@ -16,6 +16,7 @@ const router = createRouter({
     { path: '/workloads', name: 'workloads', component: () => import('@/views/WorkloadsView.vue'), meta: { titleKey: 'route.workloads' } },
     { path: '/access', name: 'access', component: () => import('@/views/AccessView.vue'), meta: { titleKey: 'route.access' } },
     { path: '/checks', name: 'checks', component: () => import('@/views/ChecksView.vue'), meta: { titleKey: 'route.checks' } },
+    { path: '/timeline', name: 'timeline', component: () => import('@/views/TimelineView.vue'), meta: { titleKey: 'route.timeline' } },
     { path: '/events', name: 'events', component: () => import('@/views/EventsView.vue'), meta: { titleKey: 'route.events' } },
     { path: '/favorites', name: 'favorites', component: () => import('@/views/FavoritesView.vue'), meta: { titleKey: 'route.favorites' } },
     { path: '/ai-settings', redirect: '/ai' },

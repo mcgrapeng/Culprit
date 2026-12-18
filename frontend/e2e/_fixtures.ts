@@ -499,6 +499,27 @@ export async function installApiMocks(page: Page) {
     }) }),
   )
 
+  await page.route((url) => new URL(url).pathname === '/api/v1/timeline', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      total: 3, truncated: false, undated: 0, unreadable: [],
+      items: [
+        { kind: 'event', at: '2026-01-01T03:00:00Z', title: 'BackOff',
+          subject_kind: 'Pod', subject_name: 'webapp-001', namespace: 'default',
+          severity: 'Warning', count: 3, revision: null,
+          detail: 'Back-off restarting failed container' },
+        { kind: 'rollout', at: '2026-01-01T02:00:00Z', title: 'webapp rev 7',
+          subject_kind: 'Deployment', subject_name: 'webapp', namespace: 'default',
+          severity: null, count: null, revision: 7,
+          detail: 'nginx:1.25' },
+        { kind: 'container_start', at: '2026-01-01T01:00:00Z',
+          title: 'webapp-001/app started',
+          subject_kind: 'Pod', subject_name: 'webapp-001', namespace: 'default',
+          severity: null, count: null, revision: null,
+          detail: 'restarts: 2' },
+      ],
+    }) }),
+  )
+
   // ── AI analyze (streamed) ───────────────────────────────────────────────
   // analyze 现在走 SSE（analyzeStream）：mock 必须说同一种语言，否则
   // 读不到 done 帧，loading 永远不结束（同截图流程踩过的坑）。
