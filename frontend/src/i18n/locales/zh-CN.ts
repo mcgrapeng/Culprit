@@ -1432,13 +1432,11 @@ export default {
       openPalette: '打开命令面板',
       quickNav: '快速跳转：先按 g，再按 d 总览 / p Pod / n 节点 / e 事件 / f 收藏夹',
       showPanel: '显示快捷键面板',
-      openAi: '打开 AI 助手',
       searchNative: 'LogViewer 搜索（保留原生行为）',
       logPanelScope: '仅在日志面板内生效',
     },
     actions: {
       refresh: '刷新当前页面',
-      ai: '打开 AI 助手',
       jumpToPod: '跳到 Pod',
       shortcuts: '显示快捷键面板',
     },

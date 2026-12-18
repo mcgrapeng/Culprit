@@ -10,13 +10,13 @@ import {
 } from '@/components/ui/command'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import {
-  LayoutDashboard, Box, Server, Activity, Star, Sparkles, Settings,
-  RefreshCw, Keyboard,
+  Box, RefreshCw, Keyboard,
 } from '@lucide/vue'
 import { isComposingEvent, isTypingTarget, keyboardRegionClaimed } from '@/composables/useKeyboardShortcuts'
 import { useDebouncer } from '@/composables/useDebouncer'
 import { haptic } from '@/domain/services/haptics'
 import { podsApi } from '@/api/endpoints'
+import { NAV_ENTRIES } from '@/components/layout/navigation'
 import { useClusterStore } from '@/stores/cluster'
 import type { PodOut } from '@/api/types'
 
@@ -73,17 +73,17 @@ onKeyStroke('?', (e) => {
   shortcutsOpen.value = true
 })
 
-// ponytail: 补全中英文双向 keywords，让中文用户能搜出、英文也能搜出 (Audit §2.4)
-// label 是 chrome，跟随语言；keywords 是搜索索引，刻意保持双语不翻译 —— 否则英文界面
-// 下中文用户（或反过来）就搜不到任何入口。
-const navItems = computed(() => [
-  { path: '/dashboard',  label: t('nav.dashboard'), icon: LayoutDashboard, keywords: ['dashboard', 'overview', '总览', '首页', 'home'] },
-  { path: '/pods',       label: t('nav.pods'),      icon: Box,             keywords: ['pod', 'pods', '容器', 'workload', 'deployment'] },
-  { path: '/nodes',      label: t('nav.nodes'),     icon: Server,          keywords: ['node', 'nodes', '节点', '机器', 'host'] },
-  { path: '/events',     label: t('nav.events'),    icon: Activity,        keywords: ['event', 'events', '事件', '告警', 'warning'] },
-  { path: '/favorites',  label: t('nav.favorites'), icon: Star,            keywords: ['favorite', 'favorites', '收藏', '书签', 'bookmark'] },
-  { path: '/settings',   label: t('nav.settings'),  icon: Settings,        keywords: ['setting', 'settings', '配置', 'preferences', 'preference'] },
-])
+// ponytail: 页面清单只有一份，在 components/layout/navigation.ts。
+//
+// 这里曾经自己硬编码了六项，而侧栏有九项 —— 后来加的 services / workloads /
+// access / checks / timeline 全部搜不到：搜「timeline」返回「没有匹配」。
+// 两份清单必然分家，所以合成一份。
+const navItems = computed(() => NAV_ENTRIES.map(e => ({
+  path: e.path,
+  label: t(e.labelKey),
+  icon: e.icon,
+  keywords: e.keywords,
+})))
 
 const actions = computed(() => [
   {
@@ -114,7 +114,6 @@ const actions = computed(() => [
 const globalShortcuts = computed(() => [
   { combo: '⌘ K / Ctrl K', desc: t('palette.shortcuts.openPalette') },
   { combo: 'g then d/p/n/e/f', desc: t('palette.shortcuts.quickNav') },
-  { combo: '⌘ J / Ctrl J', desc: t('palette.shortcuts.openAi') },
   { combo: '? (Shift+/)', desc: t('palette.shortcuts.showPanel') },
 ])
 

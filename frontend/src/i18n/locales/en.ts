@@ -1422,13 +1422,11 @@ export default {
       openPalette: 'Open the command palette',
       quickNav: 'Quick jump — press g, then d overview / p pods / n nodes / e events / f favorites',
       showPanel: 'Show the shortcuts panel',
-      openAi: 'Open the AI assistant',
       searchNative: 'Search (browser default)',
       logPanelScope: 'Only inside the log panel',
     },
     actions: {
       refresh: 'Refresh the current page',
-      ai: 'Open AI assistant',
       jumpToPod: 'Jump to a pod',
       shortcuts: 'Show the shortcuts panel',
     },
