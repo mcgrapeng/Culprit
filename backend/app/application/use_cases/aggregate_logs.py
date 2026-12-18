@@ -18,6 +18,12 @@
   这时候连「这个工作负载有哪些 Pod」都不知道，回一个空轴就是在编。
 - **某些 Pod 的日志读不到** → 进 `unreadable_pods`，其它 Pod 的行照常给。
 
+## 遮蔽
+
+`gather_pods` 在每行进轴之前过 `log_redact.redact_lines`，蔽了几处写进
+`redacted_count`。与 AI 证据、证据包同一条纪律：新增的日志出口不得绕开
+那一份实现。
+
 ## 权限
 
 沿用 `pods.logs` —— 聚合日志就是日志，不因为「跨了几个 Pod」而多一道门，
@@ -112,6 +118,7 @@ class AggregateLogUseCases:
         return AggregatedLogsOut(
             total=result.total,
             truncated=result.truncated,
+            redacted_count=result.redacted_count,
             pods_total=result.pods_total,
             pods_read=result.pods_read,
             unreadable_pods=list(result.unreadable_pods),

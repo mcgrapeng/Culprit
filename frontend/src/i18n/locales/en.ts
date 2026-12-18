@@ -433,6 +433,7 @@ export default {
     unreadableTitle: '{n} Pods whose logs could not be read',
     skippedTitle: '{n} Pods skipped over the cap',
     selectorUnreadable: 'This workload\'s selector could not be read — we cannot tell which Pods it has, so we cannot say it has none.',
+    redactedNotice: '{count} suspected credentials masked',
     emptyTitle: 'No logs',
     emptyDescription: 'None of this workload\'s Pods has any readable log lines.',
     permissionTitle: 'No permission to read logs',

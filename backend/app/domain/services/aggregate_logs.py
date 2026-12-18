@@ -28,6 +28,18 @@ Connection refused 在三个副本上轮流出现）。
 
 一个 Pod 读不到不影响其它 Pod 的行：轴的用处是「尽可能看到全部」。
 
+## 脱敏必须在这一层做
+
+聚合是一条新增的日志出口，而「把疑似凭据送出去」的规则只有一份
+（`log_redact.py`）。这里不遮蔽就是绕开它 —— 读者的屏幕上会直接出现
+明文口令，而单 Pod 那条路有 AI 分析会把行发给模型（那一层另蔽）。
+
+所以每行在进轴之前过 `redact_lines`（按 Pod 分组蔽，私钥块是跨行的 ——
+必须在一份连续的文本上蔽，逐行蔽会漏掉 BEGIN 之后的第一行）。行数不变
+（这是同一份日志，不是少了几行），蔽了几处写进 `redacted_count`。
+
+**与 `prepare_evidence` 的那次遮蔽是同一函数**：一份实现，两处使用。
+
 ## 并发
 
 多个 Pod 并行读（`asyncio.gather`），但有一个上限（`MAX_CONCURRENT_PODS`）。
@@ -40,6 +52,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+
+from app.domain.services.log_redact import redact_lines
 
 #: 同时读多少个 Pod 的日志。超过就排队。
 MAX_CONCURRENT_PODS = 8
@@ -83,6 +97,9 @@ class AggregatedLogs:
     pods_read: int = 0
     unreadable_pods: tuple[str, ...] = ()
     skipped_pods: tuple[str, ...] = ()
+    #: 服务端遮蔽了几处疑似凭据。与 AI 证据那条路的 `redacted_count`
+    #: 同一个数：读者要能核对「蔽了几处」，而不是被告知「已蔽」。
+    redacted_count: int = 0
 
     @property
     def truncated(self) -> bool:
@@ -161,26 +178,31 @@ async def gather_pods(
                 entries = await read_one(pod)
             except Exception:
                 # 读失败是事实 —— 但不该让整批失败。
-                return pod.name, None
+                return pod.name, None, 0
+            # 遮蔽在一份连续的文本上做（按 Pod 分组）：私钥块是跨行的，
+            # 逐行蔽会漏掉 BEGIN 之后那些行。
+            masked, count = redact_lines([e.content for e in entries])
             out = [
                 AggregatedLine(
-                    timestamp=e.timestamp, content=e.content,
+                    timestamp=e.timestamp, content=content,
                     pod=pod.name, container=e.container, severity=e.severity,
                 )
-                for e in entries
+                for e, content in zip(entries, masked)
             ]
-            return pod.name, out
+            return pod.name, out, count
 
     results = await asyncio.gather(*(_one(p) for p in targets))
 
     all_lines: list[AggregatedLine] = []
     unreadable: list[str] = []
     pods_read = 0
-    for name, entries in results:
+    redacted_total = 0
+    for name, entries, count in results:
         if entries is None:
             unreadable.append(name)
             continue
         pods_read += 1
+        redacted_total += count
         all_lines.extend(entries)
 
     merged = merge(all_lines, limit=max_lines)
@@ -191,4 +213,5 @@ async def gather_pods(
         pods_read=pods_read,
         unreadable_pods=tuple(unreadable),
         skipped_pods=skipped,
+        redacted_count=redacted_total,
     )
