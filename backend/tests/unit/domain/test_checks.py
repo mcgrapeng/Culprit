@@ -78,14 +78,14 @@ def ingress(name="web", namespace="default", **over) -> Ingress:
     return Ingress(name=name, namespace=namespace, **base)
 
 
-def pvc(name="data", namespace="default", **over) -> PVC:
+def pvc(name="data", namespace="default", **over) -> PersistentVolumeClaim:
     base = dict(phase="Bound", capacity="10Gi",
                 storage_class_name="standard")
     base.update(over)
     return PersistentVolumeClaim(name=name, namespace=namespace, **base)
 
 
-def hpa(name="web", namespace="default", **over) -> HPA:
+def hpa(name="web", namespace="default", **over) -> HorizontalPodAutoscaler:
     base = dict(
         target_kind="Deployment", target_name="web",
         min_replicas=1, max_replicas=10,
