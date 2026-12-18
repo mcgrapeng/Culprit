@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 from app.interface.api.v1.dependencies import reject_legacy_cluster_param, require_auth
 from app.interface.api.v1.routes import (
     access,
+    aggregate_logs,
     ai,
     checks,
     auth,
@@ -42,6 +43,7 @@ v1_router.include_router(access.router, dependencies=_context_auth)
 v1_router.include_router(checks.router, dependencies=_context_auth)
 v1_router.include_router(timeline.router, dependencies=_context_auth)
 v1_router.include_router(logs.router, dependencies=_context_auth)
+v1_router.include_router(aggregate_logs.router, dependencies=_context_auth)
 v1_router.include_router(events.router, dependencies=_context_auth)
 v1_router.include_router(favorites.router, dependencies=_auth)
 v1_router.include_router(ai.router, dependencies=_context_auth)

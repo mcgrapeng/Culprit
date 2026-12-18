@@ -1,0 +1,162 @@
+"""`GET /api/v1/logs/aggregate` 的端点契约。
+
+端点层验：路由在不在、权限是 pods.logs、参数范围、以及四个 Pod 计数
+（读不到 ≠ 没有日志）确实出现在响应里。
+"""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.domain.entities.resources import LogEntry, Pod, Workload
+from app.main import create_app
+
+
+def _pod(name, ns="default", labels=None):
+    return Pod(
+        name=name, namespace=ns, phase="Running", node="n1", pod_ip="10.0.0.1",
+        age_seconds=60, created_at=None, labels=labels or {"app": "web"},
+    )
+
+
+def _workload(**kw):
+    base = dict(
+        kind="Deployment", name="web", namespace="default",
+        desired_replicas=2, ready_replicas=2,
+        selector_labels={"app": "web"},
+    )
+    base.update(kw)
+    return Workload(**base)
+
+
+class FakeK8s:
+    def __init__(self, *, workloads=(), pods=(), logs=None, fail_logs=()):
+        self._workloads = list(workloads)
+        self._pods = list(pods)
+        self._logs = logs or {}
+        self._fail_logs = set(fail_logs)
+
+    async def list_workloads(self, cluster, namespace, kind):
+        return [w for w in self._workloads if w.kind == kind]
+
+    async def list_pods(self, *a, **kw):
+        return self._pods
+
+    async def read_logs(self, ref, container, tail_lines, since, previous=False):
+        if ref.name in self._fail_logs:
+            raise RuntimeError("forbidden")
+        return list(self._logs.get(ref.name, []))
+
+    async def list_clusters(self): return []
+    def current_cluster(self): return None
+    async def list_namespaces(self, cluster): return []
+    async def get_pod(self, ref): raise KeyError(ref.name)
+    async def list_events(self, *a, **kw): return []
+    async def list_nodes(self, cluster): return []
+    async def list_services(self, cluster, namespace): return []
+    async def list_ingresses(self, cluster, namespace): return []
+    async def list_pvcs(self, cluster, namespace): return []
+    async def list_hpas(self, cluster, namespace): return []
+    def stream_logs(self, *a, **kw): return iter([])
+    def list_contexts(self, kubeconfig_path): return []
+
+
+def _client(**kw) -> TestClient:
+    from app.interface.api.v1.dependencies import k8s_repo
+
+    app = create_app()
+    app.dependency_overrides[k8s_repo] = lambda: FakeK8s(**kw)
+    return TestClient(app)
+
+
+def _entry(content="x", ts="2026-01-01T00:00:01Z", container="app"):
+    return LogEntry(timestamp=ts, content=content, container=container,
+                    severity="info")
+
+
+@pytest.fixture
+def client() -> TestClient:
+    return _client(
+        workloads=[_workload()],
+        pods=[_pod("web-1"), _pod("web-2")],
+        logs={
+            "web-1": [_entry("from web-1", "2026-01-01T00:00:02Z")],
+            "web-2": [_entry("from web-2", "2026-01-01T00:00:01Z")],
+        },
+    )
+
+
+URL = "/api/v1/logs/aggregate?namespace=default&name=web"
+
+
+def test_the_endpoint_answers(client):
+    r = client.get(URL)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["total"] == 2
+    assert body["pods_total"] == 2
+    assert body["pods_read"] == 2
+
+
+def test_lines_are_sorted_and_attributed(client):
+    body = client.get(URL).json()
+    assert [i["content"] for i in body["items"]] == ["from web-2", "from web-1"]
+    assert [i["pod"] for i in body["items"]] == ["web-2", "web-1"]
+    assert all(i["container"] for i in body["items"])
+
+
+def test_an_unreadable_pod_is_reported_not_dropped():
+    body = _client(
+        workloads=[_workload()],
+        pods=[_pod("web-1"), _pod("web-2")],
+        logs={"web-1": [_entry()]},
+        fail_logs=("web-2",),
+    ).get(URL).json()
+    assert body["unreadable_pods"] == ["web-2"]
+    assert body["pods_read"] == 1
+
+
+def test_an_unreadable_selector_is_flagged():
+    body = _client(
+        workloads=[_workload(selector_labels={})],
+        pods=[_pod("web-1")],
+    ).get(URL).json()
+    assert body["selector_readable"] is False
+
+
+def test_a_missing_workload_is_a_404(client):
+    r = client.get("/api/v1/logs/aggregate?namespace=default&name=nope")
+    assert r.status_code == 404
+
+
+def test_an_unknown_kind_is_a_400(client):
+    r = client.get(URL + "&kind=Job")
+    assert r.status_code == 400
+
+
+def test_tail_lines_is_bounded(client):
+    assert client.get(URL + "&tail_lines=1").status_code == 422
+    assert client.get(URL + "&tail_lines=99999").status_code == 422
+
+
+def test_the_endpoint_requires_the_logs_permission():
+    """viewer 没有 pods.logs —— 聚合日志也是日志，同一道门。"""
+    from app.application.use_cases.permissions import PermissionUseCases
+    from app.domain.entities.permissions import AppUser
+    from app.domain.value_objects.permissions import ROLE_VIEWER
+    from app.interface.api.v1.dependencies import k8s_repo, permission_uc
+    from tests.fakes import FakePermissionRepo
+
+    repo = FakePermissionRepo()
+    repo.seed_builtin_roles()
+    repo.users["dev"] = AppUser(id=1, username="dev", roles=(ROLE_VIEWER,))
+    app = create_app()
+    app.dependency_overrides[k8s_repo] = lambda: FakeK8s(
+        workloads=[_workload()], pods=[_pod("web-1")])
+    app.dependency_overrides[permission_uc] = lambda: PermissionUseCases(
+        repo, cache_ttl=0)
+    assert TestClient(app).get(URL).status_code == 403
+
+
+def test_the_route_refuses_the_legacy_cluster_param(client):
+    assert client.get(URL + "&cluster=dev").status_code == 400

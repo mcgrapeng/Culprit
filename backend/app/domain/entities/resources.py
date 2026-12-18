@@ -238,6 +238,15 @@ class Workload:
     # 哪个 Deployment 的」，判定不需要它，所以可选。
     owner_kind: str | None = None
     owner_name: str | None = None
+    # 这个工作负载用哪个 selector 选 Pod（`spec.selector.matchLabels`）。
+    # 聚合日志靠它找出「这个 Deployment 的那些 Pod」—— 不能靠 Pod 的
+    # owner 链：Deployment 的 Pod 属主是 ReplicaSet，不是 Deployment。
+    # 空 dict = 没读到或它真没写 —— 此时按它解析会一个 Pod 也匹配不上，
+    # 调用方要把那一档说成「读不到选择器」，不能说「这个工作负载没有 Pod」。
+    #
+    # 注意 Kubernetes 的语义：空 selector 在 Deployment / StatefulSet /
+    # DaemonSet 上是非法值（API 会拒绝），在 ReplicaSet 上等于「一个也不选」。
+    selector_labels: dict[str, str] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
     cluster: str = ""
 

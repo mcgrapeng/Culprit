@@ -32,6 +32,7 @@ from app.application.use_cases.workloads import WorkloadUseCases
 from app.application.use_cases.access import AccessUseCases
 from app.application.use_cases.checks import ChecksUseCases
 from app.application.use_cases.timeline import TimelineUseCases
+from app.application.use_cases.aggregate_logs import AggregateLogUseCases
 from app.domain.value_objects.permissions import FALLBACK_READ_ONLY
 from app.infrastructure.ai.providers.litellm_provider import LiteLLMAIRepository
 from app.infrastructure.ai.providers.sql_provider import SQLAIProviderRepository
@@ -362,6 +363,18 @@ def dashboard_uc(s: Session = Depends(current_session),
 
 def log_uc(k8s: KubernetesAdapter = Depends(k8s_repo)) -> LogUseCases:
     return LogUseCases(k8s)
+
+
+def aggregate_log_uc(
+    s: Session = Depends(current_session),
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+) -> AggregateLogUseCases:
+    """聚合日志的用例。
+
+    把单 Pod 的 `LogUseCases` 传进去，而不是重写一遍日志读 —— 它已经做了
+    容器展开（apiserver 要求多容器必须指定容器名）、时间戳、严重度分类。
+    """
+    return AggregateLogUseCases(s.token, k8s, LogUseCases(k8s))
 
 
 def history_uc() -> HistoryUseCases:

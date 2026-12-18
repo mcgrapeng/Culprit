@@ -1,0 +1,179 @@
+"""聚合日志用例：以工作负载为入口，解析它的 Pod，再合并日志。"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from app.application.use_cases.aggregate_logs import AggregateLogUseCases
+from app.application.use_cases.logs import LogUseCases
+from app.domain.entities.resources import LogEntry, Pod, Workload
+
+
+def _workload(name="web", ns="default", kind="Deployment", selector=None):
+    return Workload(
+        kind=kind, name=name, namespace=ns,
+        desired_replicas=2, ready_replicas=2,
+        selector_labels=selector if selector is not None else {"app": "web"},
+    )
+
+
+def _pod(name, ns="default", labels=None):
+    return Pod(
+        name=name, namespace=ns, phase="Running", node="n1", pod_ip="10.0.0.1",
+        age_seconds=60, created_at=None, labels=labels or {"app": "web"},
+    )
+
+
+class FakeRepo:
+    def __init__(self, *, workloads=(), pods=(), logs=None, fail_logs=()):
+        self._workloads = list(workloads)
+        self._pods = list(pods)
+        #: pod name → list[LogEntry]
+        self._logs = logs or {}
+        self._fail_logs = set(fail_logs)
+
+    async def list_workloads(self, cluster, namespace, kind):
+        return [w for w in self._workloads if w.kind == kind]
+
+    async def list_pods(self, cluster, namespace, label_selector, search, status):
+        return self._pods
+
+    async def read_logs(self, ref, container, tail_lines, since, previous=False):
+        if ref.name in self._fail_logs:
+            raise RuntimeError("forbidden")
+        return list(self._logs.get(ref.name, []))
+
+    # Protocol 其余部分
+    async def list_clusters(self): return []
+    def current_cluster(self): return None
+    async def list_namespaces(self, cluster): return []
+    async def get_pod(self, ref): raise KeyError(ref.name)
+    async def list_events(self, *a, **kw): return []
+    async def list_nodes(self, cluster): return []
+    async def list_services(self, cluster, namespace): return []
+    async def list_ingresses(self, cluster, namespace): return []
+    async def list_pvcs(self, cluster, namespace): return []
+    async def list_hpas(self, cluster, namespace): return []
+    def stream_logs(self, *a, **kw): return iter([])
+
+
+def _uc(repo: FakeRepo) -> AggregateLogUseCases:
+    return AggregateLogUseCases("test", repo, LogUseCases(repo))
+
+
+def _entry(content="line", ts="2026-01-01T00:00:01Z", container="app"):
+    return LogEntry(timestamp=ts, content=content, container=container,
+                    severity="info")
+
+
+class TestSelectingPods:
+    async def test_the_workload_selector_picks_its_pods(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1"), _pod("other-1", labels={"app": "api"})],
+            logs={"web-1": [_entry()]},
+        )
+        out = await _uc(repo).read_workload_logs(None, "default", "Deployment", "web")
+        assert out.pods_total == 1
+        assert out.pods_read == 1
+        assert {i.pod for i in out.items} == {"web-1"}
+
+    async def test_a_workload_that_does_not_exist_raises(self):
+        repo = FakeRepo(workloads=[], pods=[_pod("web-1")])
+        with pytest.raises(LookupError):
+            await _uc(repo).read_workload_logs(None, "default", "Deployment", "nope")
+
+    async def test_an_unknown_kind_raises_a_value_error(self):
+        repo = FakeRepo()
+        with pytest.raises(ValueError):
+            await _uc(repo).read_workload_logs(None, "default", "Job", "web")
+
+    async def test_an_unreadable_selector_is_flagged_not_treated_as_no_pods(self):
+        """selector 读不到（空）不能变成「这个工作负载没有 Pod」。"""
+        repo = FakeRepo(workloads=[_workload(selector={})], pods=[_pod("web-1")])
+        out = await _uc(repo).read_workload_logs(None, "default", "Deployment", "web")
+        assert out.selector_readable is False
+        assert out.pods_total == 0
+
+
+class TestMergingLogs:
+    async def test_lines_from_multiple_pods_are_merged_and_attributed(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1"), _pod("web-2")],
+            logs={
+                "web-1": [_entry("a", "2026-01-01T00:00:02Z")],
+                "web-2": [_entry("b", "2026-01-01T00:00:01Z")],
+            },
+        )
+        out = await _uc(repo).read_workload_logs(None, "default", "Deployment", "web")
+        assert out.total == 2
+        # 按时间排：web-2 的行在前。
+        assert [i.content for i in out.items] == ["b", "a"]
+        assert [i.pod for i in out.items] == ["web-2", "web-1"]
+
+    async def test_each_line_carries_pod_and_container(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("x", container="sidecar")]},
+        )
+        out = await _uc(repo).read_workload_logs(None, "default", "Deployment", "web")
+        assert (out.items[0].pod, out.items[0].container) == ("web-1", "sidecar")
+
+    async def test_passing_container_narrows_every_pod_to_that_container(self):
+        """container 参数透传给单 Pod 那一层（它自己按容器名读）。"""
+        seen: list[str | None] = []
+
+        class Recording(FakeRepo):
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False):
+                seen.append(container)
+                return [_entry()]
+
+        repo = Recording(
+            workloads=[_workload()],
+            pods=[_pod("web-1"), _pod("web-2")],
+        )
+        await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", container="app")
+        assert seen == ["app", "app"]
+
+
+class TestUnreadable:
+    async def test_a_pod_whose_logs_fail_is_named_not_dropped(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1"), _pod("web-2")],
+            logs={"web-1": [_entry()]},
+            fail_logs=("web-2",),
+        )
+        out = await _uc(repo).read_workload_logs(None, "default", "Deployment", "web")
+        assert out.unreadable_pods == ["web-2"]
+        assert out.pods_read == 1
+        assert out.total == 1
+
+    async def test_a_pod_with_no_lines_is_read_not_unreadable(self):
+        repo = FakeRepo(workloads=[_workload()], pods=[_pod("web-1")], logs={})
+        out = await _uc(repo).read_workload_logs(None, "default", "Deployment", "web")
+        assert out.pods_read == 1
+        assert out.unreadable_pods == []
+        assert out.total == 0
+
+
+class TestTailPerPod:
+    async def test_tail_lines_is_passed_per_pod(self):
+        """tail 是按 Pod 的 —— 与 kubectl logs --all-containers --tail=N 同口径。"""
+        tails: list[int] = []
+
+        class Recording(FakeRepo):
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False):
+                tails.append(tail_lines)
+                return []
+
+        repo = Recording(workloads=[_workload()], pods=[_pod("web-1"), _pod("web-2")])
+        await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", tail_lines=123)
+        assert tails == [123, 123]
