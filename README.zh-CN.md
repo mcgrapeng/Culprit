@@ -463,7 +463,8 @@ Culprit 自己的判断（「需要人看一眼」「坏了」）是中文的，
 [`SECURITY.md`](./SECURITY.md)，不要开 issue。
 
 分包开发指南：[`backend/README.md`](./backend/README.md) ·
-[`frontend/README.md`](./frontend/README.md) · [`frontend/e2e/README.md`](./frontend/e2e/README.md)
+[`frontend/README.md`](./frontend/README.md) · [`frontend/e2e/README.md`](./frontend/e2e/README.md) ·
+[`MCP.md`](./MCP.md)（只读 MCP 端点）
 
 <details>
 <summary>仓库结构</summary>
