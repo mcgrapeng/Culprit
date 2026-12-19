@@ -74,6 +74,39 @@
   src: url('/fonts/dm-serif-display-regular.woff2') format('woff2');
 }
 
+/*
+ * Bodoni Moda —— 给**侧栏菜单**用。
+ *
+ * 一副 didone：高对比的粗细笔画、发丝般的衬线、带球形收笔的 r。这正是
+ * FreeHand 的字标那张脸（参考实现），而菜单是应用里唯一一个「读者最不常
+ * 看、看了也最机械」的地方 —— 值班时眼睛扫的是日志，不是导航。一副
+ * display face 放在这里，既拿到了字面的性格，又不跟日志舞台抢注意力。
+ *
+ * 为什么这张脸**有**中文回落而字标那张没有：Bodoni Moda 是拉丁字体
+ * （0 个 CJK 字形），所以中文标签落到 Songti SC。菜单里中英混排是常态
+ * （Pod / Service 是专有名词，其余是中文），缺一次回落就会变成「半衬线
+ * 半黑体」—— 衬线 Pod + 黑体 详情。堆栈见 tailwind.config.js 的
+ * `font-menu`。
+ *
+ * `opsz` 轴**钉死在 11**（在字体里钉，不在样式里）：Bodoni Moda 有
+ * 6–96 的光学尺寸轴，留给浏览器自动算的话，14px 会落到 `opsz 14` ——
+ * 那是给 14pt 展示字切的发丝笔画，在 14 *像素* 上细到只剩亚像素，暗色底
+ * 上直接消失。实测 `opsz 11`（这张脸自己的正文字号）发丝才立得住。
+ *
+ * `wght` 轴留着活的：菜单要 400（静置）与 600（当前项）两级，钉死一个
+ * 轴不能把另一个也钉死。
+ *
+ * 同样自托管（内网无 CDN），同样由 scripts/gen-brand-assets.py 从
+ * assets/fonts/ 的原字体生成子集 —— `--check` 覆盖它。
+ */
+@font-face {
+  font-family: 'Bodoni Moda';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('/fonts/bodoni-moda-menu.woff2') format('woff2');
+}
+
 @layer base {
   /*
    * ponytail: hidden 属性必须真的隐藏。
