@@ -214,7 +214,7 @@ const isActive = (path: string) =>
         @click="openPalette"
       >
         <Search :size="16" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
-        <span class="flex-1 truncate text-left">{{ t('nav.search') }}</span>
+        <span class="flex-1 truncate font-menu text-left">{{ t('nav.search') }}</span>
       </button>
 
       <router-link
@@ -253,7 +253,7 @@ const isActive = (path: string) =>
         />
         <!-- 轨态：标签在 hover 浮出的面板里才出现（group 在 AppLayout 的 nav 上）。 -->
         <span
-          :class="cn('flex-1 truncate', props.collapsed && 'hidden rail-hover:inline')"
+          :class="cn('flex-1 truncate font-menu', props.collapsed && 'hidden rail-hover:inline')"
         >{{ item.label }}</span>
         <span
           v-if="item.badge"
@@ -299,7 +299,7 @@ const isActive = (path: string) =>
       >
         <span v-if="isActive('/settings')" class="lamp-edge" aria-hidden="true" />
         <Settings :size="props.collapsed ? 18 : 16" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
-        <span :class="cn('flex-1 truncate', props.collapsed && 'hidden rail-hover:inline')">{{ t('nav.settings') }}</span>
+        <span :class="cn('flex-1 truncate font-menu', props.collapsed && 'hidden rail-hover:inline')">{{ t('nav.settings') }}</span>
       </router-link>
       <!-- 偏好一行：主题 / 语言。 -->
       <div v-if="!props.collapsed" class="flex items-center gap-1 shrink-0 h-8">

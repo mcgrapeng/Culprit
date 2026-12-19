@@ -174,20 +174,20 @@ describe('DESIGN.md 的禁令：实现里真的零命中', () => {
     expectBan(/[\p{Extended_Pictographic}\u{FE0F}]/u, '源码里出现了 emoji', ['const x = "🚀"'])
   })
 
-  it('界面里没有通用衬线体（字标的品牌衬线是登记的例外）', () => {
+  it('界面里没有通用衬线体（字标与菜单的品牌衬线是登记的例外）', () => {
     // DESIGN.md 的禁令是「不要通用衬线体（Times New Roman / Georgia /
     // Garamond / Palatino）」—— 随手挑一副系统衬线，那是没有被设计过的字体。
     //
-    // 唯一的例外是**字标**：DM Serif Display 是品牌自己的脸（顶栏与登录页的
-    // "Culprit"，和 README 头图的字标同一张脸）。
+    // 例外有两处，都是**品牌自己的脸**：DM Serif Display（字标：顶栏与登录页的
+    // "Culprit"，和 README 头图的字标同一张脸）与 Bodoni Moda（侧栏菜单）。
     //
     // `sans-serif` 里的 `serif` 不算 —— 用否定回顾把 `sans-` 排除掉。
     // 字体**文件名**里的 `serif` 也不算：`dm-serif-display-regular.woff2`
     // 是品牌自己的脸的文件名，它里有 `serif`，但那不是一个 font-family。
     //
     // 规则本身：**通用衬线家族**（Georgia / Times / Garamond / Palatino）
-    // 一律不许进界面。裸关键字 `serif` 是堆栈的兜底项，它只在字标那条堆栈
-    // 的末尾出现过一次（品牌脸用完之后的兜底），所以单独放行那一处。
+    // 一律不许进界面。裸关键字 `serif` 是堆栈的兜底项，它只在字标与菜单那
+    // 两条堆栈的末尾出现过（品牌脸用完之后的兜底），所以单独放行那两处。
     const generic = /(?<![-\w])serif(?![\w-])|Times New Roman|Georgia|Garamond|Palatino/
     const found = hits(generic)
     expect(found, `出现了通用衬线体：\n  ${found.join('\n  ')}`).toEqual([])
@@ -195,24 +195,31 @@ describe('DESIGN.md 的禁令：实现里真的零命中', () => {
     // tailwind.config.js 也扫 —— 字体堆栈住在那里。往 `fontFamily.wordmark`
     // 里塞一副 Georgia，界面上一行代码都不用改，字标就换了一张脸。
     const wordmarkStack = /wordmark:\s*\[[^\]]*\]/
+    const menuStack = /menu:\s*\[[^\]]*\]/
     const tailwindWithoutWordmark = TAILWIND.replace(wordmarkStack, 'wordmark: []')
+      .replace(menuStack, 'menu: []')
     expect(
       tailwindWithoutWordmark.match(generic) ?? [],
-      'tailwind.config.js 里出现了通用衬线体（字标堆栈的末尾兜底除外）',
+      'tailwind.config.js 里出现了通用衬线体（字标与菜单堆栈的末尾兜底除外）',
     ).toEqual([])
-    // 字标堆栈里只许有一个通用衬线项，而且必须在**末尾**（兜底，不是首选）。
-    const stackMatch = TAILWIND.match(wordmarkStack)
-    expect(stackMatch, 'tailwind.config.js 里没有 fontFamily.wordmark').toBeTruthy()
-    const stackItems = (stackMatch![0].match(/'([^']+)'/g) ?? []).map((s) => s.slice(1, -1))
-    const genericItems = stackItems.filter((s) => generic.test(s))
-    expect(
-      genericItems.length,
-      `字标堆栈里的通用衬线项应当只有末尾那一个兜底，实际 ${genericItems.length} 个：${stackItems.join(', ')}`,
-    ).toBeLessThanOrEqual(1)
-    expect(
-      stackItems[stackItems.length - 1],
-      '字标堆栈的末项应当是通用衬线兜底',
-    ).toBe('serif')
+    // 每条品牌堆栈里只许有一个通用衬线项，而且必须在**末尾**（兜底，不是首选）。
+    for (const [name, pattern] of [
+      ['字标', wordmarkStack],
+      ['菜单', menuStack],
+    ] as const) {
+      const stackMatch = TAILWIND.match(pattern)
+      expect(stackMatch, `tailwind.config.js 里没有 fontFamily.${name === '字标' ? 'wordmark' : 'menu'}`).toBeTruthy()
+      const stackItems = (stackMatch![0].match(/'([^']+)'/g) ?? []).map((s) => s.slice(1, -1))
+      const genericItems = stackItems.filter((s) => generic.test(s))
+      expect(
+        genericItems.length,
+        `${name}堆栈里的通用衬线项应当只有末尾那一个兜底，实际 ${genericItems.length} 个：${stackItems.join(', ')}`,
+      ).toBeLessThanOrEqual(1)
+      expect(
+        stackItems[stackItems.length - 1],
+        `${name}堆栈的末项应当是通用衬线兜底`,
+      ).toBe('serif')
+    }
 
     expect(generic.test('font-family: Georgia'), '认不出 Georgia').toBe(true)
     expect(generic.test('font-family: sans-serif'), 'sans-serif 被误判').toBe(false)
@@ -222,7 +229,7 @@ describe('DESIGN.md 的禁令：实现里真的零命中', () => {
     ).toBe(false)
   })
 
-  it('品牌衬线只出现在字标那一处', () => {
+  it('品牌衬线只出现在它各自的那一处', () => {
     // DM Serif Display 是字标专用的脸：它没有中文（0 个 CJK 字形），
     // 而界面九成是中文 —— 正文和标题用它不会有任何可见变化，只会把 Geist
     // 的可变字重压成单字重、把中英混排割裂。
@@ -254,6 +261,33 @@ describe('DESIGN.md 的禁令：实现里真的零命中', () => {
       [...wordmarkFiles].sort(),
       'font-wordmark 应当只用在 AppHeader 与 LoginView 两处字标上',
     ).toEqual(Object.keys(wordmarkSurfaces).sort())
+  })
+
+  it('菜单字体只出现在侧栏那一处', () => {
+    // Bodoni Moda 是**菜单**专用的脸：副 didone，字面有性格，但一副
+    // display face 不该爬到日志舞台上去 —— 那里的字要能扫得动，不是要被
+    // 欣赏。所以它只许出现在两处：**声明**（`main.css` 的 @font-face）与
+    // **那一条堆栈**（`tailwind.config.js` 的 `font-menu`）。
+    const menuFace = /Bodoni Moda/
+    const allowed: Record<string, true> = {
+      'src/styles/main.css': true,
+      'tailwind.config.js': true,
+    }
+    const stray = hits(menuFace).filter((h) => !allowed[h.split(':')[0]])
+    expect(
+      stray,
+      `菜单字体只该在 @font-face 与 font-menu 堆栈里出现：\n  ${stray.join('\n  ')}`,
+    ).toEqual([])
+
+    // `font-menu` 只许出现在侧栏那一个文件里 —— 同样按**文件**判。
+    const menuFiles = new Set(hits(/font-menu/).map((h) => h.split(':')[0]))
+    const menuSurfaces: Record<string, true> = {
+      'src/components/layout/AppSidebar.vue': true,
+    }
+    expect(
+      [...menuFiles].sort(),
+      'font-menu 应当只用在 AppSidebar 一个文件上',
+    ).toEqual(Object.keys(menuSurfaces).sort())
   })
 
   it('没有纯黑或纯白做表面与前景', () => {

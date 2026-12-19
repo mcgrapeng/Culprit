@@ -346,4 +346,4 @@ Culprit is not affiliated with or endorsed by The Linux Foundation, Mirantis, th
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
-The two brand faces in `assets/fonts/` are separate works under the SIL Open Font License 1.1: [DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt) and [Kaushan Script](assets/fonts/OFL-KaushanScript.txt). They are used to draw the wordmark and the tagline as outlines; the SVGs carry no font dependency.
+The three faces in `assets/fonts/` are separate works under the SIL Open Font License 1.1: [DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt), [Kaushan Script](assets/fonts/OFL-KaushanScript.txt), and [Bodoni Moda](assets/fonts/OFL-BodoniModa.txt). The first two are used to draw the wordmark and the tagline as outlines; the SVGs carry no font dependency. Bodoni Moda is the app's sidebar face — the app serves it as a self-hosted woff2 subset, also under the OFL.

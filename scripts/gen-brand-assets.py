@@ -13,6 +13,11 @@ sanitises repo-served SVG and will not load an external font, so a
 machine has. The wordmark and the tagline come from the two OFL faces in
 `assets/fonts/`; the app's own Geist face stays where it is.
 
+The generator also builds the app's self-hosted woff2 files from the OFL
+source faces in `assets/fonts/` — the wordmark's and the sidebar menu's — so
+`--check` covers them and a change to a source face cannot leave a stale
+binary behind.
+
     python3 scripts/gen-brand-assets.py            # writes assets/*.svg
     python3 scripts/gen-brand-assets.py --check    # exits 1 if out of date
 
@@ -232,6 +237,11 @@ def text_width(text: str, *, face: Face, size: float, tracking: float = 0.0) -> 
 WORDMARK_FONT = BRAND_FONTS / "dm-serif-display-regular.ttf"
 TAGLINE_FONT = BRAND_FONTS / "kaushan-script-regular.ttf"
 
+# The sidebar's face. Not a brand face — a *menu* face, kept beside the brand
+# ones because it is the same kind of thing: an OFL source TTF with its
+# licence, from which the app's woff2 is built.
+MENU_FONT = BRAND_FONTS / "BodoniModa[opsz,wght].ttf"
+
 # The Latin the app renders in the wordmark face: the wordmark itself, the
 # Latin capitals and digits (K8s terms, counts), and the punctuation that
 # appears next to them.
@@ -243,10 +253,40 @@ WORDMARK_WEBFONT_CHARSET = (
     " .,:;!?()[]{}'\"&@#%*+-=/<>_|~`^$"
 )
 
+# The Latin the app renders in the *menu* face. Wider than the wordmark's:
+# the sidebar spells out whole words ("Overview", "Ingress & Storage",
+# "What changed"), not just the product name and initials.
+MENU_WEBFONT_CHARSET = (
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    "abcdefghijklmnopqrstuvwxyz"
+    "0123456789"
+    " .,:;!?()[]{}'\"&@#%*+-=/<>_|~`^$"
+    "·×÷±°µ"
+)
+
+# The optical size the menu face is **pinned** to.
+#
+# Bodoni Moda has an `opsz` axis (6–96). Left on `auto`, the browser sets it
+# from the font-size — and at the sidebar's 14px that lands on `opsz 14`,
+# whose hairlines are cut for 14pt display, not for 14 *pixels*. Measured in
+# Chromium at 14px: `opsz 14` thins the hairline strokes to the point where
+# "Overview" and "Ingress & Storage" lose their thin strokes against a dark
+# ground, while `opsz 11` (the face's own text default) keeps them.
+#
+# So the axis is pinned to 11 here, in the *font*, rather than per element:
+# one number, in one place, and no stylesheet rule to forget.
+MENU_OPSZ = 11
+
 # The source face's own `head` timestamps, pinned so the generated woff2 is
 # byte-for-byte reproducible. fontTools would otherwise stamp the wall clock
 # into `head.modified` and `--check` would never come out clean.
 SOURCE_HEAD_TIMESTAMPS = (3642440244, 3654063773)
+
+# The same, for the menu face. Instancing the `opsz` axis rewrites `head`, so
+# these are captured from the *pinned* face rather than the source — but the
+# source and the pinned instance carry the same values here, and pinning them
+# keeps a second run of this script byte-identical.
+MENU_HEAD_TIMESTAMPS = (3687256206, 3784785253)
 
 WORD = "Culprit"
 TAGLINE = "Name the culprit."
@@ -428,6 +468,84 @@ def gen_wordmark_webfont() -> bytes:
     return buf.getvalue()
 
 
+def gen_menu_webfont() -> bytes:
+    """frontend/public/fonts/bodoni-moda-menu.woff2 — the sidebar's face.
+
+    Bodoni Moda is the face the reference implementation (FreeHand) uses for
+    its wordmark: a didone — high stroke contrast, hairline serifs, ball
+    terminals. The sidebar is where a reader looks least often and reads most
+    mechanically, so it is the one place a display face can earn its keep
+    without getting in the way of the log stage.
+
+    Two things about this font are not cosmetic:
+
+    **The `opsz` axis is pinned, not left on `auto`.** Left on `auto`, the
+    browser derives it from the font-size, and at the sidebar's 14px that is
+    `opsz 14` — hairlines cut for 14pt display, which at 14 *pixels* are
+    one subpixel wide and drop out against the dark ground. Pinning the axis
+    to 11 (the face's own text default) keeps them. Pinning happens in the
+    font rather than per element so there is no stylesheet rule to forget.
+
+    **The `wght` axis stays live.** Pinning one axis must not collapse the
+    other — the sidebar needs 400 for resting labels and 600 for the current
+    one, and a static instance would mean two files.
+
+    Subset to Latin, like the wordmark face: this face carries the sidebar's
+    *Latin* labels only. The Chinese labels fall back to Songti SC (see the
+    `font-menu` stack in tailwind.config.js), so shipping CJK glyphs here
+    would be dead weight — this face has none to ship.
+    """
+    import io
+
+    from fontTools.subset import Options, Subsetter
+    from fontTools.varLib import instancer
+
+    opts = Options()
+    opts.layout_features = ["*"]
+    opts.name_IDs = ["*"]
+    opts.name_legacy = True
+    opts.notdef_outline = True
+    opts.recalc_bounds = True
+    opts.drop_tables = []
+    opts.hinting = True
+    opts.desubroutinize = False
+    opts.glyph_names = False
+    opts.retain_gids = False
+
+    # **Subset first, then pin `opsz`.** The order matters: instancing the
+    # `opsz` axis rewrites `gvar`, and the rewrite drops the entries for
+    # glyphs that have no variation on that axis — leaving `gvar` shorter
+    # than the glyph order. fontTools' subsetter then indexes `gvar` by the
+    # full glyph order and dies with `KeyError: 'plus'`.
+    #
+    # Subsetting the un-instanced font first keeps `gvar` consistent, and
+    # pinning afterwards is a no-op on the axes we kept.
+    font = TTFont(str(MENU_FONT))
+    subsetter = Subsetter(options=opts)
+    subsetter.populate(text=MENU_WEBFONT_CHARSET)
+    subsetter.subset(font)
+
+    # Pin the optical size, keep the weight axis.
+    font = instancer.instantiateVariableFont(
+        font,
+        {"opsz": MENU_OPSZ},
+        inplace=False,
+        updateFontNames=False,
+    )
+
+    font.flavor = "woff2"
+
+    # Same reproducibility contract as the wordmark face: pin the timestamps
+    # to the source face's own values so two runs produce identical bytes.
+    font.recalcTimestamp = False
+    font["head"].created = MENU_HEAD_TIMESTAMPS[0]
+    font["head"].modified = MENU_HEAD_TIMESTAMPS[1]
+
+    buf = io.BytesIO()
+    font.save(buf)
+    return buf.getvalue()
+
+
 ASSETS = {
     "logo-mark.svg": gen_logo_mark,
     "logo-lockup.svg": gen_logo_lockup,
@@ -439,6 +557,7 @@ ASSETS = {
 EXTRA = {
     ROOT / "frontend" / "public" / "logo.svg": gen_favicon,
     ROOT / "frontend" / "public" / "fonts" / "dm-serif-display-regular.woff2": gen_wordmark_webfont,
+    ROOT / "frontend" / "public" / "fonts" / "bodoni-moda-menu.woff2": gen_menu_webfont,
 }
 
 
