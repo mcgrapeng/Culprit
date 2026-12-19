@@ -17,7 +17,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import AppSelect from '@/components/ui/AppSelect.vue'
-import { cn } from '@/lib/utils'
+import { cn, formatNumber } from '@/lib/utils'
 import { shortenMiddle } from '@/lib/podName'
 import { containerDotClass, containerStateText, containerTone } from '@/lib/container'
 import {
@@ -336,12 +336,12 @@ const subtitle = computed(() => {
   const shown = data.value.total
   if (shown !== data.value.scope_total) {
     return t('pods.subtitleFiltered', {
-      shown: shown.toLocaleString(),
-      total: data.value.scope_total.toLocaleString(),
+      shown: formatNumber(shown),
+      total: formatNumber(data.value.scope_total),
       namespace: ns,
     })
   }
-  return t('pods.subtitle', { count: data.value.scope_total.toLocaleString(), namespace: ns })
+  return t('pods.subtitle', { count: formatNumber(data.value.scope_total), namespace: ns })
 })
 
 // ponytail: per-row helpers memoized in two Map<string, ...> lookups keyed by
@@ -1161,7 +1161,7 @@ const emptyDescription = computed(() => {
                     sevOf(row) === 'attention' && 'text-warning font-semibold',
                     sevOf(row) === 'normal' && 'text-muted-foreground',
                   )">
-                    {{ row.restart_count.toLocaleString() }}
+                    {{ formatNumber(row.restart_count) }}
                   </span>
                 </div>
                 <span v-else class="text-muted-foreground tabular-nums text-base">0</span>
@@ -1326,7 +1326,7 @@ const emptyDescription = computed(() => {
           {{ t('pods.pageRange', {
             from: (page - 1) * pageSize + 1,
             to: Math.min(page * pageSize, data.total),
-            total: data.total.toLocaleString(),
+            total: formatNumber(data.total),
           }) }}
         </div>
         <div class="flex items-center gap-2">

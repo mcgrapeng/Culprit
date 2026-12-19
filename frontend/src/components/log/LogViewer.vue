@@ -13,7 +13,7 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover
 import { Tooltip } from '@/components/ui/tooltip'
 import { PopoverAnchor, TooltipProvider } from 'reka-ui'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { cn } from '@/lib/utils'
+import { cn, currentLocale } from '@/lib/utils'
 import { foldRuns, normalize, insertDateSeparators } from '@/lib/logFold'
 import { virtualWindow } from '@/lib/logVirtual'
 import { chipClasses } from '@/lib/chip'
@@ -536,10 +536,26 @@ function foldSig(line: DecoratedLine): string {
 const localDayFmt = new Intl.DateTimeFormat('en-CA', {
   year: 'numeric', month: '2-digit', day: '2-digit',
 })
-/** 分隔条上写的日期（本地，与时间列一致）。 */
-const localDayLabelFmt = new Intl.DateTimeFormat(undefined, {
-  month: 'long', day: 'numeric',
-})
+/**
+ * 分隔条上写的日期（本地，与时间列一致）。
+ *
+ * **用应用的 locale，不是宿主的。** `undefined` 是「宿主环境报告什么就
+ * 用什么」—— 而那不是读者选的语言：界面是中文而分隔条写着 "December 9"
+ * （或者反过来）就是一处读者看得见的错位。
+ *
+ * 而且 `undefined` 在没有 locale 环境的机器上（CI 的容器、`LANG` 没设的
+ * 终端）会退化成 `und`，那时 `Intl` 给出的是 `12 9` —— 没有月、没有日，
+ * 读起来是两个数字。这个格式器**必须**显式给出 locale。
+ *
+ * locale 从 `currentLocale()` 取 —— 跟 `formatNumber` 同一个来源，
+ * 整个应用的「读者看到的是哪种语言」只有那一处决定。
+ *
+ * 格式器建在 `computed` 里：locale 是会变的（读者在设置里切语言），
+ * 建一次的 `Intl.DateTimeFormat` 不会跟着变。
+ */
+const localDayLabelFmt = computed(
+  () => new Intl.DateTimeFormat(currentLocale(), { month: 'long', day: 'numeric' }),
+)
 function localDay(ts: string): string | null {
   const d = toDate(ts)
   return d ? localDayFmt.format(d) : null
@@ -549,7 +565,7 @@ function localDayLabel(day: string): string {
   const [y, m, d] = day.split('-')
   if (!y || !m || !d) return day
   const dt = new Date(Number(y), Number(m) - 1, Number(d))
-  return Number.isNaN(dt.getTime()) ? day : localDayLabelFmt.format(dt)
+  return Number.isNaN(dt.getTime()) ? day : localDayLabelFmt.value.format(dt)
 }
 
 const groups = computed<Group[]>(() =>
