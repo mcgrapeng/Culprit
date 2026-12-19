@@ -392,10 +392,11 @@ def test_cluster_name_rejects_option_injection(fake_plugin, monkeypatch):
         assert r.status_code == 422, (name, r.text)
 
 
-# ── Rate limit (preserved 10/5min/IP) ─────────────────────────────────────
+# ── Rate limit (10 failures / 5min / IP) ──────────────────────────────────
 def test_login_rate_limited(fake_plugin, monkeypatch):
+    """反复失败的登录会被限流 —— 这才是限流器存在的理由。"""
     from app.interface.api.v1.routes import auth as auth_routes
-    auth_routes._attempts.clear()
+    auth_routes._failures.clear()
     monkeypatch.setenv("AUTH_PROVIDER", "token")
     get_settings.cache_clear()
     fake_plugin._raise = AuthError("invalid_credentials", "用户名或密码错误")
@@ -410,8 +411,73 @@ def test_login_rate_limited(fake_plugin, monkeypatch):
         ).status_code
         for _ in range(11)
     ]
-    assert 429 in codes
-    auth_routes._attempts.clear()
+    # The first 10 attempts are answered normally (401); the 11th is refused
+    # before the plugin is even asked.
+    assert codes[:10] == [401] * 10
+    assert codes[10] == 429
+    auth_routes._failures.clear()
+
+
+def test_successful_logins_are_never_rate_limited(fake_plugin, monkeypatch):
+    """成功的登录不占预算。
+
+    旧的行为数的是**尝试**，于是正常使用产品也会被锁在门外：一个读者在
+    五分钟里登录 11 次，第 11 次拿到 429，而部署里没有任何东西说明为什么。
+    猜密码才算猜测，登录成功不是。
+    """
+    from app.interface.api.v1.routes import auth as auth_routes
+    auth_routes._failures.clear()
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client = TestClient(app)
+    codes = [
+        client.post(
+            "/api/v1/auth/login",
+            json={"username": "alice", "fields": {"token": "right"}},
+        ).status_code
+        for _ in range(25)
+    ]
+    assert codes == [200] * 25, codes
+    auth_routes._failures.clear()
+
+
+def test_a_successful_login_clears_the_previous_failures(fake_plugin, monkeypatch):
+    """先错几次，再登录成功 —— 预算归零，不会把之前那几次算在读者头上。"""
+    from app.interface.api.v1.routes import auth as auth_routes
+    auth_routes._failures.clear()
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client = TestClient(app)
+
+    fake_plugin._raise = AuthError("invalid_credentials", "用户名或密码错误")
+    for _ in range(3):
+        r = client.post(
+            "/api/v1/auth/login",
+            json={"username": "alice", "fields": {"token": "wrong"}},
+        )
+        assert r.status_code == 401
+
+    # The failures are on the books, and the budget is now three deep.
+    assert len(auth_routes._failures) == 1
+    ip = next(iter(auth_routes._failures))
+    assert len(auth_routes._failures[ip]) == 3
+
+    fake_plugin._raise = None
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "right"}},
+    )
+    assert r.status_code == 200
+    # The success wiped them: the reader starts from a clean slate, so three
+    # earlier typos do not follow him around for the rest of the window.
+    assert ip not in auth_routes._failures
+    auth_routes._failures.clear()
 
 
 # ── require_auth ──────────────────────────────────────────────────────────
