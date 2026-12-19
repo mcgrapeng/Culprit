@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Generate Culprit's brand SVGs from one shared construction.
 
-The mark has **one geometry and one paint**: a C-shaped ring wearing the
-brand sweep — vermillion at the top, carried on to magenta, violet and blue —
-with one vermillion square cell sitting in its aperture. Every surface
-carries that same mark: the README header, the lockup, the avatar plate, the
-favicon, and the app itself (`LogoMark.vue`).
+The mark has **one geometry and one paint**: one stroke traces a rounded
+square C, its lower arm stops short of the right edge, and the last cell —
+the culprit — sits there, detached, in vermillion. Flat fills, no gradients.
+Every surface carries that same mark: the README header, the lockup, the
+avatar plate, the favicon, and the app itself (`LogoMark.vue`).
 
 Text is drawn as paths, never as `<text>` with a font stack: GitHub
 sanitises repo-served SVG and will not load an external font, so a
@@ -20,7 +20,6 @@ Needs `fonttools` + `brotli` (pip install fonttools brotli).
 """
 from __future__ import annotations
 
-import math
 import sys
 from pathlib import Path
 
@@ -35,35 +34,32 @@ OUT = ROOT / "assets"
 # The app's palette (DESIGN.md → Colors).
 INK = "#0B0E13"        # cockpit-dark      — page ground, and the mark on light surfaces
 
-# The brand palette. Ink, paper, one vermillion, and the sweep the mark is
-# painted with. The app UI keeps DESIGN.md's signal colours — the mark is
-# the one place the brand's hues are allowed to show, and they are the same
-# hues in every surface.
-PAPER = "#F4F1EA"      # the paper — text on dark surfaces
+# The app's secondary text on each ground — the README header's tagline
+# (DESIGN.md → Colors). Both pass 4.5:1 on their own ground.
+DIM = "#A6ADB9"        # cockpit-ink-dim   — secondary text on dark
+DAY_DIM = "#4E4E56"    # daylight-ink-dim  — secondary text on light
+
+# The brand palette. Ink, paper, one vermillion — nothing else. The app UI
+# keeps DESIGN.md's signal colours; the mark's cell is the one place a brand
+# hue shows, and it is the same hue on every surface.
+PAPER = "#F4F1EA"      # the paper — the mark and text on dark surfaces
 RED = "#E5482C"        # the cell — the only accent
 EDGE = "#3E4042"       # PAPER at 22% over INK, as a flat fill: a tile's
                        # hairline without a stroke
 
-# The sweep: the vermillion the cell wears, carried on to magenta, violet and
-# blue. One set of stops for every surface — the README plate, the app's
-# header, the favicon. On paper the lightest step is 3.5:1 and on ink 4.9:1.
-# That is graphic, not body copy.
-SWEEP = ("#E5482C", "#E0407F", "#9B4DFF", "#3A78FF")
-
 # ── the mark, as the app draws it ────────────────────────────────────────────
 # A 256-unit box (the same numbers LogoMark.vue carries, so the two cannot
-# drift). Ring: outer radius 112, stroke 40, cut by a vertical face 48 units
-# right of centre. Cell: 64×64, its left edge on that face, its right edge on
-# the ring's outer extent, centred on the horizontal axis. The mark's bounding
-# box is 224×224 and centred in the box — 6.25% clear space on every side.
-#
-# This geometry is shared by both tiers. Only the paint differs.
+# drift). One stroke 44 wide traces a rounded square 200 across: the C. Its
+# outer corners are 72, its inner ones 28. The upper arm runs the full width;
+# the lower arm stops 16 short of the right edge, and the last cell — the
+# culprit — sits there, detached, as wide as the stroke. The mark's ink is
+# 200×200 and centred in the box — 28 units of clear space on every side.
 MARK_VB = 256.0
-M = MARK_VB / 2         # centre
-RING_R = 112.0          # outer radius
-RING_W = 40.0           # stroke
-CUT_X = 176.0           # the cut: 48 right of centre
-CELL = 64.0             # the culprit
+STROKE = 44.0           # the arm's width — and the cell's side
+EXTENT = 200.0          # the mark's ink, both ways
+INSET = 28.0            # clear space: (MARK_VB - EXTENT) / 2
+RADIUS = 72.0           # outer corner radius; the inner one is RADIUS - STROKE
+GAP = 16.0              # between the lower arm's end and the cell
 
 
 def n(v: float) -> str:
@@ -73,33 +69,39 @@ def n(v: float) -> str:
     return "0" if s in ("-0", "") else s
 
 
-def ring_path() -> str:
-    """The ring as one closed outline: outer arc counter-clockwise from the
-    top of the cut to the bottom, the cut's lower face, inner arc back."""
-    ro, ri = RING_R, RING_R - RING_W
-    d = CUT_X - M
-    yo, yi = math.sqrt(ro * ro - d * d), math.sqrt(ri * ri - d * d)
+def track_path() -> str:
+    """The C as one closed outline: from the upper arm's tip down the outside
+    and round both outer corners, along the lower arm to where it stops, then
+    back up the inside."""
+    x0, y0 = INSET, INSET
+    x1, y1 = INSET + EXTENT, INSET + EXTENT
+    ri = RADIUS - STROKE
+    xo = x1 - STROKE - GAP
     return (
-        f"M{n(CUT_X)} {n(M - yo)} A{n(ro)} {n(ro)} 0 1 0 {n(CUT_X)} {n(M + yo)} "
-        f"L{n(CUT_X)} {n(M + yi)} A{n(ri)} {n(ri)} 0 1 1 {n(CUT_X)} {n(M - yi)} Z"
+        f"M{n(x1)} {n(y0)} H{n(x0 + RADIUS)} A{n(RADIUS)} {n(RADIUS)} 0 0 0 {n(x0)} {n(y0 + RADIUS)} "
+        f"V{n(y1 - RADIUS)} A{n(RADIUS)} {n(RADIUS)} 0 0 0 {n(x0 + RADIUS)} {n(y1)} H{n(xo)} V{n(y1 - STROKE)} "
+        f"H{n(x0 + RADIUS)} A{n(ri)} {n(ri)} 0 0 1 {n(x0 + STROKE)} {n(y1 - RADIUS)} V{n(y0 + RADIUS)} "
+        f"A{n(ri)} {n(ri)} 0 0 1 {n(x0 + RADIUS)} {n(y0 + STROKE)} H{n(x1)} Z"
     )
 
 
-RING_D = ring_path()
+TRACK_D = track_path()
+CELL_X = INSET + EXTENT - STROKE   # the cell's left edge: the box's right edge less its own side
+CELL_Y = INSET + EXTENT - STROKE
 
 
 def mark_group(cx: float, cy: float, size: float, *, fill: str, cell: str = RED) -> str:
     """The mark as an SVG <g>, scaled so the 256-unit box becomes `size`.
 
-    `fill` is a `url(#id)` pointing at the sweep — every surface paints the
-    mark the same way. The parameter stays open so the geometry can be
-    reused for a flat fill if a surface ever needs one.
+    `fill` is the C's colour: ink on paper, paper on ink, and `currentColor`
+    in the app, where the mark follows the theme. The cell is always the
+    vermillion.
     """
     s = size / MARK_VB
     return (
         f'<g transform="translate({n(cx - size / 2)} {n(cy - size / 2)}) scale({s:.5f})">'
-        f'<path fill="{fill}" d="{RING_D}"/>'
-        f'<rect x="{n(CUT_X)}" y="{n(M - CELL / 2)}" width="{n(CELL)}" height="{n(CELL)}" fill="{cell}"/>'
+        f'<path fill="{fill}" d="{TRACK_D}"/>'
+        f'<rect x="{n(CELL_X)}" y="{n(CELL_Y)}" width="{n(STROKE)}" height="{n(STROKE)}" fill="{cell}"/>'
         "</g>"
     )
 
@@ -112,22 +114,6 @@ def tile(x: float, y: float, size: float, radius: float, edge: float) -> str:
         f'<rect x="{n(x + edge)}" y="{n(y + edge)}" width="{n(size - 2 * edge)}" height="{n(size - 2 * edge)}" '
         f'rx="{n(radius - edge)}" fill="{INK}"/>'
     )
-
-
-def sweep_def(gid: str, *, horizontal: bool = False) -> str:
-    """The brand sweep as a gradient over the element's own bounding box.
-
-    `objectBoundingBox`, not `userSpaceOnUse`: the mark is drawn inside a
-    transformed group, and a user-space gradient would be measured in the
-    group's coordinates instead of in the shape's.
-    """
-    stops = "".join(
-        f'<stop offset="{i / (len(SWEEP) - 1)}" stop-color="{c}"/>'
-        for i, c in enumerate(SWEEP)
-    )
-    if horizontal:
-        return f'<linearGradient id="{gid}" x1="0" y1="0" x2="1" y2="0">{stops}</linearGradient>'
-    return f'<linearGradient id="{gid}" x1="0.5" y1="0" x2="0.5" y2="1">{stops}</linearGradient>'
 
 
 # ── text as paths ────────────────────────────────────────────────────────────
@@ -193,9 +179,9 @@ def text_path(text: str, *, face: Face, size: float,
     glyph on the origin.
 
     The scale and the flip are **baked into the coordinates** rather than left
-    as a `transform` on the element. The tagline is filled with a gradient
-    over its own bounding box, and a transform on the element would put that
-    box in the wrong coordinate space.
+    as a `transform` on the element: the path is then the whole story, in
+    the SVG's own user space, and nothing downstream has to undo a transform
+    to know where a letter is.
     """
     upm = face.upm
     scale = size / upm
@@ -253,15 +239,15 @@ TAGLINE = "Name the culprit."
 
 WORDMARK_TRACKING = -0.008
 TAGLINE_TRACKING = 0.0
-GLYPH = 224.0 / MARK_VB    # the mark's ink inside its 256-unit box
+GLYPH = EXTENT / MARK_VB   # the mark's ink inside its 256-unit box
 
 # Proportions, in the reference's terms: the mark and the wordmark are centred
 # as one group, the tagline is centred beneath it.
-MARK_PX = 132             # the mark's box in the header
+MARK_PX = 148             # the mark's box in the header
 WORD_CAP = 74             # the wordmark's cap height
 TAG_X = 30                # the tagline's x-height
 HEADER_GAP = 26           # between the mark and the wordmark
-TAG_GAP = 34              # between the group and the tagline
+TAG_GAP = 42              # between the mark's ink and the tagline's x-height
 HEADER_PAD = 40
 HEADER_W = 1280
 
@@ -272,8 +258,7 @@ def gen_logo_mark() -> str:
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" '
         'role="img" aria-label="Culprit"><title>Culprit</title>'
         f'{tile(0, 0, 256, 56, 4)}'
-        f'{sweep_def("mk")}'
-        f'{mark_group(M, M, 176, fill="url(#mk)")}'
+        f'{mark_group(MARK_VB / 2, MARK_VB / 2, 198, fill=PAPER)}'
         "</svg>\n"
     )
 
@@ -282,27 +267,27 @@ def gen_logo_lockup() -> str:
     """Mark + wordmark on a dark plate, for places that want the name next to
     the symbol."""
     word_face = face(WORDMARK_FONT)
-    h, pad, mark, gap = 140, 32, 92, 22
+    h, pad, mark, gap = 140, 32, 104, 28
+    ink = mark * GLYPH      # the mark's ink is narrower than its box; pad and gap measure ink
     size = WORD_CAP / word_face.cap_ratio
     w = text_width(WORD, face=word_face, size=size, tracking=WORDMARK_TRACKING)
-    width = pad + mark + gap + w + pad
+    width = pad + ink + gap + w + pad
     word_d = text_path(
         WORD, face=word_face, size=size,
-        x=pad + mark + gap, y=h / 2 + WORD_CAP / 2, tracking=WORDMARK_TRACKING,
+        x=pad + ink + gap, y=h / 2 + WORD_CAP / 2, tracking=WORDMARK_TRACKING,
     )
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.0f} {h}" '
         f'width="{width:.0f}" height="{h}" role="img" aria-label="Culprit"><title>Culprit</title>'
         f'<rect width="{width:.0f}" height="{h}" fill="{INK}"/>'
-        f'{sweep_def("mk")}'
-        f'{mark_group(pad + mark / 2, h / 2, mark, fill="url(#mk)")}'
+        f'{mark_group(pad + ink / 2, h / 2, mark, fill=PAPER)}'
         f'<path fill="{PAPER}" d="{word_d}"/>'
         "</svg>\n"
     )
 
 
 def gen_header(dark: bool) -> str:
-    """The README hero: the painted mark and the wordmark centred as one
+    """The README hero: the mark and the wordmark centred as one
     group, the tagline centred beneath, on its own plate.
 
     The plate is not decoration. GitHub's theme is a site setting, while
@@ -324,6 +309,7 @@ def gen_header(dark: bool) -> str:
     x0 = (HEADER_W - group_w) / 2
     top = HEADER_PAD
     cy = top + MARK_PX / 2
+    ink_bottom = cy + glyph / 2   # the box is taller than the ink; the tagline hangs off the ink
 
     word_d = text_path(
         WORD, face=word_face, size=word_size,
@@ -331,22 +317,21 @@ def gen_header(dark: bool) -> str:
     )
     tag_d = text_path(
         TAGLINE, face=tag_face, size=tag_size,
-        x=(HEADER_W - tag_w) / 2, y=top + MARK_PX + TAG_GAP + TAG_X, tracking=TAGLINE_TRACKING,
+        x=(HEADER_W - tag_w) / 2, y=ink_bottom + TAG_GAP + TAG_X, tracking=TAGLINE_TRACKING,
     )
-    height = round(top + MARK_PX + TAG_GAP + TAG_X + tag_size * 0.28 + HEADER_PAD)
+    height = round(ink_bottom + TAG_GAP + TAG_X + tag_size * 0.28 + HEADER_PAD)
 
     fg = PAPER if dark else INK
+    dim = DIM if dark else DAY_DIM
     label = f"Culprit. {TAGLINE}"
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {HEADER_W} {height}" '
         f'width="{HEADER_W}" height="{height}" role="img" aria-label="{label}">'
         f'<title>{label}</title>'
         f'<rect width="{HEADER_W}" height="{height}" rx="28" fill="{INK if dark else PAPER}"/>'
-        f'{sweep_def("mk")}'
-        f'{sweep_def("tag", horizontal=True)}'
-        f'{mark_group(x0 + glyph / 2, cy, MARK_PX, fill="url(#mk)")}'
+        f'{mark_group(x0 + glyph / 2, cy, MARK_PX, fill=fg)}'
         f'<path fill="{fg}" d="{word_d}"/>'
-        f'<path fill="url(#tag)" d="{tag_d}"/>'
+        f'<path fill="{dim}" d="{tag_d}"/>'
         "</svg>\n"
     )
 
@@ -362,17 +347,13 @@ def gen_readme_header_dark() -> str:
 def gen_favicon() -> str:
     """frontend/public/logo.svg — the browser tab.
 
-    The same painted mark as every other surface, on a plate. A 16px tab is
-    small, but the sweep survives it: four stops over the ring's own
-    bounding box still read as four at that size, and a flat mark would be
-    the one surface carrying an identity the app itself no longer uses.
+    The same flat mark as every other surface, on a plate.
     """
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" '
         'role="img" aria-label="Culprit"><title>Culprit</title>'
         f'{tile(0, 0, 32, 7, 0.75)}'
-        f'{sweep_def("mk")}'
-        f'{mark_group(16, 16, 24, fill="url(#mk)")}'
+        f'{mark_group(16, 16, 27, fill=PAPER)}'
         "</svg>\n"
     )
 

@@ -8,124 +8,128 @@
  *
  * 这条测试守的是「同一个标志」这件事本身：
  *
- *   - 几何：应用里的路径必须由生成器的 256 单位构造算出来的那一条。
- *   - 颜料：四段色标必须与生成器里的 `SWEEP` 相同，顺序也不能换。
- *   - id：两个实例的渐变 id 必须不同（SVG 渐变靠 id 寻址，撞了第二个会解析到
- *     第一个的渐变）。
+ *   - 几何：应用里的路径必须由生成器的 256 单位构造算出来的那一条；生成出来的
+ *     五个 SVG（favicon、头像板、lockup、两张头图）里也必须是这一条。
+ *   - 颜料：C 跟着主题走（`currentColor`），方块是生成器里的 `RED`，标志里没有渐变。
  *
  * 生成器是 Python，测试是 TypeScript，所以这里不去执行它 —— 那需要 CI 装
  * fonttools，而且品牌资产本来就不在测试的职责范围里。改成**读生成器源码**：
- * 它的 `SWEEP` 常量和 256 单位构造是权威来源，测试照着算一遍。这样生成器改了
+ * 它的常量和 256 单位构造是权威来源，测试照着算一遍。这样生成器改了
  * 就红，而不是等到有人发现应用和头图对不上。
  */
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import LogoMark from '@/components/common/LogoMark.vue'
 
 const generator = readFileSync(resolve('../scripts/gen-brand-assets.py'), 'utf8')
 
-/** 生成器里的 `SWEEP` 元组。 */
-function generatorSweep(): string[] {
-  const m = generator.match(/^SWEEP = \((.*)\)$/m)
-  expect(m, '生成器里没有找到 SWEEP 常量').toBeTruthy()
-  return [...m![1].matchAll(/"(#[0-9A-Fa-f]{6})"/g)].map((x) => x[1])
+/** 生成器产出的 SVG —— 每一处都带着同一条路径、同一块方块。 */
+const GENERATED = [
+  '../frontend/public/logo.svg',
+  '../assets/logo-mark.svg',
+  '../assets/logo-lockup.svg',
+  '../assets/readme-header-light.svg',
+  '../assets/readme-header-dark.svg',
+]
+
+/** 生成器里的 `RED` 常量。 */
+function generatorRed(): string {
+  const m = generator.match(/^RED = "(#[0-9A-Fa-f]{6})"/m)
+  expect(m, '生成器里没有找到 RED 常量').toBeTruthy()
+  return m![1]
 }
 
 /** 生成器里的 256 单位构造。 */
 function generatorGeometry() {
   const read = (name: string) => {
-    // 常量行后面带注释（`# outer radius`），所以只取分号前的数。
+    // 常量行后面带注释（`# the arm's width`），所以只取注释前的数。
     const m = generator.match(new RegExp(`^${name} = ([\\d.]+)`, 'm'))
     expect(m, `生成器里没有找到 ${name}`).toBeTruthy()
     return Number(m![1])
   }
   return {
     MARK_VB: read('MARK_VB'),
-    RING_R: read('RING_R'),
-    RING_W: read('RING_W'),
-    CUT_X: read('CUT_X'),
-    CELL: read('CELL'),
+    STROKE: read('STROKE'),
+    EXTENT: read('EXTENT'),
+    INSET: read('INSET'),
+    RADIUS: read('RADIUS'),
+    GAP: read('GAP'),
   }
 }
 
+/** 与生成器的 `n()` 同一种写法：最多两位小数，不留尾零。 */
+function n(v: number): string {
+  const s = v.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')
+  return s === '-0' ? '0' : s
+}
+
 /**
- * 照着生成器的 `ring_path()` 算一遍那条 d。
+ * 照着生成器的 `track_path()` 算一遍那条 d。
  *
  * 逐字照抄生成器的算法，而不是抄它的输出：常数改了，这里会跟着改，
  * 而组件里的字面量不会 —— 那正是这条测试要抓的漂移。
  */
-function generatorRingPath(): string {
-  const { MARK_VB, RING_R, RING_W, CUT_X } = generatorGeometry()
-  const M = MARK_VB / 2
-  const n = (v: number) => {
-    const s = `${v.toFixed(2)}`.replace(/0+$/, '').replace(/\.$/, '')
-    return s === '-0' ? '0' : s
-  }
-  const ri = RING_R - RING_W
-  const d = CUT_X - M
-  const yo = Math.sqrt(RING_R * RING_R - d * d)
-  const yi = Math.sqrt(ri * ri - d * d)
+function generatorTrackPath(): string {
+  const { STROKE, EXTENT, INSET, RADIUS, GAP } = generatorGeometry()
+  const x0 = INSET
+  const y0 = INSET
+  const x1 = INSET + EXTENT
+  const y1 = INSET + EXTENT
+  const ri = RADIUS - STROKE
+  const xo = x1 - STROKE - GAP
   return (
-    `M${n(CUT_X)} ${n(M - yo)} A${n(RING_R)} ${n(RING_R)} 0 1 0 ${n(CUT_X)} ${n(M + yo)} ` +
-    `L${n(CUT_X)} ${n(M + yi)} A${n(ri)} ${n(ri)} 0 1 1 ${n(CUT_X)} ${n(M - yi)} Z`
+    `M${n(x1)} ${n(y0)} H${n(x0 + RADIUS)} A${n(RADIUS)} ${n(RADIUS)} 0 0 0 ${n(x0)} ${n(y0 + RADIUS)} ` +
+    `V${n(y1 - RADIUS)} A${n(RADIUS)} ${n(RADIUS)} 0 0 0 ${n(x0 + RADIUS)} ${n(y1)} H${n(xo)} V${n(y1 - STROKE)} ` +
+    `H${n(x0 + RADIUS)} A${n(ri)} ${n(ri)} 0 0 1 ${n(x0 + STROKE)} ${n(y1 - RADIUS)} V${n(y0 + RADIUS)} ` +
+    `A${n(ri)} ${n(ri)} 0 0 1 ${n(x0 + RADIUS)} ${n(y0 + STROKE)} H${n(x1)} Z`
   )
 }
 
+/** 那块方块：右下角，边长等于笔画宽。 */
+function generatorCell() {
+  const { STROKE, EXTENT, INSET } = generatorGeometry()
+  return { x: INSET + EXTENT - STROKE, y: INSET + EXTENT - STROKE, width: STROKE, height: STROKE }
+}
+
 describe('标志只有一套：应用里的和 README 头图里的必须一致', () => {
-  it('应用的环戴的是生成器里那四段色标，顺序一样', () => {
-    const sweep = generatorSweep()
-    expect(sweep, '生成器的 SWEEP 应该有四段').toHaveLength(4)
-
-    const wrapper = mount(LogoMark)
-    const stops = wrapper.findAll('stop')
-    expect(stops.map((s) => s.attributes('stop-color'))).toEqual(sweep)
-  })
-
   it('应用里的路径与生成器的 256 单位构造算出的一致', () => {
+    const { MARK_VB } = generatorGeometry()
     const wrapper = mount(LogoMark)
-    expect(wrapper.find('path').attributes('d')).toBe(generatorRingPath())
+    expect(wrapper.find('svg').attributes('viewBox')).toBe(`0 0 ${MARK_VB} ${MARK_VB}`)
+    expect(wrapper.find('path').attributes('d')).toBe(generatorTrackPath())
   })
 
-  it('方块是渐变起点的那个朱红', () => {
-    const sweep = generatorSweep()
+  it('方块是生成器里的那个朱红，位置和边长由构造算出', () => {
     const wrapper = mount(LogoMark)
-    expect(wrapper.find('rect').attributes('fill')).toBe(sweep[0])
+    const rect = wrapper.find('rect').attributes()
+    expect(rect.fill).toBe(generatorRed())
+    expect({
+      x: Number(rect.x),
+      y: Number(rect.y),
+      width: Number(rect.width),
+      height: Number(rect.height),
+    }).toEqual(generatorCell())
   })
 
-  it('同一个应用里的两个实例，渐变 id 不同', () => {
-    // id 是**每个应用**递增的，不是每次挂载递增：Vue 的 `useId()` 取的是
-    // 组件树里的 `ids[1]++`，而 `ids` 是整棵树共享的。所以两个 `LogoMark`
-    // 必须挂在**同一个应用**里测 —— 两次独立的 `mount()` 是两个应用，
-    // 各自从 `v-0` 开始，撞号是那两次 mount 的性质，不是页面上的。
-    //
-    // 页面上的真实情形：顶栏和登录卡今天不会同时在场（`/login` 是裸路由），
-    // 所以现在撞不上。但组件不该依赖这个巧合 —— 同一棵树里挂两个也必须各画各的。
-    const Host = defineComponent({
-      components: { LogoMark },
-      template: '<div><LogoMark /><LogoMark /></div>',
-    })
-    const wrapper = mount(Host)
-    const [a, b] = wrapper.findAll('linearGradient').map((g) => g.attributes('id'))
-    expect(a).toBeTruthy()
-    expect(a).not.toBe(b)
-    // 环必须指向自己那个渐变，不是对方的。
-    const [pa, pb] = wrapper.findAll('path').map((p) => p.attributes('fill'))
-    expect(pa).toBe(`url(#${a})`)
-    expect(pb).toBe(`url(#${b})`)
+  it('C 跟着主题走，标志里没有渐变', () => {
+    const wrapper = mount(LogoMark)
+    expect(wrapper.find('path').attributes('fill')).toBe('currentColor')
+    expect(wrapper.find('defs').exists()).toBe(false)
+    expect(wrapper.html()).not.toContain('url(#')
   })
 
-  it('渐变画在形状自己的包围盒上，不是 viewBox 上', () => {
-    // 用户空间渐变在缩放过的 <g> 里会按组的坐标量，四段色标就落到错的位置。
-    const wrapper = mount(LogoMark)
-    const g = wrapper.find('linearGradient').attributes()
-    expect(g.x1).toBe('0.5')
-    expect(g.y1).toBe('0')
-    expect(g.x2).toBe('0.5')
-    expect(g.y2).toBe('1')
-    // 没有 gradientUnits="userSpaceOnUse"
-    expect(g.gradientUnits).toBeUndefined()
+  it('生成出来的 SVG 带着同一条路径、同一块方块', () => {
+    const d = generatorTrackPath()
+    const cell = generatorCell()
+    const red = generatorRed()
+    for (const file of GENERATED) {
+      const svg = readFileSync(resolve(file), 'utf8')
+      expect(svg, `${file} 里的路径不是构造算出来的那一条`).toContain(`d="${d}"`)
+      expect(svg, `${file} 里的方块不是构造算出来的那一块`).toContain(
+        `x="${n(cell.x)}" y="${n(cell.y)}" width="${n(cell.width)}" height="${n(cell.height)}" fill="${red}"`,
+      )
+    }
   })
 })
