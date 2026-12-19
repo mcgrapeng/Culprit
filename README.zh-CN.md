@@ -271,7 +271,7 @@ Kubernetes Dashboard 已于 2026 年 1 月归档，Kubernetes 项目发布了迁
 - 没有遥测。出站流量去向：kubeconfig 里的 API Server、kubeconfig 指明的凭据插件、堡垒机模式下的跳板机、你配置的模型，以及你设置的历史日志后端。Culprit 自己的代码不发出其它请求：字体自托管，没有 CDN、没有分析统计、没有更新检查。
 - 模型端点。模型的 Base URL 必须是 HTTPS。明文 HTTP 只接受回环地址，除非运维显式设置 `AI_ALLOW_INSECURE_API_BASE`。元数据地址和链路本地地址一律拒绝。
 - 会话。Cookie 是 `HttpOnly` 和 `SameSite=Strict`，请求是 HTTPS 时带 `Secure`。每个会话的凭据放在 `0700` 目录里，不写数据库、不写日志，退出登录时删除。会话持有的一切都随它一起走：那个目录、它在 Kubernetes 客户端池里的条目、它的缓存读 —— 无论是登出、TTL 过期（12 小时），还是会话数达到 `MAX_SESSIONS`（256）时被挤出去。
-- 登录限流。每个客户端 IP 五分钟内 10 次。放在反向代理后面时，把 `TRUSTED_PROXY_IPS` 设成代理的地址，否则所有用户共用一个桶。绝不要写 `*`：那样任何客户端都能伪造 `X-Forwarded-For`。
+- 登录限流。每个客户端 IP 五分钟内 10 次**失败**。登录成功不计入额度，并且会把之前的失败一笔勾销。放在反向代理后面时，把 `TRUSTED_PROXY_IPS` 设成代理的地址，否则所有用户共用一个桶。绝不要写 `*`：那样任何客户端都能伪造 `X-Forwarded-For`。
 - 镜像。以非 root 用户运行，只读挂载 kubeconfig，SQLite 放在卷上，声明了健康检查，收到 SIGTERM 时正常退出。没有 `API_TOKEN` 时 Compose 拒绝启动。
 
 报告漏洞请看 [SECURITY.md](SECURITY.md)。

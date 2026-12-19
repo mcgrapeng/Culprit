@@ -36,6 +36,21 @@ const vitestConfig = read('vitest.config.ts')
 const a11ySpec = read('e2e/a11y.spec.ts')
 const sessionModule = read('../backend/app/infrastructure/auth/session.py')
 const settingsModule = read('../backend/app/infrastructure/config/settings.py')
+const authRoutes = read('../backend/app/interface/api/v1/routes/auth.py')
+
+/** 英文 README 里的小数字是拼出来的（"Ten"），中文那边是数字（"10"）。 */
+const NUMBER_WORDS: Record<string, number> = {
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  twelve: 12,
+}
 
 describe('文档里的数字 = 代码里的数字', () => {
   it('两份 README 说的术语数 = EXPLAINED_TERMS.length', () => {
@@ -151,6 +166,65 @@ describe('文档里的数字 = 代码里的数字', () => {
       for (const h of hours) {
         expect(h, `${name} 声称会话 TTL ${h} 小时，代码里是 ${ttlHours} 小时`).toBe(ttlHours)
       }
+    }
+  })
+
+  it('两份 README 说的登录限流 = 代码里的数，而且说的是「失败」不是「尝试」', () => {
+    // 限流器数的是**失败**。这条声明曾经写错过一次：代码从「数尝试」改成
+    // 「数失败」之后，README 还写着「Ten attempts」—— 而读者是照这句话理解
+    // 自己的行为的（"我登录了十次就被锁了"）。数字对，语义错。
+    //
+    // 所以这里守两件事：数量，以及**计的是哪一端**。
+    const max = authRoutes.match(/_RATE_MAX\s*=\s*(\d+)/)
+    expect(max, 'auth.py 里读不到 _RATE_MAX').not.toBeNull()
+    const limit = Number(max![1])
+
+    const window = authRoutes.match(/_RATE_WINDOW\s*=\s*([\d.]+)/)
+    expect(window, 'auth.py 里读不到 _RATE_WINDOW').not.toBeNull()
+    const minutes = Number(window![1]) / 60
+
+    // 语义：限流器必须记失败（_failures），不是记尝试。
+    expect(authRoutes, 'auth.py 里找不到 _failures —— 限流器不像是数失败的').toContain(
+      '_failures',
+    )
+    expect(authRoutes, 'auth.py 里还留着 _attempts —— 限流器像是还在数尝试').not.toContain(
+      '_attempts',
+    )
+
+    for (const [name, doc] of [
+      ['README.md', README],
+      ['README.zh-CN.md', README_ZH],
+    ] as const) {
+      // 英文：「Ten failed attempts per five minutes per client IP」
+      // 中文：「每个客户端 IP 五分钟内 10 次**失败**」
+      // 英文那个数是单词（Ten），中文那个是数字（10）—— 两边都得读出来。
+      const claims = [
+        ...[...doc.matchAll(/(\w+) failed attempts per/g)].map(
+          (m) => NUMBER_WORDS[m[1].toLowerCase()] ?? NaN,
+        ),
+        ...[...doc.matchAll(/分钟内\s*(\d+)\s*次\*\*失败\*\*/g)].map((m) => Number(m[1])),
+      ].filter((n) => Number.isFinite(n))
+      expect(claims.length, `${name} 里找不到登录限流的数量声明`).toBeGreaterThan(0)
+      for (const claim of claims) {
+        expect(claim, `${name} 声称限流 ${claim} 次，代码里是 ${limit} 次`).toBe(limit)
+      }
+
+      // 窗口：英文「five minutes per client IP」，中文「五分钟」。
+      // 两边的写法不同（一个英文单词，一个中文词），所以分两条读，
+      // 而不是指望一个正则同时吃下两种语言。
+      const windows = [
+        ...[...doc.matchAll(/per (\w+) minutes per client IP/g)].map((m) => m[1].toLowerCase()),
+        ...[...doc.matchAll(/每个客户端 IP 五分钟内/g)].map(() => 'five'),
+      ]
+      expect(windows.length, `${name} 里找不到限流窗口的声明`).toBeGreaterThan(0)
+      for (const w of windows) {
+        const said = NUMBER_WORDS[w]
+        expect(said, `${name} 声称限流窗口 ${said} 分钟，代码里是 ${minutes} 分钟`).toBe(minutes)
+      }
+
+      // 语义：文档不能还说「attempts」而不说「failed」。
+      const stale = doc.match(/Ten attempts per five minutes|分钟内 10 次(?!\*\*失败)/)
+      expect(stale, `${name} 还在说限流数的是「尝试」，代码数的是「失败」`).toBeNull()
     }
   })
 
