@@ -34,6 +34,8 @@ const README_ZH = read('../README.zh-CN.md')
 const CONTRIBUTING = read('../CONTRIBUTING.md')
 const vitestConfig = read('vitest.config.ts')
 const a11ySpec = read('e2e/a11y.spec.ts')
+const sessionModule = read('../backend/app/infrastructure/auth/session.py')
+const settingsModule = read('../backend/app/infrastructure/config/settings.py')
 
 describe('文档里的数字 = 代码里的数字', () => {
   it('两份 README 说的术语数 = EXPLAINED_TERMS.length', () => {
@@ -115,6 +117,41 @@ describe('文档里的数字 = 代码里的数字', () => {
     expect(Number(m![1]), `README 说 ${m![1]} 个权限码，目录里是 ${codes.length} 个`).toBe(
       codes.length,
     )
+  })
+
+  it('两份 README 说的会话上限与 TTL = 代码里的数', () => {
+    // 鉴权那节写了「会话数达到 MAX_SESSIONS（256）时被挤出去」和
+    // 「TTL 过期（12 小时）」。这两个数是**行为承诺**：读者按它判断
+    // 「我的会话最长活多久」，而它一旦与代码对不上，文档就在撒谎。
+    const maxSessions = sessionModule.match(/MAX_SESSIONS\s*=\s*(\d+)/)
+    expect(maxSessions, 'session.py 里读不到 MAX_SESSIONS').not.toBeNull()
+    const max = Number(maxSessions![1])
+
+    const ttl = settingsModule.match(/session_ttl_seconds:\s*int\s*=\s*(\d+)/)
+    expect(ttl, 'settings.py 里读不到 session_ttl_seconds').not.toBeNull()
+    const ttlSeconds = Number(ttl![1])
+    const ttlHours = ttlSeconds / 3600
+
+    for (const [name, doc] of [
+      ['README.md', README],
+      ['README.zh-CN.md', README_ZH],
+    ] as const) {
+      // 上限：英文写 `MAX_SESSIONS` (256)，中文写「`MAX_SESSIONS`（256）」。
+      const claims = [...doc.matchAll(/MAX_SESSIONS`?[^\d]{0,4}(\d+)/g)].map((m) => Number(m[1]))
+      expect(claims.length, `${name} 里找不到会话上限的声明`).toBeGreaterThan(0)
+      for (const claim of claims) {
+        expect(claim, `${name} 声称会话上限 ${claim}，代码里是 ${max}`).toBe(max)
+      }
+
+      // TTL：英文写「12-hour TTL」「TTL expiry (12 hours)」，中文写「12 小时」。
+      const hours = [...doc.matchAll(/(\d+)[- ]hour TTL|TTL expiry \((\d+) hours\)|（(\d+) 小时）/g)]
+        .map((m) => Number(m[1] ?? m[2] ?? m[3]))
+        .filter((n) => Number.isFinite(n) && n > 0)
+      expect(hours.length, `${name} 里找不到会话 TTL 的声明`).toBeGreaterThan(0)
+      for (const h of hours) {
+        expect(h, `${name} 声称会话 TTL ${h} 小时，代码里是 ${ttlHours} 小时`).toBe(ttlHours)
+      }
+    }
   })
 
   it('DESIGN.md 说的工具栏 Tooltip 枚数 = LogViewer 里真的传 standalone=false 的枚数', () => {
