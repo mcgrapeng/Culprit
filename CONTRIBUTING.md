@@ -179,6 +179,71 @@ belongs with a test at the seam.
 See `frontend/e2e/README.md` for the layout, and `backend/README.md` for the
 permissions model.
 
+## Traps that have already cost a bug
+
+Each of these is a rule that exists because it was broken once, and each is
+now a gate — the gate is named in the rule, and the rule without a gate is a
+rule nobody checks.
+
+### A stub that is kinder than the real tool
+
+`gh api` prints a **404's body to stdout** before it exits non-zero. A stub
+that exits non-zero and prints *nothing* is therefore kinder than the real
+thing, and a check written as "is the answer empty?" passes against the stub
+and fails in production. That is how the mirror's "branch is missing → recreate
+it" branch shipped unreachable while its test was green.
+
+When you write a stub, answer these three the way the real tool does: does it
+print the error to **stdout** or stderr, what is the exit code, and does the
+flag (`--jq`) actually reach the response? And test the error path too, not
+only the happy one.
+
+### `undefined` means the host, not the reader
+
+`new Intl.DateTimeFormat(undefined, …)` follows **the host's** locale, not
+the language the reader chose — and on a machine with no locale configured it
+degrades to `und`, where `Intl` renders `12 9` for a date: no month, no day,
+two bare numbers. `n.toLocaleString()` without an argument has the same
+problem, and it is the one that decides whether a count reads `21,320` or
+`21320`.
+
+Everything the reader sees goes through `currentLocale()` (`frontend/src/lib/utils.ts`),
+which is the single place that decides "what language is this reader seeing".
+`designBans.spec.ts` checks that no formatter takes `undefined` and that no
+bare `toLocaleString()` appears.
+
+A hardcoded locale tag is allowed, and sometimes correct: `en-CA`'s
+`YYYY-MM-DD` is a machine-comparable key rather than something to display.
+
+### The mirror decides by comparing, and the direction is the opposite of what it looks like
+
+`compare/<base>...<head>` describes the **head's** position relative to the
+base. "Ahead" means the head has commits the base lacks. One comparison
+cannot tell "behind" from "diverged"; the mirror asks both ways round.
+
+`scripts/sync-dev.sh` is the mirror. `backend/tests/unit/test_sync_dev_script.py`
+covers each state.
+
+### A document number is a claim about the code
+
+README numbers are checked against the code by `frontend/src/__tests__/docNumbers.spec.ts`,
+and the check reads the **source**, not the wording: the login limiter's
+budget is verified by asserting that `auth.py` has `_failures` and no
+`_attempts`, so changing the implementation turns the test red before the
+sentence is even wrong.
+
+When you add a number to a document, add the gate with it. And when the same
+number is stated in two ways — a bullet and a sentence, or two languages —
+**both** have to be read by the gate; a gate that reads one of them lets the
+file contradict itself while CI stays green.
+
+### A gate that reads files at import time
+
+`docNumbers.spec.ts` reads the READMEs into module constants when it loads.
+Editing a file *after* the runner has started changes nothing it will see.
+So a drift test has to edit the file **first**, then start the runner, and
+restore the file afterwards.
+
 ## Style
 
 Commits follow Conventional Commits, with an English subject in the imperative
