@@ -19,8 +19,9 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL: process.env.SHOOT_BASE ?? 'http://127.0.0.1:7003',
-    // Pinned: `resolveInitialLocale()` follows `navigator.language`, and the
-    // README screenshots are the English UI.
-    locale: 'en-US',
+    // No `locale` here on purpose. The spec sets the locale per context
+    // (each shot declares which language it is in), and a `use.locale` here
+    // would override every one of them with the same value — the Chinese
+    // shots would come out in English.
   },
 })

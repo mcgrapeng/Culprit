@@ -112,6 +112,31 @@ docker compose up -d
 
 </details>
 
+<details>
+<summary>The Chinese interface</summary>
+
+<img src="assets/screenshots/dashboard-zh-dark.jpeg" width="100%" alt="The Chinese Overview page in the dark theme: 287 pods on 3 of 3 nodes ready, 25 warning events, the pod phase distribution (258 running, 17 pending, 12 succeeded), the two pods running now, and the three pods restarting most, with 21,320, 21,320 and 21,302 restarts. The sidebar is a 52px rail that expands on hover, with the language switch at its foot.">
+
+<sub>The Chinese interface: the sidebar's labels are Chinese, so they fall back to Songti SC — and `:lang(zh) .font-menu` puts the whole column in that one face.</sub>
+
+<img src="assets/screenshots/palette-zh-dark.jpeg" width="100%" alt="The command palette open over the Chinese Overview page, listing 总览, 容器组, 节点, 服务, 工作负载, 入口与容量, 检查器, 变更时间线, 事件, 收藏夹, AI 模型 and 设置.">
+
+<sub>One list, two languages. The English column names the resources (Pods, Ingress, Changes); the Chinese column names what they point at (容器组, 入口与容量, 变更时间线).</sub>
+
+<img src="assets/screenshots/diagnosis-zh-dark.jpeg" width="100%" alt="The AI log analysis panel in the Chinese interface: 8 log lines on the left, and on the right an answer in three parts — root cause, evidence and suggested fix — with the three cited lines (connection refused, retry failed, giving up) carrying L3, L4 and L5 reference badges.">
+
+<sub>The answer is Chinese too. Only the cited log lines stay in the original, because they are literal lines of the log and a translation would not match what the reference points into.</sub>
+
+<img src="assets/screenshots/disclosure-zh-dark.jpeg" width="100%" alt="The Chinese pod detail page with the AI panel open before sending: the disclosure line names the model gpt-4o-mini and says it goes through LiteLLM's default route, the log excerpt shows the last 8 lines and 258 characters, and the question box holds the default root-cause prompt.">
+
+<img src="assets/screenshots/checks-zh-dark.jpeg" width="100%" alt="The Chinese Checks page: 12 objects checked, 0 errors, 1 warning, 0 info; one finding for the container app, 'image nginx:latest has no pinned tag'; the rule catalogue lists 38 rules.">
+
+<img src="assets/screenshots/aggregate-logs-zh-dark.jpeg" width="100%" alt="The Chinese aggregated logs page for the webapp Deployment: 2 of 2 pods with logs, two lines on one time axis, each attributed to its pod and container.">
+
+<img src="assets/screenshots/timeline-zh-dark.jpeg" width="100%" alt="The Chinese Changes page with 3 changes: a BackOff event that happened 3 times, a rollout of webapp revision 7, and the api container of webapp-001 starting.">
+
+</details>
+
 ## The idea
 
 Kubernetes' own fields can be wrong for the question you are asking. `status.phase` reports `Running` for a pod whose container is in `CrashLoopBackOff`, because phase describes the pod, not the container. A dashboard that prints fields prints the wrong answer in exactly the case you opened it for.
@@ -296,7 +321,7 @@ Every push and pull request runs three jobs:
 | frontend types | `pnpm exec vue-tsc --noEmit` | clean |
 | e2e | `pnpm exec playwright test` | Chromium against a live backend and two fake API servers; the generated OpenAPI types must match the live spec |
 
-The screenshots in this README are generated, not taken by hand: `cd frontend && pnpm build && pnpm exec playwright test --config=playwright.shot.config.ts` captures them from the same mock data the e2e suite uses — serve the build with `pnpm preview` and point the spec at it with `SHOOT_BASE` — then `sips -Z 1440 -s format jpeg -s formatOptions 80` turns them into the JPEGs in `assets/screenshots/`. Run it after a change to the interface, or the README starts describing a product that no longer exists.
+The screenshots in this README are generated, not taken by hand: `cd frontend && pnpm build && pnpm exec playwright test --config=playwright.shot.config.ts` captures them from the same mock data the e2e suite uses — serve the build with `pnpm preview` and point the spec at it with `SHOOT_BASE` — then `sips -Z 1440 -s format jpeg -s formatOptions 80` turns them into the JPEGs in `assets/screenshots/`. It captures both languages; `SHOT_LOCALES=en-US` narrows it to one. Run it after a change to the interface, or the README starts describing a product that no longer exists.
 
 <details>
 <summary>Project layout</summary>
