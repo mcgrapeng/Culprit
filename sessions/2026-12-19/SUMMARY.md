@@ -106,6 +106,8 @@ if (ok) {
 
 新增 `.github/workflows/sync-dev.yml`：master 的 CI 变绿 → 把 dev 指到刚跑绿的确切提交。用 `workflow_run` 而非 `push` —— 要的是「测过了」，不是「推上去了」。
 
+> 后续补充（本次会话之后）：这个 workflow 被重做过一次 —— 逻辑抽到 `scripts/sync-dev.sh`，并加了每 6 小时的 cron 兜底和手动触发。上面的描述是**当时**的样子。
+
 **每条配置都对着真实 API 验过**，不是照文档猜的：
 
 - 直推 dev 被拒：`Changes must be made through a pull request`（422）
