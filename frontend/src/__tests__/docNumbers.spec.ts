@@ -329,6 +329,44 @@ describe('文档里的数字 = 代码里的数字', () => {
     expect(m, 'DESIGN.md 里读不到「日志工具栏 N 枚」').not.toBeNull()
     expect(Number(m![1]), `DESIGN.md 说 ${m![1]} 枚，LogViewer 里是 ${shared} 枚`).toBe(shared)
   })
+
+  it('两份 README 的「语言」那一节说的是同一件事', () => {
+    // 两份 README 是**平行**的，不是谁翻译谁。所以同一件事在两边都要说，
+    // 而且说的是同一件事。
+    //
+    // 这条闸门来自一次具体的教训：限流额度在英文 README 里被说了两遍
+    // （正文一句、条目一句），而闸门只读得着条目那一句 —— 改掉正文那句，
+    // 同一个文件里两个额度并存而 CI 全绿。中文那边只有一种写法，所以它
+    // 被守住了。**两种语言被守得不对称。**
+    //
+    // 所以这里守的不是某个数字，是**两边的说法要成对**：这一节讲语言的
+    // 承诺（数字和日期跟随界面语言）在两边都要在，而且都要提到「不跟宿主
+    // 的 locale 走」这一条 —— 那正是最容易在翻译时被丢掉的一半。
+    const en = /### Two languages[\s\S]*?### /.exec(README)
+    const zh = /### 两种语言[\s\S]*?### /.exec(README_ZH)
+    expect(en, '英文 README 里没有「Two languages」那一节').not.toBeNull()
+    expect(zh, '中文 README 里没有「两种语言」那一节').not.toBeNull()
+
+    // 三个承诺，两边都要在。
+    //
+    // 模式要容得下 markdown 的强调标记：`**数字和日期**` 里的星号不该
+    // 让一条正则匹配不上 —— 而「模式匹配不上」在这条闸门里的后果是
+    // 误报，不是漏报，所以宁可宽松一点。
+    for (const [name, section] of [
+      ['README.md', en![0]],
+      ['README.zh-CN.md', zh![0]],
+    ] as const) {
+      expect(section, `${name} 没提数字和日期跟随界面语言`).toMatch(
+        /numbers and the\s+\*?\*?dates|数字和日期/,
+      )
+      expect(section, `${name} 没说不跟宿主/机器的 locale 走`).toMatch(
+        /machine'?s locale|机器的 locale/,
+      )
+      expect(section, `${name} 没说切换语言立刻生效`).toMatch(
+        /without a\s+reload|不用刷新/,
+      )
+    }
+  })
 })
 
 describe('文档里不该有的漂移', () => {

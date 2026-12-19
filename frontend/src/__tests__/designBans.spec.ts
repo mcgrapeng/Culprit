@@ -89,6 +89,45 @@ function codeOnly(text: string): string {
       ranges.push([scanner.getTokenPos(), scanner.getTextPos()])
     }
   }
+  // TS 的 scanner 会漏掉**带反引号**的行注释。
+  //
+  // 注释里写 `scope_total.toLocaleString()` 这种带反引号的例子时，scanner
+  // 把反引号当成模板字符串的开头，接下来的一切都算成了代码 —— 那条注释
+  // 于是没被剥掉，扫描器在**注释里**报了一次违规。
+  //
+  // 「一个永远红的守卫等于没有守卫」是这一节自己写的教训，而这里正是那个
+  // 情况：扫描器认错了东西。所以补一遍行注释扫描。
+  //
+  // 但它得懂字符串：URL 里的 `//`（"http://127.0.0.1"）不是注释。所以
+  // 先把字符串和模板字面量挖掉（记成同样的空白），再扫 `//` 到行尾 ——
+  // 挖掉的地方本来就不该参与任何匹配。
+  const withoutLiterals = text.split('')
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]!
+    if (ch === '"' || ch === "'" || ch === '`') {
+      const quote = ch
+      let j = i + 1
+      while (j < text.length) {
+        if (text[j] === '\\') {
+          j += 2
+          continue
+        }
+        if (text[j] === quote) break
+        j++
+      }
+      // 整个字面量（含引号）挖成空白，换行保留。
+      for (let k = i; k < Math.min(j + 1, text.length); k++) {
+        if (withoutLiterals[k] !== '\n') withoutLiterals[k] = ' '
+      }
+      i = j + 1
+      continue
+    }
+    i++
+  }
+  for (const m of withoutLiterals.join('').matchAll(/\/\/[^\n]*/g)) {
+    ranges.push([m.index!, m.index! + m[0].length])
+  }
   // 模板注释：TS scanner 不处理 HTML。
   for (const m of text.matchAll(/<!--[\s\S]*?-->/g)) {
     ranges.push([m.index!, m.index! + m[0].length])
@@ -480,6 +519,69 @@ describe('不可信文本：结构上不可能，而不是「大概没事」', (
     // 类名只能是 `text-ansi-*`。
     for (const m of text.matchAll(/'(text-[a-z-]+)'/g)) {
       expect(m[1], `出现了表外的类名 ${m[1]}`).toMatch(/^text-ansi-(black|red|green|yellow|blue|magenta|cyan|white)$/)
+    }
+  })
+})
+
+describe('语言：界面说什么语言，数字和日期就用什么语言', () => {
+  // `Intl.DateTimeFormat(undefined, …)` 跟的是**宿主**报的语言，不是读者
+  // 选的那个。中文界面配一个写着 "December 9" 的日期分隔条，是读者一眼
+  // 就看得出的不搭。
+  //
+  // 更糟的是没配 locale 的机器：`undefined` 退化成 `und`，`Intl` 于是输出
+  // `12 9` —— 没有月、没有日，两个裸数字。这正是那个测试「本地红、CI 绿」
+  // 的原因：runner 有 locale，这台机器没有。
+  //
+  // 所以这一条守的是**两件事**：格式化器不许拿 `undefined` 当语言；也不许
+  // 绕过 `currentLocale()` 自己去读宿主。
+  it('Intl 格式化器不拿 undefined 当语言', () => {
+    const bad = hits(/new\s+Intl\.(DateTimeFormat|NumberFormat)\(\s*undefined/)
+    expect(bad, `Intl 格式化器跟着宿主语言走：\n  ${bad.join('\n  ')}`).toEqual([])
+    // 扫描器要认得真违规。
+    expect(/new\s+Intl\.(DateTimeFormat|NumberFormat)\(\s*undefined/.test('new Intl.DateTimeFormat(undefined, { month: "long" })')).toBe(true)
+  })
+
+  it('没有不带语言的 toLocaleString / toLocaleDateString', () => {
+    // `n.toLocaleString()` 不带语言参数，跟的也是宿主。中文界面里的
+    // 「21,320」和「21320」取决于跑它的那台机器设了 locale 没有。
+    const bad = hits(/\.toLocale(String|DateString|TimeString)\(\s*\)/)
+    expect(bad, `数字和日期跟着宿主语言走：\n  ${bad.join('\n  ')}`).toEqual([])
+    expect(/\.toLocale(String|DateString|TimeString)\(\s*\)/.test('n.toLocaleString()')).toBe(true)
+  })
+
+  it('格式化器认语言的方式只有一种：currentLocale() 或一个写死的 locale', () => {
+    // 读者看到哪种语言，应该**只有一处**决定。现在是 `currentLocale()`。
+    // 绕过它去读别处，迟早会出现两个来源不一致的一天 —— 而那时候，日志
+    // 面板的日期是中文还是英文就取决于哪条路径先跑。
+    //
+    // 但**写死的 locale 也是合法的**：有一种格式化器要的不是给人看的文字，
+    // 而是一个机器能比的键 —— 比如 `en-CA` 的 `YYYY-MM-DD`，那是拿来当
+    // map 的键和拿去切分日期的，不是拿去显示的。那种地方必须写死，甚至
+    // 必须写死成同一个 locale，否则键会随语言变。
+    //
+    // 所以这里守的不是「不许写死」，是「不许拿 undefined 当语言」以及
+    // 「要 currentLocale() 的地方别去别处取」。
+    const utils = CODE.find(({ file }) => file.endsWith('lib/utils.ts'))
+    expect(utils, '找不到 lib/utils.ts').toBeDefined()
+    const text = utils!.lines.join('\n')
+    expect(text, 'currentLocale() 没有导出').toMatch(/export function currentLocale/)
+
+    for (const { file, lines } of CODE) {
+      for (const line of lines) {
+        // The locale argument is the first one. `currentLocale()` has a
+        // `)` in it, so the pattern has to allow that shape explicitly
+        // rather than stopping at the first `)`.
+        const m = line.match(
+          /new\s+Intl\.\w+\s*\(\s*(currentLocale\(\)|'[^']*'|"[^"]*")/,
+        )
+        if (!m) continue
+        const localeArg = m[1]!
+        // 语言来自 currentLocale()，或者是一个写死的 locale tag。
+        expect(
+          localeArg,
+          `${file}: 格式化器的语言不是 currentLocale()，也不是一个写死的 locale tag：${localeArg}`,
+        ).toMatch(/^currentLocale\(\)$|^['"][a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*['"]$/)
+      }
     }
   })
 })

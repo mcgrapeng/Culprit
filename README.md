@@ -185,6 +185,20 @@ The third rule is that the console is read-only. It never writes to your cluster
 | Languages | English and Chinese interfaces, chosen by the browser and switchable from the sidebar. 41 Kubernetes terms explained inline, in both. |
 | Accessibility | axe-core scans 7 pages in light and dark, on desktop and mobile; any `critical` or `serious` violation fails the build. |
 
+### Two languages, and what follows from that
+
+English and Chinese are equal here, not one a translation of the other. The
+interface follows the language you chose — **including the numbers and the
+dates**. A Chinese interface shows `12月9日` and `21,320`; an English one
+shows `December 9` and `21,320` with the separators its language uses. Neither
+follows the machine's locale settings.
+
+Switching the language changes the words *and* the numbers and dates: the
+separator between log days, the timestamps in the log table, and every count
+you see are all rendered in the interface's language. That is deliberate —
+the whole interface is one voice — and it happens immediately, without a
+reload.
+
 ### Keyboard
 
 | Keys | Does |

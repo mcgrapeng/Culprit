@@ -13,7 +13,7 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover
 import { Tooltip } from '@/components/ui/tooltip'
 import { PopoverAnchor, TooltipProvider } from 'reka-ui'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { cn, currentLocale } from '@/lib/utils'
+import { cn, currentLocale, formatNumber } from '@/lib/utils'
 import { foldRuns, normalize, insertDateSeparators } from '@/lib/logFold'
 import { virtualWindow } from '@/lib/logVirtual'
 import { chipClasses } from '@/lib/chip'
@@ -2545,9 +2545,19 @@ function acuityCellClass(s: string): string {
 }
 
 // === Local timezone HH:MM:SS (hover shows UTC + offset) ===
-const localTimeFmt = new Intl.DateTimeFormat(undefined, {
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-})
+// The language comes from `currentLocale()`, not from `undefined`.
+//
+// `undefined` means "whatever the host reports", which is not the language
+// the reader chose — and on a machine with no locale configured it degrades
+// to `und`, where `Intl` renders times in a shape nobody asked for. The
+// 24-hour clock is explicit here (`hour12: false`) so the shape does not
+// depend on the locale at all; only the digits and separators do.
+const localTimeFmt = computed(
+  () =>
+    new Intl.DateTimeFormat(currentLocale(), {
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    }),
+)
 const utcDateTimeFmt = new Intl.DateTimeFormat('en-GB', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'UTC',
@@ -2564,7 +2574,7 @@ function toDate(ts: string): Date | null {
 }
 function fmtLocalTime(ts: string): string {
   const d = toDate(ts)
-  return d ? localTimeFmt.format(d) : ts
+  return d ? localTimeFmt.value.format(d) : ts
 }
 /**
  * The full UTC stamp, date included.
@@ -3272,7 +3282,7 @@ const helpRows = computed(() => [
         {{ t('log.containerAll') }}
         <!-- 计数是次要信息，但不能用 opacity 降权（DESIGN.md：透明度会把对比度
              一起拉下去）。层级靠字重：标签是按钮的 font-medium，计数是 normal。 -->
-        <span class="tabular-nums font-normal">{{ filtered.length.toLocaleString() }}</span>
+        <span class="tabular-nums font-normal">{{ formatNumber(filtered.length) }}</span>
       </button>
       <button
         v-for="c in availableContainers"
@@ -3289,7 +3299,7 @@ const helpRows = computed(() => [
         @click="selectedContainer = c"
       >
         {{ c }}
-        <span class="tabular-nums font-normal shrink-0">{{ (containerCounts[c] ?? 0).toLocaleString() }}</span>
+        <span class="tabular-nums font-normal shrink-0">{{ formatNumber(containerCounts[c] ?? 0) }}</span>
       </button>
     </div>
 
@@ -3333,7 +3343,7 @@ const helpRows = computed(() => [
         @click="setSeverity(0)"
       >
         {{ t('log.filterAll') }}
-        <span class="tabular-nums">{{ levelAllCount.toLocaleString() }}</span>
+        <span class="tabular-nums">{{ formatNumber(levelAllCount) }}</span>
       </button>
       <span class="text-muted-foreground/50 mx-0.5">·</span>
       <button
@@ -3352,10 +3362,10 @@ const helpRows = computed(() => [
               ),
         )"
         @click="setSeverity(chip.rank)"
-        :title="t('log.severityLines', { bucket: chip.bucket, count: chipCounts[chip.bucket].toLocaleString() })"
+        :title="t('log.severityLines', { bucket: chip.bucket, count: formatNumber(chipCounts[chip.bucket]) })"
       >
         <span class="uppercase tracking-wider">{{ chip.bucket }}+</span>
-        <span class="tabular-nums">{{ chipCounts[chip.bucket].toLocaleString() }}</span>
+        <span class="tabular-nums">{{ formatNumber(chipCounts[chip.bucket]) }}</span>
       </button>
       <!--
         ponytail: 「未识别」这一枚。
@@ -3384,10 +3394,10 @@ const helpRows = computed(() => [
             : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
         )"
         @click="toggleUnknownOnly()"
-        :title="t('log.severityUnknownLines', { count: counts.unknown.toLocaleString() })"
+        :title="t('log.severityUnknownLines', { count: formatNumber(counts.unknown) })"
       >
         <span>{{ t('log.severityUnknown') }}</span>
-        <span class="tabular-nums">{{ counts.unknown.toLocaleString() }}</span>
+        <span class="tabular-nums">{{ formatNumber(counts.unknown) }}</span>
       </button>      </div>
       <!--
         ponytail: 窄屏上搜索框自己占一行。
@@ -3917,7 +3927,7 @@ const helpRows = computed(() => [
              一起拉下去）。层级靠字重：值是 medium，计数是 normal。
              **颜色继承按钮** —— 选中态是反色填充，计数字体若写死
              text-muted-foreground 就成了暗底上的暗字。 -->
-        <span class="tabular-nums font-normal">{{ v.count.toLocaleString() }}</span>
+        <span class="tabular-nums font-normal">{{ formatNumber(v.count) }}</span>
       </button>
     </div>
 
@@ -4073,7 +4083,7 @@ const helpRows = computed(() => [
           <p class="text-xs text-muted-foreground mb-3">
             <!-- 空态描述的是**已生效**的筛选，所以读 appliedSearch：读者看到的
                  行数是按它算的，描述若用未生效的 search 会自相矛盾。 -->
-            {{ t('log.filteredOut', { count: lines.length.toLocaleString() }) }}{{ appliedSearch || minSeverity > 0 ? t('log.currentFilter') : '' }}{{ appliedSearch ? t('log.filterQuery', { query: appliedSearch }) : '' }}{{ appliedSearch && minSeverity > 0 ? ' + ' : '' }}{{ minSeverity > 0 ? severityFilterLabel : '' }}
+            {{ t('log.filteredOut', { count: formatNumber(lines.length) }) }}{{ appliedSearch || minSeverity > 0 ? t('log.currentFilter') : '' }}{{ appliedSearch ? t('log.filterQuery', { query: appliedSearch }) : '' }}{{ appliedSearch && minSeverity > 0 ? ' + ' : '' }}{{ minSeverity > 0 ? severityFilterLabel : '' }}
           </p>
           <Button variant="outline" size="xs" class="text-xs" @click="clearAllFilters">
             <X :size="12" :stroke-width="2" class="mr-1" />
@@ -4247,10 +4257,10 @@ const helpRows = computed(() => [
                   :tabindex="tabIndexFor(group.key, 'truncate', groupRowControls(group))"
                   @keydown="onRowControlKeydown($event, group.key, 'truncate', groupRowControls(group))"
                   class="shrink-0 mt-0.5 px-1.5 py-0.5 rounded-sm text-xs font-medium border border-info-border text-info hover:bg-info/10 transition-colors ease-app dur-fast"
-                  :title="truncatedExpanded.has(group.lines[0].raw.content) ? t('log.collapse') : t('log.expandRemaining', { count: (plainLength(group.lines[0].raw) - TRUNCATE_LIMIT).toLocaleString() })"
+                  :title="truncatedExpanded.has(group.lines[0].raw.content) ? t('log.collapse') : t('log.expandRemaining', { count: formatNumber(plainLength(group.lines[0].raw) - TRUNCATE_LIMIT) })"
                   @click.stop="toggleTruncate(group.lines[0].raw.content)"
                 >
-                  {{ truncatedExpanded.has(group.lines[0].raw.content) ? t('log.collapse') : t('log.moreChars', { count: (plainLength(group.lines[0].raw) - TRUNCATE_LIMIT).toLocaleString() }) }}
+                  {{ truncatedExpanded.has(group.lines[0].raw.content) ? t('log.collapse') : t('log.moreChars', { count: formatNumber(plainLength(group.lines[0].raw) - TRUNCATE_LIMIT) }) }}
                 </button>
               </div>
             </div>
@@ -4482,10 +4492,10 @@ const helpRows = computed(() => [
                       :tabindex="tabIndexFor(innerRowKey(group.key, line), 'truncate', innerRowControls(line))"
                       @keydown="onRowControlKeydown($event, innerRowKey(group.key, line), 'truncate', innerRowControls(line))"
                       class="shrink-0 mt-0.5 px-1.5 py-0.5 rounded-sm text-xs font-medium border border-info-border text-info hover:bg-info/10 transition-colors ease-app dur-fast"
-                      :title="truncatedExpanded.has(line.raw.content) ? t('log.collapse') : t('log.expandRemaining', { count: (plainLength(line.raw) - TRUNCATE_LIMIT).toLocaleString() })"
+                      :title="truncatedExpanded.has(line.raw.content) ? t('log.collapse') : t('log.expandRemaining', { count: formatNumber(plainLength(line.raw) - TRUNCATE_LIMIT) })"
                       @click.stop="toggleTruncate(line.raw.content)"
                     >
-                      {{ truncatedExpanded.has(line.raw.content) ? t('log.collapse') : t('log.moreChars', { count: (plainLength(line.raw) - TRUNCATE_LIMIT).toLocaleString() }) }}
+                      {{ truncatedExpanded.has(line.raw.content) ? t('log.collapse') : t('log.moreChars', { count: formatNumber(plainLength(line.raw) - TRUNCATE_LIMIT) }) }}
                     </button>
                   </div>
                   </div>
@@ -4590,8 +4600,8 @@ const helpRows = computed(() => [
     <div class="px-3 py-1.5 border-t border-border bg-muted text-xs text-muted-foreground flex flex-wrap justify-between items-center gap-x-2 gap-y-1 shrink-0 font-sans">
       <div class="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
         <span class="tabular-nums whitespace-nowrap">
-          <span class="text-foreground font-medium">{{ displayedLines.length.toLocaleString() }}</span>
-          <span v-if="appliedSearch || minSeverity > 0"> / {{ lines.length.toLocaleString() }}</span>
+          <span class="text-foreground font-medium">{{ formatNumber(displayedLines.length) }}</span>
+          <span v-if="appliedSearch || minSeverity > 0"> / {{ formatNumber(lines.length) }}</span>
           {{ t('log.linesUnit') }}
         </span>
         <!--
@@ -4648,7 +4658,7 @@ const helpRows = computed(() => [
         </template>
         <template v-if="windowLines">
           <span aria-hidden="true">·</span>
-          <span class="shrink-0 whitespace-nowrap">{{ t('log.windowFull', { lines: windowLines.toLocaleString() }) }}</span>
+          <span class="shrink-0 whitespace-nowrap">{{ t('log.windowFull', { lines: formatNumber(windowLines) }) }}</span>
           <Button
             v-if="canLoadEarlier"
             variant="ghost"
