@@ -175,4 +175,22 @@ describe('界面语言跟着界面走', () => {
       /documentElement\.lang\s*=\s*String\(i18n\.global\.locale\.value\)/,
     )
   })
+
+  it('轨态侧栏里有一枚语言按钮 —— 换语言不用先点「设置」', () => {
+    // 桌面侧栏恒为轨态（52px），而语言切换器原先只在抽屉和设置页里 ——
+    // 于是桌面用户要换语言，得先点「设置」再往下翻。设置页是配置页，
+    // 语言不是配置项，它是一条「我在读哪种语言」的日常动作。
+    //
+    // 守的是**轨态**（`collapsed`）那一处：抽屉和设置页里本来就有。
+    const sidebar = readFileSync(resolve('src/components/layout/AppSidebar.vue'), 'utf8')
+    const railUse = sidebar.match(
+      /<LocaleSwitcher(?:(?!<\/?(?:LocaleSwitcher|template))[\s\S])*?v-if="props\.collapsed"[\s\S]*?\/>/,
+    )
+    expect(
+      railUse,
+      'AppSidebar 里没有「collapsed 时渲染 LocaleSwitcher」那一处 —— 桌面轨态里换不到语言',
+    ).not.toBeNull()
+    // 轨态要传 collapsed，否则组件会渲染两枚分段按钮（比轨还宽）。
+    expect(railUse![0], '轨态那枚语言按钮没有传 collapsed').toMatch(/:collapsed="true"/)
+  })
 })
