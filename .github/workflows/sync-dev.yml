@@ -1,0 +1,80 @@
+name: sync dev
+
+# `dev` is a mirror of `master` — never a place where work lands.
+#
+# Why a mirror at all: `master` is protected, so it cannot be pushed to
+# directly, and a second branch that people merge into is how the two drift
+# apart. The rule is one line: **`master` is the only branch that changes by
+# hand; `dev` changes only because `master` changed.**
+#
+# How the mirror gets past `dev`'s own protection: `dev` requires the same
+# four CI checks as `master`, but it does not require a pull request. The
+# checks are already satisfied — `master`'s green run reports the very commit
+# being mirrored — so the push is allowed, and every mirrored commit has
+# already been tested. What `dev` does not allow is force-pushing, so the
+# mirror can only ever move `dev` forward.
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    branches: [master]
+    types: [completed]
+
+# One mirror at a time. Two concurrent runs would race each other on the same
+# ref and one would fail on a non-fast-forward.
+concurrency:
+  group: sync-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    name: dev ← master
+    # Only mirror a green master. A red CI run means the commit on `master` is
+    # not one we want to publish to `dev`.
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fast-forward dev onto master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # `master` as of the run that just finished — not the branch tip,
+          # which may already have moved on. Mirroring the tip would publish a
+          # commit whose CI has not run yet.
+          SHA="${{ github.event.workflow_run.head_sha }}"
+          echo "mirroring master ${SHA}"
+
+          # Already there? Nothing to do. Re-pushing the same SHA is not an
+          # error on GitHub, but the check makes the job's output say what
+          # actually happened instead of implying a move that did not occur.
+          CURRENT=$(gh api repos/${{ github.repository }}/git/refs/heads/dev \
+            --jq '.object.sha')
+          if [ "$CURRENT" = "$SHA" ]; then
+            echo "dev is already at ${SHA} — nothing to do"
+            exit 0
+          fi
+
+          # `gh api` rather than a checkout + push: the token is an API token,
+          # not an SSH key, and this avoids cloning the repository at all.
+          #
+          # No `--force`. `dev` is a mirror, so its history is `master`'s
+          # history — every commit on `master` is also on `dev` — which makes
+          # this a plain fast-forward. A squash merge does not break that:
+          # squashing rewrites the PR branch's commits, but the merge commit's
+          # parent is still `master`'s previous tip, so `master` stays linear.
+          #
+          # Refusing to force is the point. If `dev` ever diverges — somebody
+          # pushed to it directly, or it was reset backwards — the mirror stops
+          # with a loud "not a fast-forward" instead of silently overwriting
+          # `dev` with a rewrite of history.
+          gh api repos/${{ github.repository }}/git/refs/heads/dev \
+            --method PATCH \
+            -f sha="$SHA" \
+            --silent
+
+          echo "dev now points at ${SHA}"
