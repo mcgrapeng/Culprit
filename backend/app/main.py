@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +12,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.infrastructure.auth import session as session_store
+from app.infrastructure.cache.ttl_cache import invalidate_scope
 from app.infrastructure.config.settings import REMOVED_HOST_IDENTITY, get_settings, is_open_mode
 from app.infrastructure.k8s.client.pool import (
     CredentialUnavailableError,
@@ -72,6 +74,56 @@ if is_open_mode():
 # directory with a real kubeconfig on disk, so an un-swept process leaks
 # credentials until someone restarts it.
 SESSION_SWEEP_SECONDS = 300.0
+
+
+def _release_session_resources(session_dir: Path) -> None:
+    """Release everything a dead session was holding.
+
+    A session owns three things: a private directory with a real kubeconfig,
+    a K8s client pool entry (an `ApiClient` holding live credentials for that
+    kubeconfig), and a set of cached reads keyed `<session-token>|…`.
+
+    The session's own death path (`_drop_locked`) deletes the directory and
+    runs the plugin hooks — but the pool entry and the cached reads are keyed
+    by the session token, and nothing there knows a session died. So every
+    session that expired by TTL, or was pushed out by `MAX_SESSIONS`, left an
+    open `ApiClient` behind (a connection pool plus a bearer token for a
+    kubeconfig that no longer exists) and its cached answers in memory until
+    the TTL expired on its own.
+
+    That matters for the deployment this console is built for: a laptop
+    running it for weeks, where sessions come and go all day. The released
+    ApiClient is closed by `drop_session`, so the credentials do not outlive
+    the session.
+
+    The shared dev session (open mode / Bearer token) is exempt: it backs
+    every anonymous caller, and dropping its pool entry would close the
+    client out from under all of them at once. It is never revoked anyway —
+    `dev_session()` lives for ten years — but relying on that would make a
+    future revocation of the dev session silently log everybody out.
+
+    `session_dir.name` IS the token: `create_session` mints the directory as
+    `SESSIONS_ROOT/<token>`.
+    """
+    token = session_dir.name
+    if token == session_store.DEV_TOKEN:
+        return
+    try:
+        get_pool().drop_session(token)
+    except Exception as e:  # noqa: BLE001 — 清理钩子不许把删除本身炸掉
+        log.warning("auth.session.resources.drop_failed", error=str(e))
+    try:
+        invalidate_scope(token)
+    except Exception as e:  # noqa: BLE001 — 同上
+        log.warning("auth.session.scope.invalidate_failed", error=str(e))
+
+
+# Registered here, not in `session.py`: the pool and the TTL cache both know
+# nothing about sessions, and `session.py` is the layer below them. The
+# composition root is where the two sides meet — the same reason the SSH
+# tunnel plugin registers its own hook (it owns the resource) but the
+# application-wide resources are wired here.
+session_store.on_evict(_release_session_resources)
 
 
 async def _session_reaper() -> None:

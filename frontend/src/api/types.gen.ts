@@ -1674,6 +1674,8 @@ export interface components {
             message: string;
             /** Clusters Error */
             clusters_error?: string | null;
+            /** Username */
+            username?: string | null;
         };
         /**
          * MeOut

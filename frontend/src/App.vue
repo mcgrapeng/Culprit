@@ -29,10 +29,12 @@ import AIPanel from '@/components/ai/AIPanel.vue'
 import { Button } from '@/components/ui/button'
 import { useClusterStore } from '@/stores/cluster'
 import { useAiStore } from '@/stores/ai'
+import { useAuthStore } from '@/stores/auth'
 import { useTheme } from '@/composables/useTheme'
 
 const cluster = useClusterStore()
 const ai = useAiStore()
+const auth = useAuthStore()
 const route = useRoute()
 const { t } = useI18n()
 const { resolved: theme } = useTheme()
@@ -130,12 +132,49 @@ function onUnhandledRejection(e: PromiseRejectionEvent): void {
   toast.error(t('fatal.unhandled'))
 }
 
+/**
+ * 载入当前会话的范围（集群 + 命名空间）。
+ *
+ * 以前这里是 `loadClusters()` + `loadNamespaces()`，**只在 onMounted 跑
+ * 一次**。于是「登出 → 重新登录」之后范围永远是空的：
+ *
+ *   登出 → `reset()` 清空范围 → 重新登录是一次 `router.replace`，
+ *   应用外壳**不会重新挂载** → onMounted 不会再来一次 → 顶栏的集群
+ *   选择器是空的，Pod 数是 0。而 0 是关于集群的一句**假事实**。
+ *
+ * 所以范围要在**进入外壳**的时候载入，不是只在启动的时候。
+ */
+async function hydrateScope(): Promise<void> {
+  // 登录页上没有会话可读范围（拉了也是 401）。这也是「登出后再登录」的
+  // 那条路径：范围在登录页**不**拉，等真正进入应用时再拉。
+  if (isBareRoute.value) return
+  // 归属只有一个来源：auth store 的 `sessionOwner`。
+  //
+  // 以前这里另算了一遍（`status.client_session ? status.session.username
+  // : 'open'`），而 `status` 在登录成功之后**没有被刷新**（refreshStatus()
+  // 只在路由守卫里跑，而守卫在登录页之前就过了）。于是登录刚成功时，
+  // 这一支算出来的是 'open' —— 那个**所有身份共用**的桶。于是：
+  //
+  //   · Alice 的选择被写进 'open'，下一个人登录就读走了；
+  //   · Alice 自己存着的选择也没被读回来（读的是 'open' 那一份）。
+  //
+  // 而 auth store 里的 `sessionOwner` 是对的：登录响应带的是**插件认出来的
+  // 身份**（事实），不是输入框里的声明。同一件事只有一个来源才不会打架。
+  await cluster.loadScope(auth.sessionOwner ?? 'open')
+}
+
+// 进入外壳（而不是留在登录页）时载入范围。`isBareRoute` 为真 = 登录页，
+// 那时还没有会话，拉了也是 401。
+watch(
+  () => isBareRoute.value,
+  (bare) => { if (!bare) void hydrateScope() },
+)
+
 onMounted(async () => {
   window.addEventListener('unhandledrejection', onUnhandledRejection)
   // restore() now runs in the store body, so a consumer reading activeCluster
   // during its own setup already sees the restored value.
-  await cluster.loadClusters()
-  await cluster.loadNamespaces()
+  await hydrateScope()
 })
 
 onUnmounted(() => {

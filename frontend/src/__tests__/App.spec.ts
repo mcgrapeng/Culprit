@@ -25,16 +25,38 @@ vi.mock('vue-router', () => ({
   }),
 }))
 
-vi.mock('@/stores/cluster', () => {
-  const state = { activeCluster: 'demo', activeNamespace: '_all' }
-  return {
-    useClusterStore: () => ({
-      ...state,
-      loadClusters: vi.fn(async () => {}),
-      loadNamespaces: vi.fn(async () => {}),
-    }),
-  }
-})
+// The cluster store is mocked: App.vue reads `activeCluster` and calls
+// `loadScope()` when the shell is entered. The mock is hoisted so the
+// assertions below can see the same spies.
+const { clusterStore } = vi.hoisted(() => ({
+  clusterStore: {
+    activeCluster: 'demo',
+    activeNamespace: '_all',
+    loadedOwner: null as string | null,
+    loadScope: vi.fn(async () => {}),
+    loadNamespaces: vi.fn(async () => {}),
+    setCluster: vi.fn(async () => {}),
+    setNamespace: vi.fn(),
+    reset: vi.fn(),
+  },
+}))
+vi.mock('@/stores/cluster', () => ({
+  useClusterStore: () => clusterStore,
+}))
+
+// App.vue reads the session identity off the auth store to decide who owns
+// the scope. No active Pinia here, so the store is mocked like the others.
+const { authStore } = vi.hoisted(() => ({
+  authStore: {
+    status: null as { client_session?: boolean; session?: { username?: string } | null } | null,
+    required: false,
+    sessionOwner: null as string | null,
+    loadScope: vi.fn(async () => {}),
+  },
+}))
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => authStore,
+}))
 
 // App.vue 换页时会关掉 AI 面板（`watch(() => route.name, …)`），所以它要拿到
 // 这个 store —— 不 mock 的话 `useAiStore()` 找不到 active Pinia。
@@ -168,6 +190,80 @@ describe('App — 换页关掉 AI 面板', () => {
     __routeName.value = 'pod-detail'
     await flushPromises()
     expect(aiStore.close).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+})
+
+/**
+ * 进入外壳时载入范围。
+ *
+ * 这就是「登出后再登录，集群信息丢失」那件事。
+ *
+ * 以前范围只在 `onMounted` 载入一次，而登出 → 重新登录是一次
+ * `router.replace`：应用外壳**不会重新挂载**，那次 `onMounted` 不会再来
+ * 一次。于是范围永远是空的 —— 顶栏的集群选择器是空的，Pod 数是 0，而 0
+ * 是关于集群的一句**假事实**。
+ */
+describe('App — 进入外壳时载入范围', () => {
+  beforeEach(() => {
+    __routeName.value = 'login'
+    clusterStore.loadScope.mockClear()
+    clusterStore.loadedOwner = null
+    authStore.status = null
+    authStore.sessionOwner = null
+  })
+
+  it('登录页上不拉范围（那时还没有会话）', async () => {
+    const wrapper = mount(App, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    expect(clusterStore.loadScope).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('进入应用时拉一次范围，归属是会话身份', async () => {
+    authStore.sessionOwner = 'alice'
+    const wrapper = mount(App, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    // 登录页 → 应用：范围被载入一次，归属是 alice。
+    __routeName.value = 'dashboard'
+    await flushPromises()
+    expect(clusterStore.loadScope).toHaveBeenCalledWith('alice')
+
+    wrapper.unmount()
+  })
+
+  it('开放模式的归属是 open', async () => {
+    authStore.sessionOwner = 'open'
+    const wrapper = mount(App, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    __routeName.value = 'dashboard'
+    await flushPromises()
+    expect(clusterStore.loadScope).toHaveBeenCalledWith('open')
+
+    wrapper.unmount()
+  })
+
+  it('归属只认 sessionOwner —— status 在登录后是过期的', async () => {
+    // 这就是「Alice 的选择存不下来、下一个人继承」的成因：登录成功之后
+    // `status` **没有被刷新**（refreshStatus() 只在路由守卫里跑），所以
+    // `status.client_session` 还是登录前的 false。按 status 算归属，算出来
+    // 的是 'open' —— 所有身份共用的那一个桶。
+    //
+    // sessionOwner 才是那个「这次会话属于谁」：登录响应带的是插件认出来的
+    // 身份（事实），不是输入框里的声明。
+    authStore.status = { client_session: false, session: null }
+    authStore.sessionOwner = 'alice'
+    const wrapper = mount(App, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    __routeName.value = 'dashboard'
+    await flushPromises()
+    expect(clusterStore.loadScope).toHaveBeenCalledWith('alice')
 
     wrapper.unmount()
   })

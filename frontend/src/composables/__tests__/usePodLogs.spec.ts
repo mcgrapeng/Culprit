@@ -99,7 +99,7 @@ describe('usePodLogs — no flash on the pod page', () => {
     // `++gen`. Clearing the selection therefore left the previous target's
     // EventSource open (holding a backend session slot) and left its handlers
     // passing the `myGen === gen` guard, so a dead cluster kept writing lines
-    // into the panel. Reachable: `loadClusters()` nulls a restored selection
+    // into the panel. Reachable: `loadScope()` nulls a restored selection
     // the current login cannot see, and `reset()` nulls it on logout.
     vi.spyOn(podsApi, 'historyLogs').mockResolvedValue(lines(3, 'A'))
     const clusterRef = ref<string | null>('prod')

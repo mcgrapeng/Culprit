@@ -41,10 +41,13 @@ export interface LoginResult {
   kube_clusters: string[]
   message: string
   /** Non-null when enumeration FAILED (not "there are none"). An empty
-   * `kube_clusters` together with this set means the UI must NOT continue on
-   * the host kubeconfig — that would show the server's cluster, not the
-   * user's. */
+   *  `kube_clusters` together with this set means the UI must NOT continue on
+   *  the host kubeconfig — that would show the server's cluster, not the
+   *  user's. */
   clusters_error: string | null
+  /** Who this session belongs to. The cluster selection this browser holds is
+   *  keyed on it: a cluster choice belongs to the identity, not the browser. */
+  username?: string | null
 }
 export interface ChooseClusterResult {
   ok: boolean

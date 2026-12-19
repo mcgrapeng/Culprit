@@ -263,7 +263,7 @@ export function usePodLogs(opts: UsePodLogsOptions) {
       // EventSource open (holding a backend session slot) and left its
       // handlers passing the `myGen === gen` guard, writing a dead cluster's
       // lines into the panel forever. Reachable whenever the selection is
-      // cleared: `loadClusters()` nulls a restored cluster this login cannot
+      // cleared: `loadScope()` nulls a restored cluster this login cannot
       // see, and `reset()` nulls it on logout.
       closeStream()
       ++gen

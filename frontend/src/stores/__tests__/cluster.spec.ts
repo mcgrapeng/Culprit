@@ -8,13 +8,18 @@ vi.mock('@/api/endpoints', () => ({
   namespacesApi: { list: vi.fn() },
 }))
 
-const STORAGE_KEY = 'culprit.selection.v2'
+const STORAGE_KEY = 'culprit.selection.v3'
+
+function clusterRow(name: string, isCurrent = false) {
+  return { name, cluster: '', user: '', namespace: '', is_current: isCurrent }
+}
 
 describe('cluster store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.clear()
     vi.clearAllMocks()
+    vi.mocked(namespacesApi.list).mockResolvedValue([] as never)
   })
   afterEach(() => {
     localStorage.clear()
@@ -23,32 +28,34 @@ describe('cluster store', () => {
 
   it('loads clusters and picks the current one', async () => {
     vi.mocked(clustersApi.list).mockResolvedValueOnce([
-      { name: 'a', cluster: '', user: '', namespace: '', is_current: false },
-      { name: 'b', cluster: '', user: '', namespace: '', is_current: true },
-    ] as any)
+      clusterRow('a'), clusterRow('b', true),
+    ] as never)
     const store = useClusterStore()
-    await store.loadClusters()
+    await store.loadScope('open')
     expect(store.activeCluster).toBe('b')
   })
 
   it('falls back to first cluster when none is_current', async () => {
     vi.mocked(clustersApi.list).mockResolvedValueOnce([
-      { name: 'a', cluster: '', user: '', namespace: '', is_current: false },
-      { name: 'b', cluster: '', user: '', namespace: '', is_current: false },
-    ] as any)
+      clusterRow('a'), clusterRow('b'),
+    ] as never)
     const store = useClusterStore()
-    await store.loadClusters()
+    await store.loadScope('open')
     expect(store.activeCluster).toBe('a')
   })
 
   it('preserves existing selection when reloading clusters', async () => {
+    // 选择是**存下来的**（reader 选过、重载后还在），不是内存里随手设的
+    // 一个值。归属从 null 变成 'open' 时会把内存里的选择清掉再从存储里
+    // 读回来 —— 所以这条要走真实路径：先存下来，再载入。
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      open: { cluster: 'a', namespace: '_all' },
+    }))
     vi.mocked(clustersApi.list).mockResolvedValueOnce([
-      { name: 'a', cluster: '', user: '', namespace: '', is_current: false },
-      { name: 'b', cluster: '', user: '', namespace: '', is_current: true },
-    ] as any)
+      clusterRow('a'), clusterRow('b', true),
+    ] as never)
     const store = useClusterStore()
-    store.activeCluster = 'a'
-    await store.loadClusters()
+    await store.loadScope('open')
     expect(store.activeCluster).toBe('a')  // kept the user's choice
   })
 
@@ -56,14 +63,14 @@ describe('cluster store', () => {
     // Alice picked prod-east and logged out; Bob logs in and only has
     // staging-eu. Keeping prod-east makes every request carry a context his
     // session kubeconfig lacks → 409 on every page.
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ cluster: 'prod-east', namespace: 'payments' }))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      alice: { cluster: 'prod-east', namespace: 'payments' },
+    }))
     vi.mocked(clustersApi.list).mockResolvedValueOnce([
-      { name: 'staging-eu', cluster: '', user: '', namespace: '', is_current: true },
-    ] as any)
+      clusterRow('staging-eu', true),
+    ] as never)
     const store = useClusterStore()
-    store.restore()
-    expect(store.activeCluster).toBe('prod-east')
-    await store.loadClusters()
+    await store.loadScope('bob')
     expect(store.activeCluster).toBe('staging-eu')   // re-synced, not left stale
     expect(store.activeNamespace).toBe('_all')
   })
@@ -72,15 +79,14 @@ describe('cluster store', () => {
     // The old setup captured `computed(...).value` once (always "none"), so
     // the second cluster's namespaces came from the first cluster's cache.
     vi.mocked(clustersApi.list).mockResolvedValue([
-      { name: 'prod', cluster: '', user: '', namespace: '', is_current: true },
-      { name: 'staging', cluster: '', user: '', namespace: '', is_current: false },
-    ] as any)
+      clusterRow('prod', true), clusterRow('staging'),
+    ] as never)
     vi.mocked(namespacesApi.list)
-      .mockResolvedValueOnce([{ name: 'prod-only', status: 'Active', labels: {}, age: null }] as any)
-      .mockResolvedValueOnce([{ name: 'staging-only', status: 'Active', labels: {}, age: null }] as any)
+      .mockResolvedValueOnce([{ name: 'prod-only', status: 'Active', labels: {}, age: null }] as never)
+      .mockResolvedValueOnce([{ name: 'staging-only', status: 'Active', labels: {}, age: null }] as never)
 
     const store = useClusterStore()
-    await store.loadClusters()
+    await store.loadScope('open')
     await store.setCluster('prod')
     expect(store.namespaces.map((n) => n.name)).toEqual(['prod-only'])
 
@@ -90,7 +96,7 @@ describe('cluster store', () => {
     expect(namespacesApi.list).toHaveBeenCalledTimes(2)
   })
 
-  it('reset() clears selection and every cached snapshot', () => {
+  it('reset() clears the scope and every cached snapshot', () => {
     const store = useClusterStore()
     store.activeCluster = 'prod'
     store.activeNamespace = 'payments'
@@ -105,10 +111,25 @@ describe('cluster store', () => {
     expect(store.activeNamespace).toBe('_all')
     expect(store.clusters).toEqual([])
     expect(store.namespaces).toEqual([])
-    expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
     expect(localStorage.getItem('cached:cache:namespaces:prod')).toBeNull()
     expect(localStorage.getItem('cached:cache:nodes:prod')).toBeNull()
     expect(localStorage.getItem('culprit-sidebar-collapsed')).toBe('1')
+  })
+
+  it('reset() leaves the saved selection alone — it is per owner', async () => {
+    // 登出清的是**范围**，不是每个人的选择。同一个人重新登录要回到他刚才
+    // 用的那个集群，而不是每次都要重选一遍。
+    vi.mocked(clustersApi.list).mockResolvedValue([clusterRow('prod', true)] as never)
+    const store = useClusterStore()
+    await store.loadScope('alice')
+    expect(store.activeCluster).toBe('prod')
+
+    store.reset()
+
+    expect(localStorage.getItem(STORAGE_KEY)).toBeTruthy()
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual({
+      alice: { cluster: 'prod', namespace: '_all' },
+    })
   })
 
   it('setNamespace persists to localStorage', () => {
@@ -118,13 +139,13 @@ describe('cluster store', () => {
     expect(store.activeNamespace).toBe('kube-system')
     const raw = localStorage.getItem(STORAGE_KEY)
     expect(raw).toBeTruthy()
-    expect(JSON.parse(raw!)).toEqual({ cluster: 'c', namespace: 'kube-system' })
+    expect(JSON.parse(raw!)).toEqual({ open: { cluster: 'c', namespace: 'kube-system' } })
   })
 
   it('setCluster forces namespace back to _all and reloads namespaces', async () => {
     vi.mocked(namespacesApi.list).mockResolvedValueOnce([
       { name: 'ns-a', status: 'Active', labels: {}, age: null },
-    ] as any)
+    ] as never)
     const store = useClusterStore()
     store.activeNamespace = 'stale'
     await store.setCluster('c')
@@ -133,8 +154,11 @@ describe('cluster store', () => {
   })
 
   it('restore() loads from localStorage when present', () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ cluster: 'restored', namespace: 'ns' }))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      alice: { cluster: 'restored', namespace: 'ns' },
+    }))
     const store = useClusterStore()
+    store.owner = 'alice'
     store.restore()
     expect(store.activeCluster).toBe('restored')
     expect(store.activeNamespace).toBe('ns')
@@ -145,5 +169,65 @@ describe('cluster store', () => {
     const store = useClusterStore()
     expect(() => store.restore()).not.toThrow()
     expect(store.activeCluster).toBeNull()
+  })
+
+  // ── 归属（owner）── 集群选择是**身份**的属性，不是浏览器的属性 ──
+
+  it('gives each owner their own selection back', async () => {
+    // Alice 选了 prod-east，Bob 选了 staging-eu。共用一个浏览器时，
+    // 登出再登录要把**那个人自己的**选择还给他，而不是别人的，也不是空的。
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      alice: { cluster: 'prod-east', namespace: 'payments' },
+      bob: { cluster: 'staging-eu', namespace: '_all' },
+    }))
+    vi.mocked(clustersApi.list).mockResolvedValue([
+      clusterRow('prod-east'), clusterRow('staging-eu', true),
+    ] as never)
+
+    const store = useClusterStore()
+    await store.loadScope('alice')
+    expect(store.activeCluster).toBe('prod-east')
+
+    await store.loadScope('bob')
+    expect(store.activeCluster).toBe('staging-eu')
+  })
+
+  it('never serves one owner’s cached cluster list to another', async () => {
+    // The cache key carries the owner. Without that, the next person to log
+    // in on this browser was served the previous user's cluster list from
+    // localStorage — their clusters, their names, no error anywhere.
+    vi.mocked(clustersApi.list).mockResolvedValue([
+      clusterRow('alice-cluster', true),
+    ] as never)
+    const store = useClusterStore()
+    await store.loadScope('alice')
+    expect(store.clusters.map((c) => c.name)).toEqual(['alice-cluster'])
+
+    vi.mocked(clustersApi.list).mockResolvedValue([
+      clusterRow('bob-cluster', true),
+    ] as never)
+    await store.loadScope('bob')
+    expect(store.clusters.map((c) => c.name)).toEqual(['bob-cluster'])
+  })
+
+  it('does not reload the scope twice for the same owner', async () => {
+    vi.mocked(clustersApi.list).mockResolvedValue([clusterRow('a', true)] as never)
+    const store = useClusterStore()
+    await store.loadScope('alice')
+    await store.loadScope('alice')
+    expect(clustersApi.list).toHaveBeenCalledTimes(1)
+  })
+
+  it('reloads the scope after a reset — the scope was wiped', async () => {
+    // 登出 → reset() → 重新登录。如果加载器认为「这个归属载入过了」而跳过
+    // 拉取，范围就永远是空的 —— 顶栏的集群选择器是空的，Pod 数是 0。
+    vi.mocked(clustersApi.list).mockResolvedValue([clusterRow('a', true)] as never)
+    const store = useClusterStore()
+    await store.loadScope('alice')
+    store.reset()
+
+    await store.loadScope('alice')
+    expect(clustersApi.list).toHaveBeenCalledTimes(2)
+    expect(store.activeCluster).toBe('a')
   })
 })
