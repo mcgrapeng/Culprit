@@ -60,7 +60,7 @@ def _client(monkeypatch, plugin, api_token: str = "tok") -> TestClient:
                 "app.interface.api.v1.routes.auth"):
         monkeypatch.setattr(f"{mod}.get_settings", lambda: s, raising=False)
     monkeypatch.setattr(auth_route, "active_plugin", lambda: plugin)
-    auth_route._attempts.clear()
+    auth_route._failures.clear()
     return TestClient(create_app())
 
 
