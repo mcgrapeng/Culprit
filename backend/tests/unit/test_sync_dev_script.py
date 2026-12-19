@@ -77,6 +77,15 @@ if [[ "$args" =~ git/matching-refs/heads/([a-zA-Z0-9._/-]+) ]]; then
       emit "[{\"ref\":\"refs/heads/$branch\",\"object\":{\"sha\":\"${SHA_target:-aaaaaaa}\"}}]" "${argv[@]}"
       exit 0
       ;;
+    network_error)
+      # The API could not be reached. `gh api` exits non-zero and prints
+      # nothing — which is NOT the same answer as "the branch does not
+      # exist". A script that confuses the two will delete and re-create a
+      # branch that was there all along.
+      if [ "$branch" = "dev" ]; then exit 1; fi
+      emit "[{\"ref\":\"refs/heads/$branch\",\"object\":{\"sha\":\"${SHA_target:-aaaaaaa}\"}}]" "${argv[@]}"
+      exit 0
+      ;;
     *)
       # `dev` is the mirror's own ref; everything else is the target.
       if [ "$branch" = "dev" ]; then sha="${SHA_dev:-aaaaaaa}"; else sha="${SHA_target:-aaaaaaa}"; fi
@@ -261,6 +270,22 @@ def test_missing_dev_is_recreated(tmp_path: Path) -> None:
     code, out = _run(tmp_path, "missing")
     assert code == 0, out
     assert "recreating it at" in out
+
+
+def test_an_api_failure_is_not_taken_for_a_missing_branch(tmp_path: Path) -> None:
+    """A network failure must never be read as "`dev` does not exist".
+
+    The two look the same to `gh api`: it exits non-zero for a 404 and for a
+    connection failure, and prints nothing for the latter. If a script
+    collapses them, a flaky network makes it DELETE AND RE-CREATE the
+    branch — destroying a branch that was there all along.
+    """
+    code, out = _run(tmp_path, "network_error")
+    assert code == 1, out
+    assert "could not read 'dev'" in out
+    assert "recreating it at" not in out, (
+        "the script treated a failed request as a missing branch"
+    )
 
 
 def test_a_missing_branch_is_detected_the_way_gh_actually_reports_it(
