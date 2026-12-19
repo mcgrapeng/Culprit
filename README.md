@@ -137,6 +137,15 @@ docker compose up -d
 
 </details>
 
+<details>
+<summary>What changed in the sidebar</summary>
+
+<img src="assets/screenshots/sidebar-before-after.jpeg" width="100%" alt="A four-cell comparison of the sidebar before and after. The top row is English and the bottom row is Chinese; the left column is before and the right column is after. Before, the English labels are in a sans-serif face and read 'Ingress &amp; Storage' and 'What changed'; after, they are in a didone and read 'Ingress' and 'Changes'. Before, the Chinese column mixes the Latin labels 'Pod' and 'Service' among Chinese ones; after, it reads 容器组 and 服务 in one face throughout. The bottom strip of each cell shows the foot of the rail: before, there is no language switch; after, there is one, showing EN in the English row and 中 in the Chinese row.">
+
+<sub>Two changes at once. The labels lost their sans-serif face for a didone, and the language switch moved into the rail. The Chinese row is where both show: before, that column read `Pod` and `Service` in Latin among Chinese labels — two scripts, two typefaces, one list.</sub>
+
+</details>
+
 ## The idea
 
 Kubernetes' own fields can be wrong for the question you are asking. `status.phase` reports `Running` for a pod whose container is in `CrashLoopBackOff`, because phase describes the pod, not the container. A dashboard that prints fields prints the wrong answer in exactly the case you opened it for.

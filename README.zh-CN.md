@@ -141,6 +141,15 @@ docker compose up -d
 
 </details>
 
+<details>
+<summary>侧栏改了什么</summary>
+
+<img src="assets/screenshots/sidebar-before-after.jpeg" width="100%" alt="侧栏改动前后的四格对比。上排是英文，下排是中文；左列是改动前，右列是改动后。改动前英文标签是无衬线体，读作「Ingress &amp; Storage」和「What changed」；改动后换成 didone，读作「Ingress」和「Changes」。改动前中文那一列在中文标签之间混着拉丁文的「Pod」和「Service」；改动后整列都是同一副脸，读作「容器组」和「服务」。每格底部是侧栏的下段：改动前没有语言切换；改动后有一个，英文行显示 EN，中文行显示「中」。">
+
+<sub>两处改动一起做的。标签从无衬线换成 didone，语言切换进了轨。中文那一行两处都能看出来：改动前，这一列在中文标签之间夹着 `Pod` 和 `Service` —— 两种文字、两种字体、一个列表。</sub>
+
+</details>
+
 ## 它要解决的问题
 
 Kubernetes 自己的字段，对你要问的问题来说可能是错的。容器的状态是 `CrashLoopBackOff` 时，`status.phase` 仍然报 `Running`，因为 phase 描述的是 Pod，不是容器。一个照着字段打印的仪表盘，会在你最需要它的那个场景里打印出错误答案。
