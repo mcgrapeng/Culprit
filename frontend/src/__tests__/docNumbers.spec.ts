@@ -49,7 +49,11 @@ const NUMBER_WORDS: Record<string, number> = {
   eight: 8,
   nine: 9,
   ten: 10,
-  twelve: 12,
+  eleven: 11,
+  eleventh: 11,
+  twelfth: 12,
+  twentieth: 20,
+  twenty: 20,
 }
 
 describe('文档里的数字 = 代码里的数字', () => {
@@ -195,11 +199,23 @@ describe('文档里的数字 = 代码里的数字', () => {
       ['README.md', README],
       ['README.zh-CN.md', README_ZH],
     ] as const) {
-      // 英文：「Ten failed attempts per five minutes per client IP」
+      // 英文：「Ten failed attempts per five minutes per client IP」（安全那节的条目）
+      //      「ten **failed** attempts per client IP per five minutes」（限流那一节的正文）
       // 中文：「每个客户端 IP 五分钟内 10 次**失败**」
-      // 英文那个数是单词（Ten），中文那个是数字（10）—— 两边都得读出来。
+      //
+      // 英文那个数是单词（Ten / ten），中文那个是数字（10）—— 两边都得读出来。
+      //
+      // **英文的两种写法都要读。** 之前这里只匹配了 `(\w+) failed attempts per`
+      // —— 那只吃得住条目那一种（`Ten failed attempts per`）；正文那一种写的是
+      // `ten **failed** attempts per`，中间夹着星号，于是**读不到**。
+      //
+      // 后果不是「README 过期了」，而是「README 自相矛盾」：同一个额度在同一个
+      // 文件里出现两次、两种写法，只有一种被守着。改掉没被守的那一处，两份
+      // README 就会各说各的，而闸门全绿 —— 找到正文那一句的读者会信错的那个数。
+      //
+      // 所以两种形式都收，且数字单词按**小写**查表（「ten」和「Ten」是同一个数）。
       const claims = [
-        ...[...doc.matchAll(/(\w+) failed attempts per/g)].map(
+        ...[...doc.matchAll(/(\w+)\s+\*?\*?failed\*?\*?\s+attempts per/gi)].map(
           (m) => NUMBER_WORDS[m[1].toLowerCase()] ?? NaN,
         ),
         ...[...doc.matchAll(/分钟内\s*(\d+)\s*次\*\*失败\*\*/g)].map((m) => Number(m[1])),
@@ -226,6 +242,72 @@ describe('文档里的数字 = 代码里的数字', () => {
       const stale = doc.match(/Ten attempts per five minutes|分钟内 10 次(?!\*\*失败)/)
       expect(stale, `${name} 还在说限流数的是「尝试」，代码数的是「失败」`).toBeNull()
     }
+  })
+
+  it('两份 README 都有「限流数的是失败」那一节，而且四条行为和代码对得上', () => {
+    // 那一节讲的是四条**行为**，不是数字 —— 数字那条闸门管不到这里：
+    //
+    //   - 先问额度，再动手（超了直接 429，不进鉴权）
+    //   - 只在真的失败时记一笔
+    //   - 成功一次，前账一笔勾销
+    //   - 被拒的那次不计数
+    //
+    // 这四条每一条都是代码里的一个事实。文档写错任何一条，读者对
+    // 「我为什么被锁住」的理解就会错 —— 所以逐条对着代码核。
+    //
+    // 两份 README 都要有这一节：它们是对等的，不是互为翻译。
+    const limit = Number(authRoutes.match(/_RATE_MAX\s*=\s*(\d+)/)![1])
+
+    const heading = {
+      'README.md': '### The login limiter counts failures, not attempts',
+      'README.zh-CN.md': '### 登录限流数的是失败，不是尝试',
+    }
+
+    for (const [name, doc] of [
+      ['README.md', README],
+      ['README.zh-CN.md', README_ZH],
+    ] as const) {
+      const at = doc.indexOf(heading[name as keyof typeof heading])
+      expect(at, `${name} 里找不到「限流数的是失败」那一节`).toBeGreaterThan(-1)
+      const section = doc.slice(at)
+
+      // 「第 11 次尝试被拒」/「the eleventh attempt is refused」—— 这是 limit + 1。
+      const eleventh = [
+        ...[...section.matchAll(/the \*?\*?(\w+)\*?\*? attempt is refused/g)].map(
+          (m) => NUMBER_WORDS[m[1].toLowerCase()] ?? NaN,
+        ),
+        ...[...section.matchAll(/第 (\d+) 次尝试被拒/g)].map((m) => Number(m[1])),
+      ].filter((n) => Number.isFinite(n))
+      expect(eleventh.length, `${name} 的限流那一节里找不到「第几次被拒」`).toBeGreaterThan(0)
+      for (const n of eleventh) {
+        expect(n, `${name} 声称第 ${n} 次被拒，额度是 ${limit} 次`).toBe(limit + 1)
+      }
+    }
+
+    // 四条行为对着代码核。顺序也重要：先问额度 → 失败才记 → 成功就清。
+    const askFirst = authRoutes.indexOf('_too_many_failures(ip)')
+    const record = authRoutes.indexOf('_record_failure(ip)')
+    const clear = authRoutes.indexOf('_clear_failures(ip)')
+    expect(askFirst, 'auth.py 里找不到 _too_many_failures 的调用').toBeGreaterThan(-1)
+    expect(record, 'auth.py 里找不到 _record_failure 的调用').toBeGreaterThan(-1)
+    expect(clear, 'auth.py 里找不到 _clear_failures 的调用').toBeGreaterThan(-1)
+    // 「先问额度，再动手」：额度检查必须排在记账前面 —— 否则每次被拒都会计数。
+    expect(askFirst, '额度检查排在记账之后，被拒的那次会被计数').toBeLessThan(record)
+    // 「成功一次，前账一笔勾销」：清账必须在记账之后（它清的是之前记下的）。
+    expect(clear, '清账排在记账之前，语义不对').toBeGreaterThan(record)
+
+    // 「被拒的那次不计数」：_too_many_failures 只读不写。
+    const tooMany = authRoutes.slice(
+      authRoutes.indexOf('def _too_many_failures'),
+      authRoutes.indexOf('def _record_failure'),
+    )
+    expect(tooMany, '读不到 _too_many_failures 的实现').toContain('def _too_many_failures')
+    expect(tooMany, '_too_many_failures 里不该写入计数（被拒的那次会把自己往后推）').not.toContain(
+      '_failures[ip] =',
+    )
+    expect(tooMany, '_too_many_failures 里不该 append（被拒的那次会把自己往后推）').not.toContain(
+      '.append(',
+    )
   })
 
   it('DESIGN.md 说的工具栏 Tooltip 枚数 = LogViewer 里真的传 standalone=false 的枚数', () => {
