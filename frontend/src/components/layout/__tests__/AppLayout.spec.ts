@@ -217,3 +217,28 @@ describe('AppLayout — 侧栏轨的悬停意图', () => {
     expect(rail(w).classes()).not.toContain('rail-open')
   })
 })
+
+describe('AppLayout — 外壳锁在一屏，滚动交给 main', () => {
+  // ── 侧栏底部的项本来就在视口外（2026-12-19 实测）────────────────────
+  //
+  // 外壳是 `min-h-dvh`：壳至少一屏，内容更长时它跟着长，于是整个**文档**
+  // 滚动 —— 侧栏也跟着长。而侧栏是 `absolute inset-y-0`，高度等于那个跟着
+  // 内容长的壳，于是底部的项（设置、语言）被推到视口之外：实测 900px 视口
+  // 下轨高 1214px，「设置」落在 y=1211，读者看不见也点不到，除非先滚动页面。
+  //
+  // 语言按钮只是让这件事变得明显（它必须天天点，而设置偶尔才点）。
+  //
+  // 这条守的是**结构**：外壳锁在一屏、main 自己滚。happy-dom 量不出布局，
+  // 所以这里断言的是那两条类名 —— 而它们正是那两条规则的载体。
+  it('外壳锁在视口内，main 自己滚', async () => {
+    const w = mountLayout()
+    await flushPromises()
+
+    const shell = w.find('div.h-dvh')
+    expect(shell.exists(), '外壳应当锁在一屏（h-dvh）').toBe(true)
+    expect(shell.classes()).toContain('overflow-hidden')
+
+    const main = w.find('main#main-content')
+    expect(main.classes()).toContain('overflow-y-auto')
+  })
+})

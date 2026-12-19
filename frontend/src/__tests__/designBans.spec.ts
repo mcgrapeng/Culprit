@@ -189,7 +189,31 @@ describe('DESIGN.md 的禁令：实现里真的零命中', () => {
     // 一律不许进界面。裸关键字 `serif` 是堆栈的兜底项，它只在字标与菜单那
     // 两条堆栈的末尾出现过（品牌脸用完之后的兜底），所以单独放行那两处。
     const generic = /(?<![-\w])serif(?![\w-])|Times New Roman|Georgia|Garamond|Palatino/
-    const found = hits(generic)
+
+    // 第三处放行：`:lang(zh) .font-menu` —— 中文界面里菜单整列走宋体的
+    // 那条规则。它的末尾也是 `serif` 兜底（宋体用完之后的最后一项），
+    // 和那两条堆栈同一性质：品牌/设计过的脸打头，通用衬线只在末尾兜底。
+    //
+    // 放行的是**那一条规则里、含 `serif` 的那一行**，不是整个 CSS 文件 ——
+    // 放行整个文件等于撤掉了禁令在 main.css 上的效力。
+    //
+    // 找法：先在 CSS 里定位那条规则的行号，再放行那一行里出现的 `serif`。
+    // （`hits` 是逐行匹配的，所以按整块正则过滤匹配不到 —— 规则跨了几行。）
+    const cssLines = codeOnly(css).split('\n')
+    const menuLangLine = cssLines.findIndex((l) => /:lang\(zh\)\s+\.font-menu\s*\{/.test(l))
+    expect(menuLangLine, 'main.css 里找不到「中文界面菜单走宋体」那条规则').toBeGreaterThan(-1)
+    const menuLangStackLine = cssLines.findIndex(
+      (l, i) => i > menuLangLine && /font-family:.*\bserif\b/.test(l),
+    )
+    expect(menuLangStackLine, '那条规则里没有 font-family 声明').toBeGreaterThan(-1)
+
+    const found = hits(generic).filter(
+      (h) =>
+        !(
+          h.startsWith('src/styles/main.css:') &&
+          Number(h.slice('src/styles/main.css:'.length).split(' ')[0]) === menuLangStackLine + 1
+        ),
+    )
     expect(found, `出现了通用衬线体：\n  ${found.join('\n  ')}`).toEqual([])
 
     // tailwind.config.js 也扫 —— 字体堆栈住在那里。往 `fontFamily.wordmark`
@@ -266,8 +290,13 @@ describe('DESIGN.md 的禁令：实现里真的零命中', () => {
   it('菜单字体只出现在侧栏那一处', () => {
     // Bodoni Moda 是**菜单**专用的脸：副 didone，字面有性格，但一副
     // display face 不该爬到日志舞台上去 —— 那里的字要能扫得动，不是要被
-    // 欣赏。所以它只许出现在两处：**声明**（`main.css` 的 @font-face）与
-    // **那一条堆栈**（`tailwind.config.js` 的 `font-menu`）。
+    // 欣赏。所以它只许出现在三处：**声明**（`main.css` 的 @font-face）、
+    // **那一条堆栈**（`tailwind.config.js` 的 `font-menu`），以及
+    // **按语言分支的那条规则**（`main.css` 里的 `:lang(zh) .font-menu`）。
+    //
+    // 第三处不是「又开了一个口子」：中文界面整列走宋体（一副脸），英文界面
+    // 走 didone。规则住在 CSS 里是因为它跟的是 `<html lang>` —— 和
+    // `:lang(zh) .label-caps` 用的是同一个开关。
     const menuFace = /Bodoni Moda/
     const allowed: Record<string, true> = {
       'src/styles/main.css': true,
@@ -279,14 +308,16 @@ describe('DESIGN.md 的禁令：实现里真的零命中', () => {
       `菜单字体只该在 @font-face 与 font-menu 堆栈里出现：\n  ${stray.join('\n  ')}`,
     ).toEqual([])
 
-    // `font-menu` 只许出现在侧栏那一个文件里 —— 同样按**文件**判。
+    // `font-menu` 只许出现在侧栏那一个文件和 CSS 那一条语言分支里 ——
+    // 同样按**文件**判。
     const menuFiles = new Set(hits(/font-menu/).map((h) => h.split(':')[0]))
     const menuSurfaces: Record<string, true> = {
       'src/components/layout/AppSidebar.vue': true,
+      'src/styles/main.css': true,
     }
     expect(
       [...menuFiles].sort(),
-      'font-menu 应当只用在 AppSidebar 一个文件上',
+      'font-menu 应当只用在 AppSidebar 与按语言分支的那条 CSS 规则上',
     ).toEqual(Object.keys(menuSurfaces).sort())
   })
 
