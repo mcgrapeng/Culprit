@@ -33,6 +33,7 @@ It runs on your own machine and reads the kubeconfig `kubectl` already uses, so 
 
 ## News
 
+- **[2026.12.20]** The login limiter now counts **failed** attempts instead of attempts: a normal sign-in costs nothing, one success clears the failures before it, and a refused attempt no longer pushes the lockout further out.
 - **[2026.12.20]** Signing out and signing back in no longer loses the cluster: the scope reloads, and it reloads for the person who just signed in rather than for whoever used the browser last.
 - **[2026.12.20]** A session now dies with everything it owns — its kubeconfig directory, its Kubernetes client pool entry, its cached reads. A second login revokes the first.
 - **[2026.12.18]** v3.2.8 fixes what a full click-through QA of 3.2.7 found: the command palette showed "No results found" next to real results, and six pages were missing from it.
@@ -260,6 +261,23 @@ Two rules follow from it, and both are enforced in the code:
 - **A cluster selection belongs to an identity, not to a browser.** The chosen cluster is stored per identity, so the next person to use the same browser does not inherit a cluster their own session cannot resolve. The identity is the one the authentication plugin asserted — a fact — not the name typed into the form.
 
 Logging out clears the scope too: the cluster list and namespaces on screen belong to the session that is ending, so they are wiped before the browser moves on. A selection that survives logout would leave the next reader with a cluster their session cannot open (409 on every page).
+
+### The login limiter counts failures, not attempts
+
+The limiter counts **failed** attempts, not attempts. That is the opposite of what it sounds like, so it is worth spelling out.
+
+It exists to slow down someone **guessing passwords**. A login that succeeds is not a guess, and charging it against the budget locked out readers who were simply using the product: the tenth legitimate sign-in in five minutes got a 429, and nothing about the deployment said why.
+
+What it does now:
+
+- **Ask before the attempt.** The request checks whether this IP is already over its budget; if so it is refused with a 429 without reaching the authentication plugin.
+- **Count only real failures.** A wrong password, or a plugin that raised, is what costs a slot.
+- **One success clears the slate.** Whatever failures came before it stop counting.
+- **A refused attempt does not count.** Otherwise every retry pushes the window out by another five minutes — that is not a rate limit, it is a permanent lockout.
+
+The numbers: ten **failed** attempts per client IP per five minutes; the eleventh attempt is refused.
+
+The limiter counts per client IP, so behind a reverse proxy set `TRUSTED_PROXY_IPS` to the proxy's address (see **Security** below). Otherwise every user shares one bucket and none of them ever reaches their own budget.
 
 ## Security
 
