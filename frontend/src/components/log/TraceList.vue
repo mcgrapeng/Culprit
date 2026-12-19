@@ -5,6 +5,7 @@
  */
 import { useI18n } from 'vue-i18n'
 import { traceIdColor, type TraceSummary } from '@/lib/traceList'
+import { currentLocale } from '@/lib/utils'
 
 defineProps<{ traces: readonly TraceSummary[] }>()
 const emit = defineEmits<{ select: [traceId: string] }>()
@@ -14,10 +15,18 @@ function shortId(id: string): string {
   return id.slice(0, 8)
 }
 
-/** 列表时间与面板时间列同一口径：本地时区。 */
+/**
+ * 列表时间与面板时间列同一口径：本地时区。
+ *
+ * locale 显式给出：`toLocaleTimeString()` 不带参数时跟的是**宿主**的语言，
+ * 不是读者选的那种 —— 界面是中文而时间列写成 12:09:00 AM 就是一处读者
+ * 看得见的错位；没有 locale 环境的机器上更糟（`und` 的 12 小时制）。
+ */
 function hhmm(ts: string): string {
   const d = new Date(ts)
-  return Number.isNaN(d.getTime()) ? ts : d.toLocaleTimeString()
+  return Number.isNaN(d.getTime())
+    ? ts
+    : d.toLocaleTimeString(currentLocale())
 }
 </script>
 
