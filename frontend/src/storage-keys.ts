@@ -59,8 +59,19 @@ export const STORAGE_KEYS = {
    */
   appAiExcerptLines: 'culprit:ai-excerpt-lines',
 
-  /** cluster store active cluster + namespace — survives reload */
-  appClusterSelection: 'culprit.selection.v2',
+  /**
+   * cluster store 的集群 + 命名空间选择 —— 跨刷新存活。
+   *
+   * **按身份分组**：`{ "<用户名>": { cluster, namespace } }`。集群选择是
+   * **身份**的属性，不是浏览器的属性 —— Alice 选的集群在 Bob 的会话里根本
+   * 不存在（他的 kubeconfig 里没有那个 context），留着它，Bob 的每个请求
+   * 都 409。所以这份记录必须知道它属于谁。
+   *
+   * v3 换了形状（v2 是扁平的 `{cluster, namespace}`，没有归属）。v2 的
+   * 记录读不出来、也就认不了 —— 一份不知道属于谁的选择，正是要避免的那
+   * 件事。升级后的第一次登录会回到默认集群，之后按人记住。
+   */
+  appClusterSelection: 'culprit.selection.v3',
 
   /** UI locale ('zh-CN' | 'en-US') — survives reload, user-controlled */
   appLocale: 'culprit.locale',

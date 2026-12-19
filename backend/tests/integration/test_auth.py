@@ -6,6 +6,7 @@ unavailable), rate limiting, and `require_auth` policy.
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Mapping
 
@@ -593,3 +594,193 @@ def test_a_cookie_naming_the_dev_session_does_not_authenticate(
 
     r = client.get("/api/v1/clusters")
     assert r.status_code == 401, r.text
+
+
+# ── A second login replaces the first session ─────────────────────────────
+def test_a_second_login_revokes_the_previous_session(fake_plugin, monkeypatch):
+    """登出之后再登录：旧会话必须**真的**死掉。
+
+    浏览器重新登录时会带上**上一个会话的 cookie**。新 cookie 落地之后，
+    旧 cookie 在浏览器里就没了 —— 但旧会话本身还活着：它的 kubeconfig
+    还在磁盘上，它的缓存读还是热的，它会活到 TTL（12 小时）才被回收。
+
+    也就是说：一个浏览器上可能同时挂着两个**活的**会话。这不是理论上的
+    洁癖问题 —— 读者登出之后「重新登录」，如果旧会话还活着，那么下一次
+    谁用这台机器就继承了它。
+
+    所以新登录成功之后，前一个会话必须被撤销。
+    """
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+
+    from fastapi.testclient import TestClient
+    from app.infrastructure.auth import session as session_store
+    from app.main import app
+
+    client = TestClient(app)
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+    first_token = client.cookies.get(session_store.COOKIE_NAME)
+    assert first_token is not None
+    assert session_store.get_session(first_token) is not None
+
+    # Log in again — the browser still carries the first cookie.
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+    second_token = client.cookies.get(session_store.COOKIE_NAME)
+    assert second_token is not None
+    assert second_token != first_token
+
+    # The old session is gone server-side, not just unreachable from the
+    # browser: it would otherwise hold a live kubeconfig on disk until its
+    # 12-hour TTL.
+    assert session_store.get_session(first_token) is None
+    # The new one is alive.
+    assert session_store.get_session(second_token) is not None
+
+
+def test_a_failed_login_does_not_take_the_working_session_down(fake_plugin, monkeypatch):
+    """失败的登录不能把**正在用**的会话一起弄掉。
+
+    顺序很重要：旧会话是在新登录**成功之后**才撤销的。反过来的话，一次
+    打错的密码就会把读者正在用的会话也打死 —— 他明明没做错什么。
+    """
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+
+    from fastapi.testclient import TestClient
+    from app.infrastructure.auth import session as session_store
+    from app.main import app
+
+    client = TestClient(app)
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+    first_token = client.cookies.get(session_store.COOKIE_NAME)
+
+    # A failed attempt, carrying the same cookie.
+    fake_plugin._raise = AuthError("invalid_credentials", "凭据不对")
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "wrong"}},
+    )
+    assert r.status_code == 401, r.text
+
+    # The working session survived.
+    assert session_store.get_session(first_token) is not None
+    s = client.get("/api/v1/auth/status").json()
+    assert s["client_session"] is True
+
+
+def test_logout_invalidates_the_session_scope(fake_plugin, monkeypatch):
+    """登出必须把这个会话的**缓存读**一起丢掉。
+
+    缓存键里带着会话 token（`<scope>|<cluster>|…`）。会话没了而缓存还留着，
+    那个槽就一直占着，装着上一个人的 Pod 名字，直到 TTL 到期。
+
+    会话的死法是 `revoke_session` —— 撤销会触发注册的清理钩子，钩子把
+    这个会话的 scope 从 TTL 缓存里摘掉（`main._release_session_resources`）。
+    这条测试钉的是**行为**（登出之后缓存没了），不是某一行代码的位置。
+    """
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+
+    from fastapi.testclient import TestClient
+    from app.application.use_cases import pods as pods_uc
+    from app.infrastructure.auth import session as session_store
+    from app.main import app
+
+    client = TestClient(app)
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+    token = client.cookies.get(session_store.COOKIE_NAME)
+    assert token is not None
+
+    # Something cached under this session's scope. The key is the one the
+    # pods use case builds: `<scope>|<cluster>|<namespace>|<search>|<labels>`.
+    key = pods_uc._list_key(token, "ctx-a", None, None, None)
+    cache = pods_uc._cache_for(key)
+    cache._value = ["a secret pod"]
+    cache._expires_at = time.monotonic() + 300
+
+    r = client.post("/api/v1/auth/logout")
+    assert r.status_code == 200
+    assert r.json() == {"ok": True}
+
+    # The snapshot is gone: the next person on this browser cannot read it.
+    assert pods_uc._cache_for(key)._value is None
+
+
+def test_a_second_login_invalidates_the_previous_session_scope(fake_plugin, monkeypatch):
+    """换会话时，旧会话的缓存读也要丢掉 —— 理由同上。
+
+    旧会话没了，但它的缓存还热着；而新会话的 scope 是**另一个** token，
+    所以那份缓存不会被误读 —— 它只是**留在内存里**，直到 TTL 到期。
+    缓存里是别人的 Pod 名字。
+    """
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+
+    from fastapi.testclient import TestClient
+    from app.application.use_cases import pods as pods_uc
+    from app.infrastructure.auth import session as session_store
+    from app.main import app
+
+    client = TestClient(app)
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+    first_token = client.cookies.get(session_store.COOKIE_NAME)
+    assert first_token is not None
+    key = pods_uc._list_key(first_token, "ctx-a", None, None, None)
+    cache = pods_uc._cache_for(key)
+    cache._value = ["a secret pod"]
+    cache._expires_at = time.monotonic() + 300
+
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "bob", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+
+    assert pods_uc._cache_for(key)._value is None
+
+
+def test_login_reports_who_the_session_belongs_to(fake_plugin, monkeypatch):
+    """登录响应带**身份** —— 插件认出来的那个，不是输入框里那个。
+
+    前端把集群选择按身份分组：Alice 选的集群在 Bob 的会话里根本不存在
+    （他的 kubeconfig 里没有那个 context），留着它，Bob 的每个请求都 409。
+    所以「这次登录属于谁」必须是**事实**（插件的判断），而不是读者在
+    输入框里的**声明** —— 否则一个人可以领走别人的选择。
+    """
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["username"] == "alice"
+
+    # And the status endpoint agrees — it is the server's own record.
+    s = client.get("/api/v1/auth/status").json()
+    assert s["session"] == {"username": "alice"}

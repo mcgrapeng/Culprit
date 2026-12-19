@@ -38,6 +38,13 @@ class LoginOut(BaseModel):
     # proceeding would silently show the server's own admin cluster to a user
     # who believes they are looking at their own.
     clusters_error: str | None = None
+    # Who this session belongs to.
+    #
+    # The frontend keys its saved cluster selection on this: a cluster choice
+    # is a property of the IDENTITY, not of the browser. Without it, the next
+    # person to use the same browser inherits a cluster their session cannot
+    # resolve (409 on every page).
+    username: str | None = None
 
 
 class ClusterSelectIn(BaseModel):

@@ -200,6 +200,25 @@ async def post_login(payload: LoginIn, request: Request, response: Response) -> 
         log.warning("auth.login.failed", code=e.code, ip=ip)
         raise _http_for_auth_error(e) from None
 
+    # A browser that logs in again still holds the PREVIOUS session's cookie.
+    # Two live sessions for one browser is the state this endpoint has to
+    # refuse: the cookie issued below replaces the old cookie in the browser,
+    # so the old session becomes unreachable but is NOT gone — it would live
+    # until its TTL (12h) with a live kubeconfig on disk.
+    #
+    # `revoke_session` is what kills it, and that also takes its cached reads
+    # with it: the eviction hook drops the session's scope from the TTL cache
+    # (see `main._release_session_resources`). Without that, the old user's
+    # Pod names would sit in memory until their TTL expired.
+    #
+    # Revoked AFTER the new login succeeded: a failed attempt must not take
+    # the working session down with it.
+    previous_token = request.cookies.get(session_store.COOKIE_NAME)
+    previous = session_store.get_session(previous_token)
+    if previous is not None and previous.token != session_store.DEV_TOKEN:
+        session_store.revoke_session(previous.token)
+        log.info("auth.login.replaced_session")
+
     # Successful login: carry any extra fields the plugin computed
     # (e.g. proxy for Teleport) by replacing the bootstrap identity.
     sess.identity = identity  # type: ignore[misc]
@@ -221,6 +240,7 @@ async def post_login(payload: LoginIn, request: Request, response: Response) -> 
         kube_clusters=kube_clusters,
         message="ok",
         clusters_error=clusters_error,
+        username=identity.username,
     )
 
 

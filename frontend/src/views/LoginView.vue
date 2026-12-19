@@ -78,7 +78,15 @@ function clearForm() {
   cluster.value = ''
 }
 
-function redirectAfterLogin() {
+/**
+ * 登录之后进入应用。
+ *
+ * **范围要先载入，再跳转。** 顺序反了的话，读者看到的是一屏空：顶栏的
+ * 集群选择器是空的，Pod 数是 0 —— 而 0 是关于集群的一句**假事实**
+ * （集群里明明有 Pod）。这正是「登出后再登录，集群信息丢失」那件事的
+ * 同一形状：范围没被重新载入，而页面已经跳过去了。
+ */
+async function redirectAfterLogin() {
   // `next` is attacker-controlled (it comes from the URL). Only a same-origin
   // absolute path is allowed: a protocol-relative "//evil.com" survives
   // vue-router's resolver and pushState sends the browser to that origin,
@@ -89,7 +97,32 @@ function redirectAfterLogin() {
   // lean on the throw.
   const raw = route.query.next
   const next = typeof raw === 'string' && /^\/(?![/\\])/.test(raw) ? raw : '/dashboard'
-  router.replace(next)
+  await auth.loadScope()
+  await router.replace(next)
+}
+
+/**
+ * 重新登录：先把上一个会话**彻底**撤掉，再让读者重新填凭据。
+ *
+ * `await` 是必须的：登出请求还在路上的时候，读者填完凭据点了登录，
+ * 新 cookie 先落地，然后迟到的登出响应把它删掉 —— 登录「成功」了，
+ * 下一个请求却是 401。
+ */
+async function relogin() {
+  await auth.logout()
+  clearForm()
+}
+
+/**
+ * 开放模式：没有凭据可填，直接进去。
+ *
+ * 范围照样要载入 —— 开放模式的归属是 'open'，而范围是**这个浏览器**的
+ * 那一份。跳过去之前先把它拉下来，读者进去就能看到集群，而不是一个空的
+ * 下拉框。
+ */
+async function enterOpenMode() {
+  await auth.loadScope()
+  await router.push('/dashboard')
 }
 
 async function submitAuth() {
@@ -114,14 +147,14 @@ async function submitAuth() {
   if (r.kube_clusters.length === 0) {
     // Token plugin or Teleport genuinely returning zero clusters — straight in.
     clearForm()
-    redirectAfterLogin()
+    await redirectAfterLogin()
     return
   }
   if (r.kube_clusters.length === 1) {
     const ok = await auth.chooseCluster(r.kube_clusters[0])
     if (ok) {
       clearForm()
-      redirectAfterLogin()
+      await redirectAfterLogin()
     }
   }
   // else: render the cluster-picker form (v-if on availableClusters.length > 1)
@@ -132,7 +165,7 @@ async function submitPick() {
   const ok = await auth.chooseCluster(cluster.value.trim())
   if (ok) {
     clearForm()
-    redirectAfterLogin()
+    await redirectAfterLogin()
   }
 }
 
@@ -143,14 +176,14 @@ async function onRetryClusters() {
   if (!ok) return
   if (availableClusters.value.length === 0) {
     clearForm()
-    redirectAfterLogin()
+    await redirectAfterLogin()
     return
   }
   if (availableClusters.value.length === 1) {
     const picked = await auth.chooseCluster(availableClusters.value[0])
     if (picked) {
       clearForm()
-      redirectAfterLogin()
+      await redirectAfterLogin()
     }
   }
   // else: the picker renders on the next tick.
@@ -187,7 +220,7 @@ async function onRetryClusters() {
              reader straight in. -->
         <div v-if="openDeployment" class="space-y-3">
           <p class="text-base text-muted-foreground">{{ t('login.openHint') }}</p>
-          <Button class="w-full" @click="router.push('/dashboard')">
+          <Button class="w-full" @click="enterOpenMode">
             {{ t('login.openEnter') }}
             <LogIn :size="14" class="ml-1.5" />
           </Button>
@@ -377,7 +410,7 @@ async function onRetryClusters() {
             type="button"
             class="text-xs text-muted-foreground hover:text-foreground"
             :disabled="auth.busy"
-            @click="auth.logout(); clearForm()"
+            @click="relogin"
           >
             {{ t('login.relogin') }}
           </button>
