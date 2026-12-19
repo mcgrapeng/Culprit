@@ -24,7 +24,16 @@ export function setLocaleGetter(getter: () => string): void {
   localeGetter = getter
 }
 
-function currentLocale(): string {
+/**
+ * The active locale, as a BCP-47 tag.
+ *
+ * Every formatter that renders for the reader goes through here: an
+ * `Intl` formatter left on `undefined` follows the HOST's locale, which is
+ * not the language the reader chose — and on a machine with no locale
+ * configured it degrades to `und`, where `Intl` gives `12 9` for a date and
+ * `21320` for a count.
+ */
+export function currentLocale(): string {
   return localeGetter()
 }
 

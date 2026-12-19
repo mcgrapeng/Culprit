@@ -893,7 +893,7 @@ function searchByName() {
           :key="restartKey"
           class="font-medium tabular-nums"
           :class="[restartTone(pod.restart_count), restartKey > 0 && 'animate-value-in']"
-        >{{ pod.restart_count.toLocaleString() }}</span>
+        >{{ formatNumber(pod.restart_count) }}</span>
       </div>
       <div class="flex items-baseline gap-1.5">
         <span class="text-muted-foreground">{{ t('pod.metaAge') }}</span>

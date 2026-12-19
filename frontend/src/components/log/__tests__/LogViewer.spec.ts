@@ -385,6 +385,45 @@ describe('LogViewer', () => {
     wrapper.unmount()
   })
 
+  it('日期分隔条跟着界面的语言走 —— 不是宿主环境报的语言', () => {
+    // 分隔条上的日期是**界面的一部分**：界面是中文，分隔条就该写
+    // 「12月9日」。以前这里用的是 `Intl.DateTimeFormat(undefined, …)` ——
+    // `undefined` 是「宿主环境报什么就用什么」，跟读者选的语言无关。
+    //
+    // 而没有 locale 环境的机器（CI 容器、`LANG` 没设的终端）上，`undefined`
+    // 会退化成 `und`，`Intl` 于是给出 `12 9` —— 没有月、没有日，读起来
+    // 就是两个数字。这条断言在那种机器上才失败，所以它平时是红的。
+    const mk = (ts: string, content: string): LogLineOut => ({
+      timestamp: ts, severity: 'info', container: 'main', content,
+    })
+    const lines = [
+      mk('2026-12-09T10:00:00Z', 'yesterday one'),
+      mk('2026-12-11T10:00:00Z', 'today one'),
+    ]
+    const mountIn = (loc: 'zh-CN' | 'en-US') => {
+      i18n.global.locale.value = loc
+      return mount(LogViewer, {
+        props: { lines, unreadCount: 0 },
+        global: { plugins: [i18n] },
+      })
+    }
+
+    const zh = mountIn('zh-CN')
+    const zhLabels = zh.findAll('.log-date-separator').map((s) => s.text())
+    // 最新的在前，所以分隔条也是倒着来的：12月11日在前，12月9日在后。
+    expect(zhLabels.join(' ')).toMatch(/12\s*月\s*9\s*日/)
+    expect(zhLabels.join(' ')).toMatch(/12\s*月\s*11\s*日/)
+    zh.unmount()
+
+    const en = mountIn('en-US')
+    const enLabels = en.findAll('.log-date-separator').map((s) => s.text())
+    expect(enLabels.join(' ')).toMatch(/December\s+9/)
+    expect(enLabels.join(' ')).toMatch(/December\s+11/)
+    en.unmount()
+
+    i18n.global.locale.value = 'zh-CN'
+  })
+
   it('只有一天时不插日期分隔条 —— 没人需要的横线不占高度', () => {
     const wrapper = mount(LogViewer, {
       props: {
