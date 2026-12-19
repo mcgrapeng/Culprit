@@ -280,6 +280,23 @@ const isActive = (path: string) =>
         偏好（主题 + 语言）只在抽屉里渲染：轨态 52px 塞不下（主题切换本身
         78px），而设置页里有同一组控件 —— 轨态去设置页改主题。
       -->
+      <!--
+        轨态的语言按钮 —— 唯一在轨里渲染的偏好控件。
+
+        主题没进轨是因为换主题是**偶尔**的事，而语言是**每天**的事：中文
+        工程师读英文界面，或者反过来，一列标签一半看得懂一半看不懂，
+        每翻一次页面都要在脑子里翻译一遍。把这个开关放进设置页（要退出
+        导航、往下翻、找到它）等于把它藏起来。
+
+        一枚图标就够（轨态 40px 命中区），图标上写当前这一门（中文 / EN）
+        —— 按钮本身就是状态，不需要展开就知道现在读的是哪种语言。点它
+        切到另一门。
+      -->
+      <LocaleSwitcher
+        v-if="props.collapsed"
+        :collapsed="true"
+        class="justify-center size-10 mx-auto rail-hover:w-full rail-hover:justify-start rail-hover:px-2.5 rail-hover:mx-0 rail-hover:h-8 touch-target"
+      />
       <router-link
         to="/settings"
         :class="cn(
