@@ -174,7 +174,7 @@ test('Pods table renders rows and pagination controls respond', async ({ page })
   await installApiMocks(page)
   await page.goto('/pods', { waitUntil: 'networkidle' })
 
-  await expect(pageTitle(page)).toContainText('Pod')
+  await expect(pageTitle(page)).toContainText('容器组')
 
   // Fixture has 2 pods — both must appear in the table.
   await expect(page.getByText('webapp-001').first()).toBeVisible()
@@ -262,15 +262,22 @@ test('⌘K opens the command palette and navigates via a result', async ({ page 
   const cmdkInput = page.getByPlaceholder('输入命令、页面或操作…')
   await expect(cmdkInput).toBeVisible({ timeout: 3_000 })
 
-  // The palette shows nav items. Filter for "Pods".
+  // The palette shows nav items. Filter for the pods entry.
+  //
+  // 搜索词用「Pod」：面板的可搜索值是 `label + path + keywords`，而
+  // keywords 里有 'pod' —— 所以中文界面里搜英文也搜得到（这正是
+  // keywords 存在的理由：读者脑子里的名字是 Pod）。
+  //
+  // 而**显示**的标签跟着界面语言走，中文界面里是「容器组」—— 所以断言
+  // 显示的是中文标签。搜得到 ≠ 显示成什么，两件事。
   await cmdkInput.fill('Pod')
-  await expect(page.getByRole('option', { name: /Pod/ }).first()).toBeVisible()
+  await expect(page.getByRole('option', { name: /容器组/ }).first()).toBeVisible()
 
   // Press Enter to select the highlighted item → navigate to /pods.
   // Match on pathname so `/login?next=/pods` can't false-positive.
   await cmdkInput.press('Enter')
   await expect(page).toHaveURL((url) => url.pathname === '/pods')
-  await expect(pageTitle(page)).toContainText('Pod')
+  await expect(pageTitle(page)).toContainText('容器组')
 
   // Open the palette again to dismiss — Escape closes.
   await page.keyboard.press('Meta+K')
@@ -317,7 +324,8 @@ test('AI page lists providers and opens the add-provider dialog', async ({ page 
 // ─────────────────────────────────────────────────────────────────────────
 const routes = [
   { path: '/',             title: /总览|demo-cluster/ },
-  { path: '/pods',         title: /^Pod$/ },
+  // 标题跟侧栏同一套叫法（容器组 / 服务）—— 一个资源只有一个名字。
+  { path: '/pods',         title: /^容器组$/ },
   { path: '/pods/default/webapp-001', title: /webapp-001/ },
   { path: '/nodes',        title: /^节点$/ },
   { path: '/events',       title: /^事件$/ },

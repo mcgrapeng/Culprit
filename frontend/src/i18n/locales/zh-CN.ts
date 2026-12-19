@@ -1187,10 +1187,13 @@ export default {
   route: {
     login: '登录',
     dashboard: '总览',
-    pods: 'Pod',
-    podDetail: 'Pod 详情',
+    // 页面标题跟侧栏同一套叫法 —— 一个词在一个产品里只能有一个名字。
+    // 侧栏已经全译（容器组 / 服务），这里也译：标题和导航说的是同一个
+    // 东西，读者不该在「容器组」和「Pod」之间做一次翻译。
+    pods: '容器组',
+    podDetail: '容器组详情',
     nodes: '节点',
-    services: 'Service',
+    services: '服务',
     workloads: '工作负载',
     access: '入口与容量',
     checks: '检查器',

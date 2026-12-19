@@ -333,8 +333,9 @@ test.describe('下拉框与菜单的实际点击（真实集群）', () => {
     const drawer = page.locator('[role="dialog"]').first()
     await expect(drawer).toBeVisible()
 
-    // 每一项都要在。
-    for (const label of ['总览', 'Pod', '节点', '事件']) {
+    // 每一项都要在。中文界面的侧栏是全译的（容器组 / 服务），所以这里
+    // 找的是中文标签 —— 界面语言换了，标签也跟着换。
+    for (const label of ['总览', '容器组', '节点', '事件']) {
       await expect(drawer.locator('a, button').filter({ hasText: label }).first(), `抽屉里应当有「${label}」`).toBeVisible()
     }
 

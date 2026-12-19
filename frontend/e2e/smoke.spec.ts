@@ -17,17 +17,19 @@ import { installApiMocks } from './_fixtures'
 /**
  * Per-page expected title regex. Matches the first `.page-title` or `h1`.
  * - Dashboard renders `cluster.activeCluster` (defaults to '总览' when empty).
- * - Page titles are Chinese since round 3 (Pod / 节点 / 事件).
+ * - Page titles are Chinese since round 3 (容器组 / 节点 / 事件) — and since
+ *   the sidebar's terminology was unified, the titles follow the sidebar:
+ *   one resource, one name (容器组 / 服务), not "Pod" / "Service".
  * - LoginView uses a plain `<h1>` (no PageHeader) — title text is "Culprit".
  */
 const pages = [
   { path: '/', name: '总览', expectTitle: /demo-cluster|总览/ },
-  { path: '/pods', name: 'Pod', expectTitle: /^Pod$/ },
-  { path: '/pods/default/webapp-001', name: 'Pod 详情', expectTitle: /webapp-001/ },
+  { path: '/pods', name: '容器组', expectTitle: /^容器组$/ },
+  { path: '/pods/default/webapp-001', name: '容器组详情', expectTitle: /webapp-001/ },
   { path: '/nodes', name: '节点', expectTitle: /^节点$/ },
-  // 2026-12 补的四个只读页：Service、工作负载、入口与容量、检查器。
+  // 2026-12 补的四个只读页：服务、工作负载、入口与容量、检查器。
   // 它们各在不同的 API 组上读，路由/权限/渲染任一处坏了这里都红。
-  { path: '/services', name: 'Service', expectTitle: /^Service$/ },
+  { path: '/services', name: '服务', expectTitle: /^服务$/ },
   { path: '/workloads', name: '工作负载', expectTitle: /^工作负载$/ },
   { path: '/access', name: '入口与容量', expectTitle: /^入口与容量$/ },
   { path: '/checks', name: '检查器', expectTitle: /^检查器$/ },

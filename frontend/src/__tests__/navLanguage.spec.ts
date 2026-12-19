@@ -163,6 +163,39 @@ describe('界面语言跟着界面走', () => {
     expect(Object.keys(zhNav).sort()).toEqual(Object.keys(enNav).sort())
   })
 
+  it('页面标题跟侧栏同一套叫法 —— 一个资源只有一个名字', () => {
+    // 这一条是 CI 教会的：改了侧栏的叫法，页面标题还留着旧的（Pod /
+    // Service），于是 e2e 里「标题应当是 Pod」直接红。
+    //
+    // 一个词在一个产品里只能有一个名字 —— 侧栏说「容器组」，标题说「Pod」，
+    // 读者就得在两个名字之间做一次翻译。
+    const zhRoute = (zhMessages.route ?? {}) as Record<string, string>
+    const enRoute = (enMessages.route ?? {}) as Record<string, string>
+
+    for (const key of Object.keys(zhRoute)) {
+      if (key === 'login' || key === 'podDetail') continue
+      expect(
+        zhRoute[key],
+        `zh-CN 的 route.${key} = 「${zhRoute[key]}」跟侧栏的叫法不一样 —— ` +
+          '页面标题和导航说的是同一个东西，读者不该在两个名字之间翻译一次',
+      ).toBe(zhValue(`nav.${key}`))
+    }
+
+    // 英文那边同理：标题也得是资源名，不能一半 Ingress 一半 What changed。
+    const NOT_A_NOUN = /^(What|How|Why|When|Current|Latest|Recent)\b/
+    for (const key of Object.keys(enRoute)) {
+      if (key === 'login' || key === 'podDetail') continue
+      expect(
+        NOT_A_NOUN.test(enRoute[key]),
+        `en-US 的 route.${key} = 「${enRoute[key]}」是一句描述，不是资源名`,
+      ).toBe(false)
+      expect(
+        enRoute[key].includes('&'),
+        `en-US 的 route.${key} = 「${enRoute[key]}」是复合词 —— 一个标签指向一个目的地`,
+      ).toBe(false)
+    }
+  })
+
   it('main.css 的语言分支规则存在，且跟的是 html lang', () => {
     // `<html lang>` 由 router/index.ts 跟着界面语言写，而菜单字体规则跟的
     // 是同一个开关 —— 两处用同一个开关，语言切换时字体才跟着切。

@@ -1178,14 +1178,17 @@ export default {
   route: {
     login: 'Sign in',
     dashboard: 'Overview',
+    // Page titles use the same names as the sidebar — one resource, one
+    // name. The sidebar is now uniformly the resource it points at, so the
+    // titles follow: Ingress & Storage / What changed are gone here too.
     pods: 'Pods',
     podDetail: 'Pod detail',
     nodes: 'Nodes',
     services: 'Services',
     workloads: 'Workloads',
-    access: 'Ingress & Storage',
+    access: 'Ingress',
     checks: 'Checks',
-    timeline: 'What changed',
+    timeline: 'Changes',
     aggregatedLogs: 'Aggregated logs',
     events: 'Events',
     favorites: 'Favorites',

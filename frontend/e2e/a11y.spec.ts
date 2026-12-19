@@ -21,14 +21,14 @@ import { installApiMocks } from './_fixtures'
 
 const pages = [
   { path: '/', name: '总览' },
-  { path: '/pods', name: 'Pod' },
+  { path: '/pods', name: '容器组' },
   { path: '/nodes', name: '节点' },
   { path: '/events', name: '事件' },
   { path: '/ai', name: 'AI 模型' },
   { path: '/login', name: '登录' },
-  // Pod detail hosts the LogViewer (v-html ANSI spans, dense rows) — the
+  // 容器组详情 hosts the LogViewer (v-html ANSI spans, dense rows) — the
   // layer where the warn-yellow 2.94:1 contrast bug lived undetected.
-  { path: '/pods/default/webapp-001', name: 'Pod 详情' },
+  { path: '/pods/default/webapp-001', name: '容器组详情' },
 ] as const
 
 /**
