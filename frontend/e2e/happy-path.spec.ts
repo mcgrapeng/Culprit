@@ -33,7 +33,7 @@ test('navigate to Pods → Pod detail → log history loads', async ({ page }) =
     })
 
     await page.goto('/pods')
-    await expect(page.locator('h1').first()).toContainText('Pod')
+    await expect(page.locator('h1').first()).toContainText('容器组')
 
     const webappLink = page.getByRole('link', { name: '查看 webapp-001 详情' })
     await expect(webappLink).toBeVisible()

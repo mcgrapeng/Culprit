@@ -256,7 +256,24 @@ useKeyboardShortcuts(() => [
   <!-- sidebar-nav 只在桌面侧栏渲染（移动端是抽屉），别留死锚点 -->
   <a v-if="!isMobile" class="skip-link" href="#sidebar-nav">{{ t('nav.skipToNav') }}</a>
 
-  <div class="min-h-dvh bg-background flex flex-col">
+  <!--
+    ponytail: 外壳**占满视口且不滚动**，滚动的是 main。
+
+    原来是 `min-h-dvh`：壳至少一屏，但页面内容更长时它跟着长，于是整个
+    文档滚动 —— 侧栏也跟着长。而侧栏是 `absolute inset-y-0`，它的高度等于
+    那个跟着内容长的壳，于是侧栏底部的项（设置、语言）被推到**视口之外**：
+    实测 900px 视口下轨高 1214px，「设置」落在 y=1211，读者看不见也点不到，
+    除非先滚动页面。
+
+    改成 `h-dvh` + `overflow-hidden`：壳锁在一屏，滚动交给 `main`
+    （它已经是 `overflow-x-auto`，加 `overflow-y-auto` 就是两个方向都自己滚）。
+    于是侧栏恒等于视口高，底部的项永远在视口内。
+
+    这不是为了塞下语言按钮才改的 —— 那是症状。**底部的项本来就在视口外**：
+    轨高 1214px、视口 900px，「设置」在 y=1211。语言按钮只是让这件事
+    变得明显（它必须天天点，而设置偶尔才点）。
+  -->
+  <div class="h-dvh overflow-hidden bg-background flex flex-col">
     <!-- ponytail: 边框从 <header> 挪进 AppHeader 自己的 sticky 根节点 ——
          否则两层 border-b 叠出 2px 分隔线，而且外层那条会随页面滚走，
          顶栏固定后底部就没有线了。 -->
@@ -298,10 +315,21 @@ useKeyboardShortcuts(() => [
         </nav>
       </aside>
 
+      <!--
+        ponytail: main 自己滚（两个方向都是），壳不滚。
+
+        壳锁在一屏（`h-dvh overflow-hidden`）之后，滚动必须落在 main 身上 ——
+        否则内容超出视口时会被壳的 `overflow-hidden` 裁掉，读者看到的是
+        「下面还有内容，但滚不到」。
+
+        `overflow-x-auto` 是原有的：日志行很长，要能横向看。它和
+        `overflow-y-auto` 是两个独立的轴，Tailwind 的两个工具类各管一个，
+        不冲突。
+      -->
       <main
         id="main-content"
         ref="mainEl"
-        class="flex-1 min-w-0 overflow-x-auto focus:outline-none"
+        class="flex-1 min-w-0 overflow-x-auto overflow-y-auto focus:outline-none"
         tabindex="-1"
       >
         <!--

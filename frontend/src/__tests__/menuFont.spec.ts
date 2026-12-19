@@ -52,6 +52,27 @@ describe('菜单字体只有一副：侧栏标签用的就是那一副 didone', 
     }
   })
 
+  it('菜单字体跟着界面语言走 —— 一列标签只有一副脸', () => {
+    // 这副 didone 是拉丁字体，0 个 CJK 字形。而菜单里中英混排是常态，
+    // 于是中文落到宋体回落、拉丁留在 didone —— 一列里两副脸，而 didone 的
+    // 拉丁字形和宋体的中文差得最远，所以夹在中间的那两个英文最扎眼。
+    //
+    // 所以中文界面整列走宋体（`:lang(zh) .font-menu`），英文界面走 didone
+    // （Tailwind 的 `font-menu` 默认值）。规则跟的是 `<html lang>` ——
+    // 和 `:lang(zh) .label-caps` 用的是同一个开关。
+    expect(css, 'main.css 里没有按语言分支的菜单字体规则').toMatch(
+      /:lang\(zh\)\s+\.font-menu\s*\{[^}]*font-family:[^}]*Songti SC/,
+    )
+    // 宋体那条的**末尾**是通用衬线兜底 —— 和那两条 Tailwind 堆栈同一性质。
+    const zhRule = css.match(/:lang\(zh\)\s+\.font-menu\s*\{([^}]*)\}/)![1]
+    expect(zhRule.trim().endsWith('serif;'), '中文菜单堆栈的末项应当是通用衬线兜底').toBe(true)
+    // 英文那一副不用再写一条 `:lang(en)` —— Tailwind 默认值就是它，
+    // 中文那条特异性更高，只在中文时压过它。
+    expect(css, '不该有 :lang(en) 那条规则 —— 默认值已经是 didone').not.toMatch(
+      /:lang\(en\)\s+\.font-menu/,
+    )
+  })
+
   it('应用自托管的那份 woff2 就是生成器指定的那张脸', () => {
     // 生成器里菜单用的那份原字体。
     const fontMatch = generator.match(/^MENU_FONT = BRAND_FONTS \/ "(.+)"$/m)

@@ -1142,11 +1142,19 @@ export default {
     // ponytail: 中文界面里不夹英文。
     //
     // 「总览 / Pods / Nodes / Events / 收藏夹」—— 三个英文夹在两个中文
-    // 中间，读起来像翻译没做完。规则定成：Kubernetes 的资源名保留原样
-    // （Pod 是专有名词，中文工程师也说 Pod），其余一律中文。
-    pods: 'Pod',
+    // 中间，读起来像翻译没做完。
+    //
+    // 规则定成：**一律中文**（Kubernetes 官方的中文文档也这么叫：Pod 是
+    // 「容器组」，Service 是「服务」）。原来留了 Pod / Service 原样，是个
+    // 折中 —— 但那个折中的代价是排版上的：菜单的字体是一副只含拉丁字形的
+    // didone，中文落到宋体回落。于是同一列里，「容器组」是宋体、「Pod」是
+    // didone —— 两副脸。而 didone 的拉丁字形和宋体的中文差得最远，所以
+    // 夹在中间的那两个英文反而最扎眼。
+    //
+    // 全译之后，一列标签同一种文字、同一副脸，这才叫「统一」。
+    pods: '容器组',
     nodes: '节点',
-    services: 'Service',
+    services: '服务',
     workloads: '工作负载',
     access: '入口与容量',
     checks: '检查器',
@@ -1158,6 +1166,9 @@ export default {
     settings: '设置',
     main: '主导航',
     tagline: '集群驾驶舱',
+    // 侧栏轨态里那枚语言按钮的名字。它是**动作**（点了切到另一门语言），
+    // 不是一组选项 —— 所以名字是「语言」而不是「语言选择器」。
+    language: '语言',
     skipToContent: '跳到主内容',
     skipToNav: '跳到导航',
     openMenu: '打开菜单',
@@ -1176,10 +1187,13 @@ export default {
   route: {
     login: '登录',
     dashboard: '总览',
-    pods: 'Pod',
-    podDetail: 'Pod 详情',
+    // 页面标题跟侧栏同一套叫法 —— 一个词在一个产品里只能有一个名字。
+    // 侧栏已经全译（容器组 / 服务），这里也译：标题和导航说的是同一个
+    // 东西，读者不该在「容器组」和「Pod」之间做一次翻译。
+    pods: '容器组',
+    podDetail: '容器组详情',
     nodes: '节点',
-    services: 'Service',
+    services: '服务',
     workloads: '工作负载',
     access: '入口与容量',
     checks: '检查器',

@@ -1133,13 +1133,18 @@ export default {
   },
   nav: {
     dashboard: 'Overview',
+    // One naming logic down the whole list: the resource it points at.
+    // It was Overview / Pods / Nodes / Services / Workloads / Ingress &
+    // Storage / Checks / What changed — three schemes in one menu (plural
+    // resource names, a two-resource compound, and a plain-English
+    // description), so no two labels were related the same way.
     pods: 'Pods',
     nodes: 'Nodes',
     services: 'Services',
     workloads: 'Workloads',
-    access: 'Ingress & Storage',
+    access: 'Ingress',
     checks: 'Checks',
-    timeline: 'What changed',
+    timeline: 'Changes',
     aggregatedLogs: 'Aggregated logs',
     events: 'Events',
     favorites: 'Favorites',
@@ -1147,6 +1152,10 @@ export default {
     settings: 'Settings',
     main: 'Main navigation',
     tagline: 'Cluster Cockpit',
+    // The rail's language button. It is an *action* (switch to the other
+    // language), not a group of options — so it is named "Language", not
+    // "Language selector".
+    language: 'Language',
     skipToContent: 'Skip to main content',
     skipToNav: 'Skip to navigation',
     openMenu: 'Open menu',
@@ -1169,14 +1178,17 @@ export default {
   route: {
     login: 'Sign in',
     dashboard: 'Overview',
+    // Page titles use the same names as the sidebar — one resource, one
+    // name. The sidebar is now uniformly the resource it points at, so the
+    // titles follow: Ingress & Storage / What changed are gone here too.
     pods: 'Pods',
     podDetail: 'Pod detail',
     nodes: 'Nodes',
     services: 'Services',
     workloads: 'Workloads',
-    access: 'Ingress & Storage',
+    access: 'Ingress',
     checks: 'Checks',
-    timeline: 'What changed',
+    timeline: 'Changes',
     aggregatedLogs: 'Aggregated logs',
     events: 'Events',
     favorites: 'Favorites',
