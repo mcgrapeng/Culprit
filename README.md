@@ -33,6 +33,8 @@ It runs on your own machine and reads the kubeconfig `kubectl` already uses, so 
 
 ## News
 
+- **[2026.12.20]** Signing out and signing back in no longer loses the cluster: the scope reloads, and it reloads for the person who just signed in rather than for whoever used the browser last.
+- **[2026.12.20]** A session now dies with everything it owns — its kubeconfig directory, its Kubernetes client pool entry, its cached reads. A second login revokes the first.
 - **[2026.12.18]** v3.2.8 fixes what a full click-through QA of 3.2.7 found: the command palette showed "No results found" next to real results, and six pages were missing from it.
 - **[2026.12.18]** v3.2.7 adds a read-only MCP endpoint (13 tools), a what-changed timeline, aggregated logs for a whole workload, evidence denoising and evidence pack export.
 - **[2026.12.17]** v3.2.6 masks suspected credentials before anything leaves for the model, and adds `scripts/up.sh` for one-command deployment.
@@ -246,12 +248,25 @@ Three roles are built in: `admin` (everything), `user` (everything but the admin
 
 Cloud kubeconfigs with exec credential plugins (EKS, GKE, AKS, Teleport) work through the credentials plugin. The plugin binaries must be on the machine that runs Culprit, and only an allowlist of plugin names is accepted; a shell is never run as a credential plugin.
 
+### What a session owns
+
+A session is more than a cookie. It owns a private `0700` directory holding that user's kubeconfig, a Kubernetes client pool entry holding live credentials for it, and a set of cached reads keyed by the session token. **All three die with the session** — by logout, by TTL expiry, or by being pushed out when the session count reaches `MAX_SESSIONS` (256).
+
+That matters for a laptop left running: Culprit is built to be self-hosted on one machine for weeks, where sessions come and go all day, and a session that outlives its owner leaves a kubeconfig on disk and live credentials in a connection pool.
+
+Two rules follow from it, and both are enforced in the code:
+
+- **A second login revokes the first.** A browser that signs in again still holds the previous session's cookie. The new cookie replaces it in the browser, so the old session becomes unreachable — but it is not gone, and it would live until its 12-hour TTL with a live kubeconfig on disk. Culprit revokes it instead. The revocation happens *after* the new login succeeds: a mistyped password must not take down the session you are currently using.
+- **A cluster selection belongs to an identity, not to a browser.** The chosen cluster is stored per identity, so the next person to use the same browser does not inherit a cluster their own session cannot resolve. The identity is the one the authentication plugin asserted — a fact — not the name typed into the form.
+
+Logging out clears the scope too: the cluster list and namespaces on screen belong to the session that is ending, so they are wiped before the browser moves on. A selection that survives logout would leave the next reader with a cluster their session cannot open (409 on every page).
+
 ## Security
 
 - Read-only. No code path in `backend/app` calls a mutating Kubernetes API, and a test fails the build if one appears. A second test scans the MCP tool list for write verbs. Favourites and settings are written to Culprit's own SQLite file.
 - No telemetry. Outbound traffic goes to the API servers in your kubeconfig, to the credential plugins that kubeconfig names, to the jump host in bastion mode, to the model you configure, and to a historical log backend if you set one. Culprit's own code makes no other request: fonts are self-hosted, and there is no CDN, analytics or update check.
 - Model endpoints. A model's base URL must be HTTPS. Plain HTTP is accepted only for a loopback address, unless the operator sets `AI_ALLOW_INSECURE_API_BASE`. Metadata and link-local addresses are refused.
-- Sessions. The cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` when the request is HTTPS. Per-session credentials live in a `0700` directory, are never written to the database or the logs, and are removed on logout.
+- Sessions. The cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` when the request is HTTPS. Per-session credentials live in a `0700` directory, are never written to the database or the logs, and are removed on logout. Everything a session owns — that directory, its Kubernetes client pool entry, its cached reads — goes with it, whether it ends by logout, by TTL expiry (12 hours), or by being pushed out at `MAX_SESSIONS` (256).
 - Login rate limit. Ten attempts per five minutes per client IP. Behind a reverse proxy, set `TRUSTED_PROXY_IPS` to the proxy's address, or every user shares one bucket. Never `*`: any client could then forge `X-Forwarded-For`.
 - The image. It runs as a non-root user, mounts the kubeconfig read-only, keeps SQLite on a volume, declares a health check and shuts down on SIGTERM. Compose refuses to start without `API_TOKEN`.
 
