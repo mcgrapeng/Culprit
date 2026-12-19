@@ -230,4 +230,30 @@ describe('cluster store', () => {
     expect(clustersApi.list).toHaveBeenCalledTimes(2)
     expect(store.activeCluster).toBe('a')
   })
+
+  // ── 失败 ≠ 已载入 ──
+
+  it('does not mark the scope loaded when the cluster list fails to load', async () => {
+    // 读不到**不等于**读到了。把失败记成「已载入」，之后每一次进入外壳
+    // （App.vue 的 watcher、翻页）都会跳过拉取 —— 集群选择器就永久是空的，
+    // Pod 数是 0，而且不给任何提示。失败必须能重试。
+    vi.mocked(clustersApi.list).mockRejectedValueOnce(new Error('network down'))
+    const store = useClusterStore()
+    await store.loadScope('alice')
+    expect(store.loadedOwner).toBeNull()
+  })
+
+  it('retries the scope after a failed load', async () => {
+    // 第一次读不到 → 第二次必须真的再读一次，而不是因为「载入过了」跳过。
+    vi.mocked(clustersApi.list).mockRejectedValueOnce(new Error('network down'))
+    const store = useClusterStore()
+    await store.loadScope('alice')
+    expect(store.activeCluster).toBeNull()
+
+    vi.mocked(clustersApi.list).mockResolvedValue([clusterRow('a', true)] as never)
+    await store.loadScope('alice')
+    expect(clustersApi.list).toHaveBeenCalledTimes(2)
+    expect(store.activeCluster).toBe('a')
+    expect(store.loadedOwner).toBe('alice')
+  })
 })
