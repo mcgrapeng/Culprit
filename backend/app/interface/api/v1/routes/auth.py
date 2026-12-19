@@ -43,10 +43,19 @@ router = APIRouter(tags=["auth"])
 log = get_logger("api.auth")
 
 # ── Login rate limiting (in-memory, per client IP) ────────────────────────
+#
+# This counts FAILED attempts, not attempts. The limiter exists to slow down
+# someone guessing passwords; a login that SUCCEEDED is not a guess, and
+# charging it against the budget locked out readers who simply used the
+# product a few times in five minutes — the tenth legitimate sign-in got a
+# 429, and nothing about the deployment said why.
+#
+# So: ask before the attempt (is this IP already over its budget?), and
+# count only when the attempt actually failed.
 _RATE_WINDOW = 300.0  # seconds
-_RATE_MAX = 10        # attempts per window
-_attempts: dict[str, list[float]] = {}
-_attempts_lock = Lock()
+_RATE_MAX = 10        # failures per window
+_failures: dict[str, list[float]] = {}
+_failures_lock = Lock()
 
 
 def client_ip(request: Request) -> str:
@@ -66,21 +75,43 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def _rate_limited(ip: str) -> bool:
+def _prune_failures(ip: str, now: float) -> list[float]:
+    """The failures still inside the window for this IP."""
+    kept = [t for t in _failures.get(ip, []) if now - t < _RATE_WINDOW]
+    if kept:
+        _failures[ip] = kept
+    else:
+        # Drop the key entirely once its window is empty, otherwise every
+        # source IP that ever touched this endpoint leaves a permanent entry.
+        _failures.pop(ip, None)
+    return kept
+
+
+def _too_many_failures(ip: str) -> bool:
+    """Whether this IP is already over its failure budget.
+
+    Called BEFORE the attempt: an IP that has burned its budget stays
+    refused, and the attempt it made is not counted again — otherwise a
+    client that keeps hammering would keep extending its own lockout.
+    """
     now = time.monotonic()
-    with _attempts_lock:
-        kept = [t for t in _attempts.get(ip, []) if now - t < _RATE_WINDOW]
-        if kept:
-            _attempts[ip] = kept
-        else:
-            # Drop the key entirely once its window is empty, otherwise every
-            # source IP that ever touched this endpoint leaves a permanent entry.
-            _attempts.pop(ip, None)
-        if len(kept) >= _RATE_MAX:
-            return True
+    with _failures_lock:
+        return len(_prune_failures(ip, now)) >= _RATE_MAX
+
+
+def _record_failure(ip: str) -> None:
+    """Count one failed attempt against this IP's budget."""
+    now = time.monotonic()
+    with _failures_lock:
+        kept = _prune_failures(ip, now)
         kept.append(now)
-        _attempts[ip] = kept
-        return False
+        _failures[ip] = kept
+
+
+def _clear_failures(ip: str) -> None:
+    """Forget this IP's failures — the attempt that just succeeded."""
+    with _failures_lock:
+        _failures.pop(ip, None)
 
 
 def _issue_cookie(response: Response, request: Request, token: str, ttl: int) -> None:
@@ -182,7 +213,7 @@ async def status(
 async def post_login(payload: LoginIn, request: Request, response: Response) -> LoginOut:
     s = get_settings()
     ip = client_ip(request)
-    if _rate_limited(ip):
+    if _too_many_failures(ip):
         raise HTTPException(status_code=429, detail="尝试过于频繁，请稍后再试")
 
     plugin = active_plugin()
@@ -197,8 +228,15 @@ async def post_login(payload: LoginIn, request: Request, response: Response) -> 
         identity = await plugin.login(payload.username, payload.fields, sess.dir)
     except AuthError as e:
         session_store.revoke_session(sess.token)
+        _record_failure(ip)
         log.warning("auth.login.failed", code=e.code, ip=ip)
         raise _http_for_auth_error(e) from None
+
+    # The attempt succeeded, so it was not a guess. The reader gets a clean
+    # slate: whatever failures this IP had before this (a fat finger, a
+    # mistyped password) are not held against them, and a successful sign-in
+    # never costs them a slot in the budget.
+    _clear_failures(ip)
 
     # A browser that logs in again still holds the PREVIOUS session's cookie.
     # Two live sessions for one browser is the state this endpoint has to

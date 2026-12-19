@@ -100,6 +100,36 @@ async def test_an_expired_session_releases_its_pool_client(pool, kubeconfig):
     assert _clients_for(pool, sess.token) == []
 
 
+async def test_a_session_pushed_out_by_the_cap_releases_its_pool_client(pool, kubeconfig, monkeypatch):
+    """会话数超过上限而被挤掉的那一个 → 也必须释放。
+
+    这是会话死的第三条路。前两条（显式吊销、TTL 过期）都有人记得，但这一条
+    是**别人**登录时顺带发生的：新建一个会话，发现自己超过 MAX_SESSIONS，
+    就把最老的那一个踢掉。被踢掉的那个读者什么都没做，他的客户端却还开着。
+
+    README 里写着「会话占着的东西都随会话一起死」，这句话包含这一条，所以
+    这里把它锁住。
+    """
+    session_store._sessions.clear()
+    monkeypatch.setattr(session_store, "MAX_SESSIONS", 2)
+
+    old = session_store.create_session("token", session_store.Identity(username="alice"), 60)
+    pool.get(old.token, kubeconfig, "ctx-a")
+    assert _clients_for(pool, old.token), "precondition: the session owns a client"
+
+    # Fill the table to the cap, then push it over: the oldest goes.
+    session_store.create_session("token", session_store.Identity(username="bob"), 60)
+    session_store.create_session("token", session_store.Identity(username="carol"), 60)
+
+    assert old.token not in session_store._sessions, (
+        "precondition: the oldest session was pushed out"
+    )
+    assert _clients_for(pool, old.token) == [], (
+        "the pushed-out session's ApiClient is still open — it holds credentials "
+        "for a kubeconfig that was deleted with the session"
+    )
+
+
 async def test_a_dead_session_takes_its_cached_reads_with_it():
     """会话死 → 它那份缓存读数跟着清。
 
