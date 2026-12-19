@@ -201,6 +201,15 @@ export default {
         // 字形，字标里若出现中文，字标是拉丁的而中文是宋体的，缺一次回落
         // 就会变成「半衬线半黑体」。
         wordmark: ['DM Serif Display', 'Songti SC', 'STSong', 'SimSun', 'serif'],
+        // 菜单专用：Bodoni Moda，一副 didone（高对比、发丝衬线、球形收笔）。
+        // 参考实现 FreeHand 的字标用的就是这张脸 —— 菜单是应用里唯一一个
+        // 「读者最不常看、看了也最机械」的地方，放在这里既拿到字面的性格，
+        // 又不跟日志舞台抢注意力。
+        //
+        // 中文回落宋体，和 `font-wordmark` 同一条理由：这张脸也没有 CJK
+        // 字形，而菜单里中英混排是常态（Pod / Service 是专有名词，其余是
+        // 中文）。缺一次回落就会变成「半衬线半黑体」。
+        menu: ['Bodoni Moda', 'Songti SC', 'STSong', 'SimSun', 'serif'],
       },
       boxShadow: {
         xs: '0 1px 2px 0 rgba(0, 0, 0, 0.04)',

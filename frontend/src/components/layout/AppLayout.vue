@@ -51,9 +51,38 @@ const mainEl = ref<HTMLElement | null>(null)
  *
  * **120ms 只拦「掠过」，不拦「误入」。** 实测：指针 3 步横穿轨，60ms 时未展开、
  * 360ms 时已展开 —— 意图判断在跑。但值班时鼠标停在左缘附近是常态，一次 150ms
- * 的停顿就把 184px 的面板推到日志舞台上方。所以再加一个**位移**判据：意图窗口
- * 里累计位移超过 40px 就取消（那是在穿过，不是在停靠）。这不引入任何延迟 ——
- * 静止的指针位移是 0，照旧在 120ms 后展开。
+ * 的停顿就把 184px 的面板推到日志舞台上方。所以这里要区分「**掠过**」与
+ * 「**停靠**」：横穿的指针一次都不该把面板闪开，而停下来的读者一定要能把它
+ * 唤出来。判据是「**指针停下来了没有**」（见下面）。
+ *
+ * ── 位移判据原来会把轨**卡死**（实测）──────────────────────────────────
+ *
+ * 原来那套是「一次判定」：窗口里累计位移超了 40px 就 `clearTimeout` 取消，
+ * 然后**再也不管了**。指针此时仍然停在轨上，而 `pointerenter` 不会再来一次
+ * （它只在从外部进入时发）—— 于是没有任何东西会重新起那个定时器，轨就
+ * **永远收着**，直到读者把指针移出去再移进来。
+ *
+ * 实测（Chromium，1440×900）：指针进轨后向下走 60px 再停住 → 轨**不开**，
+ * 停留 400ms 也不开；同样的操作只要位移 ≤40px 就正常展开。读者视角就是
+ * 「有时候鼠标移到左侧菜单唤不出来」—— 而触发条件是「进来以后往目标挪
+ * 一点」，那正是使用侧栏的**正常动作**（从轨的上沿挪到某一项）。
+ *
+ * ── 判据改成「静默」而不是「位移」──────────────────────────────────────
+ *
+ * 位移判据的**意图**是对的：横穿的指针不该把面板闪开。但「超过阈值就取
+ * 消」这个**动作**是错的 —— 取消之后没有恢复路径。
+ *
+ * 真正要回答的问题是「指针**停下来**了吗」，而不是「指针走了多远」。
+ * 于是判据换成一条**去抖**：每次指针移动就把窗口重起，窗口到期（= 指针
+ * 连续 120ms 没动）就展开。
+ *
+ * 这条判据比位移判据更严：横穿的指针**每一刻都在动**，所以窗口一直被重
+ * 起，面板一次都不会闪；停下来的读者则在一个窗口的静默后展开。而位移判
+ * 据要靠「阈值」去猜横穿，猜错了就是卡死。
+ *
+ * **位移阈值仍然留着，但只用来分辨「抖动」和「真在动」。** 手停在按钮上
+ * 时浏览器仍会派发几像素的 `pointermove`，那些事件不该把窗口一直推后。
+ * 3px 是分界：真在移动的指针一步就超过它，而静止时的抖动不会。
  */
 const railOpen = ref(false)
 let railTimer: ReturnType<typeof setTimeout> | null = null
@@ -62,16 +91,16 @@ let railHovering = false
 
 const RAIL_INTENT_MS = 120
 /**
- * 意图窗口内允许的累计位移（像素）。
+ * 一个「真在动」的位移阈值（像素）。
  *
- * 40px：轨只有 52px 宽，而鼠标停靠时的抖动远小于它；真正横穿屏幕的指针在
- * 120ms 里走得比这远得多。
+ * 3px：静止时的抖动是 1–2px，而真正在移动的指针一步就超过 3px。这个阈值
+ * 只用来区分「抖动」与「真在动」，**不参与**「该不该展开」的判断。
  */
-const RAIL_TRAVEL_LIMIT = 40
-/** 进入时指针的位置，以及意图窗口里累计走了多远。 */
-let railEnterX = 0
-let railEnterY = 0
-let railTravel = 0
+const RAIL_MOVE_EPS = 3
+/** 上一次 pointermove 的位置，以及自那次以来累计的位移。 */
+let railLastX = 0
+let railLastY = 0
+let railMoveAcc = 0
 
 function onRailEnter(e: PointerEvent) {
   railHovering = true
@@ -79,9 +108,20 @@ function onRailEnter(e: PointerEvent) {
   // 会再触发一次，而重起定时器会把一个**已经在进行中**的展开推迟到又
   // 120ms 之后 —— 读者看到的是面板“卡了一下才出来”。
   if (railOpen.value || railTimer) return
-  railEnterX = e.clientX
-  railEnterY = e.clientY
-  railTravel = 0
+  railLastX = e.clientX
+  railLastY = e.clientY
+  railMoveAcc = 0
+  armRailIntent()
+}
+
+/**
+ * 起一个静默窗口：到期（= 指针已经连续 120ms 没动）就展开。
+ *
+ * 每次「真在动」都会重起它（见 `onRailMove`），所以它到期的那一刻，
+ * 指针就是**停住**的。
+ */
+function armRailIntent() {
+  if (railTimer) clearTimeout(railTimer)
   railTimer = setTimeout(() => {
     railTimer = null
     railOpen.value = true
@@ -89,21 +129,22 @@ function onRailEnter(e: PointerEvent) {
 }
 
 /**
- * 意图窗口里的位移累计。
+ * 指针在轨里移动。
  *
- * 只在**窗口未结束**时算（`railTimer` 还在）：窗口结束后再动就是读者在已经
- * 展开的面板里移动，那不该把它收起来。
+ * **只有「真在动」才重起窗口**（累计位移超过 3px）。抖动不重起 —— 否则
+ * 静止的指针会因为浏览器偶发的亚像素 `pointermove` 而永远开不出来。
+ *
+ * 已经展开时什么都不做：指针在展开的面板里移动不是「离开」，不能把它收起。
  */
 function onRailMove(e: PointerEvent) {
-  if (!railTimer) return
-  railTravel = Math.max(
-    railTravel,
-    Math.abs(e.clientX - railEnterX) + Math.abs(e.clientY - railEnterY),
-  )
-  if (railTravel > RAIL_TRAVEL_LIMIT) {
-    clearTimeout(railTimer)
-    railTimer = null
-  }
+  if (railOpen.value) return
+  railMoveAcc += Math.hypot(e.clientX - railLastX, e.clientY - railLastY)
+  railLastX = e.clientX
+  railLastY = e.clientY
+  if (railMoveAcc < RAIL_MOVE_EPS) return
+  railMoveAcc = 0
+  // 指针还在动 → 它不是停靠，把窗口推后。
+  armRailIntent()
 }
 
 function onRailLeave() {

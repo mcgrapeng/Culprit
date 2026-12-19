@@ -346,4 +346,4 @@ Culprit 与 The Linux Foundation、Mirantis、k9s 项目以及本文提到的任
 
 Apache License 2.0，见 [LICENSE](LICENSE)。
 
-`assets/fonts/` 里的两款品牌字体是独立作品，按 SIL Open Font License 1.1 授权：[DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt) 与 [Kaushan Script](assets/fonts/OFL-KaushanScript.txt)。它们只用来把字标和标语画成轮廓，SVG 本身不依赖任何字体。
+`assets/fonts/` 里的三款字体是独立作品，按 SIL Open Font License 1.1 授权：[DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt)、[Kaushan Script](assets/fonts/OFL-KaushanScript.txt) 与 [Bodoni Moda](assets/fonts/OFL-BodoniModa.txt)。前两款只用来把字标和标语画成轮廓，SVG 本身不依赖任何字体。Bodoni Moda 是应用侧栏菜单用的那张脸 —— 应用以自托管的 woff2 子集提供它，同样按 OFL 授权。
