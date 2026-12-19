@@ -78,7 +78,7 @@ docker compose up -d
 ## Screens
 
 <p align="center">
-  <img src="assets/screenshots/dashboard-dark.jpeg" width="100%" alt="The Overview page in the dark theme: 287 pods on 3 of 3 nodes ready, 25 warning events, the pod phase distribution (258 running, 17 pending, 12 succeeded), the two pods running now, and the three pods restarting most, with 21,320, 21,320 and 21,302 restarts.">
+  <img src="assets/screenshots/dashboard-dark.jpeg" width="100%" alt="The Overview page in the dark theme: 287 pods on 3 of 3 nodes ready, 25 warning events, the pod phase distribution (258 running, 17 pending, 12 succeeded), the two pods running now, and the three pods restarting most, with 21,320, 21,320 and 21,302 restarts. The sidebar is a 52px rail that expands on hover; the wordmark is set in a serif and the mark is the same painted one the README header uses.">
 </p>
 
 <sub>The Overview page names the pods restarting most instead of listing everything at once.</sub>
@@ -90,7 +90,7 @@ docker compose up -d
 
 <sub>Before anything is sent: the exact excerpt, how many lines and characters it is, the model, and whether its endpoint is inside your network.</sub>
 
-<img src="assets/screenshots/palette-dark.jpeg" width="100%" alt="The command palette open over the Overview page, listing Overview, Pods, Nodes, Services, Workloads, Ingress & Storage, Checks, What changed, Events, Favorites, AI Models and Settings.">
+<img src="assets/screenshots/palette-dark.jpeg" width="100%" alt="The command palette open over the Overview page, listing Overview, Pods, Nodes, Services, Workloads, Ingress, Checks, Changes, Events, Favorites, AI Models and Settings.">
 
 <sub>Every page is in ⌘K: the palette and the sidebar read one list, so a page cannot exist in one and be missing from the other.</sub>
 
@@ -98,9 +98,9 @@ docker compose up -d
 
 <sub>38 deterministic checks. Each rule is a pure function of one cluster snapshot, and no model is involved.</sub>
 
-<img src="assets/screenshots/timeline-dark.jpeg" width="100%" alt="The What changed page with 3 changes: a BackOff event that happened 3 times, a rollout of webapp revision 7, and the api container of webapp-001 starting.">
+<img src="assets/screenshots/timeline-dark.jpeg" width="100%" alt="The Changes page with 3 changes: a BackOff event that happened 3 times, a rollout of webapp revision 7, and the api container of webapp-001 starting.">
 
-<sub>What changed: events, rollout revisions and container starts on one time axis.</sub>
+<sub>Changes: events, rollout revisions and container starts on one time axis.</sub>
 
 <img src="assets/screenshots/aggregate-logs-dark.jpeg" width="100%" alt="The aggregated logs page for the webapp Deployment: 2 of 2 pods with logs, two lines on one time axis, each attributed to its pod and container.">
 
@@ -145,7 +145,7 @@ The third rule is that the console is read-only. It never writes to your cluster
 | AI | Any model through LiteLLM, with line citations, a disclosure before sending, and server-side masking and denoising. |
 | MCP | 13 read-only tools at `POST /mcp`, with the same permission codes as the HTTP routes. |
 | Access | Five ways to authenticate, three built-in roles and 20 permission codes. |
-| Languages | English and Chinese interfaces, chosen by the browser. 41 Kubernetes terms explained inline, in both. |
+| Languages | English and Chinese interfaces, chosen by the browser and switchable from the sidebar. 41 Kubernetes terms explained inline, in both. |
 | Accessibility | axe-core scans 7 pages in light and dark, on desktop and mobile; any `critical` or `serious` violation fails the build. |
 
 ### Keyboard
@@ -297,6 +297,7 @@ Every push and pull request runs three jobs:
 | e2e | `pnpm exec playwright test` | Chromium against a live backend and two fake API servers; the generated OpenAPI types must match the live spec |
 
 The screenshots in this README are generated, not taken by hand: `cd frontend && pnpm build && pnpm exec playwright test --config=playwright.shot.config.ts` captures them from the same mock data the e2e suite uses — serve the build with `pnpm preview` and point the spec at it with `SHOOT_BASE` — then `sips -Z 1440 -s format jpeg -s formatOptions 80` turns them into the JPEGs in `assets/screenshots/`. Run it after a change to the interface, or the README starts describing a product that no longer exists.
+
 <details>
 <summary>Project layout</summary>
 
@@ -347,4 +348,8 @@ Culprit is not affiliated with or endorsed by The Linux Foundation, Mirantis, th
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
-The three faces in `assets/fonts/` are separate works under the SIL Open Font License 1.1: [DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt), [Kaushan Script](assets/fonts/OFL-KaushanScript.txt), and [Bodoni Moda](assets/fonts/OFL-BodoniModa.txt). The first two are used to draw the wordmark and the tagline as outlines; the SVGs carry no font dependency. Bodoni Moda is the app's sidebar face — the app serves it as a self-hosted woff2 subset, also under the OFL.
+The three faces in `assets/fonts/` are separate works under the SIL Open Font License 1.1: [DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt), [Kaushan Script](assets/fonts/OFL-KaushanScript.txt), and [Bodoni Moda](assets/fonts/OFL-BodoniModa.txt). The first two are used to draw the wordmark and the tagline as outlines; the SVGs carry no font dependency.
+
+The app self-hosts the same faces it uses: Bodoni Moda for the sidebar menu, DM Serif Display for the wordmark, and Geist for everything else. All of them are served as woff2 subsets from `frontend/public/fonts/`, so an air-gapped install pulls no font from a CDN.
+
+Bodoni Moda and DM Serif Display are Latin-only — neither has a CJK glyph. The menu is where that shows: its labels are Chinese in the Chinese interface, so they fall back to Songti SC, and the rule `:lang(zh) .font-menu` puts the whole column in that one face rather than letting a stray Latin word keep the didone next to the Chinese.
