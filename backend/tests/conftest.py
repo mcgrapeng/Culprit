@@ -60,11 +60,19 @@ def _isolate_env(monkeypatch):
 
     ai_routes._ai_calls.clear()
     ai_routes._provider_calls.clear()
+    # The login rate limiter is per-process state as well — and it counts
+    # EVERY attempt, successes included. Ten logins in one test file and the
+    # eleventh test gets a 429 it never asked for, from an IP that is the
+    # test client. Clear it with the rest of the process state.
+    from app.interface.api.v1.routes import auth as auth_routes
+
+    auth_routes._attempts.clear()
     yield
     get_settings.cache_clear()
     sess._sessions.clear()
     ai_routes._ai_calls.clear()
     ai_routes._provider_calls.clear()
+    auth_routes._attempts.clear()
 
 
 @pytest.fixture(scope="session", autouse=True)

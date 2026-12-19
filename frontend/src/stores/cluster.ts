@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, type Ref } from 'vue'
 import { clustersApi, namespacesApi } from '@/api/endpoints'
 import { useCachedFetch } from '@/composables/useCachedFetch'
 import { STORAGE_KEYS } from '@/storage-keys'
@@ -7,6 +7,22 @@ import { keysWithPrefix, readJson, removeItem, writeJson } from '@/lib/safeStora
 import type { ClusterOut, NamespaceOut } from '@/api/types'
 
 const SELECTION_KEY = STORAGE_KEYS.appClusterSelection
+
+/**
+ * 一份「选了哪个集群 / 哪个命名空间」的记录 —— **按身份分组**。
+ *
+ * 键是登录用户的名字（开放模式是 'open'），值是这个人自己的选择。
+ *
+ * 它不是装饰：这个浏览器可能是好几个人共用的，而集群选择是**身份的**
+ * 属性，不是浏览器的属性。Alice 选的集群在 Bob 的会话里根本不存在（他
+ * 的 kubeconfig 里没有那个 context），于是 Bob 每个请求都 409。
+ */
+interface Selection {
+  cluster: string | null
+  namespace: string
+}
+
+type SelectionBook = Record<string, Selection>
 
 export const useClusterStore = defineStore('cluster', () => {
   const clusters = ref<ClusterOut[]>([])
@@ -23,19 +39,63 @@ export const useClusterStore = defineStore('cluster', () => {
     clusters.value.find((c) => c.name === activeCluster.value) ?? null,
   )
 
+  /**
+   * 这份选择属于谁。
+   *
+   * 归属变了，选择就得重来：Alice 选的集群在 Bob 的会话里不存在（他的
+   * kubeconfig 里没有那个 context），留着它，Bob 的每个请求都 409。
+   *
+   * 存下来的选择按人分组，所以切换身份时读回来的是**那个人自己的**选择，
+   * 不是别人的，也不是空的。
+   */
+  const owner = ref<string | null>(null)
+
+  /**
+   * 已经为哪个归属载入过范围了。
+   *
+   * 同一个归属不重复载入（切页面不该重新拉一遍集群列表），换了归属必须
+   * 重来（那是另一个会话，另一份集群列表）。登出时清空 —— 范围被 wipe
+   * 了，再来一次必须真的去拉。
+   */
+  const loadedOwner = ref<string | null>(null)
+
   function persist() {
     // 存失败（配额满 / 存储被禁用）不抛：这个选择已经生效了，只是下次
     // 进页面会回到默认。
-    writeJson('local', SELECTION_KEY, {
-      cluster: activeCluster.value, namespace: activeNamespace.value,
-    })
+    const all = readJson<SelectionBook>('local', SELECTION_KEY, {})
+    const key = owner.value ?? 'open'
+    all[key] = { cluster: activeCluster.value, namespace: activeNamespace.value }
+    writeJson('local', SELECTION_KEY, all)
   }
 
+  /**
+   * 读回**这个身份**上次的选择。
+   *
+   * 归属还没定（刚开机）时不读任何人的选择：读到的那一份属于一个我们还
+   * 不知道是谁的人 —— 认下来就是让下一个人继承别人的集群，而那个集群在
+   * 他的会话里不存在（每个请求 409）。
+   */
   function restore() {
-    const v = readJson<{ cluster?: string; namespace?: string } | null>('local', SELECTION_KEY, null)
-    if (!v) return
-    if (v.cluster) activeCluster.value = v.cluster
-    if (v.namespace) activeNamespace.value = v.namespace
+    const all = readJson<Record<string, Selection>>('local', SELECTION_KEY, {})
+    const key = owner.value ?? 'open'
+    const mine = all[key]
+    if (!mine) return
+    if (mine.cluster) activeCluster.value = mine.cluster
+    if (mine.namespace) activeNamespace.value = mine.namespace
+  }
+
+  /**
+   * 切换归属：换了身份，就把**那个人自己的**选择读回来。
+   *
+   * 返回 true 表示「归属变了」—— 这时缓存里的集群列表是别人的，不能用。
+   */
+  function claimOwner(next: string): boolean {
+    if (owner.value === next) return false
+    owner.value = next
+    activeCluster.value = null
+    activeNamespace.value = '_all'
+    restore()
+    return true
   }
 
   // Restore at store-construction time, not from a parent's onMounted. Vue
@@ -52,53 +112,71 @@ export const useClusterStore = defineStore('cluster', () => {
   // caching, each mount re-fetches the cluster list even when nothing
   // changed. With 5-min TTL, the user only sees a real network call
   // when clusters actually change (teleport login).
+  //
+  // The cache key carries the OWNER: the cluster list is a property of the
+  // identity. One key for everybody meant the next person to log in on this
+  // browser was served the previous user's list from localStorage — their
+  // clusters, their cluster names, no error anywhere.
   const clustersFetch = useCachedFetch<ClusterOut[]>({
     key: 'clusters:list',
     fetcher: () => clustersApi.list(),
-    data: clusters as unknown as import('vue').Ref<ClusterOut[] | null>,
-    loading: ref(false) as unknown as import('vue').Ref<boolean>,
-    error: ref<string | null>(null) as unknown as import('vue').Ref<string | null>,
+    data: clusters as unknown as Ref<ClusterOut[] | null>,
+    loading: ref(false) as unknown as Ref<boolean>,
+    error: ref<string | null>(null) as unknown as Ref<string | null>,
     ttlMs: 5 * 60_000,
   })
 
-  async function loadClusters() {
+  /**
+   * 载入**当前会话**的范围：集群 + 命名空间。
+   *
+   * 这是范围数据的**唯一入口**。以前它被拆成两半（`loadClusters()` 和
+   * `loadNamespaces()`），而两半各自在 App.vue 的 `onMounted` 里调用 ——
+   * 也就是**只在应用启动时跑一次**。于是：
+   *
+   *   登出 → `reset()` 把范围清空 → 重新登录是一次 `router.replace`，
+   *   应用外壳**不会重新挂载** → 那次 `onMounted` 不会再来一次 →
+   *   顶栏的集群选择器永远是空的，命名空间也是空的。
+   *
+   * 读者看到的正是这个：登出再登录，集群信息没了，Pod 数是 0 —— 而 0 是
+   * 关于集群的一句**假事实**（集群里明明有 312 个 Pod）。
+   *
+   * `ownerKey` 是这次会话的身份。归属变了，之前的选择就作数（Alice 的集群
+   * 在 Bob 的会话里不存在）。
+   *
+   * `force` = 不吃缓存。刚登录完必须走网络：缓存里是**上一个会话**的
+   * 集群列表，拿它会把刚选中的 context 判成「看不见」然后把选择清掉。
+   */
+  async function loadScope(ownerKey: string, force = false): Promise<void> {
+    // 已经为这个归属载入过了就别再来一遍（切页面不该重新拉一遍集群列表）。
+    if (!force && loadedOwner.value === ownerKey) return
+    const switched = claimOwner(ownerKey)
+    // The cache key carries the owner, so a cache hit can only ever be this
+    // owner's own cluster list.
+    clustersFetch.rekey(`clusters:list:${ownerKey}`)
+    // 归属变了：缓存里那份是别人的集群列表，不能用。
+    const useCache = !force && !switched
     try {
       // loadOrHydrate writes clusters.value via the data ref (side effect).
       // Cache hit returns instantly, miss hits the network and writes through.
-      // This collapses 4-5x page-mount fetches to 1 every 5 minutes.
       // We read the ref directly (don't trust the return value) — see
       // the bug history: an earlier version read the return value and
       // `if (Array.isArray(v))` was always false because loadOrHydrate
       // returned void, leaving activeCluster null on first login.
-      await clustersFetch.loadOrHydrate()
-      adoptClusters()
-    } catch (e: any) {
-      // Silent — clusters endpoint not available (e.g. unauth'd). Router
-      // guard will redirect to /login if needed.
-    }
-  }
-
-  /**
-   * Re-list the clusters from the server, ignoring the localStorage cache.
-   *
-   * The cached list belongs to whoever used this browser last: right after
-   * a login the session is new, and its clusters are not the cached ones.
-   */
-  async function refreshClusters() {
-    try {
-      await clustersFetch.load()
-      // The selection was made deliberately, moments ago — it is NOT
-      // dropped here when the list does not carry it. Dropping a stale
-      // selection is the boot-time path's job (there the selection came
-      // from localStorage, i.e. from another browser session).
-      if (!activeCluster.value && clusters.value.length) {
-        const cur = clusters.value.find((c) => c.is_current) ?? clusters.value[0]
-        activeCluster.value = cur?.name ?? null
+      if (useCache) {
+        await clustersFetch.loadOrHydrate()
+      } else {
+        await clustersFetch.load()
       }
-    } catch (e: any) {
-      // Silent — same reasoning as loadClusters(): a failed re-list must
-      // not break the login that just succeeded.
+      adoptClusters()
+    } catch {
+      // Silent — the cluster endpoint may be unavailable (unauthenticated).
+      // The router guard sends the reader to /login when that is the case.
+      // Not marking it loaded: a failed load is not a loaded scope, and the
+      // next attempt must be allowed to try again.
+      return
     }
+    loadedOwner.value = ownerKey
+    if (activeCluster.value) await loadNamespaces()
   }
 
   /**
@@ -106,14 +184,15 @@ export const useClusterStore = defineStore('cluster', () => {
    *
    * 必须走网络重列：缓存里那份正是让我们拿到 409 的旧列表（5 分钟 TTL 内
    * loadOrHydrate 根本不发请求）。而且这里**允许丢掉当前选择** ——
-   * refreshClusters() 刻意不丢，是因为那里的选择是读者刚做的；这里的
-   * 选择是后端已经否掉的。
+   * loadScope() 走的是 adoptClusters()，那一条是会丢的（那里的选择是从
+   * localStorage 读来的，属于上一个会话）；而登录后刚选的那一个走的是
+   * setCluster()，那条不丢。
    */
   async function recoverFromUnknownContext() {
     try {
       await clustersFetch.load()
       adoptClusters()
-    } catch { /* silent — 同 loadClusters() */ }
+    } catch { /* silent — 同 loadScope() */ }
   }
 
   /** Drop a selection the current session cannot see, then pick a default. */
@@ -130,6 +209,10 @@ export const useClusterStore = defineStore('cluster', () => {
     if (clusters.value.length && !activeCluster.value) {
       const cur = clusters.value.find((c) => c.is_current) ?? clusters.value[0]
       activeCluster.value = cur?.name ?? null
+      // The default we just picked is the reader's selection now — it has to
+      // be remembered, or the next reload starts from scratch again (and the
+      // "same person logs back in, same cluster" promise never holds).
+      persist()
     }
   }
 
@@ -141,18 +224,21 @@ export const useClusterStore = defineStore('cluster', () => {
   // Pinia setup store body runs exactly once, while activeCluster is still
   // null, so a `nsFetchKey.value` captured here froze at "namespaces:none"
   // and served one cluster's namespaces for every other cluster.
+  //
+  // The OWNER is in the key too: the namespace list belongs to the session
+  // that can read it, and one browser can hold several sessions in turn.
   const nsFetch = useCachedFetch<NamespaceOut[]>({
     key: '',
     fetcher: () => namespacesApi.list(activeCluster.value!),
-    data: namespaces as unknown as import('vue').Ref<NamespaceOut[] | null>,
-    loading: ref(false) as unknown as import('vue').Ref<boolean>,
-    error: ref<string | null>(null) as unknown as import('vue').Ref<string | null>,
+    data: namespaces as unknown as Ref<NamespaceOut[] | null>,
+    loading: ref(false) as unknown as Ref<boolean>,
+    error: ref<string | null>(null) as unknown as Ref<string | null>,
     ttlMs: 5 * 60_000,
   })
 
   async function loadNamespaces() {
     if (!activeCluster.value) return
-    nsFetch.rekey(`namespaces:${activeCluster.value}`)
+    nsFetch.rekey(`namespaces:${owner.value ?? 'open'}:${activeCluster.value}`)
     try {
       const v = await nsFetch.loadOrHydrate()
       if (Array.isArray(v)) {
@@ -196,22 +282,40 @@ export const useClusterStore = defineStore('cluster', () => {
     for (const k of keysWithPrefix('local', 'cached:')) removeItem('local', k)
   }
 
-  /** Wipe all cluster state, both in memory and in localStorage. Called on
-   *  logout so the next login starts from a blank slate. */
+  /**
+   * Wipe all cluster state, both in memory and in localStorage. Called on
+   *  logout so the next login starts from a blank slate.
+   *
+   * 存下来的**选择**留着 —— 它按人分组，别人的那份不该被这次登出带走，
+   * 而**自己**的那份留着正是「登出再登录，集群还在」这件事要的：同一个人
+   * 重新登录，回到他刚才用的那个集群，而不是每次都要重选一遍。
+   *
+   * 快照（`cached:` 下的那些）必须清：Pod 列表的缓存键里没有身份维度，
+   * 留着它，下一个人登录同一浏览器会直接看到上一个人的 Pod 列表。
+   */
   function reset() {
     clusters.value = []
     namespaces.value = []
     activeCluster.value = null
     activeNamespace.value = '_all'
+    // The ownership goes too: the next session may be a different person, and
+    // a selection kept under the old owner's name would be adopted by
+    // whoever logs in next (a cluster their session cannot resolve).
+    owner.value = null
+    // The scope was wiped, so "already loaded" is no longer true — the next
+    // entry has to fetch it again. Without this, the scope stays empty after
+    // a logout→login: the loader would see "already loaded for this owner"
+    // and skip the fetch, and the reader gets an empty cluster selector.
+    loadedOwner.value = null
     clustersFetch.rekey('clusters:list')
     nsFetch.rekey('')
-    removeItem('local', SELECTION_KEY)
     clearCachedSnapshots()
   }
 
   return {
     clusters, namespaces, namespacesUnavailable, activeCluster, activeNamespace, currentCluster,
-    loadClusters, refreshClusters, recoverFromUnknownContext,
+    owner, loadedOwner,
+    loadScope, recoverFromUnknownContext,
     clearCachedSnapshots, loadNamespaces, setCluster, setNamespace,
     restore, reset,
   }

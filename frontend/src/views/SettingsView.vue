@@ -39,11 +39,21 @@ const aboutItems = computed(() => [
 
 const showLogoutConfirm = ref(false)
 
-function confirmLogout() {
-  auth.logout()
+/**
+ * 登出。
+ *
+ * `await auth.logout()` —— 服务端的撤销请求必须**落地**再跳走。
+ *
+ * 不 await 的话，登出请求还在路上，读者已经重新登录并拿到了新的
+ * Set-Cookie；然后那个迟到的登出响应到了，它的 `delete_cookie` 把**新**
+ * cookie 删了 —— 这次登录在服务端还活着，浏览器里却没了凭证，下一个
+ * 请求 401，读者被弹回登录页，而他们明明刚登录成功。
+ */
+async function confirmLogout() {
   showLogoutConfirm.value = false
+  await auth.logout()
   // 跳到 /login；router.push 会被全局 beforeEach 拦截再次跳到 /login（required=true）
-  router.replace({ name: 'login' })
+  await router.replace({ name: 'login' })
 }
 </script>
 
