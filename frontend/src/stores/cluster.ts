@@ -162,11 +162,19 @@ export const useClusterStore = defineStore('cluster', () => {
       // the bug history: an earlier version read the return value and
       // `if (Array.isArray(v))` was always false because loadOrHydrate
       // returned void, leaving activeCluster null on first login.
-      if (useCache) {
-        await clustersFetch.loadOrHydrate()
-      } else {
-        await clustersFetch.load()
-      }
+      //
+      // But the *success* of the load we DO have to read: load() and
+      // loadOrHydrate() swallow their own errors and answer false / null.
+      // Nothing below throws, so the catch below cannot catch a network
+      // failure — it would fall through and mark a failed load as loaded.
+      // A failed load is not a loaded scope: the next entry (the App.vue
+      // watcher, any navigation) has to be allowed to try again, otherwise
+      // the cluster selector stays empty for the rest of the session and
+      // the pod count reads 0 — a false fact about the cluster.
+      const ok = useCache
+        ? (await clustersFetch.loadOrHydrate()) !== null
+        : await clustersFetch.load()
+      if (!ok) return
       adoptClusters()
     } catch {
       // Silent — the cluster endpoint may be unavailable (unauthenticated).
