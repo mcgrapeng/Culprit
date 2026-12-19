@@ -112,6 +112,35 @@ docker compose up -d
 
 </details>
 
+<details>
+<summary>中文界面</summary>
+
+<p align="center">
+  <img src="assets/screenshots/dashboard-zh-dark.jpeg" width="100%" alt="暗色主题的中文总览页：287 个 Pod，3 个节点全部就绪，25 条告警事件；Pod 阶段分布为 258 运行中、17 等待中、12 已完成；当前运行的两个 Pod；以及重启最多的三个 Pod，次数为 21,320、21,320 和 21,302。侧栏是一条 52px 的轨，悬停展开，底部有语言切换按钮。">
+</p>
+
+<sub>中文界面：侧栏那一列标签是中文，于是回落宋体；`:lang(zh) .font-menu` 那条规则让**整列**用这一副脸。</sub>
+
+<img src="assets/screenshots/palette-zh-dark.jpeg" width="100%" alt="总览页上打开的命令面板，中文界面：列出总览、容器组、节点、服务、工作负载、入口与容量、检查器、变更时间线、事件、收藏夹、AI 模型和设置 —— 一列标签一种命名法，都是它指向的那个资源。">
+
+<sub>同一份清单，两种语言。英文那一列是资源名（Pods、Ingress、Changes），中文这一列是它们指的东西（容器组、入口与容量、变更时间线）。</sub>
+
+<img src="assets/screenshots/diagnosis-zh-dark.jpeg" width="100%" alt="中文界面下的 AI 日志分析面板：左侧是 8 行日志，右侧的回答分根因、证据和建议三段，证据里的三行（connection refused、retry failed、giving up）标着 L3、L4、L5 的行号引用。">
+
+<sub>回答也用中文 —— 只有被引用的日志行保持原文，因为那是日志里的字面内容，改写了引用就对不上了。</sub>
+
+<img src="assets/screenshots/timeline-zh-dark.jpeg" width="100%" alt="中文界面的变更时间线页面，共 3 条变更：一条出现 3 次的 BackOff 事件、webapp 第 7 版的发布，以及 webapp-001 的 api 容器启动。">
+
+<img src="assets/screenshots/dashboard-zh-light.jpeg" width="100%" alt="亮色主题的中文总览页，内容与暗色主题相同。">
+
+<img src="assets/screenshots/disclosure-zh-dark.jpeg" width="100%" alt="中文界面的 Pod 详情页，打开 AI 面板、尚未发送：告知那一行写明模型是 gpt-4o-mini，走 LiteLLM 默认路由；日志片段显示最后 8 行、258 个字符；问题框里是默认的根因分析提示。">
+
+<img src="assets/screenshots/checks-zh-dark.jpeg" width="100%" alt="中文界面的检查器页面：检查了 12 个对象，0 个错误、1 个警告、0 个提示；一条发现属于容器 app，内容是「镜像 nginx:latest 没有固定标签」；规则目录列出 38 条规则。">
+
+<img src="assets/screenshots/aggregate-logs-zh-dark.jpeg" width="100%" alt="中文界面的聚合日志页面：webapp Deployment 的 2 个 Pod 都有日志，两行日志在同一条时间轴上，各自标出所属的 Pod 和容器。">
+
+</details>
+
 ## 它要解决的问题
 
 Kubernetes 自己的字段，对你要问的问题来说可能是错的。容器的状态是 `CrashLoopBackOff` 时，`status.phase` 仍然报 `Running`，因为 phase 描述的是 Pod，不是容器。一个照着字段打印的仪表盘，会在你最需要它的那个场景里打印出错误答案。
@@ -296,7 +325,7 @@ pnpm test
 | 前端类型检查 | `pnpm exec vue-tsc --noEmit` | 无错误 |
 | 端到端 | `pnpm exec playwright test` | Chromium 对着真实后端和两个假 API Server；生成的 OpenAPI 类型必须与运行中的规范一致 |
 
-这份 README 里的截图是**生成**的，不是手拍的：`cd frontend && pnpm build && pnpm exec playwright test --config=playwright.shot.config.ts` 用 e2e 那套 mock 数据拍出来（用 `pnpm preview` serve 构建产物，再用 `SHOOT_BASE` 指过去），然后 `sips -Z 1440 -s format jpeg -s formatOptions 80` 转成 `assets/screenshots/` 里的 JPEG。界面改了就跑一次，否则 README 会开始描述一个已经不存在的产品。
+这份 README 里的截图是**生成**的，不是手拍的：`cd frontend && pnpm build && pnpm exec playwright test --config=playwright.shot.config.ts` 用 e2e 那套 mock 数据拍出来（用 `pnpm preview` serve 构建产物，再用 `SHOOT_BASE` 指过去），然后 `sips -Z 1440 -s format jpeg -s formatOptions 80` 转成 `assets/screenshots/` 里的 JPEG。它两种语言都拍；`SHOT_LOCALES=en-US` 可以只拍一种。界面改了就跑一次，否则 README 会开始描述一个已经不存在的产品。
 
 <details>
 <summary>目录结构</summary>
