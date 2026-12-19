@@ -74,6 +74,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TARGET: ${{ github.event.workflow_run.head_sha }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
 
@@ -90,6 +91,10 @@ jobs:
             # The cron and the manual path: no specific commit was named, so
             # the script looks at `master`'s tip and refuses to publish a
             # commit that has not passed CI.
+            #
+            # This step never changes anything — it is a report. The mirror
+            # itself runs in the next step, and that is where the manual
+            # trigger's `dry-run` input takes effect.
             scripts/sync-dev.sh --dry-run
           fi
 
@@ -98,13 +103,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TARGET: ${{ github.event.workflow_run.head_sha }}
+          DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
 
+          # The manual trigger's `dry-run` input: when it is on, the script
+          # reports what it would do and changes nothing. The flag is
+          # appended here rather than read from an environment variable, so
+          # the workflow's input and the script's flag are one decision.
+          #
+          # It is empty on the `workflow_run` and `schedule` paths, where
+          # `inputs.dry-run` is not defined — an unset input is an empty
+          # string, and an empty string is not "true", so the mirror runs
+          # for real.
+          DRY=""
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            DRY="--dry-run"
+          fi
+
           if [ -n "${TARGET:-}" ]; then
-            scripts/sync-dev.sh --target "$TARGET" --no-ci-check
+            scripts/sync-dev.sh --target "$TARGET" --no-ci-check ${DRY}
           else
-            scripts/sync-dev.sh
+            scripts/sync-dev.sh ${DRY}
           fi
 
       - name: Verify the mirror

@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,31 @@ emit() {
   fi
 }
 
+# `gh api repos/<repo>/git/matching-refs/heads/<branch>` -> the sha of that
+# branch, or an empty array if the branch does not exist.
+#
+# The script asks for `dev` through this endpoint rather than
+# `git/refs/heads/dev` on purpose: `git/refs/...` answers 404 for a
+# missing branch and `gh api` prints the error body to stdout, so a
+# "is it empty?" check would capture a JSON blob instead of a sha. This
+# endpoint answers 200 with `[]`, so empty really means "not there".
+if [[ "$args" =~ git/matching-refs/heads/([a-zA-Z0-9._/-]+) ]]; then
+  branch="${BASH_REMATCH[1]}"
+  case "$SCENARIO" in
+    missing)
+      # Only `dev` is missing; `master` still answers.
+      if [ "$branch" = "dev" ]; then emit "[]" "${argv[@]}"; exit 0; fi
+      emit "[{\"ref\":\"refs/heads/$branch\",\"object\":{\"sha\":\"${SHA_target:-aaaaaaa}\"}}]" "${argv[@]}"
+      exit 0
+      ;;
+    *)
+      # `dev` is the mirror's own ref; everything else is the target.
+      if [ "$branch" = "dev" ]; then sha="${SHA_dev:-aaaaaaa}"; else sha="${SHA_target:-aaaaaaa}"; fi
+      emit "[{\"ref\":\"refs/heads/$branch\",\"object\":{\"sha\":\"$sha\"}}]" "${argv[@]}"
+      exit 0
+      ;;
+  esac
+fi
 # `gh api repos/<repo>/git/refs/heads/<branch>` -> the sha of that branch
 if [[ "$args" =~ git/refs/heads/([a-zA-Z0-9._/-]+) ]]; then
   branch="${BASH_REMATCH[1]}"
@@ -174,6 +200,7 @@ def _run(
     scenario: str,
     scenario_ci: str = "green",
     *args: str,
+    env_overrides: Mapping[str, str] | None = None,
 ) -> tuple[int, str]:
     """Run the script against a faked GitHub and return (exit code, output)."""
     # Two distinct shas, so the stub can tell which end of a comparison is
@@ -193,6 +220,8 @@ def _run(
     env["SCENARIO_CI"] = scenario_ci
     env["SHA_dev"] = sha_dev
     env["SHA_target"] = sha_target
+    if env_overrides:
+        env.update(env_overrides)
 
     proc = subprocess.run(
         ["bash", str(SCRIPT), *args],
@@ -232,6 +261,155 @@ def test_missing_dev_is_recreated(tmp_path: Path) -> None:
     code, out = _run(tmp_path, "missing")
     assert code == 0, out
     assert "recreating it at" in out
+
+
+def test_a_missing_branch_is_detected_the_way_gh_actually_reports_it(
+    tmp_path: Path,
+) -> None:
+    """The missing-branch check must survive `gh api` printing a 404 to stdout.
+
+    This is the bug that made "dev is missing → recreate it" unreachable in
+    production.
+
+    `gh api repos/<repo>/git/refs/heads/dev` answers **404** when the branch
+    does not exist, and `gh api` prints the error body to **stdout** before it
+    exits non-zero. So a check written as "is the answer empty?" captures a
+    JSON blob — `{"message":"Not Found",...}` — not a sha. The script then
+    carried that blob forward as if it were a commit id, `compare` against it
+    answered 404, and the run aborted with a confusing "Not Found" instead of
+    recreating the branch.
+
+    The fix is to ask through an endpoint that answers **200 with `[]`** for a
+    missing branch (`git/matching-refs/heads/...`), so there is no error body
+    to mistake for an answer.
+
+    The stub below answers 404 the way `gh api` really does — error body on
+    stdout, non-zero exit — so this test fails if the script ever goes back
+    to an endpoint that can 404.
+    """
+    stub_dir = tmp_path / "bin"
+    stub_dir.mkdir()
+    stub = stub_dir / "gh"
+    stub.write_text(
+        r"""#!/usr/bin/env bash
+set -euo pipefail
+args="$*"
+filter=""; prev=""
+for a in "$@"; do
+  if [ "$prev" = "--jq" ]; then filter="$a"; break; fi
+  prev="$a"
+done
+case "$args" in
+  *matching-refs/heads/master*)
+    body='[{"ref":"refs/heads/master","object":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]' ;;
+  *matching-refs/heads/dev*)
+    # `git/matching-refs` answers 200 with an empty array for a branch that
+    # does not exist. There is no error body, so nothing can be mistaken
+    # for an answer.
+    body='[]' ;;
+  *git/refs/heads/master*)
+    body='{"object":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}' ;;
+  *actions/workflows/*)
+    body='{"workflow_runs":[{"status":"completed","conclusion":"success"}]}' ;;
+  *git/refs*)
+    body='"created refs/heads/dev"' ;;
+esac
+printf '%s' "$body" | jq -r "$filter"
+exit 0
+""",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+
+    env = dict(os.environ)
+    env["PATH"] = f"{stub_dir}{os.pathsep}{env['PATH']}"
+    env["GH_REPO"] = "owner/name"
+
+    proc = subprocess.run(
+        ["bash", str(SCRIPT), "--dry-run"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    out = proc.stdout + proc.stderr
+
+    # The script must recognise the missing branch and offer to recreate it —
+    # not carry the 404 body forward as if it were a sha.
+    assert "recreating it at" in out, out
+    assert "Not Found" not in out, out
+    assert proc.returncode == 0, out
+
+
+def test_a_404_body_is_never_mistaken_for_a_commit_sha(tmp_path: Path) -> None:
+    """Whatever the endpoint answers, the script must not treat an error as a sha.
+
+    `gh api` prints a 404's body to stdout. If any endpoint the script uses
+    can 404, the captured "sha" can be `{"message":"Not Found",...}` — and
+    every later step (the two `compare` calls, the fast-forward) then talks
+    about a commit that does not exist.
+
+    The script therefore checks that what it captured looks like a sha before
+    using it. This test feeds it a 404 body through **every** endpoint it
+    touches and asserts that nothing resembling an error body reaches the
+    output as a commit id.
+    """
+    stub_dir = tmp_path / "bin"
+    stub_dir.mkdir()
+    stub = stub_dir / "gh"
+    # Every endpoint answers with the same 404 body on stdout, the way
+    # `gh api` does for a ref that does not exist.
+    stub.write_text(
+        r"""#!/usr/bin/env bash
+set -euo pipefail
+echo '{"message":"Not Found","documentation_url":"x","status":"404"}'
+echo "gh: Not Found (HTTP 404)" >&2
+exit 1
+""",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+
+    env = dict(os.environ)
+    env["PATH"] = f"{stub_dir}{os.pathsep}{env['PATH']}"
+    env["GH_REPO"] = "owner/name"
+
+    proc = subprocess.run(
+        ["bash", str(SCRIPT), "--dry-run"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    out = proc.stdout + proc.stderr
+
+    # A failure is fine and expected here — what must not happen is the
+    # error body being carried forward as if it were a commit id.
+    assert "dev is at {" not in out, out
+    assert "Not Found" not in out.replace("gh: Not Found (HTTP 404)", ""), out
+
+
+def test_the_missing_branch_check_does_not_use_the_404_endpoint(
+    tmp_path: Path,
+) -> None:
+    """The script must ask for `dev` through an endpoint that cannot 404.
+
+    `git/matching-refs/heads/<branch>` answers **200 with an empty array**
+    when the branch does not exist, so "is the answer empty?" means exactly
+    "does the branch not exist". `git/refs/heads/<branch>` answers 404, and
+    `gh api` prints that error body to stdout — which is what made the
+    emptiness check wrong.
+
+    This pins the choice of endpoint, so nobody swaps it back for the one
+    that looks more obvious.
+    """
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert "git/matching-refs/heads/dev" in source, (
+        "the missing-branch check must use matching-refs, which answers 200 "
+        "with [] instead of 404ing"
+    )
+    assert 'git/refs/heads/dev" --jq' not in source, (
+        "git/refs/heads/dev 404s for a missing branch and gh api prints the "
+        "error body to stdout — do not use it for the emptiness check"
+    )
 
 
 def test_diverged_dev_is_left_alone_and_reported(tmp_path: Path) -> None:
@@ -279,6 +457,35 @@ def test_the_dry_run_reports_without_changing_anything(tmp_path: Path) -> None:
     code, out = _run(tmp_path, "behind", "green", "--dry-run")
     assert code == 0, out
     assert "would move refs/heads/dev" in out
+
+
+def test_the_dry_run_environment_variable_works_too(tmp_path: Path) -> None:
+    """`DRY_RUN=true` means the same thing as `--dry-run`.
+
+    The GitHub workflow's manual trigger has a boolean input, and a boolean
+    input arrives as the string "true". The workflow turns it into the flag
+    and the script also reads it from the environment, so the two paths
+    cannot drift apart — and neither can quietly do the opposite of what
+    the reader asked for.
+    """
+    code, out = _run(tmp_path, "behind", "green", env_overrides={"DRY_RUN": "true"})
+    assert code == 0, out
+    assert "would move refs/heads/dev" in out
+
+
+def test_a_dry_run_that_is_not_a_boolean_is_refused(tmp_path: Path) -> None:
+    """An unrecognised DRY_RUN value must not be read as "false" and mirror.
+
+    A typo in the workflow's input would otherwise mean "publish it" — the
+    opposite of what the reader asked for, and the worst direction for the
+    mistake to go.
+    """
+    code, out = _run(
+        tmp_path, "behind", "green", env_overrides={"DRY_RUN": "yes-please"}
+    )
+    assert code == 1, out
+    assert "DRY_RUN must be true or false" in out
+    assert "would move refs/heads/dev" not in out
 
 
 def test_an_unknown_argument_is_refused(tmp_path: Path) -> None:

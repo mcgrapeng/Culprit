@@ -40,15 +40,24 @@ set -euo pipefail
 
 REPO="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
 CI_WORKFLOW="${CI_WORKFLOW:-ci.yml}"
-DRY_RUN=0
-TARGET=""
-CHECK_CI=1
 
 log() { printf '%s\n' "$*"; }
 die() {
   printf 'sync-dev: %s\n' "$*" >&2
   exit 1
 }
+
+# `DRY_RUN` as an environment variable is how the GitHub workflow passes its
+# `workflow_dispatch` input through: a boolean input arrives as the string
+# "true" or "false", and it is read here rather than in the YAML, so the
+# flag and the input cannot drift apart.
+case "${DRY_RUN:-false}" in
+  true | TRUE | True | 1 | yes) DRY_RUN=1 ;;
+  false | FALSE | False | 0 | no | "") DRY_RUN=0 ;;
+  *) die "DRY_RUN must be true or false, not '${DRY_RUN}'" ;;
+esac
+TARGET=""
+CHECK_CI=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -72,6 +81,15 @@ api() { gh api "$@"; }
 if [ -z "$TARGET" ]; then
   TARGET="$(api "repos/$REPO/git/refs/heads/master" --jq '.object.sha')"
   log "master is at $TARGET"
+fi
+
+# The same guard for the target: a sha is 40 hex characters, and an error
+# body printed by `gh api` is not. Without this, a failed lookup would be
+# published to `dev` as if it were a commit.
+if ! printf '%s' "$TARGET" | grep -Eq '^[0-9a-f]{40}$'; then
+  die "the API did not answer with a commit id for the target:
+    got: $TARGET
+    Nothing was changed."
 fi
 
 if [ "$CHECK_CI" -eq 1 ]; then
@@ -116,7 +134,18 @@ fi
 # run aborted with a confusing "Not Found" instead of recreating the
 # branch. The unit test did not catch it because its stub exited with an
 # empty stdout, which is not what `gh api` does.
-CURRENT="$(api "repos/$REPO/git/matching-refs/heads/dev" --jq '.[0].object.sha' 2>/dev/null || true)"
+CURRENT="$(api "repos/$REPO/git/matching-refs/heads/dev" --jq '.[0].object.sha // ""' 2>/dev/null || true)"
+
+# A sha is 40 hex characters. Anything else is not a commit id — most likely
+# an error body that `gh api` printed to stdout, which is what it does for
+# a 404. Treating that as a sha would make every later step talk about a
+# commit that does not exist.
+if [ -n "$CURRENT" ] && ! printf '%s' "$CURRENT" | grep -Eq '^[0-9a-f]{40}$'; then
+  die "the API did not answer with a commit id for dev:
+    got: $CURRENT
+    'dev' may not exist, or the API answered with an error. Nothing was
+    changed — look at the answer above before trying again."
+fi
 
 if [ -z "$CURRENT" ]; then
   log "dev does not exist — recreating it at $TARGET"
