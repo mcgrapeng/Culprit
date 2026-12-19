@@ -88,6 +88,46 @@ Two settings are deliberately not in force, and both are worth knowing about:
 - **Force-push and branch deletion are blocked** on `master`, and admins are
   held to the same rules as everyone else.
 
+## The two branches
+
+`master` is where work lands. `dev` is a **mirror** of it — same commits, same
+history, one behind the other by seconds at most. It exists so there is a
+branch to compare against, not as a place to merge things.
+
+The rule, in one line: **`master` changes by hand; `dev` changes only because
+`master` changed.**
+
+```text
+        PR  ──▶  master  ──(CI green)──▶  dev
+                ▲          mirrored
+                │
+            your branch
+```
+
+- **Open every PR against `master`.** A PR aimed at `dev` merges into a mirror
+  and is then mirrored back into `master` by the next sync — which means the
+  change lands twice, or lands late, or lands on top of something else.
+- **Never push to `dev`.** It requires the same four CI checks as `master`, so
+  a direct push is only possible for a commit those checks have already
+  passed — and a squash merge rewrites history, so "already passed" is rarely
+  true for the commit you would be pushing.
+- **Never merge into `dev`.** If `master` and `dev` ever disagree, `dev` is
+  wrong: `git push origin master:dev` (an admin operation, force if needed)
+  puts it back.
+
+The mirror is a workflow (`.github/workflows/sync-dev.yml`), not a person.
+It fires when `master`'s CI goes green and moves `dev` onto the exact commit
+that just passed. Because `dev` has force-pushes disabled, the mirror can only
+move `dev` forward — if `dev` ever diverges, the mirror stops and says so
+rather than silently rewriting it.
+
+If you want to know whether the two are in sync:
+
+```bash
+git fetch origin
+git rev-list --left-right --count origin/master...origin/dev   # 0 0 means identical
+```
+
 ## Rules the code depends on
 
 Most of what used to be here is now a test. A rule that only exists in prose is
