@@ -296,6 +296,7 @@ pnpm test
 | 前端类型检查 | `pnpm exec vue-tsc --noEmit` | 无错误 |
 | 端到端 | `pnpm exec playwright test` | Chromium 对着真实后端和两个假 API Server；生成的 OpenAPI 类型必须与运行中的规范一致 |
 
+这份 README 里的截图是**生成**的，不是手拍的：`cd frontend && pnpm build && pnpm exec playwright test --config=playwright.shot.config.ts` 用 e2e 那套 mock 数据拍出来（用 `pnpm preview` serve 构建产物，再用 `SHOOT_BASE` 指过去），然后 `sips -Z 1440 -s format jpeg -s formatOptions 80` 转成 `assets/screenshots/` 里的 JPEG。界面改了就跑一次，否则 README 会开始描述一个已经不存在的产品。
 <details>
 <summary>目录结构</summary>
 
