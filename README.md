@@ -90,7 +90,7 @@ docker compose up -d
 
 <sub>Before anything is sent: the exact excerpt, how many lines and characters it is, the model, and whether its endpoint is inside your network.</sub>
 
-<img src="assets/screenshots/palette-dark.jpeg" width="100%" alt="The command palette open over the Overview page, listing Overview, Pods, Nodes, Services, Workloads, Ingress & Storage, Checks, What changed, Events, Favorites, AI Models and Settings.">
+<img src="assets/screenshots/palette-dark.jpeg" width="100%" alt="The command palette open over the Overview page, listing Overview, Pods, Nodes, Services, Workloads, Ingress, Checks, Changes, Events, Favorites, AI Models and Settings.">
 
 <sub>Every page is in ⌘K: the palette and the sidebar read one list, so a page cannot exist in one and be missing from the other.</sub>
 
@@ -98,9 +98,9 @@ docker compose up -d
 
 <sub>38 deterministic checks. Each rule is a pure function of one cluster snapshot, and no model is involved.</sub>
 
-<img src="assets/screenshots/timeline-dark.jpeg" width="100%" alt="The What changed page with 3 changes: a BackOff event that happened 3 times, a rollout of webapp revision 7, and the api container of webapp-001 starting.">
+<img src="assets/screenshots/timeline-dark.jpeg" width="100%" alt="The Changes page with 3 changes: a BackOff event that happened 3 times, a rollout of webapp revision 7, and the api container of webapp-001 starting.">
 
-<sub>What changed: events, rollout revisions and container starts on one time axis.</sub>
+<sub>Changes: events, rollout revisions and container starts on one time axis.</sub>
 
 <img src="assets/screenshots/aggregate-logs-dark.jpeg" width="100%" alt="The aggregated logs page for the webapp Deployment: 2 of 2 pods with logs, two lines on one time axis, each attributed to its pod and container.">
 
