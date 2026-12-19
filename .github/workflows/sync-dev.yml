@@ -13,12 +13,35 @@ name: sync dev
 # being mirrored — so the push is allowed, and every mirrored commit has
 # already been tested. What `dev` does not allow is force-pushing, so the
 # mirror can only ever move `dev` forward.
+#
+# The mirroring logic itself lives in `scripts/sync-dev.sh`, not in the YAML
+# below, because it is the part that has to be *right* — it distinguishes
+# "behind" (fix it), "diverged" (stop and ask a human) and "missing" (safe to
+# recreate). Shell in a YAML string is where that logic goes to be unread.
 
 on:
+  # The normal path: a green CI run on `master` publishes that commit.
   workflow_run:
     workflows: ['CI']
     branches: [master]
     types: [completed]
+
+  # The mirror is triggered by CI, and CI can be skipped, cancelled or fail
+  # for reasons that have nothing to do with `master`. A cron job is the
+  # backstop: every six hours it checks whether `dev` still mirrors
+  # `master`, and if the answer is no, it fixes it. Without this, a mirror
+  # run that failed once would leave `dev` stale until the next merge — and
+  # if no one merged for a week, stale for a week, with nothing saying so.
+  schedule:
+    - cron: '23 */6 * * *'
+
+  # So a human can ask for it by hand, without waiting for the cron.
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: 'Report what would change, change nothing'
+        type: boolean
+        default: false
 
 # One mirror at a time. Two concurrent runs would race each other on the same
 # ref and one would fail on a non-fast-forward.
@@ -34,47 +57,84 @@ jobs:
     name: dev ← master
     # Only mirror a green master. A red CI run means the commit on `master` is
     # not one we want to publish to `dev`.
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    #
+    # This guard is on the JOB, not inside the script, because the
+    # workflow_run path tells the script to skip its own CI check
+    # (`--no-ci-check`) — the run that triggered this workflow IS the evidence
+    # that the commit is green. Without this job-level check, a red CI run
+    # would reach the script with its check disabled and publish anyway.
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Fast-forward dev onto master
+      - uses: actions/checkout@v4
+
+      - name: Report the difference
+        id: diff
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
 
-          # `master` as of the run that just finished — not the branch tip,
-          # which may already have moved on. Mirroring the tip would publish a
-          # commit whose CI has not run yet.
-          SHA="${{ github.event.workflow_run.head_sha }}"
-          echo "mirroring master ${SHA}"
+          if [ -n "${TARGET:-}" ]; then
+            # The workflow_run path: the commit that just went green is the
+            # one that may be published — not the branch tip, which may
+            # already have moved on to a commit whose CI has not run yet.
+            #
+            # Its CI is the very run that triggered this workflow, so the
+            # green check would only re-verify a fact already established.
+            scripts/sync-dev.sh --target "$TARGET" --no-ci-check --dry-run
+            echo "::notice::master ${TARGET} is green and ready to publish"
+          else
+            # The cron and the manual path: no specific commit was named, so
+            # the script looks at `master`'s tip and refuses to publish a
+            # commit that has not passed CI.
+            scripts/sync-dev.sh --dry-run
+          fi
 
-          # Already there? Nothing to do. Re-pushing the same SHA is not an
-          # error on GitHub, but the check makes the job's output say what
-          # actually happened instead of implying a move that did not occur.
-          CURRENT=$(gh api repos/${{ github.repository }}/git/refs/heads/dev \
-            --jq '.object.sha')
-          if [ "$CURRENT" = "$SHA" ]; then
-            echo "dev is already at ${SHA} — nothing to do"
+      - name: Mirror master onto dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${TARGET:-}" ]; then
+            scripts/sync-dev.sh --target "$TARGET" --no-ci-check
+          else
+            scripts/sync-dev.sh
+          fi
+
+      - name: Verify the mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          # Read the ref back. A mirror that says it mirrored but did not is
+          # worse than one that failed loudly, so the claim is checked
+          # against the repository rather than taken on trust.
+          DEV=$(gh api "repos/$REPO/git/refs/heads/dev" --jq '.object.sha')
+          MASTER=$(gh api "repos/$REPO/git/refs/heads/master" --jq '.object.sha')
+
+          if [ "$DEV" = "$MASTER" ]; then
+            echo "dev mirrors master at $DEV"
             exit 0
           fi
 
-          # `gh api` rather than a checkout + push: the token is an API token,
-          # not an SSH key, and this avoids cloning the repository at all.
-          #
-          # No `--force`. `dev` is a mirror, so its history is `master`'s
-          # history — every commit on `master` is also on `dev` — which makes
-          # this a plain fast-forward. A squash merge does not break that:
-          # squashing rewrites the PR branch's commits, but the merge commit's
-          # parent is still `master`'s previous tip, so `master` stays linear.
-          #
-          # Refusing to force is the point. If `dev` ever diverges — somebody
-          # pushed to it directly, or it was reset backwards — the mirror stops
-          # with a loud "not a fast-forward" instead of silently overwriting
-          # `dev` with a rewrite of history.
-          gh api repos/${{ github.repository }}/git/refs/heads/dev \
-            --method PATCH \
-            -f sha="$SHA" \
-            --silent
-
-          echo "dev now points at ${SHA}"
+          # Not identical. If `master` is merely ahead, that is a normal
+          # state — the mirror may have been deliberately held at an older
+          # green commit — so it is reported, not failed.
+          STATUS=$(gh api "repos/$REPO/compare/$DEV...$MASTER" --jq '.status')
+          case "$STATUS" in
+            ahead)
+              echo "::notice::dev is behind master ($DEV -> $MASTER); master is the newer one"
+              ;;
+            *)
+              echo "::error::dev ($DEV) and master ($MASTER) have diverged"
+              exit 1
+              ;;
+          esac
