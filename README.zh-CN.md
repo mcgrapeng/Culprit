@@ -78,7 +78,7 @@ docker compose up -d
 ## 界面
 
 <p align="center">
-  <img src="assets/screenshots/dashboard-dark.jpeg" width="100%" alt="暗色主题的总览页：287 个 Pod，3 个节点全部就绪，25 条告警事件；Pod 阶段分布为 258 运行中、17 等待中、12 已完成；当前运行的两个 Pod；以及重启最多的三个 Pod，次数为 21,320、21,320 和 21,302。">
+  <img src="assets/screenshots/dashboard-dark.jpeg" width="100%" alt="暗色主题的总览页：287 个 Pod，3 个节点全部就绪，25 条告警事件；Pod 阶段分布为 258 运行中、17 等待中、12 已完成；当前运行的两个 Pod；以及重启最多的三个 Pod，次数为 21,320、21,320 和 21,302。侧栏是一条 52px 的轨，悬停展开；字标用衬线体，徽标与 README 头图是同一个彩色徽标。">
 </p>
 
 <sub>总览页直接点名重启最多的 Pod，而不是把所有东西一次性列出来。</sub>
@@ -90,7 +90,7 @@ docker compose up -d
 
 <sub>发送之前：确切的片段、它的行数和字符数、模型，以及它的端点在不在你的网络里。</sub>
 
-<img src="assets/screenshots/palette-dark.jpeg" width="100%" alt="总览页上打开的命令面板，列出总览、Pods、节点、服务、工作负载、Ingress 与存储、检查器、变更时间线、事件、收藏、AI 模型和设置。">
+<img src="assets/screenshots/palette-dark.jpeg" width="100%" alt="总览页上打开的命令面板。这张图是英文界面：列出 Overview、Pods、Nodes、Services、Workloads、Ingress、Checks、Changes、Events、Favorites、AI Models 和 Settings —— 一列标签一种命名法，都是它指向的那个资源。">
 
 <sub>每个页面都在 ⌘K 里：面板和侧栏读的是同一份清单，所以一个页面不会只出现在其中一处。</sub>
 
@@ -145,7 +145,7 @@ Culprit 从容器状态、状态原因和重启次数算出一个判定，并在
 | AI | 通过 LiteLLM 接入任意模型，答案带行号引用，发送前有告知，遮蔽和去重都在服务端完成。 |
 | MCP | `POST /mcp` 提供 13 个只读工具，权限码与 HTTP 路由相同。 |
 | 权限 | 五种鉴权方式、三个内置角色、20 个权限码。 |
-| 语言 | 界面跟随浏览器，可选英文或中文。41 个 K8s 术语在界面上带解释，两种语言都有。 |
+| 语言 | 界面跟随浏览器，可选英文或中文，侧栏轨里就能切。41 个 K8s 术语在界面上带解释，两种语言都有。 |
 | 无障碍 | axe-core 扫描 7 个页面，明暗两种主题，桌面与移动两种视口；任何 `critical` 或 `serious` 违规让构建失败。 |
 
 ### 快捷键
@@ -297,6 +297,7 @@ pnpm test
 | 端到端 | `pnpm exec playwright test` | Chromium 对着真实后端和两个假 API Server；生成的 OpenAPI 类型必须与运行中的规范一致 |
 
 这份 README 里的截图是**生成**的，不是手拍的：`cd frontend && pnpm build && pnpm exec playwright test --config=playwright.shot.config.ts` 用 e2e 那套 mock 数据拍出来（用 `pnpm preview` serve 构建产物，再用 `SHOOT_BASE` 指过去），然后 `sips -Z 1440 -s format jpeg -s formatOptions 80` 转成 `assets/screenshots/` 里的 JPEG。界面改了就跑一次，否则 README 会开始描述一个已经不存在的产品。
+
 <details>
 <summary>目录结构</summary>
 
@@ -347,4 +348,8 @@ Culprit 与 The Linux Foundation、Mirantis、k9s 项目以及本文提到的任
 
 Apache License 2.0，见 [LICENSE](LICENSE)。
 
-`assets/fonts/` 里的三款字体是独立作品，按 SIL Open Font License 1.1 授权：[DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt)、[Kaushan Script](assets/fonts/OFL-KaushanScript.txt) 与 [Bodoni Moda](assets/fonts/OFL-BodoniModa.txt)。前两款只用来把字标和标语画成轮廓，SVG 本身不依赖任何字体。Bodoni Moda 是应用侧栏菜单用的那张脸 —— 应用以自托管的 woff2 子集提供它，同样按 OFL 授权。
+`assets/fonts/` 里的三款字体是独立作品，按 SIL Open Font License 1.1 授权：[DM Serif Display](assets/fonts/OFL-DMSerifDisplay.txt)、[Kaushan Script](assets/fonts/OFL-KaushanScript.txt) 与 [Bodoni Moda](assets/fonts/OFL-BodoniModa.txt)。前两款只用来把字标和标语画成轮廓，SVG 本身不依赖任何字体。
+
+应用自托管它自己用的那几款脸：侧栏菜单用 Bodoni Moda，字标用 DM Serif Display，其余用 Geist。全部以 woff2 子集从 `frontend/public/fonts/` 提供 —— 内网离线部署不会去 CDN 拉字体。
+
+Bodoni Moda 和 DM Serif Display 都只有拉丁字形 —— 一个 CJK 字形都没有。菜单是这件事露出来的地方：中文界面里菜单标签是中文，于是回落宋体，而 `:lang(zh) .font-menu` 那条规则让**整列**用这一副脸，不至于一个漏进来的拉丁词把 didone 留在中文旁边。
