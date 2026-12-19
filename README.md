@@ -296,6 +296,7 @@ Every push and pull request runs three jobs:
 | frontend types | `pnpm exec vue-tsc --noEmit` | clean |
 | e2e | `pnpm exec playwright test` | Chromium against a live backend and two fake API servers; the generated OpenAPI types must match the live spec |
 
+The screenshots in this README are generated, not taken by hand: `cd frontend && pnpm build && pnpm exec playwright test --config=playwright.shot.config.ts` captures them from the same mock data the e2e suite uses — serve the build with `pnpm preview` and point the spec at it with `SHOOT_BASE` — then `sips -Z 1440 -s format jpeg -s formatOptions 80` turns them into the JPEGs in `assets/screenshots/`. Run it after a change to the interface, or the README starts describing a product that no longer exists.
 <details>
 <summary>Project layout</summary>
 
