@@ -46,14 +46,17 @@ vi.mock('@/stores/cluster', () => ({
 
 // App.vue reads the session identity off the auth store to decide who owns
 // the scope. No active Pinia here, so the store is mocked like the others.
-const { authStore } = vi.hoisted(() => ({
-  authStore: {
-    status: null as { client_session?: boolean; session?: { username?: string } | null } | null,
-    required: false,
-    sessionOwner: null as string | null,
-    loadScope: vi.fn(async () => {}),
-  },
-}))
+const { authStore } = vi.hoisted(() => {
+  const { reactive } = require('vue') as typeof import('vue')
+  return {
+    authStore: reactive({
+      status: null as { client_session?: boolean; session?: { username?: string } | null } | null,
+      required: false,
+      sessionOwner: null as string | null,
+      loadScope: vi.fn(async () => {}),
+    }),
+  }
+})
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => authStore,
 }))
@@ -244,6 +247,23 @@ describe('App — 进入外壳时载入范围', () => {
     __routeName.value = 'dashboard'
     await flushPromises()
     expect(clusterStore.loadScope).toHaveBeenCalledWith('open')
+
+    wrapper.unmount()
+  })
+
+  it('身份未定时不拉范围，等 sessionOwner 落定后按真实身份拉', async () => {
+    // 首屏挂载早于路由守卫的 refreshStatus；sessionOwner 是 null 时若按
+    // 'open' 去拉，会读走 'open' 桶里上一个会话留下的选择（硬刷新后
+    // Alice 会继承前一个人选的集群）。
+    __routeName.value = 'dashboard'
+    authStore.sessionOwner = null
+    const wrapper = mount(App, { global: { plugins: [i18n] } })
+    await flushPromises()
+    expect(clusterStore.loadScope).not.toHaveBeenCalled()
+
+    authStore.sessionOwner = 'alice'
+    await flushPromises()
+    expect(clusterStore.loadScope).toHaveBeenCalledWith('alice')
 
     wrapper.unmount()
   })

@@ -147,11 +147,13 @@ function onUnhandledRejection(e: PromiseRejectionEvent): void {
 async function hydrateScope(): Promise<void> {
   // 登录页上没有会话可读范围（拉了也是 401）。这也是「登出后再登录」的
   // 那条路径：范围在登录页**不**拉，等真正进入应用时再拉。
-  if (isBareRoute.value) return
+  // route.name === undefined = 首次导航还没落地（守卫里的 refreshStatus
+  // 也还没回来），不要抢跑。
+  if (route.name === undefined || isBareRoute.value) return
   // 归属只有一个来源：auth store 的 `sessionOwner`。
   //
   // 以前这里另算了一遍（`status.client_session ? status.session.username
-  // : 'open'`），而 `status` 在登录成功之后**没有被刷新**（refreshStatus()
+  // : 'open'`），而 `status` 在登录成功之后**没有被刷新**（`refreshStatus()`
   // 只在路由守卫里跑，而守卫在登录页之前就过了）。于是登录刚成功时，
   // 这一支算出来的是 'open' —— 那个**所有身份共用**的桶。于是：
   //
@@ -160,14 +162,21 @@ async function hydrateScope(): Promise<void> {
   //
   // 而 auth store 里的 `sessionOwner` 是对的：登录响应带的是**插件认出来的
   // 身份**（事实），不是输入框里的声明。同一件事只有一个来源才不会打架。
-  await cluster.loadScope(auth.sessionOwner ?? 'open')
+  //
+  // null = 身份还没定（首屏挂载早于路由守卫的 refreshStatus）。这时不能
+  // 退化成 'open'：拿上一个会话留在 'open' 桶里的选择去拉范围，硬刷新
+  // 后会选错集群（Alice 继承上一个人选的 staging），甚至 409。
+  const owner = auth.sessionOwner
+  if (owner === null) return
+  await cluster.loadScope(owner)
 }
 
 // 进入外壳（而不是留在登录页）时载入范围。`isBareRoute` 为真 = 登录页，
-// 那时还没有会话，拉了也是 401。
+// 那时还没有会话，拉了也是 401。路由和身份（守卫里的 refreshStatus）都
+// 可能晚于挂载才落定，所以两者任一变化都要再进来一次。
 watch(
-  () => isBareRoute.value,
-  (bare) => { if (!bare) void hydrateScope() },
+  [() => route.name, () => auth.sessionOwner],
+  () => { void hydrateScope() },
 )
 
 onMounted(async () => {

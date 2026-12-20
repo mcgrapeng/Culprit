@@ -36,6 +36,9 @@ class RaisingK8s:
     async def list_namespaces(self, *a, **k):
         raise self.exc
 
+    async def get_pod(self, *a, **k):
+        raise self.exc
+
 
 @pytest.fixture
 def client_for():
@@ -93,6 +96,20 @@ def test_an_apiserver_error_is_502(client_for):
     client = client_for(_api_exception(500))
     r = client.get("/api/v1/pods")
     assert r.status_code == 502, r.text
+
+
+def test_an_upstream_401_is_403_not_a_lost_culprit_session(client_for):
+    """The browser treats every 401 as "session gone" and bounces to login.
+
+    An apiserver rejecting the session's cluster token (401 from K8s) must
+    therefore surface as a permission error, or a wrong target token logs
+    the reader out of Culprit instead of showing the failure.
+    """
+    client = client_for(_api_exception(401))
+    for path in ("/api/v1/pods", "/api/v1/pods/default/p"):
+        r = client.get(path)
+        assert r.status_code == 403, f"{path} -> {r.status_code} {r.text}"
+        assert "权限" in r.json()["detail"] or "无权" in r.json()["detail"]
 
 
 @pytest.mark.parametrize(

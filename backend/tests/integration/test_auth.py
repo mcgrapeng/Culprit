@@ -825,6 +825,29 @@ def test_a_second_login_invalidates_the_previous_session_scope(fake_plugin, monk
     assert pods_uc._cache_for(key)._value is None
 
 
+def test_cluster_kubeconfig_is_written_owner_only(fake_plugin, monkeypatch):
+    """Per-session kubeconfig may hold real credentials; 0600, not umask 0644."""
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+
+    from fastapi.testclient import TestClient
+    from app.infrastructure.auth import session as session_store
+    from app.main import app
+
+    client = TestClient(app)
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+    r = client.post("/api/v1/auth/cluster", json={"cluster": "ctx-a"})
+    assert r.status_code == 200, r.text
+
+    live = [s for s in session_store._sessions.values() if s.provider_id != "dev"]
+    assert live, "expected a real session"
+    assert (live[0].kubeconfig_path.stat().st_mode & 0o777) == 0o600
+
+
 def test_login_reports_who_the_session_belongs_to(fake_plugin, monkeypatch):
     """登录响应带**身份** —— 插件认出来的那个，不是输入框里那个。
 

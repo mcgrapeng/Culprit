@@ -123,14 +123,18 @@ test.describe('行多选与 AI', () => {
     await openLogs(page)
     await page.getByRole('tab', { name: '事件' }).click()
     await page.getByRole('button', { name: '问 AI：这些事件' }).click()
-    await expect(page.getByRole('dialog')).toBeVisible()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
     // 预填问题在 Textarea 的 value 里（不是 textContent）——用 inputValue 断言。
     await expect(page.locator('textarea').first()).toHaveValue(/这些事件说明了什么/)
 
     // 集群级提问下线后，事件提问走的是「带证据提问」那条路（与日志分析
     // 同一条）：面板的标题说「事件分析」，证据栏里是事件原文。
-    await expect(page.getByRole('heading', { name: 'AI 事件分析' })).toBeVisible()
-    await expect(page.getByText('证据')).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: 'AI 事件分析' })).toBeVisible()
+    await expect(dialog.getByText('证据')).toBeVisible()
+    // 事件证据不是日志行：不能凭空显示一个「日志片段（最近 1 行 / 0 字符）」
+    // 的空日志框，那会让读者以为还要发一份空日志。
+    await expect(dialog.getByText(/日志片段/)).toHaveCount(0)
   })
 
   test('答案的排版结构真的渲染出来了：章节是标题，子项连成一个列表', async ({ page }) => {

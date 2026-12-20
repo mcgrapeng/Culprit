@@ -1,38 +1,32 @@
-"""Process-level guard: the host's Teleport identity must not leak in.
+"""Process-level guard: the host's Teleport session identity must not leak in.
 
-The server is usually started from a shell that already holds a Teleport
-session, and `tsh login` exports identity variables into that shell. Those
-variables describe the HOST's identity, not the session Culprit is about to
-create — but every child process inherits them, including the Kubernetes
-SDK's exec credential plugin, which runs `tsh kube credentials` on behalf of
-each request.
+The server is often started from a shell that already holds a Teleport
+session, and `tsh login` exports session identity variables into that shell.
+``TELEPORT_KUBE_CLUSTER`` is one of those: its value is a kubeconfig *context*
+name ("<proxy>-<cluster>"), not a registered Kubernetes cluster name, so
+letting it reach `tsh login` makes the command fail with "Kubernetes cluster
+... is not registered in this Teleport cluster" — and it is not a Culprit
+setting anyway. Clear it at startup; the Teleport plugin also clears it for
+every child process it spawns.
 
-Two of them are actively harmful:
-
-- ``TELEPORT_KUBE_CLUSTER`` names the Kubernetes cluster ``tsh`` logs into.
-  The value people export is a kubeconfig *context* name
-  ("<proxy>-<cluster>"), not a registered cluster name, so ``tsh login``
-  fails with "Kubernetes cluster ... is not registered in this Teleport
-  cluster" — and the plugin used to report that as "wrong one-time code".
-- ``TELEPORT_CLUSTER`` names the Teleport cluster ``tsh`` talks to.
-  pydantic-settings gives the process environment priority over
-  ``backend/.env``, so a stale exported value silently overrides the
-  configured one.
-
-Clearing them once at startup turns "the host's identity never decides which
-cluster we talk to" into a process-level guarantee, instead of a rule every
-call site has to remember.
+``TELEPORT_CLUSTER`` is deliberately NOT cleared here: it is a real deployment
+setting (`Settings.teleport_cluster`), and clearing it made environment-based
+configuration (Docker / systemd / Kubernetes) silently fall back to the proxy
+hostname or a stale `.env` value. The plugin's per-session child env explicitly
+sets both variables to "" so a host shell export still cannot affect `tsh`.
 """
 from __future__ import annotations
 
 import os
 
-#: Teleport identity variables inherited from the host shell.
-HOST_IDENTITY_VARS: tuple[str, ...] = ("TELEPORT_KUBE_CLUSTER", "TELEPORT_CLUSTER")
+#: Teleport identity variables inherited from the host shell that are not
+#: deployment settings. TELEPORT_CLUSTER is intentionally absent: it is read
+#: by Settings, and the plugin clears it for child processes.
+HOST_IDENTITY_VARS: tuple[str, ...] = ("TELEPORT_KUBE_CLUSTER",)
 
 
 def sanitize_host_identity() -> list[str]:
-    """Remove the inherited Teleport identity vars from this process.
+    """Remove inherited non-setting Teleport identity vars from this process.
 
     Returns the names that were actually present, so the caller can log
     them. Safe to call more than once.

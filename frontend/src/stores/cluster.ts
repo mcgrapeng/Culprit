@@ -60,11 +60,13 @@ export const useClusterStore = defineStore('cluster', () => {
   const loadedOwner = ref<string | null>(null)
 
   function persist() {
+    // 归属还没定时不写：'open' 是开放模式自己的身份桶，不是「未知」的
+    // 垃圾桶。写进去，下一个登录的人就会继承这份选择。
+    if (owner.value === null) return
     // 存失败（配额满 / 存储被禁用）不抛：这个选择已经生效了，只是下次
     // 进页面会回到默认。
     const all = readJson<SelectionBook>('local', SELECTION_KEY, {})
-    const key = owner.value ?? 'open'
-    all[key] = { cluster: activeCluster.value, namespace: activeNamespace.value }
+    all[owner.value] = { cluster: activeCluster.value, namespace: activeNamespace.value }
     writeJson('local', SELECTION_KEY, all)
   }
 
@@ -76,9 +78,9 @@ export const useClusterStore = defineStore('cluster', () => {
    * 他的会话里不存在（每个请求 409）。
    */
   function restore() {
-    const all = readJson<Record<string, Selection>>('local', SELECTION_KEY, {})
-    const key = owner.value ?? 'open'
-    const mine = all[key]
+    if (owner.value === null) return
+    const all = readJson<SelectionBook>('local', SELECTION_KEY, {})
+    const mine = all[owner.value]
     if (!mine) return
     if (mine.cluster) activeCluster.value = mine.cluster
     if (mine.namespace) activeNamespace.value = mine.namespace

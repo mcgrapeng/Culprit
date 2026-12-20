@@ -227,6 +227,64 @@ async def test_login_reports_a_missing_tsh_binary(plugin, tmp_path, monkeypatch)
     assert "PATH" in ei.value.message
 
 
+async def test_list_clusters_reports_kube_ls_failure_as_unavailable(
+    plugin, tmp_path, monkeypatch,
+):
+    """A failed `tsh kube ls` must not read as "zero clusters".
+
+    Returning [] made /auth/login answer `kube_clusters: [], clusters_error:
+    null`; the frontend then walked straight into an empty console instead of
+    showing the retryable cluster-enumeration error.
+    """
+    import app.infrastructure.auth.plugins.teleport as tp
+    from app.infrastructure.auth.plugins.base import Identity
+
+    monkeypatch.setattr(tp, "tsh_available", lambda *a, **k: True)
+
+    async def fake_run(cmd, *, stdin=None, env=None, timeout=60.0):
+        return (1, "", "ERROR: forbidden")
+
+    monkeypatch.setattr(tp, "_run", fake_run)
+
+    with pytest.raises(AuthError) as ei:
+        await plugin.list_clusters(Identity("alice"), tmp_path)
+    assert ei.value.code == "unavailable"
+
+
+async def test_list_clusters_reports_malformed_output_as_unavailable(
+    plugin, tmp_path, monkeypatch,
+):
+    import app.infrastructure.auth.plugins.teleport as tp
+    from app.infrastructure.auth.plugins.base import Identity
+
+    monkeypatch.setattr(tp, "tsh_available", lambda *a, **k: True)
+
+    async def fake_run(cmd, *, stdin=None, env=None, timeout=60.0):
+        return (0, "not-json", "")
+
+    monkeypatch.setattr(tp, "_run", fake_run)
+
+    with pytest.raises(AuthError) as ei:
+        await plugin.list_clusters(Identity("alice"), tmp_path)
+    assert ei.value.code == "unavailable"
+
+
+async def test_list_clusters_keeps_genuinely_empty_result(
+    plugin, tmp_path, monkeypatch,
+):
+    import app.infrastructure.auth.plugins.teleport as tp
+    from app.infrastructure.auth.plugins.base import Identity
+
+    monkeypatch.setattr(tp, "tsh_available", lambda *a, **k: True)
+
+    async def fake_run(cmd, *, stdin=None, env=None, timeout=60.0):
+        return (0, "[]", "")
+
+    monkeypatch.setattr(tp, "_run", fake_run)
+
+    assert await plugin.list_clusters(Identity("alice"), tmp_path) == []
+
+
 async def test_acquire_runs_kube_login(plugin, tmp_path, monkeypatch):
     captured = {}
 
