@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { useChangePulse } from '@/composables/useChangePulse'
 
 /**
  * Pod phase distribution as one stacked bar.
@@ -31,6 +32,7 @@ const props = withDefaults(defineProps<{
 })
 
 const total = computed(() => props.slices.reduce((acc, s) => acc + s.value, 0))
+const pulsing = useChangePulse(total, 760)
 
 /** Widths as a percentage of the bar; zero-value slices are dropped. */
 const segments = computed(() =>
@@ -62,7 +64,8 @@ const ariaLabel = computed(() => props.slices.map((s) => `${s.label} ${s.value}`
 
 <template>
   <div
-    class="flex w-full overflow-hidden rounded-full bg-muted"
+    class="phase-bar flex w-full overflow-hidden rounded-full bg-muted"
+    :class="pulsing && 'phase-bar--pulse'"
     :style="{ height }"
     role="img"
     :aria-label="ariaLabel"
@@ -70,8 +73,8 @@ const ariaLabel = computed(() => props.slices.map((s) => `${s.label} ${s.value}`
     <div
       v-for="seg in segments"
       :key="seg.key"
-      class="h-full shrink-0"
-      :class="animated ? 'transition-[width] ease-app dur-base' : ''"
+      class="phase-segment h-full shrink-0"
+      :class="animated && 'phase-segment--animated'"
       :style="{ width: seg.pct + '%', background: seg.color }"
     />
   </div>

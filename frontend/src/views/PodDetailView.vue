@@ -7,6 +7,7 @@ import { toast } from 'vue-sonner'
 import { podsApi, eventsApi, favoritesApi, evidenceApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useRelativeTime } from '@/composables/useRelativeTime'
+import { useChangePulse } from '@/composables/useChangePulse'
 import { usePodLogs } from '@/composables/usePodLogs'
 import { composeEventsContext } from '@/lib/eventsForAI'
 import { useResource } from '@/composables/useResource'
@@ -558,6 +559,7 @@ const { data: pod, loading, error, errorStatus, reload: load } = useResource<Pod
     skip: () => !name.value,
   },
 )
+const restartPulse = useChangePulse(() => pod.value?.restart_count ?? null)
 
 // 404 = 「它没了」，不是「加载失败」。两者的出路不一样：重试对前者
 // 永远不会成功。
@@ -871,7 +873,7 @@ function searchByName() {
           直接被换掉，读者很可能没发现它变了。NumberFlow 只在值变化时动，第一次
           渲染不播，也内置尊重 prefers-reduced-motion。
         -->
-        <span class="inline-flex items-baseline">
+        <span class="relative inline-flex items-baseline" :class="restartPulse && 'number-pulse'">
           <span class="sr-only">{{ formatNumber(pod.restart_count) }}</span>
           <NumberFlow
             aria-hidden="true"

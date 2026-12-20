@@ -342,7 +342,11 @@ useKeyboardShortcuts(() => [
         -->
         <div :class="bleed ? '' : 'container py-6 md:py-8'">
           <RouterView v-slot="{ Component }">
-            <component :is="Component" :key="key" />
+            <Transition name="page" mode="out-in">
+              <div :key="key" class="page-stage">
+                <component :is="Component" />
+              </div>
+            </Transition>
           </RouterView>
         </div>
       </main>

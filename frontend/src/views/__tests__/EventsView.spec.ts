@@ -156,6 +156,43 @@ describe('EventsView folding', () => {
   })
 })
 
+describe('EventsView new event arrivals', () => {
+  const ev = (over: Record<string, unknown>) => ({
+    name: 'e', namespace: 'default', type: 'Warning', reason: 'FindingPod',
+    involved_kind: 'Pod', involved_name: 'p1', count: 1,
+    last_seen: '2026-10-21T09:00:00Z', message: 'one', ...over,
+  })
+
+  it('animates only rows for events that arrived after the first load', async () => {
+    vi.mocked(eventsApi.list).mockResolvedValueOnce([
+      ev({ name: 'a', involved_name: 'p1', message: 'one' }),
+    ] as any)
+    const wrapper = mountEvents()
+    await flushPromises()
+
+    const initialRow = wrapper.find('[data-event-key]')
+    expect(initialRow.classes()).not.toContain('event-arrive')
+
+    vi.mocked(eventsApi.list).mockResolvedValueOnce([
+      ev({ name: 'a', involved_name: 'p1', message: 'one' }),
+      ev({ name: 'b', involved_name: 'p2', message: 'two' }),
+    ] as any)
+    const refresh = wrapper.findAll('button').find((b) => b.attributes('aria-label') === '刷新')
+    expect(refresh).toBeTruthy()
+    await refresh!.trigger('click')
+    await flushPromises()
+
+    const rows = wrapper.findAll('[data-event-key]')
+    expect(rows).toHaveLength(2)
+    const oldRow = rows.find((r) => r.text().includes('one'))!
+    const newRow = rows.find((r) => r.text().includes('two'))!
+    expect(oldRow.classes()).not.toContain('event-arrive')
+    expect(newRow.classes().join(' ')).toContain('event-arrive')
+    // warning rows use the stronger warm-tinted arrival keyframe.
+    expect(newRow.classes()).toContain('event-arrive--warning')
+  })
+})
+
 describe('EventsView event cards', () => {
   it('makes the whole card a click target for pod events', async () => {
     // 这条路是事件页的主路径：读到一条告警 → 点进去看那个 Pod。

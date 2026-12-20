@@ -38,4 +38,14 @@ describe('PhaseBar', () => {
     })
     expect(w.findAll('[style*="width"]')).toHaveLength(0)
   })
+
+  it('pulses when the distribution changes, not on first render', async () => {
+    const w = mount(PhaseBar, { props: { slices } })
+    expect(w.classes()).not.toContain('phase-bar--pulse')
+    await w.setProps({
+      slices: [{ ...slices[0]!, value: 259 }, ...slices.slice(1)],
+    })
+    expect(w.classes()).toContain('phase-bar--pulse')
+    w.unmount()
+  })
 })

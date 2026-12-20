@@ -158,6 +158,73 @@ const filtered = computed(() => {
 })
 
 /**
+ * 新到的事件行滑入并短暂高亮。
+ *
+ * 这一页的刷新是异步的（刷新按钮 / 切回标签页 / 网络恢复），新事件出现时
+ * 如果和旧行长得一模一样，读者不会知道自己错过了什么。首次加载不播：
+ * 整页刚进来时每一行都是「新」的，全部闪烁等于噪声。只有后续刷新里
+ * 新出现的 event identity 对应到哪一行，就只给那些行加动画类。
+ */
+function groupKeyOf(e: EventOut): string {
+  return [e.type, e.reason, e.namespace, e.involved_kind, e.message].join('\u0000')
+}
+
+function eventIdentity(e: EventOut): string {
+  return [e.type, e.reason, e.namespace, e.involved_kind, e.involved_name, e.message].join('\u0000')
+}
+
+const arrivalKeys = ref<Set<string>>(new Set())
+let arrivalTimer: ReturnType<typeof setTimeout> | undefined
+let knownEventIdentities = new Set<string>()
+let knownEventsLoaded = false
+let knownEventsScope = ''
+let initialEventsSettled = false
+let needsInitialSettle = true
+
+watch(events, (list) => {
+  if (!list) return
+  const scope = `${cluster.activeCluster ?? ''}:${cluster.activeNamespace ?? ''}`
+  if (scope !== knownEventsScope) {
+    knownEventsScope = scope
+    knownEventIdentities = new Set()
+    knownEventsLoaded = false
+    initialEventsSettled = false
+    needsInitialSettle = true
+    arrivalKeys.value = new Set()
+    clearTimeout(arrivalTimer)
+  }
+  if (list.length === 0) return
+
+  const current = new Set(list.map(eventIdentity))
+  const fresh = [...current].filter((id) => !knownEventIdentities.has(id))
+  if (knownEventsLoaded && initialEventsSettled && fresh.length > 0) {
+    const freshSet = new Set(fresh)
+    arrivalKeys.value = new Set(
+      list.filter((e) => freshSet.has(eventIdentity(e))).map(groupKeyOf),
+    )
+    clearTimeout(arrivalTimer)
+    arrivalTimer = setTimeout(() => {
+      arrivalKeys.value = new Set()
+      arrivalTimer = undefined
+    }, 1100)
+  }
+  knownEventIdentities = current
+  knownEventsLoaded = true
+}, { immediate: true })
+
+// 首次加载可能先 hydrate 本地快照、再被网络响应覆盖；那两份数据之间的差异
+// 不是「新到的事件」。只有首次 loading 落定后才开始把后续新增 identity 当
+// arrival；换范围时重新等一次初始落定。
+watch(loading, (isLoading) => {
+  if (isLoading || !needsInitialSettle || !knownEventsLoaded) return
+  needsInitialSettle = false
+  initialEventsSettled = true
+  knownEventIdentities = new Set((events.value ?? []).map(eventIdentity))
+  arrivalKeys.value = new Set()
+  clearTimeout(arrivalTimer)
+}, { immediate: true })
+
+/**
  * 同一件事发生在多个对象上 → 折成一行。
  *
  * 真实集群一次拉 500 条，里面有一整串是「FindingPod / Couldn't find target
@@ -183,7 +250,7 @@ interface EventGroup {
 const groups = computed<EventGroup[]>(() => {
   const map = new Map<string, EventGroup>()
   for (const e of filtered.value) {
-    const key = [e.type, e.reason, e.namespace, e.involved_kind, e.message].join('\u0000')
+    const key = groupKeyOf(e)
     const g = map.get(key)
     if (g) {
       g.names.push(e.involved_name)
@@ -543,6 +610,7 @@ onUnmounted(() => {
   io = null
   msgEls.clear()
   nearViewport.clear()
+  clearTimeout(arrivalTimer)
   if (scrollSaveRaf) {
     cancelAnimationFrame(scrollSaveRaf)
     scrollSaveRaf = 0
@@ -808,6 +876,7 @@ watch(groups, () => {
         g.type === 'Warning'
           ? 'bg-warning/[0.04] hover:bg-warning/[0.08]'
           : 'hover:bg-state-hover',
+        arrivalKeys.has(g.key) && (g.type === 'Warning' ? 'event-arrive event-arrive--warning' : 'event-arrive'),
       )"
     >
       <div class="flex items-start gap-3 px-3 py-2.5">
