@@ -90,7 +90,9 @@ async def get_pod(
         if e.status == 404:
             raise HTTPException(status_code=404, detail="Pod 不存在或已被删除") from e
         if e.status in (401, 403):
-            raise HTTPException(status_code=e.status, detail="无权访问该 Pod") from e
+            # 401 is reserved for "the Culprit session is gone" (the browser
+            # logs out on it); an apiserver rejecting its token is a 403.
+            raise HTTPException(status_code=403, detail="无权访问该 Pod") from e
         log.warning("api.pods.get.failed", status=e.status, detail=e.reason)
         raise HTTPException(status_code=502, detail="K8s API 请求失败") from e
     except Exception:

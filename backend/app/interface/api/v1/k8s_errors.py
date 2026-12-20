@@ -23,7 +23,11 @@ T = TypeVar("T")
 def k8s_http_error(e: ApiException, *, what: str = "查询失败") -> HTTPException:
     """Turn a Kubernetes `ApiException` into the answer it deserves.
 
-    - 401/403 → the same status: the session's own kubeconfig says no.
+    - 401/403 → 403: the session's kubeconfig cannot read this object.
+      Never pass an upstream 401 through as 401 — that status is reserved for
+      "the Culprit session is gone", and the browser interceptor logs the
+      reader out on it. A cluster rejecting its token is a permission error,
+      not a lost login.
     - 404 → 404: the object is gone.
     - 429 → 429, with `Retry-After` when the apiserver sent one.
     - anything else → 502: the cluster did not answer properly.
@@ -32,7 +36,7 @@ def k8s_http_error(e: ApiException, *, what: str = "查询失败") -> HTTPExcept
     client pool, not here — they never reach this function.
     """
     if e.status in (401, 403):
-        return HTTPException(status_code=e.status, detail=f"没有权限{what}")
+        return HTTPException(status_code=403, detail=f"没有权限{what}")
     if e.status == 404:
         return HTTPException(status_code=404, detail=f"{what}：资源不存在")
     if e.status == 429:
