@@ -56,6 +56,29 @@ function release() {
 }
 
 /**
+ * English relative times have to fit the narrow columns this product uses
+ * (`w-16` on the dashboard, `7.5rem` on Changes). dayjs's default
+ * "a few seconds ago" is 17 characters and wraps to 2–3 lines at 12px.
+ * Keep the same meaning in compact units: just now / 5m ago / 2h ago.
+ */
+function compactEnglish(iso: string, atMs: number): string | null {
+  const m = dayjs(iso)
+  if (!m.isValid()) return null
+  const diff = atMs - m.valueOf()
+  if (diff < 0) return null
+  if (diff < 45_000) return 'just now'
+  const minutes = Math.floor(diff / 60_000)
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${days}d ago`
+  const months = Math.floor(days / 30)
+  if (months < 12) return `${months}mo ago`
+  return `${Math.floor(days / 365)}y ago`
+}
+
+/**
  * One relative-time formatter for the whole app.
  *
  * The same `formatRel` was written three times — DashboardView (memoized),
@@ -81,7 +104,11 @@ export function useRelativeTime() {
     const key = `${locale.value}:${bucket}:${iso}`
     let v = cache.get(key)
     if (v === undefined) {
-      v = dayjs(iso).fromNow()
+      if (locale.value === 'en-US') {
+        v = compactEnglish(iso, now.value) ?? dayjs(iso).fromNow()
+      } else {
+        v = dayjs(iso).fromNow()
+      }
       cache.set(key, v)
       if (cache.size > 1000) cache.clear()
     }

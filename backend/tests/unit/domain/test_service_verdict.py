@@ -99,10 +99,10 @@ def test_unreadable_endpoints_is_reported_when_the_service_is_otherwise_fine():
     assert "endpoints" in v.unknown_dimensions
 
 
-def test_single_ready_endpoint_is_a_warning_not_a_failure():
-    """只有一个就绪地址：能用，但没有冗余 —— 那个 Pod 一挂就断。"""
+def test_single_ready_endpoint_is_an_advisory_not_a_warning():
+    """只有一个就绪地址：能用，但没有冗余 —— 记成 advisory，不染 warning。"""
     v = service_verdict(_svc(endpoint_count=1))
-    assert v.tone is ServiceTone.WARNING
+    assert v.tone is ServiceTone.SUCCESS
     assert v.issue is ServiceIssueKind.SINGLE_ENDPOINT
 
 

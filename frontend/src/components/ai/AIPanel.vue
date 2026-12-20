@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { Bot, Send, AlertTriangle, ChevronDown, ChevronRight, Copy, Check, ArrowRightLeft } from '@lucide/vue'
+import { motion, useReducedMotion } from 'motion-v'
+import { BotIcon } from '@animateicons/vue/lucide'
 import {
   Sheet,
   SheetContent,
@@ -54,6 +56,7 @@ defineProps<{ inline?: boolean }>()
  * `Warning OOMKilled` 当成一行应用输出。
  */
 const { t } = useI18n()
+const shouldReduceMotion = useReducedMotion()
 const route = useRoute()
 const cluster = useClusterStore()
 const ai = useAiStore()
@@ -795,7 +798,7 @@ function originalLineFor(text: string): string {
         : 'w-full sm:w-[520px] p-0 gap-0'">
       <SheetHeader class="px-4 py-3 border-b border-border">
         <SheetTitle class="flex items-center gap-2">
-          <Bot :size="18" :stroke-width="1.75" />
+          <BotIcon :size="18" />
           {{ isNodeTarget
             ? t('ai.nodeAnalysisTitle')
             : (ai.pod?.context && !ai.pod?.logContent
@@ -1165,13 +1168,19 @@ function originalLineFor(text: string): string {
           </div>
         </div>
 
-        <div v-if="loading && !result" class="flex items-center justify-center py-8 text-muted-foreground">
+        <div v-if="loading && !result" class="relative overflow-hidden flex items-center justify-center py-8 text-muted-foreground">
           <!--
-            图标不带 animate-pulse：登记表里的三处 pulse 全是「此刻有数据在
-            流动」，而这里是「请求在飞、第一个字还没到」—— 语义不同，不混
-            进同一个信号（2026-12-12 决策：删第四处站点，不给登记表开口子）。
-            「分析中…」的文字和底部的「停止」按钮已经把状态说清了。
+            请求在飞、第一个字还没到：用一条只走 transform 的扫描线表示
+            「正在处理」，Motion Vue 在 prefers-reduced-motion: reduce 下
+            直接不渲染这条线（文字与停止按钮仍说明状态）。
           -->
+          <motion.span
+            v-if="!shouldReduceMotion"
+            class="pointer-events-none absolute left-0 top-1/2 h-px w-1/3 bg-foreground/20"
+            :animate="{ x: ['-100%', '300%'] }"
+            :transition="{ repeat: Infinity, ease: 'linear', duration: 1.5 }"
+            aria-hidden="true"
+          />
           <Bot :size="16" :stroke-width="1.75" class="mr-2" />
           {{ t('ai.analyzing') }}
         </div>

@@ -207,7 +207,7 @@ export default {
     nextPage: 'Next page',
   },
   nodes: {
-    subtitle: '{total} nodes · {ready} Ready · {pct}% online',
+    subtitle: '{total} nodes · {ready} Ready · {pods} pods · {pct}% online',
     subtitleEmpty: 'No nodes yet',
     subtitleDenied: 'Node list not readable',
     refresh: 'Refresh',
@@ -468,8 +468,13 @@ export default {
     permissionHint: 'Ask an admin to grant timeline.read in a role.',
   },
   checks: {
-    subtitle: '{total} findings',
-    subtitleWithErrors: '{total} findings · {bad} errors',
+    subtitle: '{scope} objects checked · {total} findings',
+    subtitleWithErrors: '{scope} objects checked · {total} findings · {bad} errors',
+    topRules: 'Top rules',
+    pageRange: '{from}–{to} of {total}',
+    pageOf: 'Page {page} of {total}',
+    prevPage: 'Previous page',
+    nextPage: 'Next page',
     subtitleClean: 'checked {scope} objects, nothing found',
     subtitleNothingChecked: 'nothing to check',
     subtitleDenied: 'Checks are not readable',
@@ -674,7 +679,7 @@ export default {
     // The sidebar badge counts the last 5 minutes; this page lists every
     // Warning. Stating both side by side means the reader never has to guess
     // which one is right (measured: badge 7 / page 8).
-    recentWarnings: '{count} of them in the last {minutes} min',
+    recentWarnings: '{count} events in the last {minutes} min',
     nsCurrent: 'Current namespace: {namespace} · switch to',
     nsAllHint: 'to see all cluster events',
     emptyTitle: 'No events in this namespace',
@@ -683,6 +688,10 @@ export default {
     emptyFilteredDescription: 'Current filter: {type}. Click "All" above to restore the full list, or switch to a broader namespace.',
     viewAll: 'View all',
     times: 'times',
+    accumulated: 'reported',
+    filterCount: '{count} events',
+    groupedEvents: '{count} events',
+    repeatTitle: 'Cumulative occurrence count reported by Kubernetes, not the number of event records; it increments each time the event repeats',
     collapse: 'Collapse',
     expand: 'Expand',
     viewDetail: 'View details',
@@ -690,7 +699,7 @@ export default {
     // reader nothing about which one is which.
     viewDetailOf: 'View {name} details',
     andMore: '+{count} more',
-    folded: '{events} events in {rows} rows',
+    folded: '{events} events folded into {rows} rows',
   },
   favorites: {
     subtitle: '{count} favorites',

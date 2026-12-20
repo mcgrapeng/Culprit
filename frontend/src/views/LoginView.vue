@@ -6,6 +6,7 @@ import { KeyRound, LogIn, Loader2, RefreshCw, Server } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent } from '@/components/ui/card'
+import InteractiveGridPattern from '@/components/ui/interactive-grid-pattern/InteractiveGridPattern.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import LogoMark from '@/components/common/LogoMark.vue'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
@@ -191,8 +192,9 @@ async function onRetryClusters() {
 </script>
 
 <template>
-  <div class="min-h-dvh flex flex-col items-center justify-center px-4 py-8">
-    <Card class="w-full max-w-sm p-0 overflow-hidden">
+  <div class="relative min-h-dvh flex flex-col items-center justify-center px-4 py-8 overflow-hidden">
+    <InteractiveGridPattern class="z-0" :squares="[24, 16]" />
+    <Card class="relative z-10 w-full max-w-sm p-0 overflow-hidden">
       <CardContent class="p-8">
         <div class="text-center mb-6">
           <div
