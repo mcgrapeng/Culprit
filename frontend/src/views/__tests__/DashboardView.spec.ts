@@ -68,6 +68,7 @@ vi.mock('@/api/endpoints', () => ({
 }))
 
 import DashboardView from '../DashboardView.vue'
+import type { DashboardOut } from '@/api/types'
 import PhaseBar from '@/components/common/PhaseBar.vue'
 import { getI18n } from '@/i18n'
 import { podsApi } from '@/api/endpoints'
@@ -212,6 +213,29 @@ describe('DashboardView hero', () => {
     const text = wrapper.text()
     expect(text).toContain('1 个 Warning 事件')
     expect(text).toContain('同一告警已重复 49,002 次')
+  })
+
+  it('folds duplicate recent warnings into one row', async () => {
+    const warn = (name: string) => ({
+      name, namespace: 'lumen-pg', type: 'Warning', reason: 'FindingPod',
+      message: "Couldn't find target pod pg-main-2", involved_kind: 'Backup',
+      involved_name: name, count: 10, first_seen: '2026-12-20T10:00:00Z',
+      last_seen: '2026-12-20T10:01:00Z',
+    })
+    // Fixture mirrors the server EventOut shape; the store only reads the
+    // fields asserted below.
+    vi.mocked(podsApi.stats).mockResolvedValue({
+      ...stats,
+      restart_top: [],
+      warning_events: 2,
+      recent_warns: [warn('pg-a'), warn('pg-b')],
+    } as unknown as DashboardOut)
+    const wrapper = mountDashboard()
+    await flushPromises()
+    const rows = wrapper.findAll('[data-testid="recent-activity"] li')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('FindingPod')
+    expect(rows[0]!.text()).toContain('+1')
   })
 })
 

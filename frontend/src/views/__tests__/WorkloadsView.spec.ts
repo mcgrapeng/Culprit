@@ -122,6 +122,18 @@ describe('WorkloadsView', () => {
     expect(w.text()).toContain('读不到副本数')
   })
 
+  it('keeps multiple images to one row plus a count', async () => {
+    workloadsList.mockResolvedValue(payload([
+      wl({ images: ['nginx:1.25', 'sidecar:2.0', 'metrics:3.1'] }),
+    ]))
+    const w = await mountView()
+    const imagesCell = w.findAll('tbody tr td')[5]!
+    expect(imagesCell.text()).toContain('nginx:1.25')
+    expect(imagesCell.text()).toContain('+2')
+    expect(imagesCell.text()).not.toContain('sidecar:2.0')
+    expect(imagesCell.find('[title]').attributes('title')).toContain('sidecar:2.0')
+  })
+
   it('asks the backend for the kind in the URL', async () => {
     routeRef.query = { kind: 'StatefulSet' }
     workloadsList.mockResolvedValue(payload([]))

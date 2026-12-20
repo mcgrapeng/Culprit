@@ -2,17 +2,16 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { RefreshCw, Search, X, ShieldCheck, ChevronDown, ChevronRight } from '@lucide/vue'
+import { RefreshCw, Search, X, ShieldCheck, ChevronDown, ChevronRight, ChevronLeft } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import StatCard from '@/components/common/StatCard.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { cn } from '@/lib/utils'
+import { cn, formatNumber } from '@/lib/utils'
 import { checksApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useCachedFetch } from '@/composables/useCachedFetch'
@@ -43,6 +42,10 @@ const errorStatus = ref<number | null>(null)
 const errorPermission = ref<string | null>(null)
 const stale = useStaleNotice()
 const expanded = ref<string | null>(null)
+
+/** 5,330 行全部进 DOM 会拖垮滚动和读屏，分页只渲染当前页。 */
+const PAGE_SIZE = 50
+const page = ref(1)
 
 const VALID_STATUS = new Set(['all', 'error', 'warning', 'info'])
 
@@ -95,6 +98,33 @@ const scopeTotal = computed(() => data.value?.scope_total ?? 0)
 const rulesTotal = computed(() => data.value?.rules_total ?? 0)
 const rules = computed(() => data.value?.rules ?? [])
 
+const pageCount = computed(() => Math.max(1, Math.ceil(items.value.length / PAGE_SIZE)))
+const pagedItems = computed(() => {
+  const start = (page.value - 1) * PAGE_SIZE
+  return items.value.slice(start, start + PAGE_SIZE)
+})
+const pageFrom = computed(() => (items.value.length ? (page.value - 1) * PAGE_SIZE + 1 : 0))
+const pageTo = computed(() => Math.min(page.value * PAGE_SIZE, items.value.length))
+
+const ruleSummary = computed(() => {
+  const map = new Map<string, { id: string; severity: string; count: number }>()
+  for (const item of items.value) {
+    const entry = map.get(item.rule_id)
+    if (entry) entry.count += 1
+    else map.set(item.rule_id, { id: item.rule_id, severity: item.severity, count: 1 })
+  }
+  const rank: Record<string, number> = { error: 0, warning: 1, info: 2 }
+  return [...map.values()].sort(
+    (a, b) => (rank[a.severity] ?? 3) - (rank[b.severity] ?? 3)
+      || b.count - a.count
+      || a.id.localeCompare(b.id),
+  )
+})
+
+watch(() => items.value.length, () => {
+  if (page.value > pageCount.value) page.value = pageCount.value
+})
+
 async function load() {
   if (!cluster.activeCluster) return
   fetchHandle.rekey(
@@ -118,7 +148,10 @@ watch(() => cluster.activeCluster, load)
 watch(() => cluster.activeNamespace, load)
 watch(
   () => [statusFilter.value, searchQuery.value],
-  () => { void load() },
+  () => {
+    page.value = 1
+    void load()
+  },
   { flush: 'post' },
 )
 
@@ -165,8 +198,8 @@ const subtitle = computed(() => {
   if (total === 0 && scopeTotal.value === 0) return t('checks.subtitleNothingChecked')
   if (total === 0) return t('checks.subtitleClean', { scope: scopeTotal.value })
   return bad
-    ? t('checks.subtitleWithErrors', { total, bad })
-    : t('checks.subtitle', { total })
+    ? t('checks.subtitleWithErrors', { total, bad, scope: scopeTotal.value })
+    : t('checks.subtitle', { total, scope: scopeTotal.value })
 })
 
 function clearFilters() {
@@ -198,31 +231,20 @@ function toggleRule(id: string) {
       </template>
     </PageHeader>
 
-    <div v-if="scopeTotal && !permissionDenied" class="grid grid-cols-1 sm:grid-cols-4 gap-4">
-      <StatCard :label="t('checks.statChecked')" :value="scopeTotal" />
-      <StatCard
-        :label="t('checks.statError')"
-        :value="facets.error ?? 0"
-        :hint="(facets.error ?? 0) ? t('checks.statErrorHint') : undefined"
-      />
-      <StatCard :label="t('checks.statWarning')" :value="facets.warning ?? 0" />
-      <StatCard :label="t('checks.statInfo')" :value="facets.info ?? 0" />
-    </div>
-
     <div
       v-if="!permissionDenied && !error"
       class="flex flex-wrap items-center gap-2"
       role="search"
       :aria-label="t('checks.filtersLabel')"
     >
-      <div class="inline-flex items-center rounded-md border border-border" role="group" :aria-label="t('checks.filterByStatus')">
+      <div class="inline-flex max-w-full items-center overflow-x-auto rounded-md border border-border" role="group" :aria-label="t('checks.filterByStatus')">
         <button
           v-for="opt in statusOptions"
           :key="opt.value"
           type="button"
           :aria-pressed="statusFilter === opt.value"
           :class="cn(
-            'inline-flex items-center gap-2 h-8 px-3 text-xs font-medium transition-colors ease-app dur-fast first:rounded-l-md last:rounded-r-md',
+            'inline-flex shrink-0 items-center gap-1 sm:gap-2 h-8 px-2 sm:px-3 text-xs font-medium whitespace-nowrap transition-colors ease-app dur-fast first:rounded-l-md last:rounded-r-md',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             statusFilter === opt.value
               ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
@@ -268,39 +290,90 @@ function toggleRule(id: string) {
 
     <ErrorState v-else-if="error && !items.length" :message="error" @retry="load" />
 
+    <!-- 规则聚合：几千条 warning 按规则收成几枚芯片，点一下只留那一类。 -->
+    <div
+      v-if="ruleSummary.length > 1"
+      class="flex flex-wrap items-center gap-1.5"
+      data-testid="rule-summary"
+    >
+      <span class="text-xs text-muted-foreground">{{ t('checks.topRules') }}</span>
+      <button
+        v-for="r in ruleSummary.slice(0, 6)"
+        :key="r.id"
+        type="button"
+        class="inline-flex items-center gap-1.5 h-7 px-2 rounded-md border border-border bg-card text-xs hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        :aria-pressed="statusFilter === r.id"
+        :title="sevLabel(r.severity)"
+        @click="statusFilter = statusFilter === r.id ? 'all' : r.id"
+      >
+        <span class="acuity-cell" :class="sevClass(r.severity)" aria-hidden="true" />
+        <span class="font-mono text-muted-foreground">{{ r.id }}</span>
+        <span class="tabular-nums text-foreground">{{ formatNumber(r.count) }}</span>
+      </button>
+    </div>
+
     <!-- 发现清单 -->
     <div v-if="items.length" class="rounded-md border border-border overflow-hidden">
-      <table class="w-full text-xs">
-        <thead class="bg-muted/40 text-muted-foreground">
-          <tr>
-            <th class="w-8 px-3 py-2" aria-hidden="true"></th>
-            <th class="text-left px-3 py-2 font-medium">{{ t('checks.colSeverity') }}</th>
-            <th class="text-left px-3 py-2 font-medium">{{ t('checks.colRule') }}</th>
-            <th class="text-left px-3 py-2 font-medium">{{ t('checks.colResource') }}</th>
-            <th class="text-left px-3 py-2 font-medium">{{ t('checks.colMessage') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="(item, idx) in items"
-            :key="`${item.rule_id}:${item.namespace}/${item.name}:${idx}`"
-            class="border-t border-border hover:bg-muted/30 transition-colors ease-app dur-fast align-top"
+      <div class="max-h-[65dvh] overflow-auto">
+        <table class="w-full text-xs">
+          <thead class="sticky top-0 z-10 bg-muted/80 backdrop-blur-sm text-muted-foreground">
+            <tr>
+              <th class="w-8 px-3 py-2" aria-hidden="true"></th>
+              <th class="text-left px-3 py-2 font-medium">{{ t('checks.colSeverity') }}</th>
+              <th class="text-left px-3 py-2 font-medium">{{ t('checks.colRule') }}</th>
+              <th class="text-left px-3 py-2 font-medium">{{ t('checks.colResource') }}</th>
+              <th class="text-left px-3 py-2 font-medium">{{ t('checks.colMessage') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="(item, idx) in pagedItems"
+              :key="`${item.rule_id}:${item.namespace}/${item.name}:${(page - 1) * PAGE_SIZE + idx}`"
+              class="border-t border-border hover:bg-muted/30 transition-colors ease-app dur-fast align-top"
+            >
+              <td class="px-3 py-2">
+                <span class="acuity-cell" :class="sevClass(item.severity)" :title="sevLabel(item.severity)" />
+              </td>
+              <td class="px-3 py-2">
+                <StatusChip :tone="sevTone(item.severity)" :label="sevLabel(item.severity)" />
+              </td>
+              <td class="px-3 py-2 font-mono text-muted-foreground">{{ item.rule_id }}</td>
+              <td class="px-3 py-2">
+                <span class="font-mono text-foreground">{{ item.name }}</span>
+                <span v-if="item.namespace" class="text-muted-foreground"> · {{ item.namespace }}</span>
+              </td>
+              <td class="px-3 py-2 text-foreground">{{ item.message }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div
+        v-if="items.length > PAGE_SIZE"
+        class="flex items-center justify-between gap-3 px-4 py-2 border-t border-border bg-muted/20 text-xs text-muted-foreground"
+      >
+        <span class="tabular-nums">{{ t('checks.pageRange', { from: pageFrom, to: pageTo, total: formatNumber(items.length) }) }}</span>
+        <div class="flex items-center gap-2">
+          <span class="tabular-nums whitespace-nowrap">{{ t('checks.pageOf', { page, total: pageCount }) }}</span>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            :disabled="page <= 1"
+            :aria-label="t('checks.prevPage')"
+            @click="page = page - 1"
           >
-            <td class="px-3 py-2">
-              <span class="acuity-cell" :class="sevClass(item.severity)" :title="sevLabel(item.severity)" />
-            </td>
-            <td class="px-3 py-2">
-              <StatusChip :tone="sevTone(item.severity)" :label="sevLabel(item.severity)" />
-            </td>
-            <td class="px-3 py-2 font-mono text-muted-foreground">{{ item.rule_id }}</td>
-            <td class="px-3 py-2">
-              <span class="font-mono text-foreground">{{ item.name }}</span>
-              <span v-if="item.namespace" class="text-muted-foreground"> · {{ item.namespace }}</span>
-            </td>
-            <td class="px-3 py-2 text-foreground">{{ item.message }}</td>
-          </tr>
-        </tbody>
-      </table>
+            <ChevronLeft :size="14" :stroke-width="1.75" />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            :disabled="page >= pageCount"
+            :aria-label="t('checks.nextPage')"
+            @click="page = page + 1"
+          >
+            <ChevronRight :size="14" :stroke-width="1.75" />
+          </Button>
+        </div>
+      </div>
     </div>
 
     <LoadingState v-else-if="loading && !data" :message="t('checks.loading')" />
@@ -340,7 +413,7 @@ function toggleRule(id: string) {
         <li v-for="r in rulesBySeverity" :key="r.id">
           <button
             type="button"
-            class="w-full flex items-center gap-2 px-3 py-2 text-xs text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            class="w-full flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-xs text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             :aria-expanded="expanded === r.id"
             @click="toggleRule(r.id)"
           >
@@ -351,7 +424,7 @@ function toggleRule(id: string) {
             />
             <span class="acuity-cell" :class="sevClass(r.severity)" aria-hidden="true" />
             <span class="font-mono text-muted-foreground shrink-0">{{ r.id }}</span>
-            <span class="text-foreground">{{ t(`checks.rules.${r.id.replace(/\./g, '_')}`, r.title) }}</span>
+            <span class="min-w-0 break-words text-foreground">{{ t(`checks.rules.${r.id.replace(/\./g, '_')}`, r.title) }}</span>
           </button>
           <p v-if="expanded === r.id" class="px-9 pb-2 text-xs text-muted-foreground">
             {{ t(`checks.ruleHelp.${r.id.replace(/\./g, '_')}`, r.title) }}

@@ -79,7 +79,7 @@ async def test_the_verdict_is_computed_by_the_backend(uc):
     assert by_name["healthy-a"].verdict_tone == "success"
     assert by_name["broken"].verdict_tone == "error"
     assert by_name["broken"].verdict_issue == "no_endpoints"
-    assert by_name["lonely"].verdict_tone == "warning"
+    assert by_name["lonely"].verdict_tone == "success"
     assert by_name["lonely"].verdict_issue == "single_endpoint"
     assert by_name["unreadable"].verdict_issue == "endpoints_unreadable"
     assert "endpoints" in by_name["unreadable"].verdict_unknown_dimensions
@@ -98,11 +98,11 @@ async def test_an_unreadable_count_stays_null_in_the_dto(uc):
 
 async def test_facets_count_what_you_would_see_after_clicking(uc):
     out = await uc.list_services(None, None)
-    # 5 个：2 个 ok、1 个 error、2 个 warning（单地址 + 读不到）
+    # 5 个：3 个 ok（含单地址 advisory）、1 个 error、1 个 warning（读不到）
     assert out.facets["all"] == 5
     assert out.facets["error"] == 1
-    assert out.facets["warning"] == 2
-    assert out.facets["ok"] == 2
+    assert out.facets["warning"] == 1
+    assert out.facets["ok"] == 3
 
 
 async def test_filters_by_bucket(uc):
