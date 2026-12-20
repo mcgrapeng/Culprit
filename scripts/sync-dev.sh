@@ -134,7 +134,32 @@ fi
 # run aborted with a confusing "Not Found" instead of recreating the
 # branch. The unit test did not catch it because its stub exited with an
 # empty stdout, which is not what `gh api` does.
-CURRENT="$(api "repos/$REPO/git/matching-refs/heads/dev" --jq '.[0].object.sha // ""' 2>/dev/null || true)"
+# The answer has to distinguish three things, not two:
+#
+#   · a sha          → `dev` exists and is at that commit
+#   · an empty array → `dev` does not exist (recreate it)
+#   · an error       → the API could not be reached, or answered badly
+#
+# A network failure and a missing branch must NOT look alike. `gh api`
+# exits non-zero on both a 404 and a connection failure, and `|| true`
+# would collapse them into "no answer" — which this script would then read
+# as "`dev` does not exist" and RECREATE it. A flaky network would delete
+# and re-create the branch. So the exit status is captured separately from
+# the body, and only a genuinely empty answer is treated as "missing".
+REF_BODY=""
+REF_STATUS=0
+REF_BODY="$(api "repos/$REPO/git/matching-refs/heads/dev" --jq '.[0].object.sha // ""' 2>/dev/null)" || REF_STATUS=$?
+
+if [ "$REF_STATUS" -ne 0 ]; then
+  # The API could not be reached, or refused. This is not evidence that
+  # `dev` is missing — it is evidence that we do not know, and "we do not
+  # know" must never be acted on by deleting a branch.
+  die "could not read 'dev' from the API (gh api exited $REF_STATUS).
+    That is a failure to ASK, not an answer saying dev is missing, so
+    nothing was changed. Check the network and try again."
+fi
+
+CURRENT="$REF_BODY"
 
 # A sha is 40 hex characters. Anything else is not a commit id — most likely
 # an error body that `gh api` printed to stdout, which is what it does for
