@@ -13,6 +13,8 @@ import PodStatusPill from '@/components/pod/PodStatusPill.vue'
 import { AlertCircle } from '@lucide/vue'
 import ReasonChip from '@/components/common/ReasonChip.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
+import { motion } from 'motion-v'
+import { useLiftMotion } from '@/composables/useLiftMotion'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -45,6 +47,7 @@ const route = useRoute()
 const router = useRouter()
 const cluster = useClusterStore()
 const { t } = useI18n()
+const { hover: liftHover, transition: liftTransition } = useLiftMotion()
 
 // ponytail: 搜索词进 URL（双向）。
 //
@@ -947,7 +950,13 @@ const emptyDescription = computed(() => {
       @retry="reload"
     />
 
-    <Card v-else class="p-0 overflow-hidden flex flex-col flex-1 min-h-0">
+    <motion.div
+      v-else
+      :while-hover="liftHover"
+      :transition="liftTransition"
+      class="flex flex-col flex-1 min-h-0 rounded-card"
+    >
+    <Card class="p-0 overflow-hidden flex flex-col flex-1 min-h-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
       <div
         v-if="!loading && data.total === 0"
         class="flex-1 flex items-center justify-center"
@@ -1208,7 +1217,7 @@ const emptyDescription = computed(() => {
         <div
           v-for="row in pagedPods"
           :key="`${row.namespace}/${row.name}`"
-          class="p-3 cursor-pointer active:bg-state-press transition-colors ease-app dur-fast"
+          class="p-3 cursor-pointer active:bg-state-press active:scale-[0.995] transition-[background-color,transform] ease-app dur-fast"
           :class="clsOf(row)"
           @click="open(row)"
         >
@@ -1377,5 +1386,6 @@ const emptyDescription = computed(() => {
         </div>
       </div>
     </Card>
+    </motion.div>
   </div>
 </template>

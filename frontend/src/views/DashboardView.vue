@@ -16,6 +16,9 @@ import PodStatusPill from '@/components/pod/PodStatusPill.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import NumberFlow from '@number-flow/vue'
+import { motion } from 'motion-v'
+import { useLiftMotion } from '@/composables/useLiftMotion'
+import { useChangePulse } from '@/composables/useChangePulse'
 import { cn, formatNumber } from '@/lib/utils'
 import { isNoisyRestarts } from '@/lib/restart'
 import { restartCountOf, verdictBuckets, podAcuityClass, podNeedsStatusChip, podVerdictRank, podVerdictTone, podCulpritOf } from '@/lib/podVerdict'
@@ -523,9 +526,13 @@ const heroTone = computed(() => {
   if (!heroAction.value) return 'text-success'
   return heroAction.value.severity === 'critical' ? 'text-error' : 'text-warning'
 })
+const heroPulse = useChangePulse(() => heroMetric.value?.raw ?? null)
+const { hover: liftHover, transition: liftTransition } = useLiftMotion()
 
 // 值变化由 NumberFlow 原地滚动数字（内部尊重 prefers-reduced-motion），
-// 不再换元素重放进场动画。第一次渲染同样不播。
+// 不再换元素重放进场动画。第一次渲染同样不播；后续刷新值变化时 wrapper
+// 的 number-pulse 再给一个短促的放大 + 高亮，让 308 这样的主位数字不会
+// 悄悄换掉。
 
 // ponytail: 主位讲第一件事，下面这张卡讲剩下的。以前两张卡讲的是同一句
 // 话（actionItems[0]），中间只隔 60px —— 看的人会当成渲染 bug。
@@ -639,8 +646,10 @@ const recentActivity = computed(() => {
       唯一的光标 + 被灯照亮的那一行；其余行动项按严重度排在下面；阶段分布
       收成板底的一条。密度上去了，焦点更准。
     -->
-    <section
-      class="mb-4 rounded-card border border-border bg-card overflow-hidden"
+    <motion.section
+      :while-hover="liftHover"
+      :transition="liftTransition"
+      class="mb-4 rounded-card border border-border bg-card overflow-hidden transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md"
       :class="staleScope && 'stale-dim'"
     >
       <!--
@@ -692,7 +701,11 @@ const recentActivity = computed(() => {
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0 max-sm:basis-full max-sm:pl-6">
-            <span v-if="heroMetric" class="inline-flex items-baseline shrink-0">
+            <span
+              v-if="heroMetric"
+              class="relative inline-flex items-baseline shrink-0"
+              :class="heroPulse && 'number-pulse'"
+            >
               <span class="sr-only">{{ heroMetric.value }}</span>
               <NumberFlow
                 aria-hidden="true"
@@ -742,11 +755,19 @@ const recentActivity = computed(() => {
           <div v-for="s in nonZeroPhases" :key="s.key" class="flex items-center gap-1.5 text-xs">
             <span class="size-2 rounded-full shrink-0" :style="{ background: s.color }" aria-hidden="true" />
             <span class="text-muted-foreground">{{ s.label }}</span>
-            <span class="font-mono tabular-nums font-medium">{{ formatNumber(s.value) }}</span>
+            <span class="inline-flex items-baseline font-mono tabular-nums font-medium">
+              <span class="sr-only">{{ formatNumber(s.value) }}</span>
+              <NumberFlow
+                aria-hidden="true"
+                :value="s.value"
+                :locales="locale"
+                :format="{ maximumFractionDigits: 0 }"
+              />
+            </span>
           </div>
         </div>
       </div>
-    </section>
+    </motion.section>
 
     <!--
       「现在在跑」清单。
@@ -770,7 +791,13 @@ const recentActivity = computed(() => {
           <ChevronRight :size="12" :stroke-width="1.75" aria-hidden="true" />
         </router-link>
       </h2>
-      <Card v-if="runningPods.length" class="p-0 overflow-hidden">
+      <motion.div
+        v-if="runningPods.length"
+        :while-hover="liftHover"
+        :transition="liftTransition"
+        class="rounded-card"
+      >
+        <Card class="p-0 overflow-hidden transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
         <CardContent class="p-0 divide-y divide-border">
           <router-link
             v-for="p in runningPods"
@@ -798,7 +825,8 @@ const recentActivity = computed(() => {
             <span class="shrink-0 text-xs tabular-nums text-muted-foreground">{{ p.age ?? '—' }}</span>
           </router-link>
         </CardContent>
-      </Card>
+        </Card>
+      </motion.div>
       <!-- 空态一行，不是大空盒；加载中不说「没有」。 -->
       <div v-else-if="runningQuiet" class="flex items-center gap-2 py-3 text-base text-muted-foreground">
         <Inbox :size="16" :stroke-width="1.75" aria-hidden="true" />
@@ -829,7 +857,8 @@ const recentActivity = computed(() => {
     -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6 items-start">
       <!-- Recent activity -->
-      <Card class="p-0">
+      <motion.div :while-hover="liftHover" :transition="liftTransition" class="rounded-card">
+        <Card class="p-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
         <CardContent class="p-4">
           <h2 class="text-base font-semibold mb-3 flex items-center gap-2">
             <Activity :size="16" :stroke-width="1.75" />
@@ -912,10 +941,12 @@ const recentActivity = computed(() => {
             </li>
           </ol>
         </CardContent>
-      </Card>
+        </Card>
+      </motion.div>
 
       <!-- Top noisy (1/3 width on lg) -->
-      <Card class="p-0">
+      <motion.div :while-hover="liftHover" :transition="liftTransition" class="rounded-card">
+        <Card class="p-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
         <CardContent class="p-4">
           <h2 class="text-base font-semibold mb-3 flex items-center gap-2">
             <AlertTriangle :size="16" :stroke-width="1.75" />
@@ -932,7 +963,8 @@ const recentActivity = computed(() => {
           </div>
           <RestartList v-else :items="noisyRestarts" />
         </CardContent>
-      </Card>
+        </Card>
+      </motion.div>
     </div>
 
   </div>

@@ -358,7 +358,7 @@ components:
 
 ## Motion & Interaction
 
-**一句话：动效只在状态变化时发生。** 这个产品是每天用八小时的工具，不是落地页 —— 入场编排、瀑布错峰、常驻循环都是噪音。全站只有一条曲线和三个基准时长（另有两个登记在案的例外，见下）。
+**一句话：动效只解释状态变化、页面连续性与手势反馈。** 这个产品是每天用八小时的工具，不是落地页 —— 逐列表的入场编排、瀑布错峰、常驻循环都是噪音。但页面切换、卡片悬停、数字变化、登录页指针光斑与新事件到达都要有清晰、可感知的反馈：全站只有一条进场曲线和三个基准时长（另有两个登记在案的例外，见下）。
 
 ### Tokens
 
@@ -375,10 +375,14 @@ components:
 
 | 动效 | 用在哪 | 为什么它有信息量 |
 |---|---|---|
-| 数值滚动（`@number-flow/vue`） | 仪表盘主位数字、Pod 详情的重启次数 | 数字从 21,320 变成 3,200 时原地滚动；首次渲染不播，内置尊重 `prefers-reduced-motion` |
+| 数值滚动（`@number-flow/vue`）+ `number-pulse`（720ms） | 仪表盘主位数字、Pod 详情的重启次数、阶段图例 | 数字变化时原地滚动并短暂放大/提亮；首次渲染不播，值变化才播；reduced-motion 下只保留透明度提示 |
+| 页面切换（`page-enter/leave`，220–280ms） | AppLayout 的 RouterView | 换页保留空间连续性；只做淡入 + 8px 位移，退场更快；reduced-motion 下只淡入淡出 |
+| 卡片悬停弹簧（`motion-v` `whileHover`） | 仪表盘分诊板/卡片、Pods 列表卡、Services 表格卡 | 指针悬停时 2–3px 上浮 + 边框/阴影抬升；只在 `(hover: hover) and (pointer: fine)` 且未要求 reduced-motion 时启用 |
+| 阶段条光泽（`PhaseBar` `phase-bar--pulse`） | 仪表盘阶段分布条 | 首次出现 560ms `scaleX` 增长；数据变化时 420ms 宽度过渡 + 760ms 扫光；让阶段占比变化看得见；reduced-motion 下关闭增长、过渡与扫光 |
+| 新事件到达（`event-arrive`，900ms） | 事件页刷新后新增的行 | 只对刷新后新出现的 event identity 做 10px 滑入 + 暖色闪一下；首次加载不播；reduced-motion 下退化为淡入/底色变化 |
 | AI 分析扫描线（`motion-v`，只走 transform） | AI 面板等待首字期间 | 请求在飞、第一个字还没到；`prefers-reduced-motion: reduce` 下不渲染 |
 | 悬停图标（`@animateicons/vue`） | AI 面板标题 | 指针悬停的微反馈；系统开启 reduced-motion 时静止 |
-| 登录页交互网格（Inspira UI `InteractiveGridPattern`，MIT，已本地化） | 登录页背景 | 指针悬停点亮宫格；无循环动画，颜色过渡随 reduced-motion 白名单 |
+| 登录页交互网格（Inspira UI `InteractiveGridPattern`，MIT，已本地化） | 登录页背景 + 卡片入场 | 指针跟随的径向光斑与所在格点亮；卡片一次 520ms 淡入上浮；无常驻循环动画，reduced-motion 下只保留静态网格与淡入 |
 | `animate-log-flash`（400ms） | 新到达的 ERROR 行 | SSE 推来的新错误和历史行长得一模一样，读者不知道自己错过了什么 |
 | `animate-pulse` | 日志「实时」圆点、行首「最新一行」的点、AI 流式光标 | **只有三处**，全部是「此刻有数据在流动」 |
 | `animate-spin` | 刷新按钮、按钮 loading 态、LoadingState | 「正在等」 |
@@ -387,11 +391,11 @@ components:
 
 ### Named Rules
 
-**Motion libraries.** 根组件用 `motion-v` 的 `<MotionConfig reduced-motion="user">` 兜底；全局动效库采用 MIT 组合：`motion-v`（状态过渡/扫描线）、`@number-flow/vue`（数字滚动）、`@animateicons/vue`（悬停图标），以及改写自 Inspira UI（MIT）的登录页交互网格。它们不改变产品边界：不做入场编排、不做常驻循环、核心密集界面不加装饰性 WebGL。`prefers-reduced-motion` 下 Motion 的 transform/layout 动画关闭，NumberFlow 由自身开关退化为静态数字。
+**Motion libraries.** 根组件用 `motion-v` 的 `<MotionConfig reduced-motion="user">` 兜底；全局动效库采用 MIT 组合：`motion-v`（悬停弹簧 / AI 扫描线）、`@number-flow/vue`（数字滚动）、`@animateicons/vue`（悬停图标），以及改写自 Inspira UI（MIT）的登录页交互网格。它们不改变产品边界：不做逐列表的入场编排、不做常驻循环、核心密集界面不加装饰性 WebGL。`prefers-reduced-motion` 下 Motion 的 transform/layout 动画关闭，NumberFlow 由自身开关退化为静态数字；页面切换与事件到达只保留 opacity/color 的淡入。
 
-**The Transform-Only Rule.** 动效只走 `transform` 与 `opacity`。日志行里的 trace 竖条在一屏 500 行里最多有 500 个实例，所以它每帧的代价不是一次而是五百次 —— 那根竖条的 hover 加宽走 `scale-x-150`（`transform-origin: left`，左缘钉住不动），不走 `width`。
+**The Transform-Only Rule.** 动效主体只走 `transform` 与 `opacity`。日志行里的 trace 竖条在一屏 500 行里最多有 500 个实例，所以它每帧的代价不是一次而是五百次 —— 那根竖条的 hover 加宽走 `scale-x-150`（`transform-origin: left`，左缘钉住不动），不走 `width`。单个主位数字的 `number-pulse` 额外允许一次性、共 720ms 的 `filter: brightness` 提亮，只作用在一个元素上；页面切换与事件到达同时过渡颜色/透明度，表达的是状态变化而不是装饰。
 
-**The Lamp-Ignites-Once Rule.** 灯的展开动画由**跳转**触发，不由**那一行存在**触发 —— 所以它是 Web Animations API（`LogViewer` 的 `igniteLamp`），不是 `.next-cursor` 上的一条 CSS `animation`。CSS 动画在每次挂载时重播，而日志行是虚拟滚动的：光标指向的那一行滚出缓冲区再滚回来就要重新挂载一次，于是每滚回来一次灯都再亮一遍 —— 那不是动效，是闪烁。首次挂载时 `focusKey` 由 `watch(groups)` 选定，那条路径不经过 `flashFocus`，所以开面板时灯是静的；与 `PhaseBar` / `value-in` 同一条取舍：**进场不播，数据变化才播**。
+**The Lamp-Ignites-Once Rule.** 灯的展开动画由**跳转**触发，不由**那一行存在**触发 —— 所以它是 Web Animations API（`LogViewer` 的 `igniteLamp`），不是 `.next-cursor` 上的一条 CSS `animation`。CSS 动画在每次挂载时重播，而日志行是虚拟滚动的：光标指向的那一行滚出缓冲区再滚回来就要重新挂载一次，于是每滚回来一次灯都再亮一遍 —— 那不是动效，是闪烁。首次挂载时 `focusKey` 由 `watch(groups)` 选定，那条路径不经过 `flashFocus`，所以开面板时灯是静的；与 `value-in` 同一条取舍：**进场不播，数据变化才播**（`PhaseBar` 的首次增长是页面切换的一部分，单列在允许动效表里）。
 
 **灯不做位移。** 真正的前后一致是「旧行那根滑到新行那根的位置」，而光标跳过去的同时视口在滚动飞行中，起点终点都在变，两段动画叠在一起是抖的。原地展开不依赖任何位置，谁也带不歪它。
 
@@ -400,11 +404,11 @@ components:
 - 侧边栏轨的展开（`w-[52px]` → 184px，`AppLayout.vue`）—— 它是一个浮出面板，宽度就是它的状态。
 - 总览的阶段分布条与节点容量条（`PhaseBar.vue`、`NodesView.vue`）—— 宽度就是数据。
 
-**The No-Entrance-Choreography Rule.** 列表、卡片、页面都不做入场动画。日志面板的折叠行展开**没有动画**，而这是实测的结果：那里原来有一套 `.fade-fast-*`（opacity + max-height + transform），而它包的那个元素是 `class="contents"`，而 `display: contents` 不生成盒子 —— 三个声明全部无效（`max-height: 0` 下包装器高度不变、`transform` 解析成 `none`、`opacity: 0` 下子行照旧画出）。它从来没生效过，所以连同 `<Transition>` 一起删了，而不是留一套不生效的声明。
+**The No-List-Choreography Rule.** 列表行与表格行不做逐项入场编排；页面切换和登录页卡片各保留一次轻量入场（页面 220–280ms 淡入位移，登录卡片一次 520ms 淡入上浮），让读者知道「换了一个页面 / 进入了登录页」，而不是让屏幕硬切。数据变化用状态反馈（数字脉冲、阶段条扫光、新事件到达）表达，不重新进场。日志面板的折叠行展开**没有动画**，而这是实测的结果：那里原来有一套 `.fade-fast-*`（opacity + max-height + transform），而它包的那个元素是 `class="contents"`，而 `display: contents` 不生成盒子 —— 三个声明全部无效（`max-height: 0` 下包装器高度不变、`transform` 解析成 `none`、`opacity: 0` 下子行照旧画出）。它从来没生效过，所以连同 `<Transition>` 一起删了，而不是留一套不生效的声明。
 
 **浮层打断的已知代价（登记，不修）。** `tailwindcss-animate` 的 `enter` 只有 `from`、`exit` 只有 `to`，另一端取 underlying 值 —— 所以在 200ms 进场 / 150ms 退场的窗口内打断（打开中按 Esc、退场中再打开）会先跳到完全态再走。键盘路径不受影响（`instant` 面板零动画）。这是 keyframes 的代价，只影响鼠标路径；真修要动四个基座换成 `transition` + `@starting-style`，而 200ms 窗口内的一次跳变不值得那份改动量。
 
-**The Reduced-Motion Rule.** `prefers-reduced-motion: reduce` 下做**三件事**（`main.css` 的实现）：① 过渡白名单只保留颜色与透明度（位移 / 缩放 / 变形一律去掉）；② 浮层的 `enter` / `exit` 与 `value-in` 在这个媒体查询里重定义为 opacity-only（状态反馈不消失，只去掉动的部分）；③ `animation-iteration-count` 压到 1 —— 只压时长不压迭代次数的话，无限动画会变成一圈的空转：画面不动，CPU 照转。**曾经的方案是全局压到 0.01ms**，它把新 ERROR 行的到达闪光这类状态反馈一起砍没了（回归过一次）；「更少、更温和、不是零」才是这条规则要的。JS 侧也有对应判断：日志滚动与 ERROR 行闪烁在 reduced motion 下改走瞬时 / 静态底色。
+**The Reduced-Motion Rule.** `prefers-reduced-motion: reduce` 下做**三件事**（`main.css` 的实现）：① 过渡白名单只保留颜色与透明度（位移 / 缩放 / 变形一律去掉）；② 浮层的 `enter` / `exit` 与 `value-in` 在这个媒体查询里重定义为 opacity-only（状态反馈不消失，只去掉动的部分）；页面切换、数字脉冲、新事件到达和阶段条扫光同样有 opacity/color-only 的替代；③ `animation-iteration-count` 压到 1 —— 只压时长不压迭代次数的话，无限动画会变成一圈的空转：画面不动，CPU 照转。**曾经的方案是全局压到 0.01ms**，它把新 ERROR 行的到达闪光这类状态反馈一起砍没了（回归过一次）；「更少、更温和、不是零」才是这条规则要的。JS 侧也有对应判断：日志滚动与 ERROR 行闪烁在 reduced motion 下改走瞬时 / 静态底色。
 
 **The Tooltip-Intent Rule.** 纯图标按钮的说明走 `components/ui/tooltip` 的 `<Tooltip>`，**不用原生 `title=`** —— 原生 title 延迟固定（约 700ms 起）、不可样式化、触屏上完全不出现，而工具栏上密集的小图标按钮恰恰都是这三种毛病。
 
