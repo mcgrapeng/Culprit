@@ -272,15 +272,20 @@ def _proxy_to_cluster(proxy: str) -> str:
 
 async def _list_kube_clusters(env: dict[str, str]) -> list[str]:
     """Return the K8s cluster names `tsh kube ls -f json` reports for the
-    current tsh session. Empty list on any failure — callers should treat
-    listing failure as "unknown" rather than a hard error.
+    current tsh session.
+
+    An empty list means the command succeeded and the account genuinely has
+    zero K8s clusters. A failure (`tsh` missing, non-zero exit, unparsable
+    output) raises AuthError("unavailable") — flattening it to [] made the
+    login route report "no clusters" with no error, and the reader landed in
+    an empty console instead of a retryable login-page error.
 
     `env` injects the per-session `TELEPORT_HOME` + `KUBECONFIG` so this
     reads the calling session's tsh state, not whatever's on the host.
     """
     s = get_settings()
     if not tsh_available(s.tsh_binary):
-        return []
+        raise AuthError("unavailable", f"'{s.tsh_binary}' 不在 PATH")
     rc, out, err = await _run(
         [s.tsh_binary, "kube", "ls", "-f", "json"],
         env=env,
@@ -288,19 +293,20 @@ async def _list_kube_clusters(env: dict[str, str]) -> list[str]:
     )
     if rc != 0:
         log.warning("tsh.kube.ls.failed", rc=rc, stderr=err.strip())
-        return []
+        raise AuthError("unavailable", "无法列出可访问的集群，请稍后重试")
     # tsh kube ls -f json emits a JSON array; tolerate trailing junk by
     # scanning from the first '[' to the matching ']'.
     start = out.find("[")
     end = out.rfind("]")
     if start < 0 or end < 0 or end <= start:
-        return []
+        log.warning("tsh.kube.ls.unparsable", stdout=out.strip()[:200])
+        raise AuthError("unavailable", "无法解析集群列表，请稍后重试")
     try:
         import json
         rows = json.loads(out[start:end + 1])
     except Exception as e:
         log.warning("tsh.kube.ls.parse_failed", error=str(e))
-        return []
+        raise AuthError("unavailable", "无法解析集群列表，请稍后重试") from None
     names: list[str] = []
     for row in rows:
         if not isinstance(row, dict):

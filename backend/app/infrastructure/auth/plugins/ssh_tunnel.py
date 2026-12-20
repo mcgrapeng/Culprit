@@ -24,6 +24,9 @@ from app.infrastructure.auth.plugins.credentials import (
     _synth_kubeconfig,
     _validate_server,
 )
+from app.infrastructure.logging import get_logger
+
+log = get_logger("auth.ssh_tunnel")
 
 # 每个会话一条隧道。插件实例是每次调用新建的（见 plugins/__init__.py），
 # 状态活在这里 —— 键是会话目录，与 session.py 的丢弃钩子一一对上。
@@ -157,12 +160,17 @@ class SshTunnelPlugin:
             # 没人听的端口。直说，让读者重新登录，不要给他一份假的凭证。
             raise AuthError("unavailable", "隧道已失效，请重新登录")
         target = urlparse(t.target)
+        scheme = target.scheme or "https"
         # 隧道这端是 127.0.0.1，证书校验按真实主机名（tls-server-name）——
-        # 不校验必须由读者显式勾选，不默认降级。
+        # 不校验必须由读者显式勾选，不默认降级。明文 http 目标是 operator
+        # 用 CREDENTIALS_ALLOW_HTTP 显式放行的；kubeconfig 的 scheme 必须
+        # 跟着目标走，不能写死 https，否则隧道到了明文 API Server 上会
+        # 直接 TLS 握手失败。
+        tls_name = (target.hostname or "") if scheme == "https" else ""
         yaml, ctx = _synth_kubeconfig(
-            f"https://127.0.0.1:{t.port}",
+            f"{scheme}://127.0.0.1:{t.port}",
             token=t.token, user="", password="", insecure=t.insecure_tls,
-            tls_server_name=target.hostname or "",
+            tls_server_name=tls_name,
             # context 名跟读者脑子里的那个名字走（目标集群），不是
             # 127.0.0.1:43210 —— 集群选择器拿的就是 list_clusters 的名字。
             context_name=target.netloc,
@@ -193,11 +201,24 @@ async def _open_tunnel(
     except ImportError as e:  # pragma: no cover - 取决于部署环境
         raise AuthError("unavailable", "服务端未安装 asyncssh（pip install asyncssh）") from e
 
+    known_hosts_arg = None
+    if not insecure_host_key:
+        # The form field is ssh-keyscan OUTPUT (one or more known_hosts lines),
+        # not a filename. asyncssh treats a plain str as a path to read, so
+        # handing it the pasted line made every verified login fail with
+        # "No such file or directory: '<host> ssh-ed25519 ...'". Parse it as
+        # known_hosts DATA instead.
+        try:
+            known_hosts_arg = asyncssh.import_known_hosts(known_hosts)
+        except Exception as e:  # noqa: BLE001 — parser error types vary
+            log.warning("ssh.known_hosts.parse_failed", error=type(e).__name__)
+            raise AuthError("invalid_credentials", "known_hosts 行无法解析，请检查格式") from None
+
     kwargs: dict = {
         "username": user,
         "port": port,
         # None = 不校验；asyncssh 默认拒绝未知主机密钥，所以这里必须显式。
-        "known_hosts": None if insecure_host_key else known_hosts,
+        "known_hosts": known_hosts_arg,
     }
     if key:
         try:

@@ -8,8 +8,8 @@ from app.infrastructure.config.env import sanitize_host_identity
 
 # BEFORE any Settings can exist: pydantic-settings reads the process
 # environment when a Settings is constructed, and get_settings() is
-# lru_cached — so a stale exported TELEPORT_CLUSTER would be baked into the
-# first Settings, and popping it afterwards cannot undo that.
+# lru_cached — so a stale exported TELEPORT_KUBE_CLUSTER would be baked into
+# the first Settings, and popping it afterwards cannot undo that.
 #: The host identity variables that were present when this module loaded.
 REMOVED_HOST_IDENTITY: list[str] = sanitize_host_identity()
 

@@ -14,6 +14,7 @@ to answer.
 """
 from __future__ import annotations
 
+import os
 import secrets
 import time
 from threading import Lock
@@ -332,6 +333,10 @@ async def post_cluster(payload: ClusterSelectIn, request: Request) -> dict:
     # Scoped, not global: another user switching cluster must not evict
     # everyone's cached reads.
     sess.kubeconfig_path.write_bytes(kc.yaml)
+    try:
+        os.chmod(sess.kubeconfig_path, 0o600)
+    except OSError:
+        pass
     get_pool().drop_session(sess.token)
     invalidate_scope(sess.token)
     return {"ok": True, "cluster": payload.cluster, "context": kc.context}
