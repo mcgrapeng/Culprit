@@ -7,7 +7,6 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import StatCard from '@/components/common/StatCard.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
 import { Button } from '@/components/ui/button'
@@ -89,7 +88,6 @@ onMounted(load)
 watch(() => cluster.activeCluster, load)
 
 const ready = computed(() => nodes.value.filter((n) => n.status === 'Ready').length)
-const notReady = computed(() => nodes.value.length - ready.value)
 const totalPods = computed(() => nodes.value.reduce((sum, n) => sum + n.pod_count, 0))
 const subtitle = computed(() => {
   // 权限被拒时不说节点数量：0 个节点不是「尚无节点」这个事实，
@@ -98,7 +96,7 @@ const subtitle = computed(() => {
   const total = nodes.value.length
   if (!total) return t('nodes.subtitleEmpty')
   const pct = Math.round((ready.value / total) * 100)
-  return t('nodes.subtitle', { total, ready: ready.value, pct })
+  return t('nodes.subtitle', { total, ready: ready.value, pods: totalPods.value, pct })
 })
 
 // ── 筛选：状态 + 名称搜索 ────────────────────────────────────────────────
@@ -398,25 +396,6 @@ async function askAiAboutNode(n: NodeOut): Promise<void> {
     </PageHeader>
 
     <!--
-      Gated on the data, not on `loading`: `!loading &&` made the whole row
-      vanish on every cluster / namespace refetch and pop back. Same flash as
-      the pods table and the log panel.
-
-      三张统计卡回来了：之前降级成一行小字是把「一眼扫到总量」的能力丢了，
-      而数字卡本来就是这一页形态的一部分。未就绪为 0 时的 hint 不出声（无事
-      可报就别报），三个数仍然是集群的事实，不受筛选影响。
-    -->
-    <div v-if="nodes.length" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <StatCard :label="t('nodes.statTotal')" :value="nodes.length" />
-      <StatCard
-        :label="t('nodes.statReady')"
-        :value="ready"
-        :hint="notReady ? t('nodes.statReadyHint', { count: notReady }) : undefined"
-      />
-      <StatCard :label="t('nodes.statPods')" :value="totalPods" />
-    </div>
-
-    <!--
       筛选：状态 + 名称搜索。
       这一页以前一个筛选器都没有 —— 50 个节点的集群里找那个 NotReady 的只能
       滚，而顶部那张卡已经写着「2 个没就绪」却没有任何动作能直接看到它们。
@@ -518,13 +497,14 @@ async function askAiAboutNode(n: NodeOut): Promise<void> {
         class="p-0 overflow-hidden transition-colors ease-app dur-fast hover:border-foreground/20"
       >
         <CardContent class="p-5 space-y-4">
-          <!-- 名字 + 状态 + 判定：完整名字不截断，判定格子与 Pod 行同一套四色。 -->
-          <div class="flex items-start justify-between gap-3">
+          <!-- 名字独占第一行（完整不截断）；状态与提问放第二行，别把 20 字符
+               的主机名挤成两行、留下孤零零的一两个字母。 -->
+          <div class="space-y-2">
             <div class="flex items-center gap-2 min-w-0">
-              <span class="acuity-cell shrink-0 mt-1" :class="nodeAcuityClass(d)" aria-hidden="true" />
+              <span class="acuity-cell shrink-0" :class="nodeAcuityClass(d)" aria-hidden="true" />
               <h2 class="text-base font-semibold font-mono text-foreground break-all" :title="d.node.name">{{ d.node.name }}</h2>
             </div>
-            <div class="flex items-center gap-1.5 shrink-0">
+            <div class="flex items-center gap-1.5">
               <StatusChip
                 :tone="d.node.status === 'Ready' ? 'success' : 'error'"
                 :label="d.node.status"

@@ -661,7 +661,7 @@ watch(groups, () => {
             // 选中态是近白底，黑 15% 同样成立。
             'tabular-nums text-xs px-1.5 py-0.5 rounded-sm',
             typeFilter === tab ? 'bg-background/20' : 'bg-muted text-muted-foreground',
-          )">{{ tab === 'all' ? searchedTotal : countByType[tab] }}</span>
+          )">{{ t('events.filterCount', { count: tab === 'all' ? searchedTotal : countByType[tab] }) }}</span>
         </button>
         <!--
           搜索框：搜 reason / message / 对象名。
@@ -692,7 +692,7 @@ watch(groups, () => {
         <span v-if="events && events.length > 0" class="text-xs text-muted-foreground ml-auto">
           {{ t('events.showingLatest', { count: events.length }) }}
           <!--
-            折叠之后屏幕上的行数比事件数少。副标题写的是「7 / 500 个事件」，
+            折叠之后屏幕上的行数比事件数少。副标题写的是「7 / 500 条事件」，
             而屏幕上只有 2 行 —— 不说明一下，值班的人会以为事件丢了。
           -->
           <template v-if="groups.length < filtered.length">
@@ -907,17 +907,30 @@ watch(groups, () => {
           >
             {{ g.message }}
           </p>
-          <div class="text-xs text-muted-foreground mt-2 flex items-center gap-3">
+          <div class="text-xs text-muted-foreground mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span :title="g.last_seen ?? undefined">{{ formatRel(g.last_seen) }}</span>
-            <span v-if="g.count > 1" class="inline-flex items-center gap-1">
+            <span
+              v-if="g.count > 1"
+              class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+              :title="t('events.repeatTitle')"
+            >
               <!--
                 次数这里原来是 opacity-60 的次要文字：暗色下 3.2:1，
                 低于 AA 的 4.5:1。现在层级靠颜色承担（数字用 foreground，
-                单位和乘号用 muted-foreground），不用透明度 —— 透明度
+                单位和说明用 muted-foreground），不用透明度 —— 透明度
                 会把对比度一起拉下去，而「重复了多少次」恰恰是需要
                 被读到的那个数。
+
+                「累计」与「x 条事件」必须同时出现：K8s Event.count 是
+                重试累计次数，筛选器的数字是 Event 对象条数，两者不是
+                同一量纲。折叠行先写清它由几条事件合并而来，再写累计
+                次数，读者才不会拿 20 去和 52 万比较。
               -->
-              <span aria-hidden="true">×</span>
+              <template v-if="g.names.length > 1">
+                <span>{{ t('events.groupedEvents', { count: g.names.length }) }}</span>
+                <span aria-hidden="true">·</span>
+              </template>
+              <span>{{ t('events.accumulated') }}</span>
               <span class="tabular-nums font-medium text-foreground">{{ formatNumber(g.count) }}</span>
               <span>{{ t('events.times') }}</span>
             </span>

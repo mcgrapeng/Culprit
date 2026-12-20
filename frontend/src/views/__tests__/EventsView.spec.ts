@@ -119,6 +119,11 @@ describe('EventsView folding', () => {
     expect(wrapper.text()).toContain('p2')
     // 次数求和（2 + 3），不是各说各的
     expect(wrapper.text()).toContain('5')
+    // 折叠行先说明它由 2 条事件合并而来，再给出累计次数；顶部也要说明
+    // 2 条事件合并成了 1 行，避免把筛选器的条数和 Event.count 混为一谈。
+    expect(wrapper.text()).toContain('2 条事件')
+    expect(wrapper.text()).toContain('累计')
+    expect(wrapper.text()).toContain('2 条事件合并为 1 行')
   })
 
   it('keeps events apart when the message differs', async () => {

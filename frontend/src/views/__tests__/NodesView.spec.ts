@@ -280,16 +280,15 @@ describe('NodesView 筛选', () => {
     expect(cardNames(w).sort()).toEqual(['control-plane-01', 'worker-01'])
   })
 
-  it('keeps the top stat cards describing the whole cluster', async () => {
-    // 筛选只决定「卡片区显示哪几个」—— 顶部那三张卡必须继续说集群的事实，
-    // 否则「筛出 2 个」会被读成「集群只有 2 个节点」。
+  it('keeps cluster facts in the subtitle when a filter is active', async () => {
+    // 筛选只决定「卡片区显示哪几个」—— 页头副标题继续说集群的事实，
+    // 否则「筛出 1 个」会被读成「集群只有 1 个节点」。
     const w = await mountWith(NODES)
     await chip(w, '未就绪')!.trigger('click')
     await flushPromises()
-    // 节点总数 3, 就绪 2 —— 不是筛选后的 1 / 0。
-    const stats = w.findAll('h2').length
-    expect(stats).toBe(1)
+    expect(w.findAll('h2')).toHaveLength(1)
     expect(w.text()).toContain('3 个节点')
+    expect(w.text()).toContain('6 个 Pod')
   })
 
   it('finds a node by name', async () => {

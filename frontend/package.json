@@ -20,12 +20,15 @@
     "types:check": "openapi-typescript http://127.0.0.1:8002/openapi.json -o src/api/types.gen.ts --check"
   },
   "dependencies": {
+    "@animateicons/vue": "0.2.1",
     "@lucide/vue": "1.47.0",
+    "@number-flow/vue": "0.5.2",
     "@vueuse/core": "11.3.0",
     "axios": "^1.7.9",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "dayjs": "^1.11.13",
+    "motion-v": "2.14.1",
     "pinia": "^2.3.0",
     "reka-ui": "2.10.5",
     "tailwind-merge": "3.7.0",

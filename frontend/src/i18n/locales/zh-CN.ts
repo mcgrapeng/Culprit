@@ -226,7 +226,7 @@ export default {
     nextPage: '下一页',
   },
   nodes: {
-    subtitle: '{total} 个节点 · {ready} Ready · {pct}% 在线',
+    subtitle: '{total} 个节点 · {ready} Ready · {pods} 个 Pod · {pct}% 在线',
     subtitleEmpty: '尚无节点',
     subtitleDenied: '节点列表不可读',
     refresh: '刷新',
@@ -494,8 +494,13 @@ export default {
     permissionHint: '请管理员在角色里授予 timeline.read。',
   },
   checks: {
-    subtitle: '{total} 条发现',
-    subtitleWithErrors: '{total} 条发现 · {bad} 条故障级',
+    subtitle: '{scope} 个已检查对象 · {total} 条发现',
+    subtitleWithErrors: '{scope} 个已检查对象 · {total} 条发现 · {bad} 条故障级',
+    topRules: '按规则',
+    pageRange: '第 {from}–{to} 条，共 {total} 条',
+    pageOf: '第 {page} / {total} 页',
+    prevPage: '上一页',
+    nextPage: '下一页',
     subtitleClean: '查了 {scope} 个对象，没有发现',
     subtitleNothingChecked: '没有可检查的对象',
     subtitleDenied: '检查器不可读',
@@ -683,7 +688,7 @@ export default {
   events: {
     subtitleDenied: '事件列表不可读',
     permissionTitle: '没有权限查看事件列表',
-    subtitle: '{namespace} · {filtered} / {total} 个事件',
+    subtitle: '{namespace} · {filtered} / {total} 条事件',
     refresh: '刷新',
     filterByType: '按类型过滤',
     filterAll: '全部',
@@ -698,7 +703,7 @@ export default {
     showingLatest: '仅显示最近 {count} 条事件',
     // 侧边栏徽标数的是「最近 5 分钟」，这一页列的是全部 Warning。两个数字
     // 并排说出来，读者不用猜哪个是真的（实测：徽标 7 / 页面 8）。
-    recentWarnings: '其中最近 {minutes} 分钟 {count} 条',
+    recentWarnings: '其中最近 {minutes} 分钟 {count} 条事件',
     nsCurrent: '当前筛选 namespace: {namespace} · 切换到',
     nsAllHint: '查看全集群事件',
     emptyTitle: '该命名空间下没有事件',
@@ -707,13 +712,17 @@ export default {
     emptyFilteredDescription: '当前过滤：{type}。点上方「全部」切回完整列表，或切换到更宽松的 namespace。',
     viewAll: '查看全部',
     times: '次',
+    accumulated: '累计',
+    filterCount: '{count} 条',
+    groupedEvents: '{count} 条事件',
+    repeatTitle: 'Kubernetes 记录的累计触发次数，不是事件条数；同一事件每重试一次就加 1',
     collapse: '收起',
     expand: '展开',
     viewDetail: '查看详情',
     // 列表里一排链接都念「查看详情」，读屏用户不知道各自指向谁。
     viewDetailOf: '查看 {name} 详情',
     andMore: '等 {count} 个',
-    folded: '{events} 条折成 {rows} 行',
+    folded: '{events} 条事件合并为 {rows} 行',
   },
   favorites: {
     subtitle: '{count} 个收藏',

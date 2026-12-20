@@ -451,7 +451,7 @@ test.describe('全功能走查（真实集群）', () => {
   test('事件列表有计数', async ({ page }) => {
     await resetScope(page)
     await page.goto('/events')
-    await expect(page.locator('body')).toContainText(/\d+ \/ \d+ 个事件/)
+    await expect(page.locator('body')).toContainText(/\d+ \/ \d+ 条事件/)
   })
 
   test('事件类型筛选只留告警，计数与真值一致', async ({ page, request }) => {

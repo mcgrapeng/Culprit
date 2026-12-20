@@ -62,6 +62,16 @@ describe('useRelativeTime', () => {
     expect(wrapper.text()).toBe(before)
   })
 
+  it('uses compact English units so narrow columns do not wrap', async () => {
+    i18n.global.locale.value = 'en-US'
+    const wrapper = await mountProbe()
+    expect(wrapper.text()).toBe('just now')
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toBe('5m ago')
+  })
+
   it('stops its heartbeat when the last user goes away', async () => {
     const wrapper = await mountProbe()
     expect(vi.getTimerCount()).toBeGreaterThan(0)

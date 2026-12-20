@@ -15,6 +15,7 @@ import ActionSubline from '@/components/common/ActionSubline.vue'
 import PodStatusPill from '@/components/pod/PodStatusPill.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import NumberFlow from '@number-flow/vue'
 import { cn, formatNumber } from '@/lib/utils'
 import { isNoisyRestarts } from '@/lib/restart'
 import { restartCountOf, verdictBuckets, podAcuityClass, podNeedsStatusChip, podVerdictRank, podVerdictTone, podCulpritOf } from '@/lib/podVerdict'
@@ -27,7 +28,7 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import dayjs from '@/utils/dayjs'
 import { useI18n } from 'vue-i18n'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 // ponytail: 相对时间格式化之前在这个文件里另写了一份（和 Events / PodDetail
 // 重复三遍）。现在统一走 useRelativeTime。
@@ -369,7 +370,7 @@ const actionItems = computed<Array<{
   detail: string
   link: ActionLink
   /** The number that earns the hero slot on the first screen. */
-  metric: { value: string; unit: string }
+  metric: { value: string; unit: string; raw: number }
   /**
    * 这个桶里最该看的那个对象 —— 副行要点名它。
    *
@@ -385,7 +386,7 @@ const actionItems = computed<Array<{
 }>>(() => {
   const items: Array<{
     severity: 'critical' | 'warning'; label: string; detail: string; link: ActionLink
-    metric: { value: string; unit: string }
+    metric: { value: string; unit: string; raw: number }
     culprit?: { name: string }
   }> = []
 
@@ -408,6 +409,7 @@ const actionItems = computed<Array<{
       metric: {
         value: formatNumber(broken),
         unit: t('dashboard.unitBrokenPods'),
+        raw: broken,
       },
       // 点名最该看的那个。坏掉的 Pod 里可能是好几个不同原因，而「3 个
       // Pod 坏了」这句话不说是哪个 —— 读者得点进列表才知道要看谁。
@@ -426,7 +428,7 @@ const actionItems = computed<Array<{
           total: stats.value.nodes_total,
         }),
         link: { name: 'nodes' },
-        metric: { value: formatNumber(notReady), unit: t('dashboard.unitNotReadyNodes') },
+        metric: { value: formatNumber(notReady), unit: t('dashboard.unitNotReadyNodes'), raw: notReady },
       })
     }
   }
@@ -465,7 +467,7 @@ const actionItems = computed<Array<{
       //
       // 但它说的是**单个 Pod 的最高值**，不是这 N 个的总和 —— 单位里标
       // 出「最高」，否则一行里是两种度量语义。
-      metric: { value: formatNumber(worst), unit: t('dashboard.unitRestarts') },
+      metric: { value: formatNumber(worst), unit: t('dashboard.unitRestarts'), raw: worst },
       // 点名最该看的那个。284 这个数字说的是**一个** Pod 的重启次数，
       // 而这一行没有任何地方说这是谁的 —— 读者会读成「284 个 Pod」。
       culprit: culpritOf(attention),
@@ -494,6 +496,7 @@ const actionItems = computed<Array<{
       metric: {
         value: formatNumber(stats.value.warning_events),
         unit: t('dashboard.unitWarningEvents'),
+        raw: stats.value.warning_events,
       },
     })
   }
@@ -521,23 +524,8 @@ const heroTone = computed(() => {
   return heroAction.value.severity === 'critical' ? 'text-error' : 'text-warning'
 })
 
-// ponytail: 值变了，主位的数字动一下。
-//
-// 仪表盘每分钟自己刷新，刷新完 21,320 变成 3,200 —— 主位的数字直接被
-// 换掉，没有任何动静。盯着这块屏的人很可能根本没发现数字变了，于是
-// 以为「还是 21,320」。
-//
-// key 在值变化时加一，元素被换掉，animate-value-in 就跑一次。第一次渲染
-// 不动（key 是 0，没有动画类）：进场动效不是这条规则要的东西，这条规则
-// 只管「数据到了」。
-const heroValueKey = ref(0)
-watch(() => heroMetric.value?.value, (v, old) => {
-  // ponytail: 第一次不算「变了」。数据第一次到的时候，old 是 undefined，
-  // 条件成立会把 key 加一，于是每次进页面都重播一次「值变了」的入场动画。
-  // 进场动效和「值变了」动效是两件事：前者属于组件，后者属于数据。
-  if (old === undefined) return
-  if (v !== undefined && v !== old) heroValueKey.value += 1
-})
+// 值变化由 NumberFlow 原地滚动数字（内部尊重 prefers-reduced-motion），
+// 不再换元素重放进场动画。第一次渲染同样不播。
 
 // ponytail: 主位讲第一件事，下面这张卡讲剩下的。以前两张卡讲的是同一句
 // 话（actionItems[0]），中间只隔 60px —— 看的人会当成渲染 bug。
@@ -559,22 +547,33 @@ const compactStats = computed(() => {
 })
 
 const recentActivity = computed(() => {
-  const items: Array<{ time: string; icon: string; label: string; pod: string }> = []
-  // server now inlines recent_warns in /pods/stats (warning-only, cap 8) —
-  // iterate directly, no extra client-side filter.
-  const evs = stats.value?.recent_warns ?? []
-  for (let i = 0; i < evs.length && items.length < 8; i++) {
-    const ev = evs[i]
-    if (ev.last_seen) {
-      items.push({
-        time: formatRel(ev.last_seen),
-        icon: 'warn',
-        label: ev.reason,
-        pod: `${ev.namespace}/${ev.involved_name}`,
-      })
+  // 同一件事发生在多个对象上只占一行（与 EventsView 的折叠键一致）。
+  // 真实集群里一条 FindingPod 会在 8 个 backup 上来一遍；逐条列出同一句话
+  // 8 遍，把另外的告警挤出这张卡。
+  const groups = new Map<string, {
+    lastSeen: string
+    label: string
+    names: string[]
+  }>()
+  for (const ev of stats.value?.recent_warns ?? []) {
+    if (!ev.last_seen) continue
+    const key = [ev.type, ev.reason, ev.namespace, ev.involved_kind, ev.message].join('\u0000')
+    const name = `${ev.namespace}/${ev.involved_name}`
+    const g = groups.get(key)
+    if (g) {
+      g.names.push(name)
+      if (ev.last_seen > g.lastSeen) g.lastSeen = ev.last_seen
+    } else {
+      groups.set(key, { lastSeen: ev.last_seen, label: ev.reason, names: [name] })
     }
   }
-  return items
+  return [...groups.values()].slice(0, 8).map((g) => ({
+    time: formatRel(g.lastSeen),
+    icon: 'warn',
+    label: g.label,
+    pod: g.names.length > 1 ? `${g.names[0]} +${g.names.length - 1}` : g.names[0],
+    detail: g.names.join('\n'),
+  }))
 })
 </script>
 
@@ -693,12 +692,17 @@ const recentActivity = computed(() => {
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0 max-sm:basis-full max-sm:pl-6">
-            <span
-              v-if="heroMetric"
-              :key="heroValueKey"
-              class="font-mono tabular-nums text-2xl md:text-3xl font-bold tracking-tight shrink-0"
-              :class="[heroTone, heroValueKey > 0 ? 'animate-value-in' : '']"
-            >{{ heroMetric.value }}</span>
+            <span v-if="heroMetric" class="inline-flex items-baseline shrink-0">
+              <span class="sr-only">{{ heroMetric.value }}</span>
+              <NumberFlow
+                aria-hidden="true"
+                :value="heroMetric.raw"
+                :locales="locale"
+                :format="{ maximumFractionDigits: 0 }"
+                class="font-mono tabular-nums text-2xl md:text-3xl font-bold tracking-tight"
+                :class="heroTone"
+              />
+            </span>
             <span v-if="heroMetric" class="text-xs text-muted-foreground shrink-0">{{ heroMetric.unit }}</span>
             <span class="inline-flex items-center gap-1 text-xs font-medium text-foreground shrink-0">
               {{ t('dashboard.heroOpen') }}
@@ -842,7 +846,7 @@ const recentActivity = computed(() => {
             <Inbox :size="16" :stroke-width="1.75" aria-hidden="true" />
             {{ t('dashboard.recentActivityEmpty') }}
           </div>
-          <ol v-else class="space-y-1.5">
+          <ol v-else class="space-y-1.5" data-testid="recent-activity">
             <!--
               ponytail: 窄屏上 Pod 名换到第二行。
 
@@ -867,7 +871,7 @@ const recentActivity = computed(() => {
                   :class="item.icon === 'warn' ? 'bg-warning' : 'bg-muted-foreground/40'"
                 />
               </span>
-              <span class="shrink-0 text-xs text-muted-foreground w-16 tabular-nums">{{ item.time }}</span>
+              <span class="shrink-0 text-xs text-muted-foreground w-16 whitespace-nowrap tabular-nums">{{ item.time }}</span>
               <!--
                 这是事件的 reason，和事件页那枚是同一个词。事件页那枚可以
                 点开看解释，这枚不能——同样的外观、不同的行为，读者只能
@@ -904,7 +908,7 @@ const recentActivity = computed(() => {
                 所以换行不推挤任何东西；sm 以上才与芯片同行，那时让芯片先占位、
                 它去截断（min-w-0 truncate 仍在，作为兑底）。
               -->
-              <span class="w-full sm:w-auto sm:flex-1 min-w-0 font-mono text-xs max-sm:pl-[108px] max-sm:break-all sm:truncate">{{ item.pod }}</span>
+              <span class="w-full sm:w-auto sm:flex-1 min-w-0 font-mono text-xs max-sm:pl-[108px] max-sm:break-all sm:truncate" :title="item.detail">{{ item.pod }}</span>
             </li>
           </ol>
         </CardContent>

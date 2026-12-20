@@ -100,6 +100,40 @@ describe('ChecksView', () => {
     expect(w.text()).toContain('web')
   })
 
+  it('paginates a large findings list instead of rendering every row', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => finding({ name: `web-${i}` }))
+    list.mockResolvedValue(payload(many, { warning: 120 }, 10))
+    const w = await mountView()
+    expect(w.findAll('tbody tr')).toHaveLength(50)
+    expect(w.text()).toContain('第 1 / 3 页')
+
+    const next = w.findAll('button').find((b) => b.attributes('aria-label') === '下一页')
+    expect(next).toBeTruthy()
+    await next!.trigger('click')
+    expect(w.findAll('tbody tr')).toHaveLength(50)
+    expect(w.findAll('tbody tr')[0]!.text()).toContain('web-50')
+  })
+
+  it('keeps the findings header sticky inside the scroll area', async () => {
+    const w = await mountView()
+    expect(w.find('thead').classes()).toContain('sticky')
+    expect(w.find('.max-h-\\[65dvh\\]').exists()).toBe(true)
+  })
+
+  it('filters the list down by a fired rule from the rule summary', async () => {
+    list.mockResolvedValue(payload([
+      finding(),
+      finding({ rule_id: 'pvc.pending', severity: 'error', name: 'data' }),
+    ], { error: 1, warning: 1 }, 10))
+    const w = await mountView()
+    const summary = w.find('[data-testid="rule-summary"]')
+    const ruleBtn = summary.findAll('button').find((b) => b.text().includes('pvc.pending'))
+    expect(ruleBtn).toBeTruthy()
+    await ruleBtn!.trigger('click')
+    await flushPromises()
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'pvc.pending' }))
+  })
+
   it('shows the checked object count alongside the finding count', async () => {
     // 「0 条发现」在只看到 0 的时候是歧义的。
     const w = await mountView()

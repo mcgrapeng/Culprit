@@ -104,7 +104,7 @@ between the Service's selector and the readiness of the Pods behind it:
 | `no_endpoints` | selector matches Pods, but none of them are ready → fix the selector or the Pod |
 | `no_ports` | no port declared — the Service cannot be reached |
 | `endpoints_unreadable` | **could not read** the Endpoints |
-| `single_endpoint` | one ready address — works, no redundancy |
+| `single_endpoint` | one ready address — works, no redundancy (advisory; counts as OK) |
 
 `endpoint_count` is `null` when the Endpoints could not be read. That is not
 zero: "no ready address behind it" is a fact about the cluster, "we could not

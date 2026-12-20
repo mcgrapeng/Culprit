@@ -130,13 +130,18 @@ describe('ServicesView', () => {
     expect(w.text()).toContain('2 个未就绪')
   })
 
-  it('shows the single_endpoint warning', async () => {
+  it('treats a single ready endpoint as an advisory, not a warning chip', async () => {
     servicesList.mockResolvedValue(payload(
-      [svc({ endpoint_count: 1, verdict_tone: 'warning', verdict_issue: 'single_endpoint' })],
-      { warning: 1, ok: 0 },
+      [svc({ endpoint_count: 1, verdict_tone: 'success', verdict_issue: 'single_endpoint' })],
+      { warning: 0, ok: 1 },
     ))
     const w = await mountView()
-    expect(w.text()).toContain('只有一个就绪地址')
+    // 不再每行重复一枚黄色芯片；说明留在地址数格的 title 里。
+    expect(w.text()).not.toContain('只有一个就绪地址')
+    const cell = w.findAll('tbody tr td')[5]
+    expect(cell.text()).toContain('1')
+    expect(cell.find('[title]').attributes('title')).toContain('只有一个就绪地址')
+    expect(w.find('tbody .acuity-cell').classes()).toContain('bg-success')
   })
 
   it('passes the status filter through to the API, not filtering locally', async () => {

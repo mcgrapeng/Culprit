@@ -15,6 +15,7 @@ import { useCachedFetch } from '@/composables/useCachedFetch'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { onOnline } from '@/composables/useOnline'
 import { useStaleNotice } from '@/composables/useStaleNotice'
+import { useRelativeTime } from '@/composables/useRelativeTime'
 import dayjs from '@/utils/dayjs'
 import type { TimelineOut } from '@/api/types'
 
@@ -42,6 +43,7 @@ const error = ref<string | null>(null)
 const errorStatus = ref<number | null>(null)
 const errorPermission = ref<string | null>(null)
 const stale = useStaleNotice()
+const { formatRel } = useRelativeTime()
 
 const limit = computed<number>({
   get() {
@@ -137,12 +139,7 @@ function kindClass(kind: string, severity: string | null | undefined): string {
   return 'bg-ok'
 }
 
-/** 时刻 → 「多久以前」。用的是同一个 dayjs 实例，不自己算。 */
-function relative(at: string): string {
-  const m = dayjs(at)
-  return m.isValid() ? m.fromNow() : at
-}
-
+/** 完整时间放在 title 里；页面显示的是共享的紧凑相对时间。 */
 function absolute(at: string): string {
   const m = dayjs(at)
   return m.isValid() ? m.format('YYYY-MM-DD HH:mm:ss') : at
@@ -202,10 +199,10 @@ function absolute(at: string): string {
             aria-hidden="true"
           />
           <time
-            class="font-mono text-xs text-muted-foreground tabular-nums w-[7.5rem] shrink-0"
+            class="font-mono text-xs text-muted-foreground tabular-nums whitespace-nowrap w-[7.5rem] shrink-0"
             :datetime="f.at"
             :title="absolute(f.at)"
-          >{{ relative(f.at) }}</time>
+          >{{ formatRel(f.at) }}</time>
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-xs font-medium text-foreground">{{ f.title }}</span>

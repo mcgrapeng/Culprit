@@ -31,6 +31,7 @@ import { useClusterStore } from '@/stores/cluster'
 import { useAiStore } from '@/stores/ai'
 import { useAuthStore } from '@/stores/auth'
 import { useTheme } from '@/composables/useTheme'
+import { MotionConfig } from 'motion-v'
 
 const cluster = useClusterStore()
 const ai = useAiStore()
@@ -192,6 +193,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <MotionConfig reduced-motion="user">
   <!--
     登录页是裸路由：没有外壳，出了错也就没有外壳可以留，所以整页换成错误界面。
     `isBareRoute` 为真时这一支直接渲染 router-view，不经过 AppLayout。
@@ -249,4 +251,5 @@ onUnmounted(() => {
   <AIPanel v-if="!isBareRoute && !fatal" :inline="isDockedAi" />
 
   <Toaster position="bottom-right" :theme="theme" />
+  </MotionConfig>
 </template>

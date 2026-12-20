@@ -7,7 +7,6 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import StatCard from '@/components/common/StatCard.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
 import { Button } from '@/components/ui/button'
@@ -296,20 +295,6 @@ function clearFilters() {
       >{{ k.label }}</button>
     </div>
 
-    <div v-if="scopeTotal" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <StatCard :label="t('workloads.statTotal')" :value="scopeTotal" />
-      <StatCard
-        :label="t('workloads.statUnavailable')"
-        :value="facets.error ?? 0"
-        :hint="(facets.error ?? 0) ? t('workloads.statUnavailableHint') : undefined"
-      />
-      <StatCard
-        :label="t('workloads.statPartial')"
-        :value="(facets.warning ?? 0)"
-        :hint="(facets.warning ?? 0) ? t('workloads.statPartialHint') : undefined"
-      />
-    </div>
-
     <div
       v-if="!permissionDenied && !error && scopeTotal"
       class="flex flex-wrap items-center gap-2"
@@ -435,8 +420,17 @@ function clearFilters() {
                 >{{ replicasLabel(w.ready_replicas) }}</span>
               </td>
               <td class="px-3 py-2 font-mono text-muted-foreground">
-                <span v-for="(img, i) in (w.images ?? [])" :key="i" class="block max-w-[280px] truncate" :title="img">{{ img }}</span>
-                <span v-if="!(w.images ?? []).length">—</span>
+                <div
+                  v-if="(w.images ?? []).length"
+                  class="flex items-center gap-1.5"
+                  :title="(w.images ?? []).join('\n')"
+                >
+                  <span class="block max-w-[240px] truncate">{{ (w.images ?? [])[0] }}</span>
+                  <span v-if="(w.images ?? []).length > 1" class="shrink-0 tabular-nums text-muted-foreground">
+                    +{{ (w.images ?? []).length - 1 }}
+                  </span>
+                </div>
+                <span v-else>—</span>
               </td>
               <td class="px-3 py-2 tabular-nums text-muted-foreground">{{ w.age ?? '—' }}</td>
               <td class="px-3 py-2 text-right">

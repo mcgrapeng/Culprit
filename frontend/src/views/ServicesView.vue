@@ -7,7 +7,6 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import StatCard from '@/components/common/StatCard.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
 import { Button } from '@/components/ui/button'
@@ -163,6 +162,8 @@ watch(
 
 /** 严重度格子的颜色 —— 与 Pod 行、节点卡同一套四色。 */
 function acuityClass(s: ServiceOut): string {
+  // 单就绪地址能用、只是无冗余：advisory，不是 warning（后端也归 ok）。
+  if (s.verdict_issue === 'single_endpoint') return 'bg-success'
   if (s.verdict_tone === 'error') return 'bg-error'
   if (s.verdict_tone === 'warning') return 'bg-warning'
   return 'bg-success'
@@ -194,9 +195,9 @@ function serviceIssue(s: ServiceOut): Issue {
       return { kind: 'critical', label: t('services.issueNoPorts') }
     case 'endpoints_unreadable':
       return { kind: 'warning', label: t('services.issueEndpointsUnreadable') }
-    case 'single_endpoint':
-      return { kind: 'warning', label: t('services.issueSingleEndpoint') }
     default:
+      // single_endpoint 是 advisory：地址数本身已经显示「1」，不再每行
+      // 重复一枚芯片；悬停地址数可看无冗余说明。
       return null
   }
 }
@@ -264,21 +265,6 @@ function clearFilters() {
         </Button>
       </template>
     </PageHeader>
-
-    <!-- 统计卡：三个数说的是整个集群，不受筛选影响（与节点页同一个口径）。 -->
-    <div v-if="scopeTotal" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <StatCard :label="t('services.statTotal')" :value="scopeTotal" />
-      <StatCard
-        :label="t('services.statUnreachable')"
-        :value="facets.error ?? 0"
-        :hint="(facets.error ?? 0) ? t('services.statUnreachableHint') : undefined"
-      />
-      <StatCard
-        :label="t('services.statNoRedundancy')"
-        :value="(facets.warning ?? 0)"
-        :hint="(facets.warning ?? 0) ? t('services.statNoRedundancyHint') : undefined"
-      />
-    </div>
 
     <!-- 筛选：状态 + 搜索。没权限读的时候不显示（每个计数都从没读到的数据算的）。 -->
     <div
@@ -414,6 +400,7 @@ function clearFilters() {
                         ? 'text-error font-semibold'
                         : 'text-foreground',
                   )"
+                  :title="s.verdict_issue === 'single_endpoint' ? t('services.issueSingleEndpoint') : undefined"
                 >{{ endpointsLabel(s) }}</span>
               </td>
               <td class="px-3 py-2 font-mono text-muted-foreground">
