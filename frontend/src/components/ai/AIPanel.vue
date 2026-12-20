@@ -929,7 +929,7 @@ function originalLineFor(text: string): string {
             <AlertTriangle :size="14" :stroke-width="1.75" class="mt-px shrink-0" />
             <span>{{ t('ai.askAdmin', { permission: ai.pod.logPermission }) }}</span>
           </div>
-          <div v-else-if="!isNodeTarget">
+          <div v-else-if="!isNodeTarget && !isEventTarget">
             <!--
               发出去多少 —— 读者自己选。
 
