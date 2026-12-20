@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# ── Pre-commit gate: no secret reaches a commit ────────────────────────────
+#
+# The repository is public and its history is permanent. A key that lands in a
+# commit stays readable forever — `git rm` does not take it back, and GitHub's
+# push protection only fires after the fact, on the push.
+#
+# So the check belongs here, before the commit exists: `gitleaks protect
+# --staged` scans what is about to be committed and exits non-zero if it finds
+# a credential. The commit is refused, the secret never enters the history,
+# and nothing needs rotating afterwards.
+#
+# CI scans the history with the same tool; this is the copy that runs BEFORE
+# the damage, not after.
+#
+# Install it once:
+#     git config core.hooksPath .githooks
+#
+# The known test fixtures in the history (`sk-secret-1234567890`, `hunter2`,
+# GitHub's published placeholder PAT, a truncated PEM block) are frozen in
+# `.gitleaks/baseline.json`. The baseline matches on the commit, so it
+# applies to the history scan; a staged secret is a NEW commit and is caught
+# regardless.
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+cd "$repo_root"
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "gitleaks is not installed — skipping the secret check." >&2
+  echo "  brew install gitleaks" >&2
+  exit 0
+fi
+
+if git diff --cached --quiet; then
+  exit 0
+fi
+
+if gitleaks protect --staged --redact --no-banner; then
+  exit 0
+fi
+
+cat >&2 <<'EOF'
+
+A credential is staged. The commit was refused.
+
+If this is a test fixture, mark it so gitleaks ignores it:
+    # gitleaks:allow
+on the line itself, or give it a name that no secret pattern matches.
+
+If this is a real credential, it is already compromised if it ever reached a
+remote: rotate it there first, then remove it from the staged changes.
+EOF
+exit 1

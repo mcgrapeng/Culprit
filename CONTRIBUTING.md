@@ -34,6 +34,24 @@ pnpm install
 pnpm test
 ```
 
+### The secret-scanning hook
+
+This repository is public and its git history is permanent, so a credential
+must never reach a commit. Once per clone, enable the hook that stops one:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+`.githooks/pre-commit` runs `gitleaks protect --staged` over what is about to
+be committed and refuses the commit when it finds a credential. It needs
+`gitleaks` on your PATH (`brew install gitleaks`); without it the hook warns
+and lets the commit through. CI runs the same tool over the whole history, so
+the hook is the copy that catches the secret *before* it exists to be found.
+
+If a test fixture has to look like a credential (as `test_log_redact.py` does),
+mark the line with `# gitleaks:allow`.
+
 `backend/data/` is created on first start. Run the two processes to see the app:
 
 ```bash
@@ -48,7 +66,7 @@ pnpm dev
 
 ## What CI runs
 
-Every push runs three jobs. Get these green locally before you open anything:
+Every push runs four jobs. Get these green locally before you open anything:
 
 | Job | Command | Gate |
 |---|---|---|
@@ -56,6 +74,7 @@ Every push runs three jobs. Get these green locally before you open anything:
 | frontend unit | `pnpm exec vitest run --coverage` | coverage thresholds (68/71/57/55) |
 | frontend types | `pnpm exec vue-tsc --noEmit` | clean |
 | e2e | `pnpm exec playwright test` | Chromium against a live backend |
+| secret scan | `gitleaks git --log-opts=--all --baseline-path=.gitleaks/baseline.json` | no new secret in the history |
 
 `pnpm run test` does **not** enforce the coverage thresholds — CI uses
 `vitest run --coverage`, so run that one.
@@ -75,7 +94,7 @@ generated types cannot merge.
 `master` is a protected branch. You cannot push to it directly — not even as
 the owner. Open a pull request and let CI green it up.
 
-The four CI jobs above are **required** to merge: GitHub refuses the merge
+The five CI checks above are **required** to merge: GitHub refuses the merge
 until every one of them has succeeded on the PR's head commit. The branch must
 also be up to date with `master`, so rebase before asking for a merge.
 
@@ -107,7 +126,7 @@ The rule, in one line: **`master` changes by hand; `dev` changes only because
 - **Open every PR against `master`.** A PR aimed at `dev` merges into a mirror
   and is then mirrored back into `master` by the next sync — which means the
   change lands twice, or lands late, or lands on top of something else.
-- **Never push to `dev`.** It requires the same four CI checks as `master`, so
+- **Never push to `dev`.** It requires the same five CI checks as `master`, so
   a direct push is only possible for a commit those checks have already
   passed — and a squash merge rewrites history, so "already passed" is rarely
   true for the commit you would be pushing.
