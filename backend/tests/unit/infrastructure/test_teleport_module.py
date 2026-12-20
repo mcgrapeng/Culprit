@@ -36,6 +36,20 @@ def test_settings_exposes_teleport_configured():
     assert s2.teleport_configured is False
 
 
+def test_teleport_cluster_is_read_from_environment(monkeypatch):
+    """Deployments (Docker/systemd/K8s) pass TELEPORT_CLUSTER as env.
+
+    The process-level sanitizer must not swallow it; it is a setting, not a
+    host shell identity. Child tsh invocations get it cleared explicitly by
+    the plugin instead.
+    """
+    monkeypatch.setenv("TELEPORT_PROXY", "proxy.example:443")
+    monkeypatch.setenv("TELEPORT_CLUSTER", "env-cluster")
+    s = Settings(_env_file=None)
+    assert s.teleport_proxy == "proxy.example:443"
+    assert s.teleport_cluster == "env-cluster"
+
+
 async def test_login_targets_the_configured_cluster(monkeypatch, tmp_path):
     """TELEPORT_CLUSTER 曾经是死配置：README 让运维填它，代码却始终用
     `_proxy_to_cluster(proxy)` 推导。多集群 proxy 上 hostname ≠ cluster，

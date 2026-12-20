@@ -134,12 +134,28 @@ describe('cluster store', () => {
 
   it('setNamespace persists to localStorage', () => {
     const store = useClusterStore()
+    store.owner = 'open'
     store.activeCluster = 'c'
     store.setNamespace('kube-system')
     expect(store.activeNamespace).toBe('kube-system')
     const raw = localStorage.getItem(STORAGE_KEY)
     expect(raw).toBeTruthy()
     expect(JSON.parse(raw!)).toEqual({ open: { cluster: 'c', namespace: 'kube-system' } })
+  })
+
+  it('does not restore or persist through the shared open bucket before owner is known', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      open: { cluster: 'stale-from-previous-session', namespace: 'staging-ns' },
+    }))
+    const store = useClusterStore()
+    expect(store.activeCluster).toBeNull()
+    expect(store.activeNamespace).toBe('_all')
+
+    store.activeCluster = 'c'
+    store.setNamespace('kube-system')
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual({
+      open: { cluster: 'stale-from-previous-session', namespace: 'staging-ns' },
+    })
   })
 
   it('setCluster forces namespace back to _all and reloads namespaces', async () => {

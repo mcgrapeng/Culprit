@@ -53,12 +53,19 @@ class FakeAsyncSSH(types.ModuleType):
         self.connect_kwargs: list[dict] = []
         self.connect_error: Exception | None = None
         self.imported_keys: list[str] = []
+        self.imported_known_hosts: list[str] = []
 
     def import_private_key(self, pem: str):
         if "BAD" in pem:
             raise ValueError("unparsable key")
         self.imported_keys.append(pem)
         return f"key:{pem[:8]}"
+
+    def import_known_hosts(self, data: str):
+        if "NOT-KNOWN-HOSTS" in data:
+            raise ValueError("malformed known_hosts")
+        self.imported_known_hosts.append(data)
+        return f"known_hosts:{data}"
 
     async def connect(self, host, **kwargs):
         self.connect_kwargs.append({"host": host, **kwargs})
@@ -98,8 +105,11 @@ async def test_login_opens_a_forward_to_the_target_and_keeps_it_per_session(fake
     # 私钥进了内存（client_keys），没有落进会话目录。
     assert fake_ssh.imported_keys == ["GOOD KEY PEM"]
     assert list(tmp_path.iterdir()) == []
-    # 主机密钥按 known_hosts 校验（默认就是校验）。
-    assert fake_ssh.connect_kwargs[0]["known_hosts"] == "bastion.corp ssh-ed25519 AAAA"
+    # 主机密钥按 known_hosts 校验（默认就是校验）。表单里的 ssh-keyscan
+    # 输出是**内容**不是文件名：必须先导入成 asyncssh 的 known_hosts 对象，
+    # 否则 asyncssh 会把它当路径打开（No such file or directory）。
+    assert fake_ssh.imported_known_hosts == ["bastion.corp ssh-ed25519 AAAA"]
+    assert fake_ssh.connect_kwargs[0]["known_hosts"] == "known_hosts:bastion.corp ssh-ed25519 AAAA"
     assert fake_ssh.connect_kwargs[0]["port"] == 2222
 
 
@@ -124,6 +134,34 @@ async def test_insecure_tls_is_explicit_never_default(fake_ssh, tmp_path: Path):
     text = (await plugin.acquire(ident, "c", tmp_path)).yaml.decode()
     assert "insecure-skip-tls-verify: true" in text
     assert "tls-server-name" not in text
+
+
+async def test_malformed_known_hosts_is_invalid_credentials(fake_ssh, tmp_path: Path):
+    with pytest.raises(AuthError) as e:
+        await st.SshTunnelPlugin().login(
+            "alice", {**GOOD, "known_hosts": "NOT-KNOWN-HOSTS"}, tmp_path,
+        )
+    assert e.value.code == "invalid_credentials"
+    assert fake_ssh.conns == []
+
+
+async def test_http_target_keeps_http_scheme_in_kubeconfig(
+    fake_ssh, tmp_path: Path, monkeypatch,
+):
+    from app.infrastructure.config.settings import get_settings
+
+    monkeypatch.setenv("CREDENTIALS_ALLOW_HTTP", "true")
+    get_settings.cache_clear()
+    try:
+        plugin = st.SshTunnelPlugin()
+        ident = await plugin.login(
+            "alice", {**GOOD, "target_server": "http://10.0.0.5:8080"}, tmp_path,
+        )
+        text = (await plugin.acquire(ident, "10.0.0.5:8080", tmp_path)).yaml.decode()
+        assert 'server: "http://127.0.0.1:43210"' in text
+        assert "tls-server-name" not in text
+    finally:
+        get_settings.cache_clear()
 
 
 async def test_host_key_is_required_unless_explicitly_skipped(fake_ssh, tmp_path: Path):

@@ -27,11 +27,11 @@ from app.interface.api.v1.router import v1_router
 
 configure_logging()
 log = get_logger("main")
-# The host identity is cleared when the settings module loads — it has to
-# happen before the first Settings is constructed, because
-# pydantic-settings gives the process environment priority over
-# backend/.env, so a stale exported TELEPORT_CLUSTER would silently win
-# over the configured one.
+# The host session identity (TELEPORT_KUBE_CLUSTER) is cleared when the
+# settings module loads — it has to happen before the first Settings is
+# constructed. TELEPORT_CLUSTER stays: it is a real deployment setting read
+# from the environment, and the Teleport plugin clears it for child tsh
+# processes so a host shell export cannot affect them.
 _removed_host_identity = REMOVED_HOST_IDENTITY
 _settings = get_settings()
 
