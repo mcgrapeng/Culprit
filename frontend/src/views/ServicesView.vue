@@ -10,8 +10,9 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { motion } from 'motion-v'
+import { useLiftMotion } from '@/composables/useLiftMotion'
 import { cn } from '@/lib/utils'
 import { servicesApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
@@ -25,6 +26,7 @@ const cluster = useClusterStore()
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const { hover: liftHover, transition: liftTransition } = useLiftMotion()
 
 const list = ref<ServiceListOut | null>(null)
 const loading = ref(true)
@@ -336,7 +338,11 @@ function clearFilters() {
         {{ t('services.endpointsUnreadableNotice') }}
       </p>
 
-      <div class="rounded-md border border-border overflow-hidden">
+      <motion.div
+        :while-hover="liftHover"
+        :transition="liftTransition"
+        class="rounded-card border border-border bg-card overflow-hidden transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md"
+      >
         <table class="w-full text-xs">
           <thead class="bg-muted/40 text-muted-foreground">
             <tr>
@@ -364,7 +370,7 @@ function clearFilters() {
             <tr
               v-for="s in items"
               :key="`${s.namespace}/${s.name}`"
-              class="border-t border-border hover:bg-muted/30 transition-colors ease-app dur-fast"
+              class="border-t border-border hover:bg-state-hover transition-colors ease-app dur-fast"
             >
               <td class="px-3 py-2">
                 <span class="acuity-cell" :class="acuityClass(s)" :title="s.verdict_issue ?? t('services.healthy')" />
@@ -412,7 +418,7 @@ function clearFilters() {
             </tr>
           </tbody>
         </table>
-      </div>
+      </motion.div>
     </div>
 
     <LoadingState v-else-if="loading && !list" :message="t('services.loading')" />

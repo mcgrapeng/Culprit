@@ -193,8 +193,10 @@ async function onRetryClusters() {
 
 <template>
   <div class="relative min-h-dvh flex flex-col items-center justify-center px-4 py-8 overflow-hidden">
+    <div class="login-backdrop pointer-events-none absolute inset-0" aria-hidden="true" />
     <InteractiveGridPattern class="z-0" :squares="[24, 16]" />
-    <Card class="relative z-10 w-full max-w-sm p-0 overflow-hidden">
+    <div class="login-card-in relative z-10 w-full max-w-sm">
+    <Card class="w-full p-0 overflow-hidden">
       <CardContent class="p-8">
         <div class="text-center mb-6">
           <div
@@ -419,6 +421,7 @@ async function onRetryClusters() {
         </form>
       </CardContent>
     </Card>
+    </div>
 
     <!--
       偏好（主题 / 语言）。

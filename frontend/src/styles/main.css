@@ -955,6 +955,157 @@
   }
 }
 
+/* ── Page transition, numeric pulse, phase sheen, event arrival, login glow ── */
+
+.page-stage {
+  min-width: 0;
+}
+
+.page-enter-active {
+  transition: opacity 220ms var(--ease), transform 280ms var(--ease);
+}
+.page-leave-active {
+  transition: opacity 150ms var(--ease-exit), transform 150ms var(--ease-exit);
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(10px) scale(0.995);
+}
+.page-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.998);
+}
+
+.number-pulse {
+  animation: number-pulse 720ms var(--ease);
+  transform-origin: left center;
+}
+@keyframes number-pulse {
+  0% { transform: scale(1); filter: brightness(1); }
+  35% { transform: scale(1.08); filter: brightness(1.35); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+@keyframes number-pulse-reduced {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+.phase-bar {
+  position: relative;
+}
+.phase-segment {
+  transform-origin: left center;
+  animation: phase-grow 560ms var(--ease) both;
+}
+.phase-segment--animated {
+  transition: width 420ms var(--ease);
+}
+@keyframes phase-grow {
+  from {
+    opacity: 0.55;
+    transform: scaleX(0);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+.phase-bar--pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 25%,
+    hsl(var(--foreground) / 0.32) 50%,
+    transparent 75%
+  );
+  transform: translateX(-100%);
+  animation: phase-sheen 760ms var(--ease);
+}
+@keyframes phase-sheen {
+  to { transform: translateX(100%); }
+}
+
+.event-arrive {
+  animation: event-arrive 900ms var(--ease);
+}
+.event-arrive--warning {
+  animation: event-arrive-warning 900ms var(--ease);
+}
+@keyframes event-arrive {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px);
+    background-color: hsl(var(--foreground) / 0.12);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(0);
+    background-color: hsl(var(--foreground) / 0.09);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    background-color: transparent;
+  }
+}
+@keyframes event-arrive-warning {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px);
+    background-color: hsl(var(--warning) / 0.22);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(0);
+    background-color: hsl(var(--warning) / 0.14);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    background-color: transparent;
+  }
+}
+@keyframes event-arrive-fade {
+  from { opacity: 0.55; background-color: hsl(var(--foreground) / 0.10); }
+  to { opacity: 1; background-color: transparent; }
+}
+
+.login-backdrop {
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 34%, hsl(var(--foreground) / 0.08), transparent 68%),
+    radial-gradient(ellipse 40% 40% at 82% 82%, hsl(var(--foreground) / 0.04), transparent 70%);
+}
+:root:not(.dark) .login-backdrop {
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 34%, hsl(var(--foreground) / 0.035), transparent 68%),
+    radial-gradient(ellipse 40% 40% at 82% 82%, hsl(var(--foreground) / 0.02), transparent 70%);
+}
+.grid-glow-stop-strong { stop-opacity: 0.32; }
+.grid-glow-stop-mid { stop-opacity: 0.14; }
+.grid-glow-stop-end { stop-opacity: 0; }
+:root:not(.dark) .grid-glow-stop-strong { stop-opacity: 0.14; }
+:root:not(.dark) .grid-glow-stop-mid { stop-opacity: 0.055; }
+.login-card-in {
+  animation: login-card-in 520ms var(--ease) both;
+}
+@keyframes login-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes login-card-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* Reduced motion */
 /*
  * 减少动态效果 —— **更少、更温和，不是零**。
@@ -1003,6 +1154,30 @@
   /* 按下反馈是缩放，属于运动。 */
   button:not(:disabled):active {
     scale: 1;
+  }
+  /* 页面切换只保留淡入淡出，不做位移/缩放。 */
+  .page-enter-from,
+  .page-leave-to {
+    transform: none;
+  }
+  .phase-segment {
+    animation: none;
+  }
+  .phase-segment--animated {
+    transition: none;
+  }
+  .phase-bar--pulse::after {
+    display: none;
+  }
+  .number-pulse {
+    animation: number-pulse-reduced 600ms var(--ease);
+  }
+  .event-arrive,
+  .event-arrive--warning {
+    animation: event-arrive-fade 700ms var(--ease);
+  }
+  .login-card-in {
+    animation: login-card-fade 300ms var(--ease);
   }
 }
 
