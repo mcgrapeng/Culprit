@@ -143,8 +143,11 @@ def service_verdict(service: Service) -> ServiceVerdict:
         return _verdict(ServiceTone.WARNING, ServiceIssueKind.ENDPOINTS_UNREADABLE)
 
     # ── 只有一个就绪地址：没有冗余 ──────────────────────────────────
+    # 它「能用」，所以不是 warning：真实集群里单副本 Service 占多数，把
+    # 它们全染成 warning 会让琥珀失去信号意义。issue 仍保留，界面用中性
+    # 提示说明「无冗余」；分面归到 ok。
     if count == 1:
-        return _verdict(ServiceTone.WARNING, ServiceIssueKind.SINGLE_ENDPOINT)
+        return _verdict(ServiceTone.SUCCESS, ServiceIssueKind.SINGLE_ENDPOINT)
 
     # ── 其余：没事可说 ──────────────────────────────────────────────
     #

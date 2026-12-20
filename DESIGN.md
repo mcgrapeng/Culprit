@@ -375,7 +375,10 @@ components:
 
 | 动效 | 用在哪 | 为什么它有信息量 |
 |---|---|---|
-| `animate-value-in`（200ms 淡入 + 2px 上移） | 仪表盘主位数字、Pod 详情的重启次数 | 数字从 21,320 变成 3,200 时，48px 的主位直接换掉，凌晨三点盯着屏的人很可能没注意到 |
+| 数值滚动（`@number-flow/vue`） | 仪表盘主位数字、Pod 详情的重启次数 | 数字从 21,320 变成 3,200 时原地滚动；首次渲染不播，内置尊重 `prefers-reduced-motion` |
+| AI 分析扫描线（`motion-v`，只走 transform） | AI 面板等待首字期间 | 请求在飞、第一个字还没到；`prefers-reduced-motion: reduce` 下不渲染 |
+| 悬停图标（`@animateicons/vue`） | AI 面板标题 | 指针悬停的微反馈；系统开启 reduced-motion 时静止 |
+| 登录页交互网格（Inspira UI `InteractiveGridPattern`，MIT，已本地化） | 登录页背景 | 指针悬停点亮宫格；无循环动画，颜色过渡随 reduced-motion 白名单 |
 | `animate-log-flash`（400ms） | 新到达的 ERROR 行 | SSE 推来的新错误和历史行长得一模一样，读者不知道自己错过了什么 |
 | `animate-pulse` | 日志「实时」圆点、行首「最新一行」的点、AI 流式光标 | **只有三处**，全部是「此刻有数据在流动」 |
 | `animate-spin` | 刷新按钮、按钮 loading 态、LoadingState | 「正在等」 |
@@ -383,6 +386,8 @@ components:
 | 浮层 enter/exit | Dialog / Popover / Sheet 四个基座 | 面板出现与消失。命令面板、AI 侧滑、移动抽屉自己**没有**动画类，它们分别走 `CommandDialog` / `Sheet` / `Sheet`，动画来自基座 |
 
 ### Named Rules
+
+**Motion libraries.** 根组件用 `motion-v` 的 `<MotionConfig reduced-motion="user">` 兜底；全局动效库采用 MIT 组合：`motion-v`（状态过渡/扫描线）、`@number-flow/vue`（数字滚动）、`@animateicons/vue`（悬停图标），以及改写自 Inspira UI（MIT）的登录页交互网格。它们不改变产品边界：不做入场编排、不做常驻循环、核心密集界面不加装饰性 WebGL。`prefers-reduced-motion` 下 Motion 的 transform/layout 动画关闭，NumberFlow 由自身开关退化为静态数字。
 
 **The Transform-Only Rule.** 动效只走 `transform` 与 `opacity`。日志行里的 trace 竖条在一屏 500 行里最多有 500 个实例，所以它每帧的代价不是一次而是五百次 —— 那根竖条的 hover 加宽走 `scale-x-150`（`transform-origin: left`，左缘钉住不动），不走 `width`。
 

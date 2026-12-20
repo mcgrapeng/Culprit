@@ -7,7 +7,6 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import StatCard from '@/components/common/StatCard.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
 import { Button } from '@/components/ui/button'
@@ -198,6 +197,9 @@ function unknownDims(item: Record<string, any>): string[] {
 function issueLabel(item: Record<string, any>): { kind: 'critical' | 'warning'; label: string } | null {
   const issue = item.verdict_issue as string | null
   if (!issue) return null
+  // Ingress 地址列为空时，「入口地址」那一格已经用红字说了「没有入口地址」，
+  // 名称旁再放一枚芯片只是把同一句话说了两遍（同一事实一个严重度指示器）。
+  if (issue === 'no_load_balancer') return null
   const key = `access.issues.${issue}`
   const label = t(key)
   // i18n 缺这个键时 vue-i18n 会把 key 原样返回 —— 那比空字符串好，因为
@@ -280,20 +282,6 @@ function clearFilters() {
         )"
         @click="tab = opt.value"
       >{{ opt.label }}</button>
-    </div>
-
-    <div v-if="scopeTotal" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <StatCard :label="t('access.statTotal')" :value="scopeTotal" />
-      <StatCard
-        :label="t('access.statError')"
-        :value="facets.error ?? 0"
-        :hint="(facets.error ?? 0) ? t('access.statErrorHint') : undefined"
-      />
-      <StatCard
-        :label="t('access.statWarning')"
-        :value="(facets.warning ?? 0)"
-        :hint="(facets.warning ?? 0) ? t('access.statWarningHint') : undefined"
-      />
     </div>
 
     <div

@@ -149,6 +149,16 @@ describe('AccessView', () => {
     expect(w.text()).toContain('没有入口地址')
   })
 
+  it('does not repeat the no_load_balancer issue as both a chip and the address cell', async () => {
+    ingresses.mockResolvedValue(payload([
+      ing({ name: 'nolb', load_balancer_ips: [], verdict_tone: 'error',
+            verdict_issue: 'no_load_balancer' }),
+    ]))
+    const w = await mountView()
+    expect((w.text().match(/没有入口地址/g) ?? [])).toHaveLength(1)
+    expect(w.find('tbody .acuity-cell').classes()).toContain('bg-error')
+  })
+
   it('shows an empty pvc phase as 读不到, not as Pending', async () => {
     routeRef.query = { tab: 'pvcs' }
     pvcs.mockResolvedValue(payload([

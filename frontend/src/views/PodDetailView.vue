@@ -14,6 +14,7 @@ import { readJson, readItem, writeItem } from '@/lib/safeStorage'
 import { STORAGE_KEYS } from '@/storage-keys'
 import PageHeader from '@/components/common/PageHeader.vue'
 import { Button } from '@/components/ui/button'
+import NumberFlow from '@number-flow/vue'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Card, CardContent } from '@/components/ui/card'
 import PodStatusPill from '@/components/pod/PodStatusPill.vue'
@@ -43,7 +44,7 @@ const { formatRel } = useRelativeTime()
 const route = useRoute()
 const router = useRouter()
 const cluster = useClusterStore()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const tab = ref('logs')
 const logsTabActive = ref(tab.value === 'logs')
 
@@ -562,23 +563,6 @@ const { data: pod, loading, error, errorStatus, reload: load } = useResource<Pod
 // 永远不会成功。
 const notFound = computed(() => errorStatus.value === 404)
 
-/**
- * 重启次数变了 → key 加一 → `animate-value-in` 跑一次。
- *
- * 同 `DashboardView` 的 `heroValueKey`。第一次不算「变了」：数据第一次到的时候
- * `old` 是 `undefined`，条件成立会重播一次入场动画，而进场动效不是这条规则要
- * 的东西。
- *
- * **声明必须在 `pod` 之后**：`watch` 的源函数会在 setup 期间立即读一次来登记
- * 依赖，而 `pod` 来自 `useResource`（上面）—— 放在它前面就是 TDZ
- * （实测：`Cannot access 'pod' before initialization`，16 个用例全红）。
- */
-const restartKey = ref(0)
-watch(() => pod.value?.restart_count, (v, old) => {
-  if (old === undefined) return
-  if (v !== undefined && v !== old) restartKey.value += 1
-})
-
 // The star reflects whether THIS pod is already in the caller's favorites.
 // The previous pod's id has to go first: it belongs to a favourite of a
 // pod that is no longer on screen, and clicking the star would delete it.
@@ -880,20 +864,24 @@ function searchByName() {
       <div class="flex items-baseline gap-1.5">
         <span class="text-muted-foreground">{{ t('pod.metaRestarts') }}</span>
         <!--
-          重启次数变了的时候它自己动一下（同 DashboardView 的 heroValueKey）。
+          重启次数变了的时候由 NumberFlow 原地滚动数字。
 
           这个数字是这一页的病因之一（读者是为了「为什么它一直在重启」才点进来
           的），而它是手动刷新的 —— 刷完 21,320 变成 3,200 的时候，14px 的数字
-          直接被换掉，读者很可能没发现它变了。
-
-          第一次渲染不动（`restartKey === 0` 没有动画类）：进场动效和「值变了」
-          动效是两件事，这条只管后者。
+          直接被换掉，读者很可能没发现它变了。NumberFlow 只在值变化时动，第一次
+          渲染不播，也内置尊重 prefers-reduced-motion。
         -->
-        <span
-          :key="restartKey"
-          class="font-medium tabular-nums"
-          :class="[restartTone(pod.restart_count), restartKey > 0 && 'animate-value-in']"
-        >{{ formatNumber(pod.restart_count) }}</span>
+        <span class="inline-flex items-baseline">
+          <span class="sr-only">{{ formatNumber(pod.restart_count) }}</span>
+          <NumberFlow
+            aria-hidden="true"
+            :value="pod.restart_count"
+            :locales="locale"
+            :format="{ maximumFractionDigits: 0 }"
+            class="font-medium tabular-nums"
+            :class="restartTone(pod.restart_count)"
+          />
+        </span>
       </div>
       <div class="flex items-baseline gap-1.5">
         <span class="text-muted-foreground">{{ t('pod.metaAge') }}</span>
