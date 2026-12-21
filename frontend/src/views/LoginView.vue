@@ -15,6 +15,7 @@ import AppSelect from '@/components/ui/AppSelect.vue'
 import LogoMark from '@/components/common/LogoMark.vue'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
 import LocaleSwitcher from '@/i18n/LocaleSwitcher.vue'
+import LoginGuide from '@/components/auth/LoginGuide.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { ProviderField } from '@/api/endpoints'
 
@@ -241,6 +242,12 @@ async function onRetryClusters() {
         <!-- Open deployment: nothing to log in with, and the app lets the
              reader straight in. -->
         <div v-if="openDeployment" class="space-y-3">
+          <!--
+            引导在**上面**：一个刚打开产品的人看到的第一样东西就该是答案，
+            而答案不是那个按钮 —— 按钮是「现在按哪个」，答案是「我到底该
+            做什么、为什么」。
+          -->
+          <LoginGuide :provider-id="null" :auth-required="false" />
           <p class="text-base text-muted-foreground">{{ t('login.openHint') }}</p>
           <GlassActionButton
             size="lg"
@@ -254,6 +261,12 @@ async function onRetryClusters() {
         <!-- Step 1: plugin auth. Empty `fields` means the server accepts an
              API_TOKEN but has no login plugin — nothing to type here. -->
         <div v-else-if="availableClusters.length === 0 && fields.length === 0" class="space-y-3">
+          <!--
+            引导在这里也要出现：bearer-only 的读者同样是第一次来，而他们的
+            处境不同（不是「怎么填」，是「为什么没有表单」）—— 引导的第一段
+            说的正是「这台部署要求登录，但没有可用的登录插件」。
+          -->
+          <LoginGuide :provider-id="null" :auth-required="true" />
           <!--
             三段，各说一件事。
 
@@ -313,6 +326,15 @@ async function onRetryClusters() {
           class="space-y-3"
           @submit.prevent="submitAuth"
         >
+          <!--
+            引导在**表单上面**：它回答的是「这两个框该填什么」，而那个答案
+            必须在读者看到那两个框**之前**就在那里 —— 填完再去读说明的人，
+            已经把一个空表单发了出去。
+          -->
+          <LoginGuide
+            :provider-id="auth.status?.provider?.id ?? null"
+            :auth-required="true"
+          />
           <div>
             <label class="text-base font-medium mb-1.5 block" for="login-user">
               {{ t('login.username') }}

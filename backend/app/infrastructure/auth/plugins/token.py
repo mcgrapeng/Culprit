@@ -12,7 +12,14 @@ class TokenPlugin:
     label = "访问令牌"
 
     def form_fields(self) -> list[FormField]:
-        return [FormField(name="token", label="访问令牌", type="password")]
+        return [
+            FormField(
+                name="token",
+                label="访问令牌",
+                type="password",
+                hint="服务端 .env 里的 API_TOKEN",
+            ),
+        ]
 
     async def login(self, username: str, fields: Mapping[str, str], session_dir: Path) -> Identity:
         import secrets as _secrets

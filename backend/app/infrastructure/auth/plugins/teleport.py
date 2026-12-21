@@ -356,8 +356,19 @@ class TeleportPlugin:
 
     def form_fields(self) -> list[FormField]:
         return [
-            FormField(name="password", label="密码", type="password"),
-            FormField(name="otp", label="MFA 一次性码（6 位 TOTP）", type="otp", required=False),
+            FormField(
+                name="password",
+                label="密码",
+                type="password",
+                hint="你的 Teleport 账号密码",
+            ),
+            FormField(
+                name="otp",
+                label="MFA 一次性码（6 位 TOTP）",
+                type="otp",
+                required=False,
+                hint="账号开了 MFA 才需要；从认证器 App 里取当前的 6 位码",
+            ),
         ]
 
     @staticmethod

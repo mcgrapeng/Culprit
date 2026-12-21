@@ -262,13 +262,25 @@ class CredentialsPlugin:
                 required=False,
                 hint="三选一：粘贴完整 kubeconfig；或填 API Server + Token；或 API Server + 账号密码",
             ),
-            FormField(name="server", label="API Server 地址", type="text", required=False),
+            FormField(
+                name="server", label="API Server 地址", type="text", required=False,
+                hint="如 https://10.0.0.5:6443",
+            ),
             # Named `bearer_token`, not `token`: the frontend keys its own field
             # labels by name, and the token plugin's `token` means the console's
             # access token — a different thing entirely.
-            FormField(name="bearer_token", label="Bearer Token", type="password", required=False),
-            FormField(name="cluster_user", label="集群账号", type="text", required=False),
-            FormField(name="cluster_password", label="集群密码", type="password", required=False),
+            FormField(
+                name="bearer_token", label="Bearer Token", type="password", required=False,
+                hint="ServiceAccount 的 token",
+            ),
+            FormField(
+                name="cluster_user", label="集群账号", type="text", required=False,
+                hint="有账号密码时填这个",
+            ),
+            FormField(
+                name="cluster_password", label="集群密码", type="password", required=False,
+                hint="有账号密码时填这个",
+            ),
             FormField(
                 name="insecure", label="跳过 TLS 证书校验", type="checkbox",
                 required=False, hint="自签证书的集群才需要勾选",

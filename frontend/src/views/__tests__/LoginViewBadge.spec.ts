@@ -163,6 +163,60 @@ describe('登录页的模式徽标', () => {
       /\.login-mode-badge[^{]*\[data-glass-marquee\]\s*\{[^}]*transform:\s*none/,
     )
   })
+
+  it('规则必须写在层外 —— 层的 CSS 压不过库的（无 layer）样式', () => {
+    // 库的样式表是**无 layer** 的。按 CSS 层叠规则，层外的规则优先级高于
+    // 任何 `@layer` —— 所以这些覆盖写在 `@layer components` 里的话会被库的
+    // `w-16` 与 mask 压掉，等于没写。
+    //
+    // 这与 main.css 里那条 `prefers-reduced-transparency` 是同一条纪律
+    // （它也写着「玻璃类在 `@layer components` 里（层外的规则压过 Tailwind
+    // 工具类）」）。
+    const at = css.indexOf('.login-mode-badge[data-glass-host]');
+    expect(at, 'main.css 里找不到徽标的规则').toBeGreaterThan(-1);
+
+    // 判据：规则之前**最近一个未闭合的** `@layer` 块。如果还有开着的，
+    // 这条规则就在层里。
+    //
+    // 不能用「第一个 @layer 之前」—— main.css 开头就有 `@layer base`，
+    // 而层外的规则在文件中间也有。真正要问的是：规则所在的那个块是
+    // layer 还是层外。
+    const before = css.slice(0, at);
+    const opens = (before.match(/@layer\b/g) ?? []).length;
+    const closes = (before.match(/^}/gm) ?? []).length;
+    // 每个 @layer 块以一个 `}` 收尾。粗略地数：开着的 layer 数 = opens - closes。
+    // main.css 里的 @layer base 用了嵌套写法（`@layer base { ... }` 一层），
+    // 数法要按花括号配平来算 —— 所以直接找最后一个 @layer 之后有没有闭合。
+    const lastLayerAt = before.lastIndexOf('@layer');
+    if (lastLayerAt >= 0) {
+      const tail = before.slice(lastLayerAt);
+      // 该 @layer 块是否已闭合（花括号配平）。
+      let depth = 0;
+      for (const ch of tail) {
+        if (ch === '{') depth++;
+        else if (ch === '}') depth--;
+      }
+      expect(
+        depth,
+        '徽标的规则写在 @layer 里 —— 库的样式表是无 layer 的，压不过它',
+      ).toBe(0);
+    }
+  })
+
+  it('不裁 mask —— 四个字只剩中间 36px 可见，两端的字被吃掉', () => {
+    // mask 是按 marquee 容器（`w-max`）的百分比裁的：可见区是中间 64%。
+    // 「需要登录」四个字连内边距约 56px —— 裁完只剩 36px，两端各少一个字。
+    //
+    // 这个状态只在 canvas 还没画好时出现（画好之后 fallback 被
+    // `visibility:hidden`，文字由 canvas 呈现），所以它是**首屏最显眼的
+    // 那一刻** —— 也是用户截图里那一次。
+    expect(
+      css,
+      'main.css 里没有去掉 badge 的 mask —— 状态标签不需要渐隐的边缘',
+    ).toMatch(
+      /\.login-mode-badge[^{]*\[data-glass-fallback\]\s*\{[^}]*mask-image:\s*none/,
+    )
+  })
 })
 
 describe('外壳的彩带不被顶栏切掉', () => {
