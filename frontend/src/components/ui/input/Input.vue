@@ -8,6 +8,14 @@ const props = defineProps<{
   defaultValue?: string | number
   modelValue?: string | number
   class?: HTMLAttributes["class"]
+  /**
+   * `glass` —— 玻璃输入框。
+   *
+   * **底色仍然接近实心**（92%），只有边框和内高光是玻璃的。原因：输入框
+   * 是读者要往里打字的地方，字必须在框里比框本身更清楚 —— 框底半透明
+   * 的话，背后一动，读者读的就是两层内容。
+   */
+  variant?: 'default' | 'glass'
 }>()
 
 const emits = defineEmits<{
@@ -34,5 +42,13 @@ defineExpose({ focus, blur })
 </script>
 
 <template>
-  <input ref="inputEl" v-model="modelValue" :class="cn('flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base ring-offset-background file:border-0 file:bg-transparent file:text-foreground file:text-base file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50', props.class)">
+  <input
+    ref="inputEl"
+    v-model="modelValue"
+    :class="cn(
+      'flex h-10 w-full rounded-md border border-input px-3 py-2 text-base ring-offset-background file:border-0 file:bg-transparent file:text-foreground file:text-base file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50',
+      props.variant === 'glass' ? 'glass-field' : 'bg-background',
+      props.class,
+    )"
+  >
 </template>

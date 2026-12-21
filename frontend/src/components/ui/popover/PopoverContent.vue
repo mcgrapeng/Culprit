@@ -39,7 +39,10 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
           // 而全项目此前 `transform-origin` 零命中 —— 于是五个调用点（AppSelect、
           // ReasonChip、LogViewer 三处）的 `zoom-in-95` 全是从中心缩放。
           // Dialog 不改：它不锚在某个触发器上，居中是对的。
-          'z-50 w-72 rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none [transform-origin:var(--reka-popover-content-transform-origin)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+          //
+          // 玻璃：菜单浮在内容之上，背后一定有东西 —— 玻璃让读者看得出
+          // 自己站在什么上面，而工具栏的菜单本来就该有这层空间关系。
+          'z-50 w-72 rounded-md border glass-overlay p-4 text-popover-foreground outline-none [transform-origin:var(--reka-popover-content-transform-origin)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
           props.class,
         )
       "

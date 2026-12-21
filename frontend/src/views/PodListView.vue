@@ -862,7 +862,7 @@ const emptyDescription = computed(() => {
           'inline-flex items-center gap-2 h-8 px-3 rounded-md border text-xs font-medium transition-colors ease-app dur-fast touch-target-y',
           attentionOnly
             ? 'bg-warning-bg text-warning border-warning-border'
-            : 'bg-card text-muted-foreground border-border hover:text-foreground',
+            : 'glass-chip text-muted-foreground border-border hover:text-foreground',
         )"
       >
         <AlertCircle :size="12" :stroke-width="2" aria-hidden="true" />
@@ -879,6 +879,7 @@ const emptyDescription = computed(() => {
       <div class="relative flex-1 min-w-[240px] max-w-md touch-target-y">
         <Search :size="14" class="absolute left-2.5 top-3 text-muted-foreground" :stroke-width="1.75" />
         <Input
+          variant="glass"
           v-model="search"
           :placeholder="t('pods.searchPlaceholder')"
           class="pl-8"

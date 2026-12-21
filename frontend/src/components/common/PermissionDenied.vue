@@ -42,7 +42,9 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <div class="flex flex-col items-center justify-center py-16 px-4 text-center">
+  <!-- 玻璃状态板 —— 同 EmptyState：权限边界是关于这次读取的事实，
+       不是集群状态，也不该长得像一块数据。 -->
+  <div class="glass-state flex flex-col items-center justify-center rounded-card py-16 px-4 text-center">
     <div class="rounded-full bg-warning-bg p-4 mb-4">
       <ShieldAlert :size="32" class="text-warning" :stroke-width="1.5" aria-hidden="true" />
     </div>

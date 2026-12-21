@@ -29,7 +29,8 @@ defineEmits<{
 </script>
 
 <template>
-  <div class="flex flex-col items-center justify-center py-16 px-4 text-center">
+  <!-- 玻璃状态板 —— 同 EmptyState：错误也是一种状态，不是数据。 -->
+  <div class="glass-state flex flex-col items-center justify-center rounded-card py-16 px-4 text-center">
     <div class="rounded-full bg-error-bg p-4 mb-4">
       <AlertCircle :size="32" class="text-error" :stroke-width="1.5" />
     </div>

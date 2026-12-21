@@ -703,6 +703,34 @@
   }
 }
 
+/*
+ * 玻璃就是透明度 —— 对半透明敏感的读者不要它。
+ *
+ * 退到实心表面，不是「调淡一点」：一块 70% 不透明的板上面压着一层
+ * 还在动的背景，读者要穿过两层内容才读到字。这跟「遮罩改实色」是
+ * 同一个道理。
+ *
+ * **这一段必须写在层外。** 玻璃类在 `@layer components` 里（层外的规则
+ * 压过 Tailwind 工具类，会让 `hover:` 失效），而 base 层的优先级更低 ——
+ * 写在 base 里的话这条覆盖会被 components 层的玻璃规则压掉，等于没写。
+ */
+@media (prefers-reduced-transparency: reduce) {
+  .glass-toolbar,
+  .glass-overlay,
+  .glass-state {
+    background: hsl(var(--card));
+  }
+  .glass-bubble {
+    background: hsl(var(--popover));
+  }
+  .glass-chip {
+    background: hsl(var(--card));
+  }
+  .glass-field {
+    background: hsl(var(--background));
+  }
+}
+
 @layer utilities {
   /* Skip link */
   .skip-link {
@@ -935,8 +963,15 @@
     z-index: 50;
     max-width: 20rem;
     border-radius: var(--radius);
-    border: 1px solid hsl(var(--border));
-    background-color: hsl(var(--popover));
+    /*
+     * 玻璃气泡，但比浮层更实 —— 气泡只有一行字，字下面那层背景如果还在
+     * 动，读者读的就是两层内容。`glass-bubble` 给的是 94% 底 + 12px 模糊，
+     * 背后在动也几乎读不出来。
+     */
+    border: 1px solid hsl(var(--foreground) / 0.12);
+    background-color: hsl(var(--popover) / 0.94);
+    -webkit-backdrop-filter: blur(12px) saturate(1.2);
+    backdrop-filter: blur(12px) saturate(1.2);
     padding: 0.25rem 0.5rem;
     font-size: 0.75rem;
     line-height: 1rem;
@@ -1416,6 +1451,144 @@
   box-shadow: inset 0 1px 0 hsl(var(--foreground) / 0.1);
 }
 
+/*
+ * 这些类在 `@layer components` 里 —— 不是随手放的。
+ *
+ * 层外的规则**压过** Tailwind 的工具类（无论 `bg-*` 出现得多早）——
+ * 于是 `glass-chip` 上的 `hover:bg-state-hover` 永远不会生效，悬停
+ * 时那块玻璃不响应，读起来就是「按不动的控件」。
+ *
+ * 放进 `components` 层之后：components < utilities，Tailwind 的
+ * `hover:` / `focus-visible:` 照旧压得住它。
+ */
+@layer components {
+/*
+ * ── Glass surfaces below the shell ────────────────────────────────────────
+ *
+ * 壳层（顶栏、侧栏、抽屉）已经是玻璃。剩下的界面分两类，边界写在
+ * DESIGN.md 的「Glass Boundary Rule」里：
+ *
+ *   **玻璃** —— 控件层：筛选器、工具栏、状态面板、浮层。它们不承载
+ *   密集数据，读者不需要从背后读字。
+ *   **不透明** —— 数据层：表格、日志行、事件列表。它们承载几百行内容，
+ *   背后有东西透上来就等于给字加了一层底噪。
+ *
+ * 所以这一节加的类**不是**「把背景变透明」的快捷方式，而是「这块东西
+ * 是控件层」的声明。每个类下面都写着它替代了什么。
+ */
+
+/*
+ * 两个强调色定义在**每一块玻璃自己身上**，而不是某个祖先上。
+ *
+ * 之前它们只挂在 `.shell-glass-header` 等四个类上，于是 `.glass-card`
+ * 继承不到 —— 而 `.glass-card` 的背景里用了 `hsl(var(--glass-accent-cyan))`，
+ * 那个变量是空的，整条渐变塌成透明。所以这里让每一块玻璃都自带这两个
+ * 变量：玻璃可以是页面里任何位置的孤立一块，不能假设它有玻璃祖先。
+ */
+.glass-toolbar,
+.glass-overlay,
+.glass-state,
+.glass-bubble,
+.glass-chip,
+.glass-field {
+  --glass-accent-violet: 262 88% 68%;
+  --glass-accent-cyan: 190 92% 56%;
+}
+
+/* 筛选器 / 工具栏：贴着页面顶部的控件条。 */
+.glass-toolbar {
+  background:
+    linear-gradient(180deg, hsl(var(--card) / 0.82), hsl(var(--card) / 0.66)),
+    radial-gradient(90% 140% at 0% 0%, hsl(var(--glass-accent-cyan) / 0.12), transparent 62%),
+    radial-gradient(80% 130% at 100% 100%, hsl(var(--glass-accent-violet) / 0.1), transparent 66%);
+  border-color: hsl(var(--foreground) / 0.12);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow: inset 0 1px 0 hsl(var(--foreground) / 0.07);
+}
+
+/*
+ * 浮层：对话框、弹出层、气泡、吐司。
+ *
+ * 浮层浮在内容之上，背后一定有东西 —— 那正是玻璃该出现的地方：读者能
+ * 看出自己站在什么上面。对话框是模态的（背后被遮罩压暗），所以它的玻璃
+ * 更厚一点，遮罩之下的页面不该透过来抢注意力。
+ */
+.glass-overlay {
+  background:
+    linear-gradient(160deg, hsl(var(--popover) / 0.9), hsl(var(--popover) / 0.78)),
+    radial-gradient(110% 90% at 100% 0%, hsl(var(--glass-accent-cyan) / 0.14), transparent 62%),
+    radial-gradient(90% 80% at 0% 100%, hsl(var(--glass-accent-violet) / 0.12), transparent 66%);
+  border-color: hsl(var(--foreground) / 0.14);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+  box-shadow:
+    inset 0 1px 0 hsl(var(--foreground) / 0.09),
+    0 18px 42px -24px hsl(var(--background) / 0.7);
+}
+
+/*
+ * 气泡（tooltip）：最小的一块玻璃。
+ *
+ * 气泡必须比浮层更不透明一点 —— 它只有一行字，字下面那层背景如果还在
+ * 动，读者读的就是两层内容。所以 blur 更小、底色更实。
+ */
+.glass-bubble {
+  background: hsl(var(--popover) / 0.94);
+  border-color: hsl(var(--foreground) / 0.12);
+  -webkit-backdrop-filter: blur(12px) saturate(1.2);
+  backdrop-filter: blur(12px) saturate(1.2);
+}
+
+/*
+ * 状态面板：空 / 错 / 加载 / 没权限。
+ *
+ * 这四种状态是一块**没有数据**的板 —— 背后透不透过都无所谓，而玻璃让
+ * 它看起来像产品的一部分，而不是「内容没加载出来」。所以它们是玻璃，
+ * 而同一页上的表格仍然不透明。
+ */
+.glass-state {
+  background:
+    linear-gradient(160deg, hsl(var(--card) / 0.84), hsl(var(--card) / 0.7)),
+    radial-gradient(100% 110% at 50% 0%, hsl(var(--glass-accent-cyan) / 0.13), transparent 64%),
+    radial-gradient(90% 100% at 50% 100%, hsl(var(--glass-accent-violet) / 0.1), transparent 68%);
+  border: 1px solid hsl(var(--foreground) / 0.12);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+  backdrop-filter: blur(18px) saturate(1.35);
+  box-shadow: inset 0 1px 0 hsl(var(--foreground) / 0.07);
+}
+
+/*
+ * 药丸筛选器：一枚枚可点的小控件。
+ *
+ * 筛选器是控件层，但它**压在表格边上** —— 读者一眼要看到「现在筛的是什么」。
+ * 所以未选中态只做很薄的一层玻璃，选中态仍然是实心的（选中态的对比度
+ * 靠色块，不靠玻璃）。
+ */
+.glass-chip {
+  background: hsl(var(--card) / 0.72);
+  border-color: hsl(var(--foreground) / 0.12);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  backdrop-filter: blur(10px) saturate(1.3);
+}
+
+/*
+ * 搜索框 / 输入框。
+ *
+ * 输入框是**读者要往里打字的地方** —— 文字在输入框里必须比输入框本身
+ * 更清楚。所以输入框的底色保持实心（`bg-background`），只在边框与内阴影
+ * 上给出玻璃的边。
+ */
+.glass-field {
+  background: hsl(var(--background) / 0.92);
+  border-color: hsl(var(--foreground) / 0.14);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+  box-shadow: inset 0 1px 0 hsl(var(--foreground) / 0.05);
+}
+
+}
+
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .shell-glass-header {
     background: hsl(var(--background) / 0.97);
@@ -1426,6 +1599,21 @@
   }
   .glass-card {
     background: hsl(var(--card));
+  }
+  /* 没有 backdrop-filter 就退回实心表面 —— 半透明会让文字没有底。 */
+  .glass-toolbar,
+  .glass-overlay,
+  .glass-state {
+    background: hsl(var(--card));
+  }
+  .glass-bubble {
+    background: hsl(var(--popover));
+  }
+  .glass-chip {
+    background: hsl(var(--card));
+  }
+  .glass-field {
+    background: hsl(var(--background));
   }
 }
 

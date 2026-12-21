@@ -391,7 +391,20 @@ components:
 
 ### Named Rules
 
-**Motion libraries.** 根组件用 `motion-v` 的 `<MotionConfig reduced-motion="user">` 兜底；全局动效库采用 MIT 组合：`motion-v`（悬停弹簧 / AI 扫描线）、`@number-flow/vue`（数字滚动）、`@animateicons/vue`（悬停图标），以及改写自 Inspira UI（MIT）的登录页交互网格。它们不改变产品边界：不做逐列表的入场编排、不做常驻循环、核心密集界面不加装饰性 WebGL。`prefers-reduced-motion` 下 Motion 的 transform/layout 动画关闭，NumberFlow 由自身开关退化为静态数字；页面切换与事件到达只保留 opacity/color 的淡入。
+**Motion libraries.** 根组件用 `motion-v` 的 `<MotionConfig reduced-motion="user">` 兜底；全局动效库采用 MIT 组合：`motion-v`（悬停弹簧 / AI 扫描线）、`@number-flow/vue`（数字滚动）、`@animateicons/vue`（悬停图标）、`@thegw/liquidglass-vue`（液态玻璃卡），以及改写自 Inspira UI（MIT）的登录页交互网格。它们不改变产品边界：不做逐列表的入场编排、不做常驻循环、核心密集界面不加装饰性 WebGL。`prefers-reduced-motion` 下 Motion 的 transform/layout 动画关闭，NumberFlow 由自身开关退化为静态数字；页面切换与事件到达只保留 opacity/color 的淡入。
+
+**The Glass Boundary Rule.** 界面分两层表面，边界按**读字**划，不按好看划。
+
+| 层 | 表面 | 为什么 |
+|---|---|---|
+| **玻璃**（控件层） | 顶栏、侧栏轨、移动抽屉、筛选器组、搜索框、工具栏、状态板（空 / 错 / 加载 / 没权限）、对话框、弹出菜单、气泡、吐司 | 这些块背后没有密集数据。玻璃让它们读起来像产品的一部分，而不是「内容还没来」 |
+| **不透明**（数据层） | 所有表格（Checks / Access / Workloads / Timeline / AggregatedLogs / Services / Events / Pods）、日志面板与日志行、Pod 详情页的事件条目、每页的发现清单 | 一屏几百行的时候，背后透上来一层会动的东西，等于给每行字加一层底噪 —— 读者要穿过两层内容才读到字 |
+
+判据是**这块表面背后有没有几百行字**，不是「这一块好不好看」。把表格改成玻璃在截图上是更好看的，而值班的人在一屏 500 行日志里多花的那点力气没人会写进 PR。
+
+具体做法：玻璃类（`glass-toolbar` / `glass-overlay` / `glass-state` / `glass-chip` / `glass-field` / `glass-bubble`）定义在 `@layer components` 里 —— 层外的规则压过 Tailwind 工具类，`hover:bg-state-hover` 会失效，读起来就是按不动的控件。数据表面**必须自带** `bg-card` 或 `bg-background`（不靠祖先的底色，祖先随时会变）。这两条由 `frontend/src/__tests__/glassBoundary.spec.ts` 守着。
+
+三条降级路径都不是可选项：`@supports not (backdrop-filter)` 与 `prefers-reduced-transparency: reduce` 下所有玻璃退成实心表面（玻璃就是透明度）；没有 `backdrop-filter` 的浏览器上那块底必须还在，否则字没有底。
 
 **The Transform-Only Rule.** 动效主体只走 `transform` 与 `opacity`。日志行里的 trace 竖条在一屏 500 行里最多有 500 个实例，所以它每帧的代价不是一次而是五百次 —— 那根竖条的 hover 加宽走 `scale-x-150`（`transform-origin: left`，左缘钉住不动），不走 `width`。单个主位数字的 `number-pulse` 额外允许一次性、共 720ms 的 `filter: brightness` 提亮，只作用在一个元素上；页面切换与事件到达同时过渡颜色/透明度，表达的是状态变化而不是装饰。
 
