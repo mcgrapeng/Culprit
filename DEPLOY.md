@@ -328,7 +328,6 @@ docker run -d --name culprit \
   --mount type=volume,source=culprit-data,target=/app/backend/app/data \
   -e API_TOKEN=<令牌> \
   -e AUTH_PROVIDER=token \
-  -e ADMIN_USERS=admin \
   -e KUBECONFIG_PATH=/app/kubeconfig \
   culprit:latest
 ```
