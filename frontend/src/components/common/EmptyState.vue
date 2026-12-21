@@ -19,7 +19,14 @@ const heading = computed(() => props.title ?? t('state.empty'))
 </script>
 
 <template>
-  <div class="flex flex-col items-center justify-center py-16 px-4 text-center">
+  <!--
+    玻璃状态板。
+
+    空状态是一块**没有数据**的板 —— 背后透不透过都不影响读字，而玻璃让它
+    看起来像产品的一部分，而不是「内容还没来」。同一页上的表格仍然
+    不透明（见 DESIGN.md 的 Glass Boundary Rule）。
+  -->
+  <div class="glass-state flex flex-col items-center justify-center rounded-card py-16 px-4 text-center">
     <div class="rounded-full bg-muted p-4 mb-4">
       <slot name="icon">
         <Inbox :size="iconSize" class="text-muted-foreground" :stroke-width="1.5" />

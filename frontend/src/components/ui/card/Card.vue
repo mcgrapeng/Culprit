@@ -4,8 +4,19 @@ import { cn } from '@/lib/utils'
 
 const props = withDefaults(defineProps<{
   class?: HTMLAttributes["class"]
-  /** `glass` is for chrome-level cards; data tables stay on the opaque default. */
-  variant?: 'default' | 'glass'
+  /**
+   * 三种表面。
+   *
+   *   `default` —— 不透明的数据卡（表格、列表容器）。
+   *   `glass`   —— 控件层的玻璃卡（设置、收藏夹、AI 供应商、404、
+   *               最近活动这类不承载密集数据的板）。
+   *   `overlay` —— 浮层的玻璃（对话框、菜单、吐司）。比 `glass` 更厚，
+   *               因为它浮在内容之上、背后一定有东西在动。
+   *
+   * **数据卡永远不透明。** 一屏几百行的时候，背后透上来一层动的东西
+   * 等于给每行字加了一层底噪 —— 读者要穿过两层内容才读到字。
+   */
+  variant?: 'default' | 'glass' | 'overlay'
 }>(), { variant: 'default' })
 </script>
 
@@ -26,8 +37,15 @@ const props = withDefaults(defineProps<{
         // 登录、AI 供应商、收藏夹、404、Pod 详情的详情页签），没有一个是浮层
         // —— 浮层（Dialog / Popover / Sheet / Toast）各自带自己的 shadow，不走
         // Card。所以直接拿掉，不是「按需加回去」。
+        //
+        // 玻璃是**另一种**深度来源：它不投影，靠背后的东西显出自己在上面。
+        // 所以玻璃卡带 `inset` 高光（边的反光），不投影。
         'rounded-card border text-card-foreground',
-        props.variant === 'glass' ? 'glass-card' : 'bg-card',
+        props.variant === 'glass'
+          ? 'glass-card'
+          : props.variant === 'overlay'
+            ? 'glass-overlay'
+            : 'bg-card',
         props.class,
       )
     "

@@ -13,7 +13,10 @@ const delegatedProps = reactiveOmit(props, "toastOptions")
     class="toaster group"
     :toast-options="{
       classes: {
-        toast: 'group toast group-[.toaster]:bg-background group-[.toaster]:text-foreground group-[.toaster]:border-border group-[.toaster]:shadow-lg',
+        // 吐司浮在内容之上，而且它出现的时候读者正在做别的事 —— 一块
+        // 不透明的板会突然挡掉一小块内容。玻璃让它是「浮上来了」而不是
+        // 「糊上来了」，而底下那层内容仍然能看出是什么。
+        toast: 'group glass-overlay toast group-[.toaster]:text-foreground group-[.toaster]:border-border',
         description: 'group-[.toast]:text-muted-foreground',
         actionButton:
           'group-[.toast]:bg-primary group-[.toast]:text-primary-foreground',
