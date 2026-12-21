@@ -80,8 +80,30 @@ describe('标志只有一套：应用里的和 README 头图里的必须一致',
     expect(sweep, '生成器的 SWEEP 应该有四段').toHaveLength(4)
 
     const wrapper = mount(LogoMark)
-    const stops = wrapper.findAll('stop')
+    // **环的那一个渐变**，不是「所有渐变」。
+    //
+    // 标志现在有两条渐变：环自己的（`objectBoundingBox`，竖直）与扫描线
+    // 自己的（`userSpaceOnUse`，画在与环同一段 y 上）。后者是同一套四段色标
+    // 的另一份拷贝 —— 它必须存在（那道光要与它底下的环逐点同色），但它是
+    // 环的**派生**，不是「环的第二份定义」。
+    //
+    // 所以这里断言的是：环引用的那条渐变，色标与生成器一致。而「每一条渐变
+    // 的色标都与生成器一致」是另一条断言（下面那条），它比这条强 ——
+    // 少了任何一条，扫描线就会用上一套颜色，光与环就对不上了。
+    const stops = wrapper.findAll('linearGradient')[0]!.findAll('stop')
     expect(stops.map((s) => s.attributes('stop-color'))).toEqual(sweep)
+  })
+
+  it('每一条渐变的色标都与生成器一致（扫描线的是环的派生，不是另一套颜色）', () => {
+    const sweep = generatorSweep()
+    const wrapper = mount(LogoMark)
+    for (const g of wrapper.findAll('linearGradient')) {
+      const stops = g.findAll('stop')
+      expect(
+        stops.map((s) => s.attributes('stop-color')),
+        `渐变 ${g.attributes('id')} 的色标与生成器不一致`,
+      ).toEqual(sweep)
+    }
   })
 
   it('应用里的路径与生成器的 256 单位构造算出的一致', () => {
@@ -108,24 +130,55 @@ describe('标志只有一套：应用里的和 README 头图里的必须一致',
       template: '<div><LogoMark /><LogoMark /></div>',
     })
     const wrapper = mount(Host)
-    const [a, b] = wrapper.findAll('linearGradient').map((g) => g.attributes('id'))
-    expect(a).toBeTruthy()
-    expect(a).not.toBe(b)
-    // 环必须指向自己那个渐变，不是对方的。
+    // 每个实例有**两条**渐变：环自己的（`objectBoundingBox`）与扫描线自己
+    // 的（`userSpaceOnUse`）。所以 id 要**按实例配对**，而不是“第一条对
+    // 第二条”。
+    //
+    // 配对的办法是 id 的前缀：环的是 `cmark-v-N`，扫描线的是
+    // `cmark-scan-v-N`。同一条 `useId()` 的计数。
+    const gradients = wrapper.findAll('linearGradient')
+    expect(gradients.length, '两个实例应该有四条渐变').toBe(4)
+
+    const ringIds = gradients
+      .map((g) => g.attributes('id')!)
+      .filter((id) => id.startsWith('cmark-v-'))
+    expect(ringIds.length, '环的渐变应该是两条').toBe(2)
+    expect(ringIds[0]).not.toBe(ringIds[1])
+
+    // 环必须指向**自己那个**渐变，不是对方的。
     const [pa, pb] = wrapper.findAll('path').map((p) => p.attributes('fill'))
-    expect(pa).toBe(`url(#${a})`)
-    expect(pb).toBe(`url(#${b})`)
+    expect(pa).toBe(`url(#${ringIds[0]})`)
+    expect(pb).toBe(`url(#${ringIds[1]})`)
   })
 
   it('渐变画在形状自己的包围盒上，不是 viewBox 上', () => {
     // 用户空间渐变在缩放过的 <g> 里会按组的坐标量，四段色标就落到错的位置。
+    //
+    // 只看**环的那一个**渐变（第一条）。扫描线的那条是故意用
+    // `userSpaceOnUse` 的 —— 它要画在与环**同一段 y** 上（弧长归一化之后
+    // 的世界坐标），才能与它底下的环逐点同色。那是扫描线自己的坐标系，
+    // 与环的「画在自己的包围盒上」不冲突。
     const wrapper = mount(LogoMark)
-    const g = wrapper.find('linearGradient').attributes()
+    const g = wrapper.findAll('linearGradient')[0]!.attributes()
     expect(g.x1).toBe('0.5')
     expect(g.y1).toBe('0')
     expect(g.x2).toBe('0.5')
     expect(g.y2).toBe('1')
     // 没有 gradientUnits="userSpaceOnUse"
     expect(g.gradientUnits).toBeUndefined()
+  })
+
+  it('扫描线的渐变是 userSpaceOnUse，且画在与环同一段 y 上', () => {
+    // 这条是「光与环逐点同色」的前提：环的包围盒是
+    // `MARK_CENTER ± RING_R`，环自己的渐变是竖直的 `objectBoundingBox`
+    // —— 所以环上任意一点 y 的颜色是确定的。扫描线用同一段 y、同一套色标，
+    // 于是那道光就是环自己被照亮的那一段，而不是「另一条彩色的线」。
+    const wrapper = mount(LogoMark)
+    const scan = wrapper.findAll('linearGradient')[1]
+    expect(scan, '扫描线没有自己的渐变').toBeDefined()
+    const g = scan!.attributes()
+    expect(g.gradientUnits).toBe('userSpaceOnUse')
+    expect(Number(g.y1)).toBe(128 - 112)
+    expect(Number(g.y2)).toBe(128 + 112)
   })
 })

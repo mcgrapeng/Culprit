@@ -382,6 +382,7 @@ components:
 | 新事件到达（`event-arrive`，900ms） | 事件页刷新后新增的行 | 只对刷新后新出现的 event identity 做 10px 滑入 + 暖色闪一下；首次加载不播；reduced-motion 下退化为淡入/底色变化 |
 | AI 分析扫描线（`motion-v`，只走 transform） | AI 面板等待首字期间 | 请求在飞、第一个字还没到；`prefers-reduced-motion: reduce` 下不渲染 |
 | 悬停图标（`@animateicons/vue`） | AI 面板标题 | 指针悬停的微反馈；系统开启 reduced-motion 时静止 |
+| 标志扫描（`motion-v` `pathLength` / `pathOffset` + `scale`） | 顶栏与登录页的 `LogoMark` | 悬停时环暗下去、一道光扫完控制台一圈、方块弹一下。控制台扫了一遍，然后点了名。一次，不循环；触屏与 reduced-motion 下不挂载。 |
 | 登录页交互网格（Inspira UI `InteractiveGridPattern`，MIT，已本地化） | 登录页背景 + 卡片入场 | 指针跟随的径向光斑与所在格点亮；卡片一次 520ms 淡入上浮；无常驻循环动画，reduced-motion 下只保留静态网格与淡入 |
 | `animate-log-flash`（400ms） | 新到达的 ERROR 行 | SSE 推来的新错误和历史行长得一模一样，读者不知道自己错过了什么 |
 | `animate-pulse` | 日志「实时」圆点、行首「最新一行」的点、AI 流式光标 | **只有三处**，全部是「此刻有数据在流动」 |
@@ -391,7 +392,9 @@ components:
 
 ### Named Rules
 
-**Motion libraries.** 根组件用 `motion-v` 的 `<MotionConfig reduced-motion="user">` 兜底；全局动效库采用 MIT 组合：`motion-v`（悬停弹簧 / AI 扫描线）、`@number-flow/vue`（数字滚动）、`@animateicons/vue`（悬停图标）、`@thegw/liquidglass-vue`（液态玻璃卡），以及改写自 Inspira UI（MIT）的登录页交互网格。它们不改变产品边界：不做逐列表的入场编排、不做常驻循环、核心密集界面不加装饰性 WebGL。`prefers-reduced-motion` 下 Motion 的 transform/layout 动画关闭，NumberFlow 由自身开关退化为静态数字；页面切换与事件到达只保留 opacity/color 的淡入。
+**Motion libraries.** 根组件用 `motion-v` 的 `<MotionConfig reduced-motion="user">` 兜底；全局动效库采用 MIT 组合：`motion-v`（悬停弹簧 / AI 扫描线 / 标志扫描）、`@number-flow/vue`（数字滚动）、`@animateicons/vue`（悬停图标）、`@thegw/liquidglass-vue`（液态玻璃卡），以及改写自 Inspira UI（MIT）的登录页交互网格。它们不改变产品边界：不做逐列表的入场编排、不做常驻循环、核心密集界面不加装饰性 WebGL。`prefers-reduced-motion` 下 Motion 的 transform/layout 动画关闭，NumberFlow 由自身开关退化为静态数字；页面切换与事件到达只保留 opacity/color 的淡入。
+
+**标志的扫描不走 WAAPI。** `motion-v` 的 `opacity` 在 motion-dom 的 `acceleratedValues` 里，于是走 WAAPI 加速路径，而 happy-dom 21 的 WAAPI 垫片在动画结束时会抛（`onNativeFinish` 读一个已经清空的 `native.tracks`）。这不是 motion-v 的 bug，但会落到本仓库头上：顶栏与登录页都挂着 `LogoMark`，于是每个渲染它们的测试都会多一条 unhandled error。所以标志的**环变暗**走 CSS 过渡（一个 200ms 的颜色变化，不需要 WAAPI），而**扫描线**与**方块弹起**仍然走 motion——`pathLength` 与 `scale` 不在加速集里，而那里需要的是弧长归一化与关键帧数组，CSS 做不了。
 
 **The Glass Boundary Rule.** 界面分两层表面，边界按**读字**划，不按好看划。
 
@@ -479,7 +482,37 @@ components:
 
 渐变画在**形状自己的包围盒**上（`objectBoundingBox`），不是 256 单位 viewBox 上：路径在一个缩放过的 `<g>` 里，用户空间渐变会按组的坐标量，四段色标就落到错的位置。顶栏 26px 上四段色标仍然读得清——这是实测，不是推断。
 
-**渐变的 id 必须每处唯一：** SVG 渐变靠 id 寻址，两个 `LogoMark` 撞了 id，第二个的 `url(#…)` 就会解析到第一个的渐变。今天顶栏和登录卡不会同时在场（`/login` 是绕过 `AppLayout` 的裸路由），所以现在撞不上 —— 但组件不该靠这个巧合活着：`useId`（Vue 3.5）给每个实例自己的 id，跨渲染稳定。）
+**渐变的 id 必须每处唯一：** SVG 渐变靠 id 寻址，两个 `LogoMark` 撞了 id，第二个的 `url(#…)` 就会解析到第一个的渐变。今天顶栏和登录卡不会同时在场（`/login` 是绕过 `AppLayout` 的裸路由），所以现在撞不上 —— 但组件不该靠这个巧合活着：`useId`（Vue 3.5）给每个实例自己的 id，跨渲染稳定。
+
+### 标志的那一个手势：扫一遍，然后点名
+
+标志是整个产品里唯一**会动**的品牌元素。平时它是静的（每天看八小时的东西不该自己动）；悬停时它做一件事：
+
+1. 环暗下去（暗到 0.55）；
+2. 一道光沿环带**中线**跑完一整圈（900ms），从缺口的上唇回到下唇；
+3. 光回到缺口时，方块弹一下（`scale` 1 → 1.26 → 1）。
+
+控制台扫了一遍，然后点了名。**一次，不循环**（见 Motion 的「不做常驻循环动效」）。
+
+**为什么扫描线画在环的中线上：** 环是一条 40 单位宽的带（外半径 112 到内半径 72），中线是 92。光于是**在带子里**跑，不骑到外沿上、也不掉进内圈的空白里——否则它读起来是浮在标志旁边的一根线，而不是环自己被照亮的那一段。
+
+**扫描线的渐变用 `userSpaceOnUse`，画在与环同一段 y 上**（`MARK_CENTER ± RING_R`）：环的包围盒正好是那一段，而环自己的渐变是竖直的 `objectBoundingBox`——于是环上任意一点 y 的颜色是确定的。扫描线用同一段 y、同一套色标，那道光与它底下的环**逐点同色**。它不是「另一条彩色的线压在环上」，它就是环被照亮的那一段。环自己的渐变**不能**改成 `userSpaceOnUse`——品牌资产里的标志画在一个缩放过的 `<g>` 里，用户空间渐变会按组的坐标量，四段色标就落到错的位置。那套构造是 `scripts/gen-brand-assets.py` 的地基，不动。
+
+**三个部件，三种做法**（因为要的东西不同）：
+
+| 部件 | 做法 | 为什么 |
+|---|---|---|
+| 环变暗 | **CSS 过渡**（`opacity`） | `opacity` 在 motion-dom 的 `acceleratedValues` 里（与 `transform` / `clipPath` / `filter` 并列），于是走 WAAPI 加速路径——而 happy-dom 21 的 WAAPI 垫片在动画**结束**时抛 `TypeError: Cannot read properties of undefined (reading 'tracks')`。实测任何走加速路径的 motion 动画在 happy-dom 下都这样（`motion.div` 的 `opacity` 也崩，而 `scale` 与 `pathLength` 不崩）。它会落到每个渲染顶栏的测试头上。一个 200ms 的颜色变化不需要 WAAPI。 |
+| 扫描线 | motion 的 `pathLength` / `pathOffset` | 弧长是运行时才知道的数（`getTotalLength()`），而 motion-dom 的 SVG 归一化把它变成 0–1 的比例：它把路径的 `pathLength` 属性写成 1，`pathLength` / `pathSpacing` / `pathOffset` 就都是归一化数，浏览器自己算弧长。实测写出的属性是 `pathLength="1" stroke-dasharray="0.13 1" stroke-dashoffset="…"`。 |
+| 方块弹起 | motion 的 `scale` | transform-only，不触发重排、不抖周围的字（见 Transform-Only Rule）。 |
+
+**扫描线不在 DOM 里，直到你悬停它。** 挂一个 `opacity: 0` 的元素在那儿等着，等于每天在顶栏放一条看不见的路径——而顶栏是全站每一次滚动都会经过的地方。
+
+**触屏上永远不挂，reduced-motion 下也永远不挂：** 触屏的点按会留下一个粘住的 `:hover`，标志会自己扫一遍然后停住，而读者没要求过任何东西（与 `useLiftMotion` 同一个理由）。触屏与 reduced-motion 由 `(hover: hover) and (pointer: fine)` 与 `prefers-reduced-motion` 两个查询共同把关，两者任一不满足，扫描线连 DOM 都不进。
+
+**扫描线走完一圈就自己摘下来**，不是等鼠标离开。读者悬停着不动，看到的是一次扫描，而不是一段停在半路的动画。
+
+几何镜像了 `scripts/gen-brand-assets.py` 那套 256 单位构造（`frontend/src/lib/logoMotion.ts`），而 `frontend/src/__tests__/logoMotion.spec.ts` 读生成器源码照着算一遍——与 `brandMark.spec.ts` 同一个形状：生成器改了测试就红，两边不会漂。
 
 ## Components
 
