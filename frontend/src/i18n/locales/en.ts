@@ -8,8 +8,17 @@ export default {
     openHint: 'This deployment runs without login — no credentials needed.',
     openDeployNote: 'Open mode: after entering, Culprit reads the kubeconfig on the server that runs it (KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config). To require sign-in, set AUTH_PROVIDER and its credentials in the server .env and restart.',
     openEnter: 'Enter',
-    modeOpen: 'Open',
-    modeAuth: 'Auth',
+    // The login mode badge. It only appears when auth is required.
+    //
+    // "Open" is gone: in a Kubernetes and security context "open" reads as
+    // "exposed to the network" — what it actually meant was "this deployment
+    // does not require sign-in". And in open mode the card already says so,
+    // so the badge repeated it.
+    //
+    // "Auth" became "Sign-in required": the former is a term, the latter is
+    // the question the reader actually has, and the badge has only these two
+    // words to answer it with.
+    modeAuth: 'Sign-in required',
     providerHint: {
       token: 'Shared token mode: enter any username (it identifies your roles and favorites) and the API_TOKEN from the server .env.',
       credentials: 'Bring-your-own-credentials mode: the API Server must be reachable from the server running Culprit; credentials need at least view access to the cluster.',
