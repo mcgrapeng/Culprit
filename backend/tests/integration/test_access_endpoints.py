@@ -123,13 +123,3 @@ def test_all_three_declare_context_not_cluster(client):
                   .get("parameters", []) if p["in"] == "query"}
         assert "context" in params, path
         assert "cluster" not in params, path
-
-
-def test_each_route_is_guarded_by_its_own_permission():
-    """三个权限码，三道门 —— 不能三个端点共用一个码。"""
-    from pathlib import Path
-
-    src = (Path(__file__).resolve().parents[2]
-           / "app" / "interface" / "api" / "v1" / "routes" / "access.py").read_text()
-    for code in ("ingresses.read", "pvcs.read", "hpas.read"):
-        assert f'require_permission("{code}")' in src, code

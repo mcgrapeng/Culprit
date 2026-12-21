@@ -160,24 +160,5 @@ def test_tail_lines_is_bounded(client):
     assert client.get(URL + "&tail_lines=99999").status_code == 422
 
 
-def test_the_endpoint_requires_the_logs_permission():
-    """viewer 没有 pods.logs —— 聚合日志也是日志，同一道门。"""
-    from app.application.use_cases.permissions import PermissionUseCases
-    from app.domain.entities.permissions import AppUser
-    from app.domain.value_objects.permissions import ROLE_VIEWER
-    from app.interface.api.v1.dependencies import k8s_repo, permission_uc
-    from tests.fakes import FakePermissionRepo
-
-    repo = FakePermissionRepo()
-    repo.seed_builtin_roles()
-    repo.users["dev"] = AppUser(id=1, username="dev", roles=(ROLE_VIEWER,))
-    app = create_app()
-    app.dependency_overrides[k8s_repo] = lambda: FakeK8s(
-        workloads=[_workload()], pods=[_pod("web-1")])
-    app.dependency_overrides[permission_uc] = lambda: PermissionUseCases(
-        repo, cache_ttl=0)
-    assert TestClient(app).get(URL).status_code == 403
-
-
 def test_the_route_refuses_the_legacy_cluster_param(client):
     assert client.get(URL + "&cluster=dev").status_code == 400

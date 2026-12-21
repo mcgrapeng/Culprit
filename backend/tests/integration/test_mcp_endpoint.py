@@ -5,7 +5,7 @@
 
 1. 握手能成：`initialize` 回协商后的版本、能力、serverInfo；
 2. `tools/list` 只列读能力，**一个写动词都没有**；
-3. 未授权的工具调用得到 `isError: true` + 明确的 `missing permission`，
+3. 集群拒绝时得到 `isError: true` + 明确的原因，
    而不是空结果（空结果会让模型说「集群里没有」）；
 4. 拖错参数名 / 坏 JSON / 不认识的工具，各自得到对的错误档位。
 """
@@ -17,7 +17,6 @@ from typing import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from app.application.use_cases.permissions import PermissionUseCases
 from app.domain.entities.resources import (
     Container,
     K8sEvent,
@@ -26,11 +25,9 @@ from app.domain.entities.resources import (
     Node,
     Pod,
 )
-from app.domain.value_objects.permissions import ROLE_VIEWER
 from app.domain.value_objects.primitives import LabelSelector, ResourceRef
-from app.interface.api.v1.dependencies import k8s_repo, permission_uc
+from app.interface.api.v1.dependencies import k8s_repo
 from app.main import app
-from tests.fakes import FakePermissionRepo
 
 MCP = "/mcp"
 WRITE_VERBS = ("delete", "create", "patch", "replace", "apply", "scale", "restart", "update", "remove", "write")
@@ -85,16 +82,6 @@ class FakeK8s:
         return iter([])
 
 
-def _repo_with(role: str | None) -> FakePermissionRepo:
-    r = FakePermissionRepo()
-    r.seed_builtin_roles()
-    if role is not None:
-        from app.domain.entities.permissions import AppUser
-
-        r.users["dev"] = AppUser(id=1, username="dev", roles=(role,))
-    return r
-
-
 @pytest.fixture
 def client():
     k8s = FakeK8s()
@@ -103,22 +90,7 @@ def client():
         app.dependency_overrides[k8s_repo] = lambda: k8s
         return TestClient(app)
 
-    app.dependency_overrides[permission_uc] = lambda: PermissionUseCases(
-        _repo_with(None), cache_ttl=0,
-    )
     yield _override
-    app.dependency_overrides.clear()
-
-
-@pytest.fixture
-def viewer_client():
-    """A caller holding only the viewer role."""
-    k8s = FakeK8s()
-    app.dependency_overrides[k8s_repo] = lambda: k8s
-    app.dependency_overrides[permission_uc] = lambda: PermissionUseCases(
-        _repo_with(ROLE_VIEWER), cache_ttl=0,
-    )
-    yield TestClient(app)
     app.dependency_overrides.clear()
 
 
@@ -264,41 +236,12 @@ def test_a_batch_array_is_rejected(client):
     assert r.status_code == 400
 
 
-# ── permissions ───────────────────────────────────────────────────────────
-def test_an_unauthorized_caller_is_denied_inside_the_result(viewer_client):
-    """viewer 没有 pods.logs —— 调用要明确拒绝，不是回一个空列表。"""
-    body = _rpc(viewer_client, "tools/call", {
-        "name": "read_pod_logs",
-        "arguments": {"namespace": "default", "name": "p1"},
-    }).json()
-    result = body["result"]
-    assert result["isError"] is True
-    err = result["structuredContent"]["error"]
-    assert err["code"] == "forbidden"
-    assert "pods.logs" in err["message"]
 
 
-def test_a_viewer_can_still_call_the_tools_it_holds(viewer_client):
-    body = _rpc(viewer_client, "tools/call", {"name": "list_pods", "arguments": {}}).json()
-    assert body["result"]["isError"] is False
 
 
-def test_every_tool_declares_a_permission_that_exists():
-    """工具的权限码必须是 catalog 里的真码 —— 拼错等于永远拒绝。"""
-    from app.domain.value_objects.permissions import PERMISSION_CODES
-    from app.interface.api.mcp.tools import TOOLS
-
-    for tool in TOOLS:
-        assert tool.permission in PERMISSION_CODES, f"{tool.name} → {tool.permission}"
 
 
-def test_the_tool_table_has_no_write_permission():
-    """没有任何一个工具的权限码是 *.write / *.manage。"""
-    from app.interface.api.mcp.tools import TOOLS
-
-    for tool in TOOLS:
-        assert not tool.permission.endswith(".write"), tool.name
-        assert not tool.permission.endswith(".manage"), tool.name
 
 
 def test_origin_header_is_validated(client):

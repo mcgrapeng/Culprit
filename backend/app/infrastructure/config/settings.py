@@ -96,11 +96,6 @@ class Settings(BaseSettings):
     # 的实验环境用。
     ai_allow_insecure_api_base: bool = False
 
-    # Comma-separated usernames that always resolve to the admin role.
-    # This is the bootstrap: without it the first deployment would have
-    # nobody able to grant the admin role to anybody.
-    admin_users: str = ""
-
     # Database
     #
     # **数据目录锚在包根（`backend/app/data/`），不是仓库根（`backend/data/`）。**
@@ -165,11 +160,6 @@ class Settings(BaseSettings):
     def trusted_proxy_list(self) -> list[str]:
         """For `ProxyHeadersMiddleware.forwarded_allow_ips`."""
         return [o.strip() for o in self.trusted_proxy_ips.split(",") if o.strip()]
-
-    @property
-    def admin_user_list(self) -> list[str]:
-        """Usernames that are always granted the admin role."""
-        return [u.strip() for u in self.admin_users.split(",") if u.strip()]
 
     @property
     def credentials_exec_bin_dir_list(self) -> list[str]:

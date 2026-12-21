@@ -9,7 +9,7 @@ from app.application.use_cases.services import (
     DEFAULT_SORT,
     ServiceUseCases,
 )
-from app.interface.api.v1.dependencies import require_permission, service_uc
+from app.interface.api.v1.dependencies import service_uc
 from app.interface.api.v1.k8s_errors import k8s_call
 
 router = APIRouter(tags=["services"])
@@ -18,7 +18,6 @@ router = APIRouter(tags=["services"])
 @router.get(
     "/services",
     response_model=ServiceListOut,
-    dependencies=[Depends(require_permission("services.read"))],
 )
 async def list_services(
     context: str | None = Query(default=None),

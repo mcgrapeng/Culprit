@@ -7,7 +7,6 @@ from threading import Lock
 from typing import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
-from sqlalchemy.exc import SQLAlchemyError
 from sse_starlette.sse import EventSourceResponse
 
 from app.application.dto import (
@@ -24,12 +23,7 @@ from app.application.services.node_context import (
     render_node_context,
 )
 from app.application.use_cases.ai import AIUseCases, SingleActiveProviderError
-from app.application.use_cases.permissions import (
-    EffectivePermissions,
-    PermissionUseCases,
-)
 from app.domain.entities.ai import AIProviderConfig
-from app.domain.value_objects.permissions import FALLBACK_READ_ONLY
 from app.domain.services.log_redact import prepare_evidence
 from app.domain.value_objects.primitives import ResourceRef
 from app.infrastructure.ai.providers.litellm_provider import LLMTimeoutError
@@ -37,11 +31,7 @@ from app.infrastructure.logging import get_logger
 from app.interface.api.v1.dependencies import (
     ai_uc,
     current_session,
-    current_username,
     k8s_repo,
-    permission_uc,
-    require_any_permission,
-    require_permission,
 )
 from app.infrastructure.k8s.adapter import KubernetesAdapter
 
@@ -172,43 +162,24 @@ def _to_out(p: AIProviderConfig, *, reveal_key: bool = True) -> AIProviderOut:
 @router.get(
     "/ai/providers",
     response_model=list[AIProviderOut],
-    # Reading the provider list is part of USING the AI panel (it picks the
-    # model to call), not of managing it — so it needs `ai.use`, not
-    # `ai.manage`.
-    dependencies=[Depends(require_permission("ai.use"))],
 )
 async def list_providers(
-    request: Request,
     uc: AIUseCases = Depends(ai_uc),
-    perm_uc: PermissionUseCases = Depends(permission_uc),
 ):
     """Return ALL providers (enabled + disabled) so the UI can manage them.
 
-    **The masked key is only there for a caller who may manage the
-    providers.** `ai.use` is enough to read the list — the AI panel needs it
-    to find the active model — but the mask is four characters of the
-    operator's credential at each end, and that is not something the
-    "call the model" permission should hand out. A caller with `ai.manage`
-    gets the mask, because the settings page shows which key is configured
-    and the edit form needs to recognise it.
+    Culprit 是自托管单用户：登录进来的人就是这台机器的主人，模型与
+    key 都由他自己配。掩码不再按权限分档 —— 它就是设置页本来就该
+    显示的那份。
     """
-    username = current_username(request)
-    try:
-        effective = await perm_uc.effective_permissions(username)
-    except SQLAlchemyError:
-        # A database hiccup must not turn the list into a 500 — the panel
-        # still needs to know which model is active. The mask is simply
-        # withheld, which is the safe side of the failure.
-        effective = EffectivePermissions(username, (), tuple(FALLBACK_READ_ONLY))
-    reveal = "ai.manage" in effective.permissions
-    return [_to_out(p, reveal_key=reveal) for p in await uc.list_providers()]
+    return [_to_out(p, reveal_key=True) for p in await uc.list_providers()]
 
 
 @router.post(
     "/ai/providers",
     response_model=AIProviderOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
+    dependencies=[Depends(_limit_provider_writes)],
     responses={400: {"description": "Invalid provider configuration"}},
 )
 async def add_provider(payload: AIProviderIn, uc: AIUseCases = Depends(ai_uc)):
@@ -226,7 +197,7 @@ async def add_provider(payload: AIProviderIn, uc: AIUseCases = Depends(ai_uc)):
 @router.put(
     "/ai/providers/{provider_id}",
     response_model=AIProviderOut,
-    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
+    dependencies=[Depends(_limit_provider_writes)],
     responses={
         400: {"description": "Invalid provider configuration"},
         404: {"description": "Provider not found"},
@@ -250,7 +221,7 @@ async def update_provider(
 @router.delete(
     "/ai/providers/{provider_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
+    dependencies=[Depends(_limit_provider_writes)],
     responses={404: {"description": "Provider not found"}},
 )
 async def delete_provider(
@@ -266,7 +237,7 @@ async def delete_provider(
 @router.post(
     "/ai/providers/{provider_id}/default",
     response_model=AIProviderOut,
-    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
+    dependencies=[Depends(_limit_provider_writes)],
     responses={404: {"description": "Provider not found"}},
 )
 async def set_default(
@@ -282,7 +253,7 @@ async def set_default(
 @router.post(
     "/ai/providers/{provider_id}/enable",
     response_model=AIProviderOut,
-    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
+    dependencies=[Depends(_limit_provider_writes)],
     responses={404: {"description": "Provider not found"}},
 )
 async def enable_provider(
@@ -302,7 +273,7 @@ async def enable_provider(
 @router.post(
     "/ai/providers/{provider_id}/disable",
     response_model=AIProviderOut,
-    dependencies=[Depends(require_permission("ai.manage")), Depends(_limit_provider_writes)],
+    dependencies=[Depends(_limit_provider_writes)],
     responses={404: {"description": "Provider not found"}},
 )
 async def disable_provider(
@@ -323,7 +294,6 @@ async def disable_provider(
     "/ai/context",
     response_model=AIContextOut,
     summary="The cluster snapshot an AI question is grounded in",
-    dependencies=[Depends(require_permission("ai.use"))],
 )
 async def ai_context(
     context: str | None = Query(default=None),
@@ -378,14 +348,6 @@ async def ai_context(
     "/ai/nodes/context",
     response_model=AINodeContextOut,
     summary="The node facts an AI question is grounded in",
-    dependencies=[
-        Depends(require_permission("ai.use")),
-        # 节点事实要**读集群**才能拿到，所以也要读权限。
-        #
-        # 只有 ai.use 的话，一个读不到节点的人可以让模型替他读 —— 只要
-        # 他自己编一份 context 发过去。与集群快照同一条纪律。
-        Depends(require_permission("nodes.read")),
-    ],
 )
 async def ai_node_context(
     context: str | None = Query(default=None),
@@ -419,8 +381,6 @@ async def ai_node_context(
     response_model=AIAnalyzeOut,
     summary="Answer a question about a node, grounded in node facts",
     dependencies=[
-        Depends(require_permission("ai.use")),
-        Depends(require_permission("nodes.read")),
         Depends(_limit_model_calls),
     ],
 )
@@ -472,18 +432,6 @@ async def analyze_node(
     response_model=AIAnalyzeOut,
     summary="Answer a question about a pod, grounded in evidence",
     dependencies=[
-        Depends(require_permission("ai.use")),
-        # 证据会被送到模型，所以需要读它的权限。
-        #
-        # 只有 ai.use 不够：那会让「有权用模型、但无权读日志」的角色
-        # 也能把日志内容（哪怕是粘贴进来的）送到外部模型去。而日志是
-        # 集群读取里敏感的那一半——viewer 角色被故意排除在 pods.logs
-        # 之外，就是这个原因。
-        #
-        # 事件原文走的是另一项权限（events.read，viewer 有）。所以这条
-        # 通路要的是「读日志 **或** 读事件」之一 —— 见 require_any_permission
-        # 的注释：证据的种类在请求体里，依赖层看不到。
-        Depends(require_any_permission("pods.logs", "events.read")),
         Depends(_limit_model_calls),
     ],
 )
@@ -527,9 +475,7 @@ async def analyze_logs(
     "/ai/analyze/{namespace}/{name}/stream",
     summary="Answer a question about a pod, streaming the answer",
     dependencies=[
-        Depends(require_permission("ai.use")),
-        # 同 /ai/analyze：证据会发给模型，所以要读它的权限。
-        Depends(require_any_permission("pods.logs", "events.read")),
+        # 同 /ai/analyze：模型调用有预算。
         Depends(_limit_model_calls),
     ],
 )
