@@ -313,7 +313,7 @@ function toggleRule(id: string) {
     </div>
 
     <!-- 发现清单 -->
-    <div v-if="items.length" class="rounded-md border border-border overflow-hidden">
+    <div v-if="items.length" class="rounded-md border border-border bg-card overflow-hidden">
       <div class="max-h-[65dvh] overflow-auto">
         <table class="w-full text-xs">
           <thead class="sticky top-0 z-10 bg-muted/80 backdrop-blur-sm text-muted-foreground">
@@ -409,7 +409,7 @@ function toggleRule(id: string) {
       <h2 class="text-sm font-medium text-foreground">
         {{ t('checks.catalogueTitle', { n: rulesTotal, scope: scopeTotal }) }}
       </h2>
-      <ul class="rounded-md border border-border divide-y divide-border">
+      <ul class="rounded-md border border-border bg-card divide-y divide-border">
         <li v-for="r in rulesBySeverity" :key="r.id">
           <button
             type="button"

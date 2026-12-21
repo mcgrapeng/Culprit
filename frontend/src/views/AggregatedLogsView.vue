@@ -201,7 +201,7 @@ function back() {
 
     <ErrorState v-else-if="error && !items.length" :message="error" @retry="load" />
 
-    <div v-else-if="items.length" class="rounded-md border border-border overflow-hidden">
+    <div v-else-if="items.length" class="rounded-md border border-border bg-card overflow-hidden">
       <div class="max-h-[70vh] overflow-auto">
         <table class="w-full text-xs font-mono">
           <tbody>

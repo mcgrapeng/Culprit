@@ -359,7 +359,7 @@ function clearFilters() {
         {{ t('workloads.replicasUnreadableNotice') }}
       </p>
 
-      <div class="rounded-md border border-border overflow-hidden">
+      <div class="rounded-md border border-border bg-card overflow-hidden">
         <table class="w-full text-xs">
           <thead class="bg-muted/40 text-muted-foreground">
             <tr>

@@ -18,6 +18,11 @@ export default {
   content: [
     './index.html',
     './src/**/*.{vue,js,ts,jsx,tsx}',
+    // Liquid-glass ships component templates that rely on Tailwind utilities.
+    // Its own bundle targets Tailwind v4 and collides with our Tailwind 3
+    // utilities (`-translate-x-1/2` once shifted a fixed dialog), so we let
+    // Tailwind 3 generate only the classes the package actually uses.
+    './node_modules/@thegw/liquidglass-vue/dist-lib/**/*.js',
   ],
   theme: {
     // **整体替换默认表，不是 extend。** Tailwind 默认自带 `sm`（0.875rem =

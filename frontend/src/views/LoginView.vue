@@ -3,9 +3,13 @@ import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { KeyRound, LogIn, Loader2, RefreshCw, Server } from '@lucide/vue'
+import { GlassActionButton, GlassBadge, GlassCard } from '@thegw/liquidglass-vue'
+import { useReducedMotion } from 'motion-v'
+import GlassAmbient from '@/components/common/GlassAmbient.vue'
+import { culpritGlassOptics } from '@/lib/glassOptics'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Card, CardContent } from '@/components/ui/card'
+import { CardContent } from '@/components/ui/card'
 import InteractiveGridPattern from '@/components/ui/interactive-grid-pattern/InteractiveGridPattern.vue'
 import AppSelect from '@/components/ui/AppSelect.vue'
 import LogoMark from '@/components/common/LogoMark.vue'
@@ -18,6 +22,8 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const { t, te } = useI18n()
+const reduceMotion = useReducedMotion()
+const glassLive = computed(() => !reduceMotion.value)
 
 const username = ref('')
 // One reactive bag per field, named by f.name — empty string default so the
@@ -121,9 +127,14 @@ async function relogin() {
  * 那一份。跳过去之前先把它拉下来，读者进去就能看到集群，而不是一个空的
  * 下拉框。
  */
-async function enterOpenMode() {
+/** The action half of the open-mode CTA; the route change runs inside the sweep. */
+async function prepareOpenMode() {
   await auth.loadScope()
-  await router.push('/dashboard')
+}
+
+const openModeSweep = {
+  from: 'center' as const,
+  change: () => router.push('/dashboard'),
 }
 
 async function submitAuth() {
@@ -194,9 +205,16 @@ async function onRetryClusters() {
 <template>
   <div class="relative min-h-dvh flex flex-col items-center justify-center px-4 py-8 overflow-hidden">
     <div class="login-backdrop pointer-events-none absolute inset-0" aria-hidden="true" />
+    <GlassAmbient variant="login" />
     <InteractiveGridPattern class="z-0" :squares="[24, 16]" />
     <div class="login-card-in relative z-10 w-full max-w-sm">
-    <Card class="w-full p-0 overflow-hidden">
+    <GlassCard
+      :live="glassLive"
+      :blur="4"
+      :tint="0.48"
+      :optics="culpritGlassOptics"
+      class="login-glass-card w-full rounded-[24px]"
+    >
       <CardContent class="p-8">
         <div class="text-center mb-6">
           <div
@@ -224,10 +242,13 @@ async function onRetryClusters() {
              reader straight in. -->
         <div v-if="openDeployment" class="space-y-3">
           <p class="text-base text-muted-foreground">{{ t('login.openHint') }}</p>
-          <Button class="w-full" @click="enterOpenMode">
-            {{ t('login.openEnter') }}
-            <LogIn :size="14" class="ml-1.5" />
-          </Button>
+          <GlassActionButton
+            size="lg"
+            class="w-full justify-center"
+            :label="t('login.openEnter')"
+            :action="prepareOpenMode"
+            :sweep="openModeSweep"
+          />
         </div>
 
         <!-- Step 1: plugin auth. Empty `fields` means the server accepts an
@@ -420,7 +441,13 @@ async function onRetryClusters() {
           </button>
         </form>
       </CardContent>
-    </Card>
+    </GlassCard>
+    <GlassBadge
+      :text="openDeployment ? t('login.modeOpen') : t('login.modeAuth')"
+      class="login-mode-badge absolute -right-2 -top-2.5 z-20"
+      :class="!openDeployment && 'login-mode-badge--auth'"
+      :dot-color="openDeployment ? 'hsl(var(--success-foreground))' : 'hsl(var(--info-foreground))'"
+    />
     </div>
 
     <!--

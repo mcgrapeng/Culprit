@@ -194,7 +194,7 @@ async function toggleEnabled(p: AIProviderOut) {
   />
 
   <div v-else class="space-y-3">
-    <Card v-for="p in providers" :key="p.id" class="p-0">
+    <Card v-for="p in providers" :key="p.id" variant="glass" class="p-0">
       <CardContent class="p-4">
         <!--
           ponytail: 一行说完。凭据和动作原来另起一行（mt-3），于是这张卡

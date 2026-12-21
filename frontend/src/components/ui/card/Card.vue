@@ -2,9 +2,11 @@
 import type { HTMLAttributes } from "vue"
 import { cn } from '@/lib/utils'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   class?: HTMLAttributes["class"]
-}>()
+  /** `glass` is for chrome-level cards; data tables stay on the opaque default. */
+  variant?: 'default' | 'glass'
+}>(), { variant: 'default' })
 </script>
 
 <template>
@@ -24,7 +26,8 @@ const props = defineProps<{
         // 登录、AI 供应商、收藏夹、404、Pod 详情的详情页签），没有一个是浮层
         // —— 浮层（Dialog / Popover / Sheet / Toast）各自带自己的 shadow，不走
         // Card。所以直接拿掉，不是「按需加回去」。
-        'rounded-card border bg-card text-card-foreground',
+        'rounded-card border text-card-foreground',
+        props.variant === 'glass' ? 'glass-card' : 'bg-card',
         props.class,
       )
     "
