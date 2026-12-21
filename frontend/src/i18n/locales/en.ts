@@ -32,6 +32,10 @@ export default {
     firstTimeAuthNext: 'No credentials to hand? Ask an admin to check AUTH_PROVIDER and its credentials in the server .env.',
     firstTimeUnknownBody: 'This deployment requires sign-in, but no login plugin is enabled — ask an admin to check AUTH_PROVIDER in the server .env.',
     firstTimeShowAll: 'See every sign-in mode',
+    // The button's accessible name must not contain the submit button's name:
+    // `getByRole('button', { name: 'Sign in' })` is a substring match, so any
+    // button whose name contains "Sign in" steals that selector.
+    firstTimeShowAllLabel: 'The full guide to every sign-in mode',
     firstTimeHideAll: 'Hide',
     // The login mode badge. It only appears when auth is required.
     //

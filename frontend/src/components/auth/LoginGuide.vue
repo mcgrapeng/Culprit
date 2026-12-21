@@ -19,25 +19,36 @@
  *
  * ## 分两层，因为两类读者要的东西不一样
  *
- *   - **你现在该做什么**（默认展开）：当前这台部署的情况与下一步。读者
+ *   - **你现在该做什么**（卡片上）：当前这台部署的情况与下一步。读者
  *     要的是「我现在按哪个按钮」。
- *   - **全部登录方式**（收在后面）：每种方式的部署 / 集群 / 登录三段。
+ *   - **全部登录方式**（弹窗里）：每种方式的部署 / 集群 / 登录三段。
  *     这是给**要部署这台机器的人**看的 —— 他不在登录页上，他在自己的终端
  *     里。
  *
- * 先给前者、后给后者：读者此刻要的是前者，后者是「顺便告诉他还有这些」
- * —— 而不是把他从答案里拽走。
+ * ## 为什么全部方式进弹窗，而不是在卡片里展开
  *
- * ## 全部方式那一层是按 provider 顺序排的，不是按字母
+ * 原来是在卡片里展开的，六种方式的长文把登录卡片撑成了一屏文档：读者要
+ * 滚过两屏才能看到**他真正要用的那两个输入框**。那不是「更多资料」，那是
+ * 把主线埋了。
  *
- * 开放 → 令牌 → 自带凭据 → Teleport → SSH 跳板机 → 自定义。
- * 这个顺序是**部署难度递增**的（一个环境变量 → 两个 → 一堆），也是一个人
- * 从零搭一台机器会走的路。
+ * 长文档进弹窗是项目自己的范式 —— 命令面板的快捷键说明（`CommandPalette`
+ * 里的那个 Dialog）就是这么做的：它有标题、有 Esc、有自己的滚动区，不与
+ * 主线抢位置。
+ *
+ * 而卡片上那一块也不再是「灰框套灰框」：登录卡片本身是玻璃的，里面再套
+ * 一个带边框的灰块，读起来是框中框。它现在是一条**没有边框的行** ——
+ * 一个图标、一句话、一个入口。
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, ChevronRight, CircleHelp } from '@lucide/vue'
-import { cn } from '@/lib/utils'
+import { BookOpen, ChevronRight, CircleHelp } from '@lucide/vue'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 
 const { t } = useI18n()
 
@@ -58,8 +69,8 @@ const props = defineProps<{
   authRequired?: boolean
 }>()
 
-/** 全部登录方式那一层，展开还是收着。 */
-const showAll = ref(false)
+/** 全部登录方式那个弹窗开着没有。 */
+const guideOpen = ref(false)
 
 /**
  * 「你现在该做什么」的第一段。
@@ -82,6 +93,9 @@ const next = computed(() =>
  *
  * 每一项是「部署 / 集群 / 登录」三段 —— 那是**部署者**的视角：他要知道
  * 服务端 .env 里写什么、集群要提供什么、登录时填什么。
+ *
+ * 顺序是**部署难度递增**（一个环境变量 → 两个 → 一堆），也是一个人从零
+ * 搭一台机器会走的路。
  */
 const allModes = computed(() => [
   { key: 'open', title: t('login.guideOpenTitle'), body: t('login.guideOpenBody') },
@@ -94,97 +108,87 @@ const allModes = computed(() => [
 </script>
 
 <template>
-  <div class="rounded-md border border-border bg-muted/30 text-sm">
-    <!--
-      「第一次用 Culprit？」
+  <!--
+    卡片上这一块：**没有边框、没有底色**。
 
-      用问句而不是「说明」：读者在登录页上找的正是这个问题的答案，而
-      「说明」是个名词，读起来像一段要通读的文档。
+    登录卡片本身是玻璃的（`GlassCard`），里面再套一个带边框的灰块，读起来
+    是框中框 —— 而这一块承载的是**指引**，不是数据：它不该有自己的盒子，
+    它该读起来像卡片的一部分。
+
+    所以：图标 + 一句话 + 一个入口，剩下的靠留白分隔。
+  -->
+  <div class="space-y-2">
+    <p class="flex items-start gap-2 text-sm text-muted-foreground leading-relaxed">
+      <CircleHelp :size="15" :stroke-width="1.75" class="mt-0.5 shrink-0" aria-hidden="true" />
+      <span>
+        <!--
+          「第一次用 Culprit？」用问句而不是「说明」：读者在登录页上找的正是
+          这个问题的答案，而「说明」是个名词，读起来像一段要通读的文档。
+        -->
+        <span class="font-medium text-foreground">{{ t('login.firstTimeTitle') }}</span>
+        {{ headline }}
+      </span>
+    </p>
+
+    <p class="text-sm text-muted-foreground leading-relaxed pl-[23px]">{{ next }}</p>
+
+    <!--
+      「看全部登录方式」的入口。
+
+      **它是一个按钮，不是链接** —— 它打开一个弹窗，而链接是去别的地方。
+      命中区不小于 24×24（a11y 门禁量的是布局尺寸，纯文字的行高是 16px）。
+
+      **可访问名里不能有「登录」二字。** 提交按钮叫「登录」，而
+      \`getByRole('button', { name: '登录' })\` 是**子串**匹配 —— 表单里任何
+      名字里带「登录」的按钮都会抢走那个选择器。于是视觉上写着「看全部登录
+      方式」，而读屏读到的是另一个名字（「登录方式的完整说明」）—— 两者指向
+      同一个东西，而后者不与提交按钮撞。
     -->
     <button
       type="button"
-      class="flex w-full items-center gap-2 px-3 py-2 text-left font-medium text-foreground hover:bg-sidebar-accent/40 transition-colors ease-app dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-      :aria-expanded="true"
-      aria-controls="login-first-time"
-      @click="showAll = !showAll"
+      class="pl-[23px] inline-flex items-center gap-1 min-h-6 text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-sm touch-target-y"
+      :aria-label="t('login.firstTimeShowAllLabel')"
+      @click="guideOpen = true"
     >
-      <CircleHelp :size="15" :stroke-width="1.75" class="shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span class="flex-1">{{ t('login.firstTimeTitle') }}</span>
-      <ChevronDown
-        v-if="showAll"
-        :size="14"
-        :stroke-width="1.75"
-        class="shrink-0 text-muted-foreground"
-        aria-hidden="true"
-      />
-      <ChevronRight
-        v-else
-        :size="14"
-        :stroke-width="1.75"
-        class="shrink-0 text-muted-foreground"
-        aria-hidden="true"
-      />
+      <BookOpen :size="13" :stroke-width="1.75" aria-hidden="true" />
+      {{ t('login.firstTimeShowAll') }}
+      <ChevronRight :size="13" :stroke-width="2" aria-hidden="true" />
     </button>
+  </div>
 
-    <div id="login-first-time" class="px-3 pb-3 space-y-2">
-      <!-- 第一段：现在这台部署是怎么个情况。 -->
-      <p class="text-muted-foreground leading-relaxed">{{ headline }}</p>
+  <!--
+    全部登录方式 —— 长文档进弹窗。
 
-      <!--
-        第二段：卡住的时候找谁。
-
-        **这里没有「每个模式该填什么」。** 那是**字段自己的事** —— 后端随
-        字段一起给（\`FormField.hint\`），表单里每个输入框下面都写着。
-        写死在这里的话，每加一种登录方式就要改一次前端文案，而漏改的那
-        一种就会给读者一句错的话 ——「用你的 Teleport 账号登录」出现在一
-        个用 token 的部署上，那是关于部署的**假事实**。
-      -->
-      <p class="text-muted-foreground leading-relaxed">{{ next }}</p>
-
-      <!--
-        「全部登录方式」那一层，收在最后。
-
-        它是给要部署这台机器的人的 —— 他在自己的终端里，不在登录页上。
-        放在最后是因为读者此刻要的是上面那三段。
-      -->
-      <div v-if="showAll" class="pt-2 mt-1 border-t border-border space-y-3">
-        <p class="text-xs text-muted-foreground leading-relaxed">{{ t('login.guideIntro') }}</p>
-        <div v-for="mode in allModes" :key="mode.key" class="space-y-1">
-          <h3 class="text-xs font-semibold text-foreground">{{ mode.title }}</h3>
+    与命令面板的快捷键说明同一范式：它有自己的标题、自己的滚动区、Esc 可
+    退，不与登录主线抢位置。展开在卡片里的那版把六种方式摊成两屏纸，读者
+    要滚过它们才够得到自己要填的那两个框。
+  -->
+  <Dialog :open="guideOpen" @update:open="(v: boolean) => (guideOpen = v)">
+    <DialogContent class="sm:max-w-lg max-h-[85dvh] flex flex-col">
+      <DialogHeader>
+        <DialogTitle class="flex items-center gap-2">
+          <BookOpen :size="16" :stroke-width="1.75" aria-hidden="true" />
+          {{ t('login.guideTitle') }}
+        </DialogTitle>
+        <DialogDescription class="text-sm text-muted-foreground leading-relaxed">
+          {{ t('login.guideIntro') }}
+        </DialogDescription>
+      </DialogHeader>
+      <div class="overflow-y-auto -mx-6 px-6 pb-2 space-y-5">
+        <section v-for="mode in allModes" :key="mode.key" class="space-y-1.5">
+          <h3 class="text-sm font-semibold text-foreground">{{ mode.title }}</h3>
           <!--
             `whitespace-pre-line`：这三段（部署 / 集群 / 登录）是用换行分的，
             压成一行就成了一长串读不下去的话。
           -->
-          <p class="text-xs text-muted-foreground whitespace-pre-line leading-relaxed">
+          <p class="text-sm text-muted-foreground whitespace-pre-line leading-relaxed">
             {{ mode.body }}
           </p>
-        </div>
-        <p class="text-xs text-muted-foreground pt-1 border-t border-border">
+        </section>
+        <p class="text-xs text-muted-foreground pt-3 border-t border-border">
           {{ t('login.guideFooter') }}
         </p>
       </div>
-
-      <!--
-        「看全部可用方式」。
-
-        **命中区不小于 24×24。** 它是纯文字链接，而 a11y 门禁量的是**布局
-        尺寸**（不是 coarse pointer 下的外扩）—— 纯文字的行高是 16px，于是
-        门禁判它「低于 24×24 的 target-size 下限」。`min-h-6`（24px）把它
-        撑到下限，`touch-target-y` 再把触屏上的命中区扩到 44px。
-
-        另外：这个按钮在**表单里**，所以它的可访问名不能包含「登录」二字 ——
-        `getByRole('button', { name: '登录' })` 是子串匹配，表单里任何
-        名字里带「登录」的按钮都会抢走那个选择器（提交按钮自己叫「登录」）。
-      -->
-      <button
-        v-else
-        type="button"
-        class="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-sm inline-flex items-center gap-1 min-h-6 touch-target-y"
-        @click="showAll = true"
-      >
-        {{ t('login.firstTimeShowAll') }}
-        <ChevronRight :size="12" :stroke-width="2" aria-hidden="true" />
-      </button>
-    </div>
-  </div>
+    </DialogContent>
+  </Dialog>
 </template>
