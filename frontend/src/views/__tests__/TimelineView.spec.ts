@@ -143,6 +143,7 @@ describe('TimelineView', () => {
     whatChanged.mockRejectedValue(err)
     const w = await mountView()
     expect(w.text()).toContain('没有权限查看时间线')
-    expect(w.text()).toContain('timeline.read')
+    // 拒绝来自集群，不是 Culprit 的某个权限码 —— 文案说清是哪一侧。
+    expect(w.text()).toContain('集群')
   })
 })
