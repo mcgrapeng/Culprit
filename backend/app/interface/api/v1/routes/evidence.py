@@ -13,33 +13,21 @@ query string 就等于把它先写进 access log / 代理日志 —— 而**遮�
 这不是写操作：它不改集群、不存任何东西。只读是**产品边界**（同 MCP
 那 13 个工具），不是 HTTP 动词的语义。
 
-## 两个权限码，不是两个端点
+## 没有权限码
 
-- `evidence.export` 决定能不能导出这一份（路由守卫）。
-- `pods.logs` 决定这份报告里**有没有日志那一节**（包里明文写着「调用者
-  没有 pods.logs 权限」）。
-
-把日志折叠进 `evidence.export` 会让那条权限变成一条绕过 `pods.logs`
-的侧门（viewer 没有读日志的权利，导出一份就看到了）。所以这里在路由
-里把两件事分开读：`effective_permissions_for` 已经是 HTTP 与 MCP 同源
-的那一份实现，直接用。
+Culprit 是自托管单用户：没有「谁能导出」这一层。日志那一节总是尝试带上；
+读不到就是集群真的不给（kubeconfig / Teleport 角色裁的），由 k8s_call 如实报。
 """
 from __future__ import annotations
 
 import re
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
 from app.application.use_cases.evidence_pack import EvidencePackUseCases
-from app.application.use_cases.permissions import PermissionUseCases
-from app.interface.api.v1.dependencies import (
-    effective_permissions_for,
-    evidence_uc,
-    permission_uc,
-    require_permission,
-)
+from app.interface.api.v1.dependencies import evidence_uc
 from app.interface.api.v1.k8s_errors import k8s_call
 
 router = APIRouter(tags=["evidence"])
@@ -68,35 +56,31 @@ class EvidenceIn(BaseModel):
 
 @router.post(
     "/pods/{namespace}/{name}/evidence",
-    dependencies=[Depends(require_permission("evidence.export"))],
     response_class=Response,
 )
 async def export_evidence(
     namespace: str,
     name: str,
-    request: Request,
     payload: EvidenceIn | None = None,
     context: str | None = Query(default=None, description="cluster context"),
     uc: EvidencePackUseCases = Depends(evidence_uc),
-    perm_uc: PermissionUseCases = Depends(permission_uc),
 ):
     """导出一次排查的现场 —— 单文件、离线可开、导出前脱敏。
 
     返回的是完整 HTML 文档。没有外链（无 CDN、无外部字体、无 `<script>`），
     导出时间与数据流向写在页面上，日志与 AI 结论都在服务端过遮蔽。
 
-    日志那一节取决于调用者是否有 `pods.logs`：没有的话那一节写明「未包含：
-    调用者没有 pods.logs 权限」，而不是渲染成「没有日志」。
+    日志那一节总是尝试带上 —— Culprit 是自托管单用户，没有「调用者没有
+    读日志权限」这回事；读不到就是集群真的不给（kubeconfig / Teleport
+    角色裁的陈），由 k8s_call 如实报。
     """
-    effective = await effective_permissions_for(request, perm_uc)
-    include_logs = effective.allows("pods.logs")
     body = payload or EvidenceIn()
     html_text = await k8s_call(
         uc.render(
             context, namespace, name,
             ai_answer=body.ai_answer, ai_model=body.ai_model,
             ai_endpoint=body.ai_endpoint,
-            include_logs=include_logs,
+            include_logs=True,
         ),
         what="导出证据包",
     )
