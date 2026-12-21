@@ -538,8 +538,9 @@ export interface paths {
          *     返回的是完整 HTML 文档。没有外链（无 CDN、无外部字体、无 `<script>`），
          *     导出时间与数据流向写在页面上，日志与 AI 结论都在服务端过遮蔽。
          *
-         *     日志那一节取决于调用者是否有 `pods.logs`：没有的话那一节写明「未包含：
-         *     调用者没有 pods.logs 权限」，而不是渲染成「没有日志」。
+         *     日志那一节总是尝试带上 —— Culprit 是自托管单用户，没有「调用者没有
+         *     读日志权限」这回事；读不到就是集群真的不给（kubeconfig / Teleport
+         *     角色裁的陈），由 k8s_call 如实报。
          */
         post: operations["export_evidence_api_v1_pods__namespace___name__evidence_post"];
         delete?: never;
@@ -594,13 +595,9 @@ export interface paths {
          * List Providers
          * @description Return ALL providers (enabled + disabled) so the UI can manage them.
          *
-         *     **The masked key is only there for a caller who may manage the
-         *     providers.** `ai.use` is enough to read the list — the AI panel needs it
-         *     to find the active model — but the mask is four characters of the
-         *     operator's credential at each end, and that is not something the
-         *     "call the model" permission should hand out. A caller with `ai.manage`
-         *     gets the mask, because the settings page shows which key is configured
-         *     and the edit form needs to recognise it.
+         *     Culprit 是自托管单用户：登录进来的人就是这台机器的主人，模型与
+         *     key 都由他自己配。掩码不再按权限分档 —— 它就是设置页本来就该
+         *     显示的那份。
          */
         get: operations["list_providers_api_v1_ai_providers_get"];
         put?: never;
@@ -832,110 +829,6 @@ export interface paths {
          *     stream that dies halfway through.
          */
         post: operations["analyze_stream_api_v1_ai_analyze__namespace___name__stream_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/permissions/me": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Me */
-        get: operations["get_me_api_v1_permissions_me_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/permissions/catalog": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Catalog */
-        get: operations["get_catalog_api_v1_permissions_catalog_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/permissions/roles": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Roles */
-        get: operations["list_roles_api_v1_permissions_roles_get"];
-        put?: never;
-        /** Create Role */
-        post: operations["create_role_api_v1_permissions_roles_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/permissions/roles/{role_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Update Role */
-        put: operations["update_role_api_v1_permissions_roles__role_id__put"];
-        post?: never;
-        /** Delete Role */
-        delete: operations["delete_role_api_v1_permissions_roles__role_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/permissions/users": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Users */
-        get: operations["list_users_api_v1_permissions_users_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/permissions/users/{username}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Assign Roles */
-        put: operations["assign_roles_api_v1_permissions_users__username__put"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1677,23 +1570,6 @@ export interface components {
             /** Username */
             username?: string | null;
         };
-        /**
-         * MeOut
-         * @description The caller's own effective permissions.
-         */
-        MeOut: {
-            /** Username */
-            username: string;
-            /** Roles */
-            roles?: string[];
-            /** Permissions */
-            permissions?: string[];
-            /**
-             * Disabled
-             * @default false
-             */
-            disabled: boolean;
-        };
         /** NamespaceOut */
         NamespaceOut: {
             /** Name */
@@ -1817,21 +1693,6 @@ export interface components {
             verdict_unknown_dimensions?: string[];
         };
         /**
-         * PermissionOut
-         * @description One entry of the permission catalog.
-         */
-        PermissionOut: {
-            /** Code */
-            code: string;
-            /** Name */
-            name: string;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-        };
-        /**
          * PodFacetsOut
          * @description 分面计数：每个分面的数字都在**另一个分面**的约束下算。
          *
@@ -1947,42 +1808,6 @@ export interface components {
             restarts: number;
         };
         /**
-         * RoleIn
-         * @description Role payload (create / update).
-         */
-        RoleIn: {
-            /** Name */
-            name: string;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-            /** Permissions */
-            permissions?: string[];
-        };
-        /** RoleOut */
-        RoleOut: {
-            /** Id */
-            id: number;
-            /** Name */
-            name: string;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-            /** Permissions */
-            permissions?: string[];
-            /**
-             * Builtin
-             * @default false
-             */
-            builtin: boolean;
-            /** Created At */
-            created_at?: string | null;
-        };
-        /**
          * RuleOut
          * @description 一条规则的元数据（清单页顶部的「这个检查器会查哪些规矩」）。
          */
@@ -2094,11 +1919,6 @@ export interface components {
             /** Client Session */
             client_session: boolean;
             session?: components["schemas"]["SessionInfoOut"] | null;
-            /**
-             * Permissions
-             * @default []
-             */
-            permissions: string[];
         };
         /**
          * TimelineFactOut
@@ -2177,38 +1997,6 @@ export interface components {
             unreadable?: string[];
             /** Items */
             items?: components["schemas"]["TimelineFactOut"][];
-        };
-        /**
-         * UserAssignmentIn
-         * @description Grant a set of roles to a user (and optionally lock them out).
-         */
-        UserAssignmentIn: {
-            /** Roles */
-            roles: string[];
-            /**
-             * Disabled
-             * @default false
-             */
-            disabled: boolean;
-        };
-        /**
-         * UserOut
-         * @description A user row with the permissions it resolves to.
-         */
-        UserOut: {
-            /** Username */
-            username: string;
-            /** Roles */
-            roles?: string[];
-            /**
-             * Disabled
-             * @default false
-             */
-            disabled: boolean;
-            /** Permissions */
-            permissions?: string[];
-            /** Created At */
-            created_at?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -3659,218 +3447,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_me_api_v1_permissions_me_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MeOut"];
-                };
-            };
-        };
-    };
-    get_catalog_api_v1_permissions_catalog_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PermissionOut"][];
-                };
-            };
-        };
-    };
-    list_roles_api_v1_permissions_roles_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoleOut"][];
-                };
-            };
-        };
-    };
-    create_role_api_v1_permissions_roles_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RoleIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoleOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    update_role_api_v1_permissions_roles__role_id__put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                role_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RoleIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RoleOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_role_api_v1_permissions_roles__role_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                role_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_users_api_v1_permissions_users_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UserOut"][];
-                };
-            };
-        };
-    };
-    assign_roles_api_v1_permissions_users__username__put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                username: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UserAssignmentIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UserOut"];
                 };
             };
             /** @description Validation Error */
