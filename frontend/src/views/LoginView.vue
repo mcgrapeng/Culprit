@@ -467,11 +467,31 @@ async function onRetryClusters() {
         </form>
       </CardContent>
     </GlassCard>
+    <!--
+      登录模式徽标。
+
+      ## 只在**需要鉴权**时出现
+
+      它原来两种模式都挂：开放模式挂「开放」，鉴权模式挂「鉴权」。两个问题：
+
+      1. **「开放」会被读成「对外开放端口」。** 在 K8s 与安全的语境里，
+         「开放」的第一联想是「对外暴露了」—— 而它真正说的是「本部署不要求
+         登录」。一个安全相关的误解，代价太大。
+      2. **开放模式下它是重复信息。** 卡片里已经写着「此部署未启用登录，无需
+         凭据即可进入」，而卡片正上方挂着一枚「开放」—— 同一个事实说了两
+         遍，而第一眼看到的是那个孤零零的词。
+
+      所以它只在**需要鉴权**时出现。那才是读者需要知道的状态（这台部署要
+      凭据），而且措辞要能自己站住：「需要登录」而不是「鉴权」—— 后者是
+      术语，前者是读者要回答的那个问题。
+
+      位置不变（卡片右上角），它于是只承担一件事：**这台部署需要凭据**。
+    -->
     <GlassBadge
-      :text="openDeployment ? t('login.modeOpen') : t('login.modeAuth')"
-      class="login-mode-badge absolute -right-2 -top-2.5 z-20"
-      :class="!openDeployment && 'login-mode-badge--auth'"
-      :dot-color="openDeployment ? 'hsl(var(--success-foreground))' : 'hsl(var(--info-foreground))'"
+      v-if="!openDeployment"
+      :text="t('login.modeAuth')"
+      class="login-mode-badge absolute -right-2 -top-2.5 z-20 login-mode-badge--auth"
+      dot-color="hsl(var(--info-foreground))"
     />
     </div>
 

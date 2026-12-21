@@ -1442,7 +1442,19 @@
   width: 38%;
   height: 14px;
   left: 12%;
-  top: 1.2%;
+  /*
+   * 从**顶栏下边缘**开始，而不是从外壳顶部。
+   *
+   * 原来是 `top: 1.2%` —— 外壳高 900px 时是 11px，落在顶栏（48px）里面，
+   * 于是那条彩带被顶栏盖住大半，只从它的下边缘露出 14px 里的一小截。
+   * 屏幕上读成「顶栏下面挂了一道被切掉的彩虹」（截图里红框那条）—— 一个
+   * 装饰元素露出的那一角不是装饰，是噪点。
+   *
+   * 彩带是内容区的背景（它在数据表面之下），所以它该从内容区开始。
+   * `--app-header-h` 由 AppHeader 用 ResizeObserver 写成顶栏的真实高度
+   * （移动端顶栏是两行 grid，桌面是一行），所以这个偏移跟着顶栏走。
+   */
+  top: calc(var(--app-header-h) + 12px);
   opacity: 0.6;
   animation-duration: 32s;
 }
@@ -1450,7 +1462,7 @@
   width: 22%;
   height: 10px;
   left: 68%;
-  top: 2.2%;
+  top: calc(var(--app-header-h) + 42px);
   opacity: 0.45;
   animation-duration: 39s;
 }
