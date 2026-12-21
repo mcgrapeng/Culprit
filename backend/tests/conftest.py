@@ -46,7 +46,15 @@ _PROXY_LEAK_VARS = (
 
 
 @pytest.fixture(autouse=True)
-def _isolate_env(monkeypatch):
+def _isolate_env(monkeypatch, tmp_path):
+    # Point the session store at a per-test directory. SESSIONS_ROOT normally
+    # resolves to backend/app/data/sessions — the SAME directory the running
+    # server uses. A test that writes a session kubeconfig (a fake one, with
+    # a 127.0.0.1:1 server) therefore replaced the live server's kubeconfig
+    # and the running app started offering a phantom cluster that timed out on
+    # every query. Isolating the root here closes that for every test, not
+    # just the ones that remember to.
+    monkeypatch.setattr(sess, "SESSIONS_ROOT", tmp_path / "sessions")
     for var in _ENV_LEAK_VARS:
         monkeypatch.setenv(var, "")
     for var in _PROXY_LEAK_VARS:

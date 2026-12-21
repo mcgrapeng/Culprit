@@ -92,9 +92,12 @@ class TestThereIsOnlyOneDataDirectory:
         )
 
     def test_the_session_directory_is_anchored_at_the_package_root(self):
-        from app.infrastructure.auth.session import SESSIONS_ROOT
+        # PACKAGE_DATA_ROOT, not SESSIONS_ROOT: the test suite redirects
+        # SESSIONS_ROOT to a tmp dir (see conftest's _isolate_env), so
+        # asserting on it would check the tmp path, not the real one.
+        from app.infrastructure.auth.session import PACKAGE_DATA_ROOT
 
-        resolved = str(SESSIONS_ROOT.resolve()).replace("\\", "/")
+        resolved = str((PACKAGE_DATA_ROOT / "sessions").resolve()).replace("\\", "/")
         assert "/backend/app/data/sessions" in resolved, (
             f"会话目录不在 backend/app/data/sessions 下：{resolved}"
         )
