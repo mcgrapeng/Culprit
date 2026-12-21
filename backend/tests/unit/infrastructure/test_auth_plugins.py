@@ -38,6 +38,40 @@ def test_auth_error_fields():
     e = AuthError("mfa_required", "需要一次性码")
     assert e.code == "mfa_required" and e.message == "需要一次性码"
     assert isinstance(e, Exception)
+
+
+def test_every_field_carries_a_hint():
+    """每个字段都要说清「填什么、从哪来」。
+
+    **为什么这是插件的责任，不是前端的。**
+
+    登录页上，读者面对的是一组字段 —— 可能是 1 个（共享令牌），也可能是 10
+    个（SSH 跳板机）。他要回答的是「这一框填什么、这东西从哪来」。
+
+    答案在**字段的 hint** 里。而「这一框是什么意思、这东西从哪来」正是插件
+    最清楚的事 —— 它知道自己要什么凭据。
+
+    写在前端会坏在两个地方：
+
+      1. **漏改。** 每加一种登录方式就要改一次前端文案，而漏改的那一种会
+         给读者一句错的话 ——「用你的 Teleport 账号登录」出现在一个用共享
+         令牌的部署上，那是关于部署的**假事实**。
+      2. **字段变了，文字没变。** 插件增删一个字段，前端的说明就与表单对不
+         上了。
+
+    所以 hint 住在插件里，前端只负责把它显示出来。
+    """
+    from app.infrastructure.auth.plugins import REGISTRY
+
+    for plugin_id, plugin_cls in REGISTRY.items():
+        fields = plugin_cls().form_fields()
+        assert fields, f"{plugin_id} 没有声明任何字段"
+        for f in fields:
+            assert f.hint.strip(), (
+                f"{plugin_id} 的字段「{f.name}」没有 hint —— "
+                f"读者会对着这个框猜它要什么"
+            )
+
     assert Identity(username="alice").extra == {}
 
 
