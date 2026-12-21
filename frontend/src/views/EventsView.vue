@@ -703,9 +703,14 @@ watch(groups, () => {
             // 填充，Normal 选中时是黑色 —— 用户最该点的过滤器反而比最不该点
             // 的弱。而且琥珀在这个产品里已经定义为「需要处理」，让一个控件
             // 染上它会污染语义。Warning 的身份由常驻的三角图标承担。
+            //
+            // 玻璃只给**未选中**的那几枚 —— 选中态靠实心色块说「现在筛的是
+            // 这个」，一块半透明的底说不清。glass-chip 是 components 层的类，
+            // 而这里的 `bg-foreground` 是 utilities 层，压得住它；反过来把
+            // glass-chip 也套在选中态上，两层底会叠在一起。
             typeFilter === tab
               ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground border-foreground dark:border-accent'
-              : 'bg-background text-muted-foreground border-border hover:bg-state-hover',
+              : 'glass-chip text-muted-foreground border-border hover:bg-state-hover',
           )"
         >
           <!--
@@ -740,6 +745,7 @@ watch(groups, () => {
         <div class="relative min-w-[180px] flex-1 max-w-xs">
           <Search :size="14" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" :stroke-width="1.75" aria-hidden="true" />
           <Input
+            variant="glass"
             :model-value="searchQuery"
             @update:model-value="(v) => (searchQuery = String(v))"
             :placeholder="t('events.searchPlaceholder')"

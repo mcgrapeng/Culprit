@@ -237,7 +237,7 @@ function toggleRule(id: string) {
       role="search"
       :aria-label="t('checks.filtersLabel')"
     >
-      <div class="inline-flex max-w-full items-center overflow-x-auto rounded-md border border-border" role="group" :aria-label="t('checks.filterByStatus')">
+      <div class="glass-toolbar inline-flex max-w-full items-center overflow-x-auto rounded-md border" role="group" :aria-label="t('checks.filterByStatus')">
         <button
           v-for="opt in statusOptions"
           :key="opt.value"
@@ -248,7 +248,7 @@ function toggleRule(id: string) {
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             statusFilter === opt.value
               ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-              : 'bg-background text-muted-foreground hover:bg-state-hover',
+              : 'glass-chip text-muted-foreground hover:bg-state-hover',
           )"
           @click="statusFilter = opt.value"
         >
@@ -262,6 +262,7 @@ function toggleRule(id: string) {
       <div class="relative min-w-[180px] flex-1 max-w-xs">
         <Search :size="14" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" :stroke-width="1.75" aria-hidden="true" />
         <Input
+          variant="glass"
           :model-value="searchQuery"
           @update:model-value="(v) => (searchQuery = String(v))"
           :placeholder="t('checks.searchPlaceholder')"

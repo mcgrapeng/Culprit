@@ -1062,7 +1062,7 @@ function searchByName() {
 
           <!-- 详情：逐个容器的镜像 / 状态 / reason，以及事实条上放不下的字段。 -->
           <TabsContent value="details" class="flex-1 min-h-0 overflow-y-auto">
-            <Card class="p-0">
+            <Card variant="glass" class="p-0">
               <CardContent class="p-4">
                 <h2 class="text-base font-semibold mb-3">{{ t('pod.containers', { count: pod.containers.length }) }}</h2>
                 <div class="space-y-2">
