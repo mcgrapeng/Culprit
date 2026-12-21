@@ -8,9 +8,25 @@
  *
  * 这条测试守住的是「菜单的每一项都关菜单」这个不变量，而不是某一项的实现
  * —— 下一个人加菜单项时，忘了关就是忘了一行 `@click="moreOpen = false"`。
+ *
+ * ---
+ *
+ * **为什么每个用例里都有一次 `flushPromises()`**（reka-ui 2.12.0 起）
+ *
+ * 2.12.0 把 `PopoverContent` 的 Modal / NonModal 两个实现改成了
+ * `defineAsyncComponent`（拆包，弹层内容不再进首屏 bundle）。于是「菜单打开」
+ * 从「一次 `nextTick`」变成「一次 `nextTick` + 一次微任务」—— 异步组件要先
+ * 解析完，弹层内容才会挂到 body 上。
+ *
+ * 这里等的是**测试环境**的时序，不是产品的时序：真实浏览器里动态 `import()`
+ * 是一次网络/模块解析往返，而菜单内容是点开才需要的，不进首屏包。
+ *
+ * 没有这次 flush 时，`findButton` 会在 body 里找不到「切换自动换行」——
+ * 断言失败的信息是「菜单里应当有『切换自动换行』」，读起来像菜单坏了，
+ * 而菜单其实好好的。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import LogViewer from '../LogViewer.vue'
 import type { LogLineOut } from '@/api/types'
 import { getI18n } from '@/i18n'
@@ -60,6 +76,8 @@ describe('⋯ 菜单的每一项点击后都关菜单', () => {
     const menuBtn = w.findAll('button').find((b) => b.attributes('aria-label') === '更多')!
     await menuBtn.trigger('click')
     await w.vm.$nextTick()
+    await flushPromises()
+    await w.vm.$nextTick()
     expect(menuExpanded(w), '点开之后菜单应当是展开的').toBe(true)
 
     const item = findButton((b) => b.textContent?.includes('切换自动换行') ?? false, w)!
@@ -73,6 +91,8 @@ describe('⋯ 菜单的每一项点击后都关菜单', () => {
 
     // 而换行确实发生了 —— 关菜单不能是「点了没反应」。
     await menuBtn.trigger('click')
+    await w.vm.$nextTick()
+    await flushPromises()
     await w.vm.$nextTick()
     const again = findButton((b) => b.textContent?.includes('切换自动换行') ?? false, w)!
     expect(again.textContent ?? '', '换行状态应当翻转').not.toBe(before)
