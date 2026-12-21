@@ -164,10 +164,18 @@ const allModes = computed(() => [
         </p>
       </div>
 
+      <!--
+        「看全部登录方式」。
+
+        **命中区不小于 24×24。** 它是纯文字链接，而 a11y 门禁量的是**布局
+        尺寸**（不是 coarse pointer 下的外扩）—— 纯文字的行高是 16px，于是
+        门禁判它「低于 24×24 的 target-size 下限」。`min-h-6`（24px）把它
+        撑到下限，`touch-target-y` 再把触屏上的命中区扩到 44px。
+      -->
       <button
         v-else
         type="button"
-        class="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-sm inline-flex items-center gap-1"
+        class="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-sm inline-flex items-center gap-1 min-h-6 touch-target-y"
         @click="showAll = true"
       >
         {{ t('login.firstTimeShowAll') }}
