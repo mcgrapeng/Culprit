@@ -340,10 +340,45 @@ const activePillTransition = { type: 'spring', stiffness: 520, damping: 38, mass
         <Settings :size="props.collapsed ? 18 : 16" :stroke-width="1.75" class="relative z-10 shrink-0" aria-hidden="true" />
         <span :class="cn('relative z-10 flex-1 truncate font-menu', props.collapsed && 'hidden rail-hover:inline')">{{ t('nav.settings') }}</span>
       </router-link>
-      <!-- 偏好一行：主题 / 语言。 -->
-      <div v-if="!props.collapsed" class="flex items-center gap-1 shrink-0 h-8">
-        <ThemeToggle />
-        <LocaleSwitcher />
+      <!--
+        偏好：主题 / 语言。
+
+        ## 为什么是「标签在左、控件在右」的两行
+
+        原来两组控件并排挤在一个 `h-8` 的行里。抽屉 280px、两侧 `px-1.5`
+        之后剩 256px，而主题三枚（84px）+ 语言两枚（56px）+ 间隙 —— 纸面
+        上放得下，**实际放不下**：语言分段按钮的标签（「中文」/「EN」）加
+        内边距是 56px+，加上主题组的边框与内边距，280px 的抽屉里两组控件
+        互相挤压 —— 截图里那一行读成「一枚图标 + 一个孤零零的『中』字」，
+        语言切换器自己的两个选项被压掉了一个。
+
+        所以拆成**两行，每行一个控件**：一行主题，一行语言。行高给到 28px
+        的控件 + 上下各 6px，两行一共 40px —— 比原来那一行只多 8px，而
+        每一个控件都拿到了它自己的全部宽度。
+
+        「标签在左、控件在右」是成熟侧栏的标准分层（Linear / Vercel /
+        shadcn 的 Footer 都是这个形状）：读先知道这一行是干什么的，再
+        看到当前值。不写标签的话，三枚主题图标要靠图标猜（太阳/月亮/
+        显示器），而一个「中」字孤零零地立在那里，读者不知道那是**当前
+        语言**还是**一个待选项**。
+
+        标签用 `label-caps`：它本来就是一枚小标题（不是正文），而中文
+        界面下 `label-caps` 会自动关掉 uppercase 与字距（见 main.css）——
+        中文标签不需要字母间距。
+      -->
+      <div v-if="!props.collapsed" class="flex flex-col gap-1 pt-1.5">
+        <div class="flex items-center justify-between gap-2 h-7 px-2.5">
+          <span class="text-xs font-medium text-muted-foreground label-caps shrink-0">
+            {{ t('theme.label') }}
+          </span>
+          <ThemeToggle />
+        </div>
+        <div class="flex items-center justify-between gap-2 h-7 px-2.5">
+          <span class="text-xs font-medium text-muted-foreground label-caps shrink-0">
+            {{ t('nav.language') }}
+          </span>
+          <LocaleSwitcher />
+        </div>
       </div>
     </div>
   </nav>
