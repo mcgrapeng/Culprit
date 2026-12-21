@@ -37,35 +37,22 @@ They need no cluster and no network beyond `127.0.0.1`.
 
 ## Permissions
 
-Culprit gates its own features with a small RBAC model: a **permission** is
-a code (`pods.read`, `pods.logs`, `ai.use`, `users.manage`, …), a
-**role** is a named set of codes, and a **user** is an auth-plugin username
-plus the roles granted to it. The codes are about *Culprit*, not about the
-cluster behind it — the K8s side is already limited by each session's own
-kubeconfig credentials.
+**Culprit has no permission system of its own.** It is self-hosted and
+single-user: whoever logs in is the owner of this machine, and what they may
+read from the cluster is decided by the cluster itself — the kubeconfig
+context's credentials, a Teleport role's `kubernetes_resources`, or the
+ServiceAccount behind a bearer token.
 
-- Catalog: `app/domain/value_objects/permissions.py` — the 20 codes that exist.
-- Built-in roles: `admin` (everything), `user` (everything but the admin
-  surface), `viewer` (read-only, deliberately **without** `pods.logs` — log
-  content is the sensitive half of a cluster read). Seeded on startup; `admin`
-  is immutable.
-- **A new code is backfilled into the stored built-in roles.** Built-in roles
-  cannot be edited through the API, so a code added to the catalog would never
-  reach an existing database's `user` / `viewer` row if seeding only inserted
-  missing roles. `seed_builtin_roles` therefore adds the codes from the
-  built-in definition that the stored row is missing (add-only: an operator's
-  own additions and the description stay). The cost is written down: a code an
-  operator deliberately removed is restored on the next start.
-- A username nobody assigned a role to keeps today's behaviour: the `user`
-  role. Locking somebody out is an explicit act (`disabled`).
-- `ADMIN_USERS=alice,bob` in `.env` grants the admin role to those
-  usernames — the bootstrap, since otherwise the first deployment would have
-  nobody able to grant the admin role to anybody.
+Two consequences worth writing down, because they were the opposite before:
 
-`/ai/analyze` requires **both** `ai.use` and `pods.logs`: it sends log content
-to a model, so anyone who may use it could already read the logs. Enforced in
-code, not left to the built-in roles — a custom role can be built any way an
-operator likes.
+- **The cluster's refusal is the only refusal.** Culprit asks the apiserver
+  and reports what it answers. A 403 from Kubernetes (or a Teleport role that
+  trims a resource to an empty list) surfaces as a permission error — never
+  as "the cluster has no nodes".
+- **There is no role table, no permission catalog, no user assignment.**
+  `/permissions/*` and the `permissions` field on `/auth/status` are gone.
+  The one thing kept is `current_username`, which attributes local data
+  (favorites) to the logged-in identity and is not an authorization decision.
 
 Credentials are masked before the payload leaves the machine
 (`app/domain/services/log_redact.py`): known provider prefixes (`AKIA…`,
@@ -78,20 +65,6 @@ masking only in the UI would leave every other client unmasked. The count is
 reported back with the answer, and the streaming route also sends which
 lines changed, so the citation badges still resolve (the model quotes the
 masked text; the log panel only holds the original).
-
-| Endpoint (under `/api/v1`) | Needs |
-|---|---|
-| `GET /permissions/me` | any signed-in caller — the codes the UI should honour |
-| `GET /permissions/catalog` | any signed-in caller |
-| `GET`/`POST` `/permissions/roles`, `PUT`/`DELETE` `/permissions/roles/{id}` | `roles.manage` |
-| `GET /permissions/users`, `PUT /permissions/users/{username}` | `users.manage` |
-
-`GET /auth/status` also carries the caller's `permissions`, so the frontend
-needs one call on boot instead of two. The server enforces the same codes on
-the routes that already existed (`/clusters`, `/pods`, `/pods/{ns}/{name}/logs`,
-`/nodes`, `/services`, `/workloads`, `/ingresses`, `/pvcs`, `/hpas`, `/checks`, `/events`,
-`/favorites`, `/ai/*`); the frontend only uses them
-to hide what the caller cannot do.
 
 ## Services
 

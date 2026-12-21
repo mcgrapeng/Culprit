@@ -32,13 +32,12 @@ from app.application.dto import (
 )
 from app.infrastructure.auth import session as session_store
 from app.infrastructure.auth.plugins import active_plugin
-from app.application.use_cases.permissions import PermissionUseCases
 from app.infrastructure.auth.plugins.base import AuthError, Identity
 from app.infrastructure.cache.ttl_cache import invalidate_scope
 from app.infrastructure.config.settings import get_settings
 from app.infrastructure.k8s.client.pool import get_pool
 from app.infrastructure.logging import get_logger
-from app.interface.api.v1.dependencies import permission_uc, require_auth
+from app.interface.api.v1.dependencies import require_auth
 
 router = APIRouter(tags=["auth"])
 log = get_logger("api.auth")
@@ -157,10 +156,7 @@ def _resolve_session(request: Request):
 
 # ── GET /auth/status ──────────────────────────────────────────────────────
 @router.get("/auth/status", response_model=StatusOut)
-async def status(
-    request: Request,
-    uc: PermissionUseCases = Depends(permission_uc),
-) -> StatusOut:
+async def status(request: Request) -> StatusOut:
     s = get_settings()
     plugin = active_plugin()
     provider: ProviderInfoOut | None = None
@@ -177,35 +173,14 @@ async def status(
             ],
         )
     sess = _resolve_session(request)
-    # The permission list is only meaningful for a caller with an identity:
-    # an anonymous pre-login request has nobody to resolve.
-    #
-    # Open mode is the exception, and it is NOT an exception in the
-    # permissive direction: with no auth plugin configured, the permission
-    # guard treats every request as the shared `dev` identity (see
-    # `current_username`). Reporting an empty list here would say "you may do
-    # nothing" while the API grants everything — and any UI that started
-    # trusting this list would break exactly the self-hosted, no-auth
-    # deployment the product is built for.
-    #
-    # **`dev` 解析成的是 `user` 角色，不是 admin。** 它有 ai.manage 和
-    # pods.logs，没有 roles.manage / users.manage —— 见
-    # BUILTIN_ROLES。开放模式没有「谁能管理权限」这个问题，所以这个差别
-    # 是有意的；但把它写成 admin 会让人以为开放模式下的 dev 能改角色。
-    permissions: list[str] = []
-    if sess is not None:
-        effective = await uc.effective_permissions(sess.identity.username)
-        permissions = list(effective.permissions)
-    elif plugin is None:
-        effective = await uc.effective_permissions(session_store.DEV_TOKEN)
-        permissions = list(effective.permissions)
+    # Culprit 是自托管单用户：没有“这个人能做什么”的权限清单可报。
+    # 他能从集群读到什么，由集群自己的 RBAC / Teleport 角色决定。
     return StatusOut(
         configured=plugin is not None,
         provider=provider,
         auth_required=bool(plugin is not None or s.api_token),
         client_session=sess is not None,
         session=SessionInfoOut(username=sess.identity.username) if sess is not None else None,
-        permissions=permissions,
     )
 
 

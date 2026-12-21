@@ -15,13 +15,6 @@ from app.main import create_app
 URL = "/api/v1/pods/default/web-1/evidence"
 
 
-def _perms(*codes: str):
-    from app.application.use_cases.permissions import EffectivePermissions
-
-    return EffectivePermissions(
-        username="dev", roles=("user",), permissions=tuple(codes))
-
-
 def _pod(**kw) -> Pod:
     base = dict(
         name="web-1", namespace="default", phase="Running", node="n1",
@@ -199,45 +192,6 @@ def test_a_get_with_query_answer_is_not_accepted(client):
     assert client.get(URL).status_code in (404, 405)
 
 
-def test_the_export_needs_evidence_export_permission(client, monkeypatch):
-    """没有 evidence.export 的被拒。"""
-    from app.interface.api.v1 import dependencies as deps
-
-    async def only_pods_read(_request, _uc):
-        return _perms("pods.read")
-
-    monkeypatch.setattr(deps, "effective_permissions_for",
-                        only_pods_read)
-    r = client.post(URL)
-    assert r.status_code == 403, r.text
-
-
-def test_without_pods_logs_the_log_section_is_absent_but_declared(client, monkeypatch):
-    """持 evidence.export 但不持 pods.logs：日志那一节写明没权限，不说「没日志」。"""
-    from app.interface.api.v1 import dependencies as deps
-
-    async def export_only(_request, _uc):
-        return _perms("evidence.export", "pods.read", "events.read")
-
-    # 路由模块自己 import 了 effective_permissions_for，所以要同时打它。
-    from app.interface.api.v1.routes import evidence as ev
-
-    monkeypatch.setattr(deps, "effective_permissions_for", export_only)
-    monkeypatch.setattr(ev, "effective_permissions_for", export_only)
-    c = _client(pod=_pod(), logs=[_entry("should-not-appear")])
-    body = c.post(URL).text
-    assert "should-not-appear" not in body
-    assert "没有 pods.logs 权限" in body
-
-
-def test_the_log_section_is_present_with_pods_logs(client, monkeypatch):
-    from app.interface.api.v1 import dependencies as deps
-
-    async def all_read(_request, _uc):
-        return _perms("evidence.export", "pods.logs", "pods.read")
-
-    from app.interface.api.v1.routes import evidence as ev
-
-    monkeypatch.setattr(deps, "effective_permissions_for", all_read)
-    monkeypatch.setattr(ev, "effective_permissions_for", all_read)
+def test_the_log_section_is_present(client):
+    """自托管单用户：日志总是尝试带上 —— 读不到是集群的事。"""
     assert "hello world" in client.post(URL).text

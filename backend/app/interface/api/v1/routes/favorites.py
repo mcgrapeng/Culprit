@@ -8,7 +8,6 @@ from app.application.use_cases.favorites import FavoriteUseCases
 from app.interface.api.v1.dependencies import (
     current_username,
     favorite_uc,
-    require_permission,
 )
 
 router = APIRouter(tags=["favorites"])
@@ -17,7 +16,6 @@ router = APIRouter(tags=["favorites"])
 @router.get(
     "/favorites",
     response_model=list[FavoriteOut],
-    dependencies=[Depends(require_permission("favorites.read"))],
 )
 async def list_favs(request: Request, uc: FavoriteUseCases = Depends(favorite_uc)):
     return await uc.list(current_username(request))
@@ -27,7 +25,6 @@ async def list_favs(request: Request, uc: FavoriteUseCases = Depends(favorite_uc
     "/favorites",
     response_model=FavoriteOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_permission("favorites.write"))],
 )
 async def add_fav(
     payload: FavoriteCreate,
@@ -43,7 +40,6 @@ async def add_fav(
 @router.delete(
     "/favorites/{fav_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_permission("favorites.write"))],
 )
 async def remove_fav(
     request: Request,

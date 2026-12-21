@@ -172,23 +172,6 @@ def test_the_route_declares_context_not_cluster():
     assert "cluster" not in params
 
 
-def test_the_route_is_guarded_by_checks_read():
-    src = (Path(__file__).resolve().parents[2]
-           / "app" / "interface" / "api" / "v1" / "routes" / "checks.py").read_text()
-    assert 'require_permission("checks.read")' in src
-
-
-def test_checks_read_is_in_the_catalogue_and_in_viewer():
-    from app.domain.value_objects.permissions import (
-        PERMISSION_CODES,
-        ROLE_VIEWER,
-        builtin_permissions,
-    )
-
-    assert "checks.read" in PERMISSION_CODES
-    assert "checks.read" in builtin_permissions(ROLE_VIEWER)
-
-
 def test_sorting_by_severity_puts_errors_first(client):
     body = client.get("/api/v1/checks?sort=severity&dir=asc").json()
     order = {"error": 0, "warning": 1, "info": 2}

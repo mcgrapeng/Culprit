@@ -95,7 +95,6 @@ def container(image, tmp_path_factory):
         "-p", "18099:8002",
         "-e", "API_TOKEN=deploytesttoken",
         "-e", "AUTH_PROVIDER=token",
-        "-e", "ADMIN_USERS=admin",
         image,
     ])
     if r.returncode != 0:
