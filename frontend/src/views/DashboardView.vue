@@ -16,7 +16,8 @@ import PodStatusPill from '@/components/pod/PodStatusPill.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import NumberFlow from '@number-flow/vue'
-import { motion } from 'motion-v'
+import { motion, useReducedMotion } from 'motion-v'
+import { GlassCard } from '@thegw/liquidglass-vue'
 import { useLiftMotion } from '@/composables/useLiftMotion'
 import { useChangePulse } from '@/composables/useChangePulse'
 import { cn, formatNumber } from '@/lib/utils'
@@ -27,11 +28,15 @@ import PhaseBar, { type PhaseSlice } from '@/components/common/PhaseBar.vue'
 import RestartList from '@/components/common/RestartList.vue'
 import type { DashboardOut } from '@/api/types'
 import LoadingState from '@/components/common/LoadingState.vue'
+import GlassAmbient from '@/components/common/GlassAmbient.vue'
+import { culpritGlassOptics } from '@/lib/glassOptics'
 import ErrorState from '@/components/common/ErrorState.vue'
 import dayjs from '@/utils/dayjs'
 import { useI18n } from 'vue-i18n'
 
 const { t, locale } = useI18n()
+const reduceMotion = useReducedMotion()
+const glassLive = computed(() => !reduceMotion.value)
 
 // ponytail: 相对时间格式化之前在这个文件里另写了一份（和 Events / PodDetail
 // 重复三遍）。现在统一走 useRelativeTime。
@@ -649,9 +654,17 @@ const recentActivity = computed(() => {
     <motion.section
       :while-hover="liftHover"
       :transition="liftTransition"
-      class="mb-4 rounded-card border border-border bg-card overflow-hidden transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md"
+      class="relative mb-4 rounded-card overflow-hidden"
       :class="staleScope && 'stale-dim'"
     >
+      <GlassAmbient variant="dashboard" />
+      <GlassCard
+        :live="glassLive"
+        :blur="4"
+        :tint="0.5"
+        :optics="culpritGlassOptics"
+        class="dashboard-glass-card relative z-10 rounded-card"
+      >
       <!--
         ponytail: 「问 AI」入口。
 
@@ -767,6 +780,7 @@ const recentActivity = computed(() => {
           </div>
         </div>
       </div>
+      </GlassCard>
     </motion.section>
 
     <!--
@@ -858,7 +872,7 @@ const recentActivity = computed(() => {
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6 items-start">
       <!-- Recent activity -->
       <motion.div :while-hover="liftHover" :transition="liftTransition" class="rounded-card">
-        <Card class="p-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
+        <Card variant="glass" class="p-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
         <CardContent class="p-4">
           <h2 class="text-base font-semibold mb-3 flex items-center gap-2">
             <Activity :size="16" :stroke-width="1.75" />
@@ -946,7 +960,7 @@ const recentActivity = computed(() => {
 
       <!-- Top noisy (1/3 width on lg) -->
       <motion.div :while-hover="liftHover" :transition="liftTransition" class="rounded-card">
-        <Card class="p-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
+        <Card variant="glass" class="p-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
         <CardContent class="p-4">
           <h2 class="text-base font-semibold mb-3 flex items-center gap-2">
             <AlertTriangle :size="16" :stroke-width="1.75" />

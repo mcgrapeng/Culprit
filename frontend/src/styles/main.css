@@ -1106,6 +1106,329 @@
   to { opacity: 1; }
 }
 
+/* ── Liquid Glass surfaces ─────────────────────────────────────────────── */
+.glass-ambient {
+  --glass-accent-violet: 262 88% 68%;
+  --glass-accent-cyan: 190 92% 56%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.glass-ambient__blob {
+  position: absolute;
+  display: block;
+  border-radius: 9999px;
+  opacity: 0.86;
+  will-change: transform;
+  animation: glass-ambient-drift 26s var(--ease) infinite alternate;
+}
+.glass-ribbon {
+  position: absolute;
+  display: block;
+  border-radius: 9999px;
+  opacity: 0.78;
+  will-change: transform;
+  background: linear-gradient(
+    90deg,
+    hsl(var(--glass-accent-cyan)),
+    hsl(var(--glass-accent-violet)) 24%,
+    hsl(var(--info)) 46%,
+    hsl(var(--success)) 68%,
+    hsl(var(--warning))
+  );
+  animation: glass-ribbon-drift 24s var(--ease) infinite alternate;
+}
+.glass-ribbon--one {
+  width: 74%;
+  height: 52px;
+  left: -4%;
+  top: 34%;
+}
+.glass-ribbon--two {
+  width: 62%;
+  height: 36px;
+  left: 16%;
+  top: 55%;
+  opacity: 0.55;
+  background: linear-gradient(
+    90deg,
+    hsl(var(--warning)),
+    hsl(var(--error)),
+    hsl(var(--glass-accent-violet)),
+    hsl(var(--glass-accent-cyan))
+  );
+  animation-duration: 31s;
+  animation-delay: -8s;
+  animation-direction: alternate-reverse;
+}
+.glass-ambient__blob--info {
+  width: 46%;
+  aspect-ratio: 1;
+  left: 6%;
+  top: -8%;
+  background: radial-gradient(circle at 50% 50%, hsl(var(--info) / 0.72), hsl(var(--info) / 0.22) 42%, transparent 70%);
+  animation-delay: -6s;
+}
+.glass-ambient__blob--success {
+  width: 40%;
+  aspect-ratio: 1;
+  right: 8%;
+  bottom: -12%;
+  background: radial-gradient(circle at 50% 50%, hsl(var(--success) / 0.65), hsl(var(--success) / 0.18) 45%, transparent 70%);
+  animation-duration: 31s;
+  animation-delay: -12s;
+}
+.glass-ambient__blob--warm {
+  width: 34%;
+  aspect-ratio: 1;
+  left: 28%;
+  bottom: -12%;
+  background: radial-gradient(circle at 50% 50%, hsl(var(--warning) / 0.68), hsl(var(--warning) / 0.18) 45%, transparent 70%);
+  animation-duration: 34s;
+  animation-delay: -19s;
+}
+.glass-ambient--login .glass-ambient__blob--info {
+  width: 42%;
+  left: 24%;
+  top: 16%;
+}
+.glass-ambient--login .glass-ambient__blob--success {
+  width: 36%;
+  right: 17%;
+  bottom: 8%;
+}
+.glass-ambient--login .glass-ambient__blob--warm {
+  width: 30%;
+  left: 14%;
+  bottom: 16%;
+}
+.glass-ambient--dashboard .glass-ambient__blob--info {
+  width: 30%;
+  height: 170%;
+  aspect-ratio: auto;
+  left: 2%;
+  top: -35%;
+}
+.glass-ambient--dashboard .glass-ambient__blob--success {
+  width: 28%;
+  height: 170%;
+  aspect-ratio: auto;
+  right: 12%;
+  bottom: auto;
+  top: -50%;
+}
+.glass-ambient--dashboard .glass-ambient__blob--warm {
+  width: 24%;
+  height: 150%;
+  aspect-ratio: auto;
+  left: 42%;
+  bottom: -70%;
+}
+.glass-ambient--dashboard .glass-ribbon--one {
+  width: 56%;
+  height: 38px;
+  left: 4%;
+  top: 30%;
+  animation-duration: 28s;
+}
+.glass-ambient--dashboard .glass-ribbon--two {
+  width: 46%;
+  height: 26px;
+  left: 24%;
+  top: 58%;
+  animation-duration: 35s;
+}
+:root:not(.dark) .glass-ambient__blob {
+  opacity: 0.62;
+}
+:root:not(.dark) .glass-ribbon {
+  opacity: 0.55;
+}
+@keyframes glass-ambient-drift {
+  from {
+    transform: translate3d(-4%, -3%, 0) scale(0.96);
+  }
+  to {
+    transform: translate3d(8%, 6%, 0) scale(1.08);
+  }
+}
+@keyframes glass-ribbon-drift {
+  from {
+    transform: translate3d(-10%, 0, 0) rotate(-7deg);
+  }
+  to {
+    transform: translate3d(12%, 0, 0) rotate(-7deg);
+  }
+}
+.login-glass-card,
+.dashboard-glass-card {
+  overflow: hidden;
+  border: 1px solid hsl(var(--foreground) / 0.16);
+  background: hsl(var(--background) / 0.58);
+  color: hsl(var(--foreground));
+  -webkit-backdrop-filter: blur(12px) saturate(1.5);
+  backdrop-filter: blur(12px) saturate(1.5);
+}
+.login-mode-badge {
+  --glass-accent-violet: 262 88% 68%;
+  background-color: hsl(var(--success));
+  color: hsl(var(--success-foreground));
+}
+.login-mode-badge--auth {
+  background-color: hsl(var(--info));
+  color: hsl(var(--info-foreground));
+}
+.glass-panel {
+  --glass-accent-violet: 262 88% 68%;
+  background:
+    radial-gradient(120% 80% at 100% 0%, hsl(var(--info) / 0.14), transparent 62%),
+    radial-gradient(100% 70% at 0% 100%, hsl(var(--success) / 0.10), transparent 65%),
+    hsl(var(--background) / 0.94);
+  -webkit-backdrop-filter: blur(24px) saturate(1.15);
+  backdrop-filter: blur(24px) saturate(1.15);
+}
+.glass-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 1;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    hsl(var(--info) / 0.85),
+    hsl(var(--glass-accent-violet) / 0.8),
+    transparent
+  );
+  background-size: 200% 100%;
+  animation: glass-panel-beam 7s linear infinite;
+}
+@keyframes glass-panel-beam {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+/* ── Shell glass chrome ─────────────────────────────────────────────────── */
+.shell-glass-header,
+.shell-glass-sidebar,
+.shell-glass-drawer,
+.glass-card {
+  --glass-accent-violet: 262 88% 68%;
+  --glass-accent-cyan: 190 92% 56%;
+}
+.glass-ambient--shell {
+  z-index: 0;
+  opacity: 0.78;
+}
+.glass-ambient--shell .glass-ambient__blob--info {
+  width: 40%;
+  aspect-ratio: 1;
+  left: -9%;
+  top: -30%;
+  background: radial-gradient(circle at 50% 50%, hsl(var(--glass-accent-cyan) / 0.72), hsl(var(--info) / 0.3) 38%, transparent 70%);
+  animation-duration: 30s;
+}
+.glass-ambient--shell .glass-ambient__blob--success {
+  width: 34%;
+  aspect-ratio: 1;
+  right: -8%;
+  top: -20%;
+  bottom: auto;
+  background: radial-gradient(circle at 50% 50%, hsl(var(--glass-accent-violet) / 0.62), hsl(var(--success) / 0.26) 40%, transparent 70%);
+  animation-duration: 36s;
+}
+.glass-ambient--shell .glass-ambient__blob--warm {
+  width: 36%;
+  aspect-ratio: 1;
+  left: 42%;
+  bottom: -42%;
+  background: radial-gradient(circle at 50% 50%, hsl(var(--success) / 0.34), hsl(var(--warning) / 0.2) 42%, transparent 70%);
+  animation-duration: 40s;
+}
+.glass-ambient--shell .glass-ribbon--one {
+  width: 38%;
+  height: 14px;
+  left: 12%;
+  top: 1.2%;
+  opacity: 0.6;
+  animation-duration: 32s;
+}
+.glass-ambient--shell .glass-ribbon--two {
+  width: 22%;
+  height: 10px;
+  left: 68%;
+  top: 2.2%;
+  opacity: 0.45;
+  animation-duration: 39s;
+}
+:root:not(.dark) .glass-ambient--shell {
+  opacity: 0.48;
+}
+
+.shell-glass-header {
+  background:
+    linear-gradient(180deg, hsl(var(--background) / 0.8), hsl(var(--background) / 0.58)),
+    radial-gradient(80% 180% at 12% 0%, hsl(var(--glass-accent-cyan) / 0.2), transparent 62%),
+    radial-gradient(70% 160% at 88% 0%, hsl(var(--glass-accent-violet) / 0.18), transparent 65%);
+  border-color: hsl(var(--foreground) / 0.12);
+  -webkit-backdrop-filter: blur(20px) saturate(1.55);
+  backdrop-filter: blur(20px) saturate(1.55);
+  box-shadow: inset 0 1px 0 hsl(var(--foreground) / 0.08), 0 12px 32px -28px hsl(var(--background));
+}
+.shell-glass-sidebar {
+  background:
+    linear-gradient(180deg, hsl(var(--sidebar-background) / 0.78), hsl(var(--sidebar-background) / 0.6)),
+    radial-gradient(120% 38% at 0% 0%, hsl(var(--glass-accent-cyan) / 0.24), transparent 62%),
+    radial-gradient(110% 30% at 100% 100%, hsl(var(--glass-accent-violet) / 0.18), transparent 65%);
+  border-right: 1px solid hsl(var(--foreground) / 0.1);
+  -webkit-backdrop-filter: blur(22px) saturate(1.55);
+  backdrop-filter: blur(22px) saturate(1.55);
+  box-shadow: inset -1px 0 0 hsl(var(--foreground) / 0.06), 20px 0 48px -36px hsl(var(--info) / 0.5);
+}
+.shell-glass-sidebar.rail-open {
+  border-right-color: hsl(var(--foreground) / 0.16);
+  box-shadow: inset -1px 0 0 hsl(var(--foreground) / 0.08), 28px 0 56px -28px rgba(0, 0, 0, 0.45);
+}
+.shell-glass-drawer {
+  background:
+    radial-gradient(120% 50% at 0% 0%, hsl(var(--info) / 0.18), transparent 58%),
+    radial-gradient(90% 40% at 100% 100%, hsl(var(--glass-accent-violet) / 0.14), transparent 62%),
+    hsl(var(--background) / 0.84);
+  -webkit-backdrop-filter: blur(26px) saturate(1.5);
+  backdrop-filter: blur(26px) saturate(1.5);
+  border-right-color: hsl(var(--foreground) / 0.14);
+}
+.glass-card {
+  background:
+    linear-gradient(155deg, hsl(var(--card) / 0.86), hsl(var(--card) / 0.72)),
+    radial-gradient(120% 80% at 100% 0%, hsl(var(--info) / 0.1), transparent 60%),
+    radial-gradient(100% 70% at 0% 100%, hsl(var(--success) / 0.08), transparent 65%);
+  border-color: hsl(var(--foreground) / 0.14);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+  backdrop-filter: blur(18px) saturate(1.35);
+  box-shadow: inset 0 1px 0 hsl(var(--foreground) / 0.08);
+}
+.sidebar-active-pill {
+  background:
+    linear-gradient(135deg, hsl(var(--foreground) / 0.12), hsl(var(--glass-accent-cyan) / 0.1)),
+    hsl(var(--sidebar-accent) / 0.72);
+  border: 1px solid hsl(var(--foreground) / 0.1);
+  box-shadow: inset 0 1px 0 hsl(var(--foreground) / 0.1);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .shell-glass-header {
+    background: hsl(var(--background) / 0.97);
+  }
+  .shell-glass-sidebar,
+  .shell-glass-drawer {
+    background: hsl(var(--sidebar-background));
+  }
+  .glass-card {
+    background: hsl(var(--card));
+  }
+}
+
 /* Reduced motion */
 /*
  * 减少动态效果 —— **更少、更温和，不是零**。
@@ -1178,6 +1501,13 @@
   }
   .login-card-in {
     animation: login-card-fade 300ms var(--ease);
+  }
+  .glass-ambient__blob,
+  .glass-ribbon {
+    animation: none;
+  }
+  .glass-panel::before {
+    animation: none;
   }
 }
 

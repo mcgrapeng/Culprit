@@ -70,7 +70,7 @@ async function confirmLogout() {
       <h2 id="settings-config-heading" class="text-base font-semibold text-muted-foreground tracking-wide mb-3">
         {{ t('settings.configHeading') }}
       </h2>
-      <Card class="p-0">
+      <Card variant="glass" class="p-0">
         <CardContent class="p-0">
           <router-link
             v-for="(item, idx) in settingsItems"
@@ -102,7 +102,7 @@ async function confirmLogout() {
       <h2 id="settings-context-heading" class="text-base font-semibold text-muted-foreground tracking-wide mb-3">
         {{ t('settings.contextHeading') }}
       </h2>
-      <Card class="p-0">
+      <Card variant="glass" class="p-0">
         <CardContent class="p-4 space-y-3">
           <div class="flex items-start gap-3">
             <Server :size="16" :stroke-width="1.75" class="text-muted-foreground mt-0.5 shrink-0" aria-hidden="true" />
@@ -137,7 +137,7 @@ async function confirmLogout() {
       <h2 id="settings-account-heading" class="text-base font-semibold text-muted-foreground tracking-wide mb-3">
         {{ t('settings.accountHeading') }}
       </h2>
-      <Card class="p-0">
+      <Card variant="glass" class="p-0">
         <CardContent class="p-0">
           <button
             type="button"
@@ -163,7 +163,7 @@ async function confirmLogout() {
       <h2 id="settings-about-heading" class="text-base font-semibold text-muted-foreground tracking-wide mb-3">
         {{ t('settings.aboutHeading') }}
       </h2>
-      <Card class="p-0">
+      <Card variant="glass" class="p-0">
         <CardContent class="p-0">
           <div
             v-for="(item, idx) in aboutItems"

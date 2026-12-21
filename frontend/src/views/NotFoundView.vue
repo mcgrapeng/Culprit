@@ -19,7 +19,7 @@ function goHome() {
   <div class="space-y-5">
     <PageHeader :title="t('notFound.title')" />
 
-    <Card class="p-0">
+    <Card variant="glass" class="p-0">
       <EmptyState :title="t('notFound.description')">
         <template #icon>
           <Compass :size="32" class="text-muted-foreground" :stroke-width="1.5" />

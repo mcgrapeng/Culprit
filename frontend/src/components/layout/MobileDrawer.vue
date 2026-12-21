@@ -30,7 +30,7 @@ function onOpenChange(open: boolean) {
   <Sheet :open="open" @update:open="onOpenChange">
     <SheetContent
       side="left"
-      class="w-[280px] p-0 sm:max-w-[280px]"
+      class="shell-glass-drawer w-[280px] p-0 sm:max-w-[280px]"
     >
       <SheetHeader class="sr-only">
         <SheetTitle>{{ t('nav.drawerTitle') }}</SheetTitle>
