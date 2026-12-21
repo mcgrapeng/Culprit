@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import asyncio
 import os
-import pty
+try:
+    import pty
+except ImportError:  # pragma: no cover - Windows Python has no stdlib pty
+    pty = None  # type: ignore[assignment]
 import re
 import shutil
 from pathlib import Path
@@ -167,6 +170,11 @@ async def _run_with_pty(cmd: list[str], lines: list[bytes], *,
 
     Returns (rc, stdout, stderr).
     """
+    if pty is None:
+        raise AuthError(
+            "teleport_unsupported_platform",
+            "Teleport interactive PTY login is not supported on this platform (stdlib 'pty' module unavailable)",
+        )
     master_fd, slave_fd = pty.openpty()
     full_env = os.environ.copy()
     if env:
