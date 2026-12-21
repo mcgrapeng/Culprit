@@ -2,11 +2,34 @@ export default {
   login: {
     username: '用户名',
     usernamePlaceholder: '用户名',
-    bearerOnly: '此部署仅接受 API 令牌，请通过脚本或 CLI 以 Authorization 请求头发送，此处无需输入。',
+    bearerOnly: '此部署设置了 API_TOKEN，但没有启用浏览器登录插件（AUTH_PROVIDER 为空）：脚本或 CLI 请发送 Authorization: Bearer <API_TOKEN>；要允许浏览器登录，请在服务端 .env 设置 AUTH_PROVIDER=token 并重启。',
     openHint: '此部署未启用登录，无需凭据即可进入。',
+    openDeployNote: '当前是开放模式：进入后使用运行 Culprit 的服务器上的 kubeconfig（KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config）。要启用登录，请在服务端 .env 设置 AUTH_PROVIDER 与对应凭据后重启。',
     openEnter: '直接进入',
     modeOpen: '开放',
     modeAuth: '鉴权',
+    providerHint: {
+      token: '共享令牌模式：用户名（代表你，用于角色与收藏夹）可任意填写，访问令牌填服务端 .env 里的 API_TOKEN。',
+      credentials: '自带凭据模式：API Server 必须能从运行 Culprit 的服务器访问；凭据至少需要集群的 view 权限。',
+      teleport: 'Teleport 接入：Teleport 本身也是堡垒机，这里走它的 tsh 协议，用 Teleport 账号登录，由代理下发每会话的集群凭证与集群列表。',
+      ssh_tunnel: 'SSH 跳板机模式：由运行 Culprit 的服务器用 SSH 连接任意标准 SSH 跳板机（JumpServer 直连账号、云堡垒机、普通 sshd 等）并做端口转发；跳板机必须允许非交互 SSH 登录与 TCP 转发。',
+    },
+    guideOpen: '登录方式说明',
+    guideTitle: '登录方式说明',
+    guideIntro: 'Culprit 的登录方式由服务端 .env 的 AUTH_PROVIDER 决定。登录页会按当前部署显示对应表单；下面是每种方式的适用场景、服务端配置、集群需要提供的信息，以及登录时填写的内容。',
+    guideOpenTitle: '开放模式（不登录）',
+    guideOpenBody: '部署：AUTH_PROVIDER 与 API_TOKEN 都留空。适合本机或可信内网。\n集群：提供一份服务端可读的 kubeconfig（KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config）。\n登录：无需填写，直接进入；启动日志会提示 API 未鉴权。',
+    guideTokenTitle: '共享令牌（AUTH_PROVIDER=token）',
+    guideTokenBody: '部署：设置 AUTH_PROVIDER=token、API_TOKEN，并配置服务端 kubeconfig。\n集群：提供一份只读 kubeconfig（建议 view 角色的 ServiceAccount），并确保 Culprit 服务器能访问 API Server。\n登录：用户名（任意，代表你）+ API_TOKEN；若能看到多个 context 会再选择集群。',
+    guideCredentialsTitle: '自带凭据（AUTH_PROVIDER=credentials）',
+    guideCredentialsBody: '部署：设置 AUTH_PROVIDER=credentials。\n集群：API Server 能从 Culprit 服务器访问；提供以下任意一种凭据（至少 view 权限）：完整 kubeconfig；或 API Server + Bearer Token；或 API Server + 账号密码。\n登录：粘贴 kubeconfig 或填写地址与凭据；自签证书可勾选跳过 TLS 校验；exec 凭据插件需装在运行 Culprit 的机器上。',
+    guideTeleportTitle: 'Teleport 接入（AUTH_PROVIDER=teleport）',
+    guideTeleportBody: 'Teleport 本身也是堡垒机，但走的是它自己的 tsh / Kubernetes Access 协议，不是通用 SSH 隧道。\n部署：安装 tsh，设置 AUTH_PROVIDER=teleport、TELEPORT_PROXY（多集群代理还需 TELEPORT_CLUSTER，必要时设 TELEPORT_AUTH）。\n集群：Teleport 代理需从 Culprit 服务器可达，账号需拥有目标 Kubernetes 集群的访问权限。\n登录：Teleport 用户名、密码，以及启用 MFA 时的一次性码。',
+    guideSshTitle: 'SSH 跳板机 / 隧道（AUTH_PROVIDER=ssh_tunnel）',
+    guideSshBody: '部署：设置 AUTH_PROVIDER=ssh_tunnel。只做标准 SSH 登录 + 本地端口转发，不处理交互式菜单或 OTP。\n集群与网络：Culprit 服务器能 SSH 到跳板机，跳板机允许 TCP 转发且能访问目标 API Server；准备跳板机地址/端口、SSH 用户名、私钥或密码、known_hosts 指纹、目标 API Server 地址与 Bearer Token。\nJumpServer：没有独立插件，归在这里；需配置可直连的 SSH 资产/账号并允许端口转发。若强制交互选资产、MFA/OTP、审批或禁用转发，需自定义插件。\n登录：按表单填写；拿不到 known_hosts 行时才勾选跳过主机密钥校验。',
+    guideCustomTitle: '自定义插件（AUTH_PROVIDER=<插件 id>）',
+    guideCustomBody: '部署：实现 AuthPlugin 并以 entry point 或内置目录注册（示例见 backend/examples/auth_plugin_example.py）。\n登录：登录页按插件声明的字段渲染，没有内置翻译的字段会回退到插件提供的 label。',
+    guideFooter: '新机器部署清单、验证命令与排查对照见仓库 LOGIN.md。',
     clustersUnavailable: '无法列出你可访问的集群。',
     clustersUnavailableHint: '此时继续会看到服务端自己的集群，而不是你的，所以 Culprit 停在了这一步。这通常是临时故障 —— 可以重试，或退出后重新登录。',
     retryClusters: '重试',
@@ -1045,6 +1068,13 @@ export default {
     denoisedNotice: '已折叠 {count} 行重复日志',
     answerCopy: '复制',
     answerCopied: '已复制',
+    // 读者自己往上滚了之后，跟随断开了 —— 内容继续长但不再抢他的位置。
+    // 这个按钮是回到正在写的那一段的出口。
+    //
+    // 不用「N 条新」那套：那边的尾部是**新日志到达**（另一批数据），这边
+    // 的尾部是同一段流的增量 —— 内容一直在屏上，读者知道还有多少，只是
+    // 位置被拉上去了。所以这里只说「最新」，不说数量。
+    jumpToLatest: '跳到最新',
     // 还回来的上一条答案旁边那个出口。误触 Esc 之后答案还在，但读者需要
     // 一个能主动丢掉它的动作 —— 否则他就被锁在上一条里了。
     newQuestion: '新问题',
