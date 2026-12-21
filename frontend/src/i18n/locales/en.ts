@@ -335,7 +335,7 @@ export default {
     // permission problem for a fact about the cluster.
     permissionTitle: 'Not allowed to view nodes',
     permissionDescription:
-      'Your current identity cannot read the node list. This does not mean the cluster has no nodes — pods are running on nodes that the access control has filtered out. Ask an admin to add read access to nodes for your role.',
+      'The cluster refused this read. This does not mean the cluster has no nodes — pods are running on nodes the access control has filtered out. The limit is on the cluster side (kubeconfig credentials or Teleport role); Culprit adds no gate of its own.',
     permissionHint: 'Node details are still available from the pod detail page',
   },
   // Message-sentence explanations for events. lib/eventExplain.ts lists which
@@ -431,8 +431,8 @@ export default {
     emptyFilteredTitle: 'No services match',
     emptyFilteredDescription: '0 rows under the current filter, {total} services in scope.',
     permissionTitle: 'No permission to view services',
-    permissionDescription: 'This account lacks the services.read permission.',
-    permissionHint: 'Ask an admin to grant services.read in a role.',
+    permissionDescription: 'The cluster refused this read — the limit is on its side.',
+    permissionHint: 'What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate.',
   },
   workloads: {
     subtitle: '{total} {kind}',
@@ -482,8 +482,8 @@ export default {
     emptyFilteredTitle: 'No {kind} match',
     emptyFilteredDescription: '0 rows under the current filter, {total} {kind} in scope.',
     permissionTitle: 'No permission to view workloads',
-    permissionDescription: 'This account lacks the workloads.read permission.',
-    permissionHint: 'Ask an admin to grant workloads.read in a role.',
+    permissionDescription: 'The cluster refused this read — the limit is on its side.',
+    permissionHint: 'What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate.',
   },
   aggregatedLogs: {
     title: '{name} · Aggregated logs',
@@ -502,8 +502,8 @@ export default {
     emptyTitle: 'No logs',
     emptyDescription: 'None of this workload\'s Pods has any readable log lines.',
     permissionTitle: 'No permission to read logs',
-    permissionDescription: 'This account lacks the pods.logs permission.',
-    permissionHint: 'Ask an admin to grant pods.logs in a role.',
+    permissionDescription: 'The cluster refused this read — the limit is on its side.',
+    permissionHint: 'What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate.',
     needsTargetTitle: 'No workload selected',
     needsTarget: 'This page aggregates one workload\'s logs. Pick it from the workloads list — or follow a link from a workload.',
   },
@@ -529,8 +529,8 @@ export default {
     emptyTitle: 'Nothing changed',
     emptyDescription: 'No recent events, rollouts or container starts in this cluster and namespace.',
     permissionTitle: 'No permission to read the timeline',
-    permissionDescription: 'This account lacks the timeline.read permission.',
-    permissionHint: 'Ask an admin to grant timeline.read in a role.',
+    permissionDescription: 'The cluster refused this read — the limit is on its side.',
+    permissionHint: 'What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate.',
   },
   checks: {
     subtitle: '{scope} objects checked · {total} findings',
@@ -574,8 +574,8 @@ export default {
     emptyFilteredTitle: 'Nothing matches',
     emptyFilteredDescription: '0 rows under the current filter, {total} in total.',
     permissionTitle: 'Not allowed to run the checks',
-    permissionDescription: 'This account lacks the checks.read permission.',
-    permissionHint: 'Ask an admin to grant checks.read in a role.',
+    permissionDescription: 'The cluster refused this read — the limit is on its side.',
+    permissionHint: 'What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate.',
     catalogueTitle: 'Rule catalogue ({n} rules)',
     rules: {
       'workload_no_readiness_probe': 'Container has no readinessProbe',
@@ -709,8 +709,8 @@ export default {
     emptyFilteredTitle: 'Nothing matches',
     emptyFilteredDescription: '0 rows under the current filter, {total} in scope.',
     permissionTitle: 'Not allowed to view this',
-    permissionDescription: 'This account lacks the matching read permission.',
-    permissionHint: 'Ask an admin to grant the permission code in a role.',
+    permissionDescription: 'The cluster refused this read — the limit is on its side.',
+    permissionHint: 'What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate.',
     issues: {
       no_load_balancer: 'No ingress address (no controller claimed it)',
       no_class: 'No IngressClass set',

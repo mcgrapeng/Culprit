@@ -11,7 +11,7 @@ from app.application.use_cases.aggregate_logs import (
     MIN_TAIL,
     AggregateLogUseCases,
 )
-from app.interface.api.v1.dependencies import aggregate_log_uc, require_permission
+from app.interface.api.v1.dependencies import aggregate_log_uc
 from app.interface.api.v1.k8s_errors import k8s_call
 
 router = APIRouter(tags=["logs"])
@@ -20,7 +20,6 @@ router = APIRouter(tags=["logs"])
 @router.get(
     "/logs/aggregate",
     response_model=AggregatedLogsOut,
-    dependencies=[Depends(require_permission("pods.logs"))],
 )
 async def aggregate_logs(
     namespace: str = Query(..., min_length=1, max_length=253),

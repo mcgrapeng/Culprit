@@ -12,7 +12,7 @@ from app.application.use_cases.workloads import (
     KINDS,
     WorkloadUseCases,
 )
-from app.interface.api.v1.dependencies import require_permission, workload_uc
+from app.interface.api.v1.dependencies import workload_uc
 from app.interface.api.v1.k8s_errors import k8s_call
 
 router = APIRouter(tags=["workloads"])
@@ -34,7 +34,6 @@ class WorkloadKind(str, Enum):
 @router.get(
     "/workloads",
     response_model=WorkloadListOut,
-    dependencies=[Depends(require_permission("workloads.read"))],
 )
 async def list_workloads(
     context: str | None = Query(default=None),

@@ -122,11 +122,3 @@ def test_the_route_declares_context_not_cluster(client):
               .get("parameters", []) if p["in"] == "query"}
     assert "context" in params
     assert "cluster" not in params
-
-
-def test_the_route_is_guarded_by_workloads_read():
-    """权限门必须挂上 —— 与 services.read 同样的那道。"""
-    src = (__import__("pathlib").Path(__file__).resolve().parents[2]
-           / "app" / "interface" / "api" / "v1" / "routes" / "workloads.py")
-    text = src.read_text()
-    assert 'require_permission("workloads.read")' in text

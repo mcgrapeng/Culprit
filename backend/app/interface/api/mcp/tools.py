@@ -74,7 +74,6 @@ class McpToolbox:
 class Tool:
     name: str
     description: str
-    permission: str
     input_schema: dict[str, Any]
     handler: Callable[[McpToolbox, dict[str, Any]], Awaitable[dict[str, Any]]]
 
@@ -286,7 +285,6 @@ TOOLS: tuple[Tool, ...] = (
         "Cluster rollup: pod counts by phase, verdict buckets, warning events, "
         "nodes ready/total, namespaces count. Counters that could not be read "
         "are null, not zero.",
-        "pods.read",
         _schema({**_COMMON_PROPS, "namespace": {
             "type": "string", "description": "namespace name, or omit for the whole cluster",
         }}),
@@ -296,7 +294,6 @@ TOOLS: tuple[Tool, ...] = (
         "list_pods",
         "List pods with the backend's verdict (tone, issue, unreadable fields) "
         "and facet counts. Use status=error|warning|ok to filter by verdict.",
-        "pods.read",
         _schema({
             **_COMMON_PROPS, **_NS_STATUS,
             "label_selector": {"type": "string", "description": "k=v,k2=v2"},
@@ -309,7 +306,6 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "get_pod",
         "One pod by namespace and name, with its verdict and unreadable fields.",
-        "pods.read",
         _schema({
             "context": _COMMON_PROPS["context"],
             "namespace": _COMMON_PROPS["namespace"],
@@ -321,7 +317,6 @@ TOOLS: tuple[Tool, ...] = (
         "list_workloads",
         "List Deployment / StatefulSet / DaemonSet / ReplicaSet with replica "
         "counts and verdict. kind defaults to Deployment.",
-        "workloads.read",
         _schema({
             **_COMMON_PROPS, **_NS_STATUS,
             "kind": {
@@ -336,7 +331,6 @@ TOOLS: tuple[Tool, ...] = (
         "list_services",
         "List Services with endpoint counts and verdict (no_endpoints, "
         "endpoints_unreadable, ...).",
-        "services.read",
         _schema({**_COMMON_PROPS, **_NS_STATUS}),
         _list_services,
     ),
@@ -344,7 +338,6 @@ TOOLS: tuple[Tool, ...] = (
         "list_ingresses",
         "List Ingresses with ingress address, class, hosts and verdict "
         "(no_load_balancer, no_class, no_hosts).",
-        "ingresses.read",
         _schema({**_COMMON_PROPS, **_NS_STATUS}),
         _list_ingresses,
     ),
@@ -352,7 +345,6 @@ TOOLS: tuple[Tool, ...] = (
         "list_pvcs",
         "List PersistentVolumeClaims with phase and verdict (pending, lost, "
         "unknown_phase). An empty phase means unreadable, not Pending.",
-        "pvcs.read",
         _schema({**_COMMON_PROPS, **_NS_STATUS}),
         _list_pvcs,
     ),
@@ -360,7 +352,6 @@ TOOLS: tuple[Tool, ...] = (
         "list_hpas",
         "List HorizontalPodAutoscalers with replica counts and verdict "
         "(metrics_unavailable, at_max_replicas, ...).",
-        "hpas.read",
         _schema({**_COMMON_PROPS, **_NS_STATUS}),
         _list_hpas,
     ),
@@ -369,7 +360,6 @@ TOOLS: tuple[Tool, ...] = (
         "Run the deterministic checker library and return findings "
         "(severity, rule id, resource, message) plus the full rule catalogue "
         "and how many objects were checked.",
-        "checks.read",
         _schema({**_COMMON_PROPS, **_NS_STATUS}),
         _run_checks,
     ),
@@ -377,7 +367,6 @@ TOOLS: tuple[Tool, ...] = (
         "list_events",
         "List Kubernetes events, newest first, optionally filtered by "
         "involved object name.",
-        "events.read",
         _schema({
             **_COMMON_PROPS,
             "involved": {"type": "string", "description": "involved object name"},
@@ -389,14 +378,12 @@ TOOLS: tuple[Tool, ...] = (
         "list_nodes",
         "List cluster nodes with readiness, conditions, pressure flags and "
         "verdict. Unreadable dimensions are null.",
-        "nodes.read",
         _schema({"context": _COMMON_PROPS["context"]}),
         _list_nodes,
     ),
     Tool(
         "list_namespaces",
         "List namespaces.",
-        "namespaces.read",
         _schema({"context": _COMMON_PROPS["context"]}),
         _list_namespaces,
     ),
@@ -405,7 +392,6 @@ TOOLS: tuple[Tool, ...] = (
         "Read a pod's log lines (optionally a previous instance). Suspected "
         "credentials are masked server-side before the lines leave the "
         "backend; redacted_count reports how many.",
-        "pods.logs",
         _schema({
             "context": _COMMON_PROPS["context"],
             "namespace": _COMMON_PROPS["namespace"],

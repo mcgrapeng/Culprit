@@ -70,8 +70,6 @@ services:
       # Teleport 登录。
       AUTH_PROVIDER: ${AUTH_PROVIDER:-token}
       API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env — an open API would expose the cluster}
-      # 第一个管理员。第一个进场的 FDE 用这个账号。
-      ADMIN_USERS: ${ADMIN_USERS:-admin}
       # ── kubeconfig ──────────────────────────────────────────────
       KUBECONFIG_PATH: /app/kubeconfig
       # ── 反向代理 ────────────────────────────────────────────────

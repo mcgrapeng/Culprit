@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.application.dto.timeline import TimelineOut
 from app.application.use_cases.timeline import DEFAULT_LIMIT, MAX_LIMIT, TimelineUseCases
-from app.interface.api.v1.dependencies import require_permission, timeline_uc
+from app.interface.api.v1.dependencies import timeline_uc
 from app.interface.api.v1.k8s_errors import k8s_call
 
 router = APIRouter(tags=["timeline"])
@@ -14,7 +14,6 @@ router = APIRouter(tags=["timeline"])
 @router.get(
     "/timeline",
     response_model=TimelineOut,
-    dependencies=[Depends(require_permission("timeline.read"))],
 )
 async def what_changed(
     context: str | None = Query(default=None),

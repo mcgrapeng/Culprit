@@ -45,14 +45,6 @@ from app.application.dto.access import (
     PVCListOut,
     PVCOut,
 )
-from app.application.dto.permissions import (
-    MeOut,
-    PermissionOut,
-    RoleIn,
-    RoleOut,
-    UserAssignmentIn,
-    UserOut,
-)
 from app.application.dto.ai import (
     AIAnalyzeIn,
     AIAnalyzeOut,
@@ -92,12 +84,6 @@ __all__ = [
     "ProviderInfoOut",
     "SessionInfoOut",
     "StatusOut",
-    "MeOut",
-    "PermissionOut",
-    "RoleIn",
-    "RoleOut",
-    "UserAssignmentIn",
-    "UserOut",
     "TimelineFactOut",
     "TimelineOut",
     "AggregatedLineOut",

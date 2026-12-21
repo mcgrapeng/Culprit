@@ -9,7 +9,7 @@ from app.application.use_cases.access import (
     DEFAULT_SORT,
     AccessUseCases,
 )
-from app.interface.api.v1.dependencies import access_uc, require_permission
+from app.interface.api.v1.dependencies import access_uc
 from app.interface.api.v1.k8s_errors import k8s_call
 
 router = APIRouter(tags=["access"])
@@ -23,7 +23,6 @@ _STATUS_DESC = (
 @router.get(
     "/ingresses",
     response_model=IngressListOut,
-    dependencies=[Depends(require_permission("ingresses.read"))],
 )
 async def list_ingresses(
     context: str | None = Query(default=None),
@@ -51,7 +50,6 @@ async def list_ingresses(
 @router.get(
     "/pvcs",
     response_model=PVCListOut,
-    dependencies=[Depends(require_permission("pvcs.read"))],
 )
 async def list_pvcs(
     context: str | None = Query(default=None),
@@ -77,7 +75,6 @@ async def list_pvcs(
 @router.get(
     "/hpas",
     response_model=HPAListOut,
-    dependencies=[Depends(require_permission("hpas.read"))],
 )
 async def list_hpas(
     context: str | None = Query(default=None),

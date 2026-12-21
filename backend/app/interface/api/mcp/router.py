@@ -16,14 +16,16 @@ SPA 的 `/{full_path:path}` 回退碰不到它。
 两者都在请求里就能解析。为了一个可选的握手段而养一张会话表（还得管过期
 和清理）换不来任何东西，所以不发。
 
-## 鉴权与权限是同一个解析器
+## 鉴权是同一个解析器
 
-`current_session` / `effective_permissions_for` 与 HTTP 路由调用的是同两个
-函数。所以「谁能让 agent 读什么」与「谁能在界面上看什么」是同一份定义 ——
-不会出现界面不给看、MCP 却给读的旁门。
+`current_session` 与 HTTP 路由调用的是同一个函数。所以「谁能让 agent 读
+什么」与「谁能在界面上看什么」是同一份定义 —— 不会出现界面不给看、MCP
+却给读的旁门。
 
-未授权调用返回的是**工具执行错误**（`isError: true`）而不是空结果：模型要
-看得见「你没这个权限」，否则它会把「被挡住」当成「集群里没有」。
+权限本身不在 Culprit 里分档：它是个自托管单用户工具，读得到什么由集群
+自己的 RBAC / Teleport 角色决定。集群拒绝时得到的就是工具执行错误
+（`isError: true`）而不是空结果：模型要看得见「被挡住了」，否则它会
+把「被挡住」当成「集群里没有」。
 
 ## Origin 校验
 
@@ -50,7 +52,6 @@ from app.application.use_cases.logs import LogUseCases
 from app.application.use_cases.namespaces import NamespaceUseCases
 from app.application.use_cases.nodes import NodeUseCases
 from app.application.use_cases.pods import PodUseCases
-from app.application.use_cases.permissions import PermissionUseCases
 from app.application.use_cases.services import ServiceUseCases
 from app.application.use_cases.workloads import WorkloadUseCases
 from app.infrastructure.auth import session as session_store
@@ -61,12 +62,10 @@ from app.interface.api.v1.dependencies import (
     access_uc,
     checks_uc,
     dashboard_uc,
-    effective_permissions_for,
     event_uc,
     log_uc,
     namespace_uc,
     node_uc,
-    permission_uc,
     pod_uc,
     service_uc,
     workload_uc,
@@ -166,7 +165,6 @@ async def mcp_endpoint(
     namespaces: NamespaceUseCases = Depends(namespace_uc),
     logs: LogUseCases = Depends(log_uc),
     dashboard: DashboardUseCases = Depends(dashboard_uc),
-    permissions: PermissionUseCases = Depends(permission_uc),
 ):
     if not _origin_allowed(request):
         return _jsonrpc(
@@ -244,13 +242,6 @@ async def mcp_endpoint(
             return _jsonrpc(protocol.error_response(
                 msg_id, protocol.INVALID_PARAMS, f"unknown tool: {name}",
             ))
-
-        effective = await effective_permissions_for(request, permissions)
-        if not effective.allows(tool.permission):
-            return _jsonrpc(protocol.result_response(msg_id, protocol.tool_error(
-                "forbidden",
-                f"missing permission: {tool.permission}",
-            )))
 
         toolbox = _toolbox(
             pods, services, workloads, access, checks, events, nodes,

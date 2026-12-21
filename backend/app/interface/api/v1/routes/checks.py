@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 
 from app.application.dto.checks import ChecksOut
 from app.application.use_cases.checks import DEFAULT_DIR, ChecksUseCases
-from app.interface.api.v1.dependencies import checks_uc, require_permission
+from app.interface.api.v1.dependencies import checks_uc
 from app.interface.api.v1.k8s_errors import k8s_call
 
 router = APIRouter(tags=["checks"])
@@ -16,7 +16,6 @@ _STATUS_DESC = "all|error|warning|info，或一条具体的 rule_id（如 worklo
 @router.get(
     "/checks",
     response_model=ChecksOut,
-    dependencies=[Depends(require_permission("checks.read"))],
 )
 async def list_checks(
     context: str | None = Query(default=None),
