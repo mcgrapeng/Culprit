@@ -23,6 +23,7 @@
     "@animateicons/vue": "0.2.1",
     "@lucide/vue": "1.47.0",
     "@number-flow/vue": "0.5.2",
+    "@thegw/liquidglass-vue": "0.7.1",
     "@vueuse/core": "11.3.0",
     "axios": "^1.7.9",
     "class-variance-authority": "0.7.1",

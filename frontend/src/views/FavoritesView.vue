@@ -60,7 +60,7 @@ function open(f: FavoriteOut) {
   />
 
   <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-    <Card v-for="f in favorites" :key="f.id" class="p-0">
+    <Card v-for="f in favorites" :key="f.id" variant="glass" class="p-0">
       <CardContent class="p-4">
         <div class="flex items-start gap-2">
           <Star :size="16" class="text-warning shrink-0 mt-0.5" :stroke-width="1.75" fill="currentColor" />

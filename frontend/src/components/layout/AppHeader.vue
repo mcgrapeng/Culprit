@@ -65,7 +65,7 @@ onUnmounted(() => {
 <template>
   <div
     ref="headerEl"
-    class="sticky top-0 z-40 border-b bg-background"
+    class="shell-glass-header sticky top-0 z-40 border-b"
   >
     <!--
       离线提示条放在 sticky 根节点**里面**。

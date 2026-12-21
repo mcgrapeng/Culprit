@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n'
 import AppHeader from './AppHeader.vue'
 import AppSidebar from './AppSidebar.vue'
 import MobileDrawer from './MobileDrawer.vue'
+import GlassAmbient from '@/components/common/GlassAmbient.vue'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
 import { useAiStore } from '@/stores/ai'
 
@@ -273,20 +274,23 @@ useKeyboardShortcuts(() => [
     轨高 1214px、视口 900px，「设置」在 y=1211。语言按钮只是让这件事
     变得明显（它必须天天点，而设置偶尔才点）。
   -->
-  <div class="h-dvh overflow-hidden bg-background flex flex-col">
+  <div class="shell-root relative h-dvh overflow-hidden bg-background flex flex-col">
+    <!-- The glass chrome refracts this layer; opaque data surfaces sit above it. -->
+    <GlassAmbient variant="shell" />
+
     <!-- ponytail: 边框从 <header> 挪进 AppHeader 自己的 sticky 根节点 ——
          否则两层 border-b 叠出 2px 分隔线，而且外层那条会随页面滚走，
          顶栏固定后底部就没有线了。 -->
-    <header class="shrink-0">
+    <header class="relative z-20 shrink-0">
       <AppHeader
           @open-mobile-menu="mobileOpen = true"
       />
     </header>
 
-    <div class="flex-1 flex min-h-0">
+    <div class="relative z-10 flex-1 flex min-h-0">
       <aside
         v-if="!isMobile"
-        class="relative shrink-0 w-[52px] border-r border-sidebar-border bg-sidebar"
+        class="relative shrink-0 w-[52px]"
         :aria-label="t('nav.main')"
       >
         <!--
@@ -302,7 +306,7 @@ useKeyboardShortcuts(() => [
         <nav
           id="sidebar-nav"
           tabindex="-1"
-          class="group rail absolute inset-y-0 left-0 z-30 w-[52px] overflow-hidden bg-sidebar transition-[width] ease-app dur-base"
+          class="group rail shell-glass-sidebar absolute inset-y-0 left-0 z-30 w-[52px] overflow-hidden transition-[width] ease-app dur-base"
           :class="railOpen && 'rail-open'"
           :aria-label="t('nav.main')"
           @pointerenter="onRailEnter"
@@ -329,7 +333,7 @@ useKeyboardShortcuts(() => [
       <main
         id="main-content"
         ref="mainEl"
-        class="flex-1 min-w-0 overflow-x-auto overflow-y-auto focus:outline-none"
+        class="shell-main flex-1 min-w-0 overflow-x-auto overflow-y-auto focus:outline-none"
         tabindex="-1"
       >
         <!--
