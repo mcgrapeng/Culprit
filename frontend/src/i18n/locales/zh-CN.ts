@@ -43,7 +43,15 @@ export default {
     //
     // 英文那边没有这个问题（"Sign in" 不是 "See every sign-in mode" 的
     // 子串），所以只改中文。
-    firstTimeShowAll: '看全部可用方式',
+    firstTimeShowAll: '看全部登录方式',
+    // 按钮的可访问名：不能包含「登录」二字。
+    //
+    // 提交按钮叫「登录」，而 Playwright 的 `getByRole('button', { name:
+    // '登录' })` 是**子串**匹配 —— 表单里任何名字里带「登录」的按钮都会抢
+    // 走那个选择器。于是点它点到的是这个按钮，提交压根没发生。
+    //
+    // 所以它说的是「**认证**方式」—— 同一件事，换一个不撞的词。
+    firstTimeShowAllLabel: '认证方式的完整说明',
     firstTimeHideAll: '收起',
     // 登录模式徽标：只在需要鉴权时出现。
     //

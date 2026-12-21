@@ -119,41 +119,52 @@ describe('LoginGuide', () => {
     // 任何名字里带「登录」的按钮都会抢走那个选择器 —— e2e 点的是
     // 「展开说明」，登录压根没提交，路由不跳，测试超时。
     //
-    // 当时那个按钮叫「看全部登录方式」。
+    // **判据是真正的可访问名**，不是视觉文字：\`aria-label\` 存在时它优先
+    // 于文本内容。所以视觉上可以写着「看全部登录方式」（读者看得懂），而
+    // 可访问名是另一个不含「登录」的名字。
     const w = mountGuide({ providerId: 'token', authRequired: true })
     const submitName = '登录'
     for (const b of w.findAll('button')) {
-      const name = b.text().trim()
+      const label = b.attributes('aria-label')
+      const name = (label ?? b.text()).trim()
       expect(
         name.includes(submitName),
         `引导里的按钮「${name}」的可访问名包含「${submitName}」，会抢走提交按钮的选择器`,
       ).toBe(false)
     }
+    // 而视觉上仍然说得清楚 —— 读者看到的是「看全部登录方式」。
+    const toggle = w.findAll('button').find((b) => b.text().includes('看全部登录方式'))
+    expect(toggle, '按钮的视觉文案应该是「看全部登录方式」').toBeTruthy()
   })
 
   it('展开按钮的点击目标不小于 24x24', () => {
     // `text-xs` 只有 16px 高。24x24 是可点击目标的下限，少了它这个
     // 按钮就是一个 16px 高的点 —— a11y 闸门会拦下。
     const w = mountGuide({ providerId: 'token', authRequired: true })
-    const toggle = w.findAll('button').find((b) => b.text().includes('看全部可用方式'))
-    expect(toggle, '找不到「看全部可用方式」按钮').toBeTruthy()
+    const toggle = w.findAll('button').find((b) => b.text().includes('看全部登录方式'))
+    expect(toggle, '找不到「看全部登录方式」按钮').toBeTruthy()
     expect(toggle!.classes().join(' ')).toContain('min-h-6')
   })
 
-  it('全部登录方式收在后面，默认不展开', () => {
+  it('全部登录方式默认不在卡片上 —— 它们在弹窗里', () => {
+    // 展开在卡片里的那版把六种方式摊成两屏纸：读者要滚过它们才够得到
+    // 自己要填的那两个框。长文档进弹窗是项目自己的范式（命令面板的快捷键
+    // 说明就是这么做的）。
     const w = mountGuide({ providerId: 'token', authRequired: true })
     // 默认看不见那六种方式的说明。
     expect(w.text()).not.toContain('AUTH_PROVIDER=token')
     expect(w.text()).not.toContain('AUTH_PROVIDER=credentials')
-    expect(w.text()).toContain('看全部可用方式')
+    expect(w.text()).toContain('看全部登录方式')
   })
 
   it('展开后给出每种方式的完整说明', async () => {
     const w = mountGuide({ providerId: 'token', authRequired: true })
-    const toggle = w.findAll('button').find((b) => b.text().includes('看全部可用方式'))
+    const toggle = w.findAll('button').find((b) => b.text().includes('看全部登录方式'))
     expect(toggle).toBeTruthy()
     await toggle!.trigger('click')
-    const text = w.text()
+    await flushPromises()
+    // 弹窗 teleport 到 body，所以要查 document。
+    const text = document.body.textContent ?? ''
     // 六种方式都在。
     for (const marker of [
       'AUTH_PROVIDER=token',
@@ -166,6 +177,16 @@ describe('LoginGuide', () => {
     // 每种方式说的是「部署 / 集群 / 登录」三段 —— 那是部署者的视角。
     expect(text).toContain('部署：')
     expect(text).toContain('登录：')
+    document.body.innerHTML = ''
+  })
+
+  it('卡片上那一块没有自己的盒子 —— 登录卡片本身是玻璃的，里面再套一个灰框读起来是框中框', () => {
+    const w = mountGuide({ providerId: 'token', authRequired: true })
+    // 引导的根容器不带边框也不带底色。
+    const root = w.find('.space-y-2').element as HTMLElement
+    const classes = root.className
+    expect(classes, '引导外面又套了一个带边框的盒子 —— 玻璃卡片里框中框').not.toContain('border')
+    expect(classes, '引导外面又套了一个带底色的盒子 —— 玻璃卡片里框中框').not.toContain('bg-muted')
   })
 })
 
@@ -199,7 +220,9 @@ describe('登录页真的有这个引导', () => {
     expect(guide.props('authRequired')).toBe(false)
     // 引导在「直接进入」按钮**上面** —— 读者先读到答案，再看到动作。
     const html = w.html()
-    expect(html.indexOf('login-first-time')).toBeLessThan(html.indexOf('直接进入'))
+    const guideAt = html.indexOf('第一次用 Culprit')
+    expect(guideAt).toBeGreaterThan(-1)
+    expect(guideAt).toBeLessThan(html.indexOf('直接进入'))
   })
 
   it('要登录时：引导在表单上面，并带着当前的 provider', async () => {
@@ -218,7 +241,9 @@ describe('登录页真的有这个引导', () => {
 
     const html = w.html()
     // 引导在用户名输入框**之前** —— 填完再去读说明的人，已经把一个空表单发了出去。
-    expect(html.indexOf('login-first-time')).toBeLessThan(html.indexOf('login-user'))
+    const guideAt = html.indexOf('第一次用 Culprit')
+    expect(guideAt).toBeGreaterThan(-1)
+    expect(guideAt).toBeLessThan(html.indexOf('login-user'))
   })
 
   it('bearer-only：引导也要在（读者同样第一次来，只是处境不同）', async () => {
