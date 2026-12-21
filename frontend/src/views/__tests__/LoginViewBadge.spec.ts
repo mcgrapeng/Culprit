@@ -1,9 +1,9 @@
 /**
- * 登录页右上角那枚模式徽标，以及「不能登录」时的那段说明。
+ * 登录页的模式徽标。
  *
  * ## 徽标：同一个词出现了两次
  *
- * 截图里右上角写着「鉴权 · 鉴权」。那不是两个状态，是**同一个词被渲染了
+ * 截图里右上角写着「鉴权 · 鉴权」—— 那不是两个状态，是**同一个词被渲染了
  * 两次**。
  *
  * 根因在 `GlassBadge` 的构造：它的 fallback 层里放**四份**同样的文字副本
@@ -11,20 +11,21 @@
  * 宿主是**固定宽度** `w-16`（64px）。「鉴权」两个字加一颗圆点大约 40px，
  * 落在 mask 的可见区（中间 64%）里，于是四份副本里有**两份同时可见**。
  *
- * 这枚徽标说的是「当前是开放模式还是要鉴权」—— 两三个字，永远不会溢出，
- * 让它滚动没有意义。而「鉴权 · 鉴权」是实打实的假事实：读者会以为那是一
- * 个复合状态。
+ * 这枚徽标说的是「这台部署要凭据」—— 几个字，永远不会溢出，让它滚动没有
+ * 意义。而「鉴权 · 鉴权」是实打实的假事实：读者会以为那是一个复合状态。
  *
- * ## 那段说明：一句话里挤了三件事
+ * ## 徽标：「开放」会被读成「对外开放端口」
  *
- * 原来是一整句：「此部署设置了 API_TOKEN，但没有启用浏览器登录插件
- * （AUTH_PROVIDER 为空）：脚本或 CLI 请发送 Authorization: Bearer
- * <API_TOKEN>；要允许浏览器登录，请在服务端 .env 设置 AUTH_PROVIDER=token
- * 并重启。」
+ * 它原来两种模式都挂：开放模式挂「开放」，鉴权模式挂「鉴权」。两个问题：
  *
- * 读者此刻只问一个：**我为什么在这儿登录不了？** 答案在第一句 —— 后面两句
- * 是给两种不同的人看的（要调 API 的人 / 要改部署的人），混在一句话里就把
- * 那一句淹了。
+ * 1. **「开放」在 K8s 与安全的语境里第一联想是「对外开放了」** —— 而它真正
+ *    说的是「本部署不要求登录」。一个安全相关的误解，代价太大。
+ * 2. **开放模式下它是重复信息。** 卡片里已经写着「此部署未启用登录，无需凭据
+ *    即可进入」，而卡片正上方挂着一枚「开放」—— 同一个事实说了两遍，而第一
+ *    眼看到的是那个孤零零的词。
+ *
+ * 所以它只在**需要鉴权**时出现，措辞也从「鉴权」改成「需要登录」—— 前者是
+ * 术语，后者是读者要回答的那个问题，而徽标上只有这几个字，它得自己站得住。
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -53,18 +54,93 @@ vi.mock('vue-router', () => ({
 
 const css = readFileSync(resolve('src/styles/main.css'), 'utf8')
 
-/** 徽标的宿主是 `data-glass-host`，fallback 层在里面。 */
-function badgeHost(wrapper: ReturnType<typeof mount>): HTMLElement {
-  const el = wrapper.find('[data-glass-host]')
-  expect(el.exists(), '登录页上找不到模式徽标').toBe(true)
-  return el.element as HTMLElement
+/**
+ * 模式徽标的宿主。
+ *
+ * 按 **class** 找，不按 `data-glass-host` —— 那个属性库里十来个组件都在用
+ * （GlassActionButton、GlassButton、ThemeToggle 用的控件……），拿它当徽标
+ * 的标识会抓到「直接进入」那个按钮。
+ */
+function badgeHost(wrapper: ReturnType<typeof mount>): HTMLElement | null {
+  const el = wrapper.find('.login-mode-badge')
+  return el.exists() ? (el.element as HTMLElement) : null
+}
+
+/** 徽标上的文字（原生元素用 textContent，不是 test-utils 的 text()）。 */
+function badgeText(host: HTMLElement): string {
+  return (host.textContent ?? '').trim()
 }
 
 describe('登录页的模式徽标', () => {
-  it('宽度跟着内容走 —— 固定 64px 装不下两个字加一颗点', () => {
+  let pinia: Pinia
+
+  beforeEach(() => {
+    pinia = createPinia()
+    setActivePinia(pinia)
+    getI18n().global.locale.value = 'zh-CN'
+    vi.clearAllMocks()
+    vi.mocked(authApi.logout).mockResolvedValue({ ok: true })
+  })
+
+  async function mountOpen() {
+    // An open deployment: no login required, nothing to type.
+    vi.mocked(authApi.status).mockResolvedValue({
+      configured: false, provider: null,
+      auth_required: false, client_session: false, session: null,
+    } as any)
+    const auth = useAuthStore()
+    await auth.refreshStatus()
+    const wrapper = mount(LoginView, { global: { plugins: [pinia, getI18n()] } })
+    await flushPromises()
+    return wrapper
+  }
+
+  async function mountAuth() {
+    vi.mocked(authApi.status).mockResolvedValue({
+      configured: true,
+      provider: {
+        id: 'teleport', label: 'Teleport',
+        fields: [{ name: 'password', label: '密码', type: 'password', required: true }],
+      },
+      auth_required: true, client_session: false, session: null,
+    } as any)
+    const auth = useAuthStore()
+    await auth.refreshStatus()
+    const wrapper = mount(LoginView, { global: { plugins: [pinia, getI18n()] } })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('开放模式下不挂徽标 —— 卡片里已经说了，徽标是重复信息', async () => {
+    const wrapper = await mountOpen()
+    expect(
+      badgeHost(wrapper),
+      '开放模式挂了一枚徽标 —— 同一个事实说了两遍，而第一眼看到的是那个孤零零的词',
+    ).toBeNull()
+  })
+
+  it('需要鉴权时挂徽标，而且它说的是人话', async () => {
+    const wrapper = await mountAuth()
+    const host = badgeHost(wrapper)
+    expect(host, '需要鉴权时却没有徽标').not.toBeNull()
+    // 徽标上只有这几个字，它得自己站得住。
+    expect(badgeText(host!)).toContain('需要登录')
+    expect(badgeText(host!)).not.toContain('开放')
+    expect(wrapper.text()).not.toContain('开放')
+  })
+
+  it('英文界面说 "Sign-in required"，不说 "Open"', async () => {
+    getI18n().global.locale.value = 'en-US'
+    const wrapper = await mountAuth()
+    const host = badgeHost(wrapper)
+    expect(badgeText(host!)).toContain('Sign-in required')
+    expect(badgeText(host!)).not.toContain('Open')
+  })
+
+  it('宽度跟着内容走 —— 固定 64px 装不下这几个字加一颗点', () => {
     // 徽标的宿主默认是 `w-16`（64px）。而 mask 的可见区是中间 64% ——
-    // 「鉴权 · 圆点」大约 40px，落在可见区里，于是 marquee 的四份副本里有
-    // 两份同时露出。
+    // 「需要登录 · 圆点」大约 60px，落在可见区里，于是 marquee 的四份副本
+    // 里有两份同时露出。
     expect(
       css,
       'main.css 里没有把徽标的固定宽度改成跟着内容走',
@@ -86,6 +162,31 @@ describe('登录页的模式徽标', () => {
     expect(css, 'main.css 里没有复位 marquee 的位移').toMatch(
       /\.login-mode-badge[^{]*\[data-glass-marquee\]\s*\{[^}]*transform:\s*none/,
     )
+  })
+})
+
+describe('外壳的彩带不被顶栏切掉', () => {
+  it('从顶栏下边缘开始 —— 露在顶栏底下的一角是噪点，不是装饰', () => {
+    // 原来 `top: 1.2%` —— 外壳高 900px 时是 11px，落在顶栏（48px）里面，
+    // 于是那条彩带被顶栏盖住大半，只从下边缘露出 14px 里的一小截。屏幕上
+    // 读成「顶栏下面挂了一道被切掉的彩虹」。
+    //
+    // 彩带是内容区的背景，所以它该从内容区开始 —— 而内容区的起点就是顶栏
+    // 的下边缘（`--app-header-h`，由 AppHeader 用 ResizeObserver 写成顶栏
+    // 的真实高度，移动端是两行 grid）。
+    const block = css.slice(css.indexOf('.glass-ambient--shell .glass-ribbon--one'))
+    const ribbon = block.slice(0, block.indexOf('}'))
+    expect(
+      ribbon,
+      '彩带还在从外壳顶部开始 —— 它会被顶栏盖住，只露出一截',
+    ).toMatch(/top:\s*calc\(var\(--app-header-h\)/)
+
+    const block2 = css.slice(css.indexOf('.glass-ambient--shell .glass-ribbon--two'))
+    const ribbon2 = block2.slice(0, block2.indexOf('}'))
+    expect(
+      ribbon2,
+      '第二条彩带还在从外壳顶部开始 —— 它会被顶栏盖住，只露出一截',
+    ).toMatch(/top:\s*calc\(var\(--app-header-h\)/)
   })
 })
 
