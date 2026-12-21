@@ -78,4 +78,57 @@ describe('DESIGN.md 的动效 token 与 main.css 一致', () => {
     expect(codeLines(logViewer).length).toBeGreaterThanOrEqual(2)
     expect(design).toContain('**只有三处**')
   })
+
+  // 标志扫描那一节登记了三件事：环变暗走 CSS、扫描线走 motion 的
+  // pathLength、方块弹起走 motion 的 scale。文档与实现必须对得上 ——
+  // 文档说「环变暗走 CSS」而实现改回 motion，那条 unhandled error 就会
+  // 落到每个渲染顶栏的测试头上（happy-dom 的 WAAPI 垫片在动画结束
+  // 时抛）。
+  it('标志扫描：环变暗走 CSS，扫描线与方块走 motion', () => {
+    const logo = readFileSync(resolve('src/components/common/LogoMark.vue'), 'utf8')
+
+    // 环是**普通** `<path>`（不是 `motion.path`），暗灭是一个 CSS 类。
+    expect(logo, '环不该是 motion.path').not.toMatch(/<motion\.path[^>]*logo-mark__ring/)
+    expect(logo).toContain('logo-mark__ring--dim')
+    // 暗灭的过渡在 `<style scoped>` 里，不在 motion 的 animate 上。
+    expect(logo).toMatch(/transition:\s*opacity/)
+    // 环的暗灭**不是** motion 的 opacity 动画。
+    expect(logo).not.toMatch(/animate=\{[^}]*opacity[^}]*\}[^>]*logo-mark__ring/)
+
+    // 扫描线是 motion.path，用 pathLength / pathOffset。
+    expect(logo).toContain('<motion.path')
+    expect(logo).toContain('pathLength')
+    expect(logo).toContain('pathOffset')
+
+    // 方块是 motion.rect，弹起用 scale。
+    expect(logo).toContain('<motion.rect')
+    expect(logo).toMatch(/scale:\s*scanning\s*\?/)
+
+    // 文档说了这三条。
+    expect(design).toContain('标志的那一个手势：扫一遍，然后点名')
+    expect(design).toContain('CSS 过渡')
+  })
+
+  // 登记表说标志扫描「一次，不循环」—— 实现里不许有 repeat。
+  it('标志扫描不循环（实现里没有 repeat / Infinity）', () => {
+    const logo = readFileSync(resolve('src/components/common/LogoMark.vue'), 'utf8')
+    // 剥掉注释再扫：注释里解释「为什么是次」的那句话含「循环」。
+    const code = logo
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '')
+    expect(code).not.toMatch(/repeat:\s*Infinity/)
+    expect(code).not.toMatch(/repeat:\s*\d/)
+    expect(design).toContain('一次，不循环')
+  })
+
+  // 扫描线在触屏与 reduced-motion 下都不挂载 —— 文档说了「触屏上永远不挂」。
+  it('标志扫描受精细指针与 reduced-motion 双重把关', () => {
+    const logo = readFileSync(resolve('src/components/common/LogoMark.vue'), 'utf8')
+    expect(logo).toContain('(hover: hover) and (pointer: fine)')
+    expect(logo).toContain('useReducedMotion')
+    // 扫描线是 v-if 的：不在 DOM 里，而不是 opacity: 0 地在那儿等着。
+    expect(logo).toMatch(/<motion\.path\s+v-if="scanning"/)
+    expect(design).toContain('扫描线不在 DOM 里，直到你悬停它')
+  })
 })
