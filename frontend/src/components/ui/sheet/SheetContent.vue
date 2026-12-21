@@ -47,11 +47,13 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
  * 不能靠追加 `animate-none` 取消：产物里 `.data-[state=open]:animate-in`
  * 排在 `.data-[state=open]:animate-none` 之后（同优先级），后者永远输
  * （实测 46027 vs 45130）。所以动画类要么全给，要么一个都不给。
+ *
+ * 动画走 `transition` + `@starting-style`（见 main.css 的「浮层动画」一段），
+ * 不再是 keyframes —— 打断时浮层从当前位置继续退场，不跳到完全态。
  */
 const animate = computed(() => !props.inline && !props.instant)
 
-const ANIM_CLASS =
-  'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-150 data-[state=open]:duration-200'
+const ANIM_CLASS = 'sheet-enter sheet-exit'
 
 /**
  * 停靠时，外部交互不关面板 —— 但只拦**本层**的那一次。
@@ -100,7 +102,7 @@ function onInteractOutside(e: Event): void {
         // 150ms 里遮罩若仍 pointer-events: auto，Esc 关掉面板后立刻点
         // 日志行会落空一次（02-P2-15）。
         'fixed inset-0 z-50 overlay-scrim data-[state=closed]:pointer-events-none',
-        animate && 'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
+        animate && 'overlay-scrim-enter overlay-scrim-exit',
       )"
     />
     <DialogContent

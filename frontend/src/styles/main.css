@@ -1035,6 +1035,170 @@
   [class*="animate-out"] { animation-timing-function: var(--ease-exit); }
 
   /*
+   * ── 浮层动画：transition + @starting-style ──────────────────────────────
+   *
+   * **为什么不用 keyframes。** 以前浮层用 `tailwindcss-animate` 的
+   * `animate-in` / `animate-out`（keyframes）。keyframes 的 `enter` 只有 `from`、
+   * `exit` 只有 `to`，另一端取 underlying 值 —— 于是浮层在进场的头一帧就已经
+   * 是最终态（opacity 1、scale 1），动画只是从 from 播到那个终态。
+   *
+   * 后果是「打断会跳」：打开中按 Esc（200ms 窗口内），Presence 立刻卸载元素，
+   * 而 exit 的 `to` 之外没有 `from`，浏览器取当前计算样式 —— 元素先跳到完全态
+   * 再走退场。DESIGN.md 曾把它记成「浮层打断的已知代价（登记，不修）」，理由
+   * 是「真修要动四个基座换成 `transition` + `@starting-style`」。
+   *
+   * **现在真修。** 两件事同时到位了：
+   *
+   * 1. `@starting-style`（Chrome 117 / Firefox 129 / Safari 17.5 / iOS 17.5，
+   *    实测 MDN BCD —— 无 polyfill 缺口）：浏览器在元素**第一次渲染**时用
+   *    `@starting-style` 里的值当作「上一个计算样式」，于是 transition 从那里
+   *    开始跑。新挂载的元素也有 transition 了。
+   *
+   * 2. reka-ui 2.12.0 的 `unmountOnHide`：`unmountOnHide: false` 时浮层内容
+   *    **保持挂载**，关闭靠 `display: none`。这是前提 —— `@starting-style` 只在
+   *    元素首次渲染时生效。
+   *
+   * **transition 的两端都存在，所以打断是连续的**：打开中按 Esc，元素从当前位置
+   * 继续退场，不跳到完全态。DESIGN.md 登记的那个代价消失。
+   *
+   * **`transition-behavior: allow-discrete` 是必需的**：`display` 是离散属性，
+   * 默认不在 transition 的插值范围内 —— 少了它，退场时 `display: none` 会在
+   * 动画开始前就生效，浮层硬切（比 keyframes 更糟：完全没有动画）。
+   */
+  [data-state='open'].overlay-enter,
+  [data-state='open'].overlay-exit,
+  [data-state='closed'].overlay-enter,
+  [data-state='closed'].overlay-exit,
+  [data-state='open'].overlay-scrim-enter,
+  [data-state='open'].overlay-scrim-exit,
+  [data-state='closed'].overlay-scrim-enter,
+  [data-state='closed'].overlay-scrim-exit,
+  [data-state='open'].popover-enter,
+  [data-state='open'].popover-exit,
+  [data-state='closed'].popover-enter,
+  [data-state='closed'].popover-exit,
+  [data-state='open'].sheet-enter,
+  [data-state='open'].sheet-exit,
+  [data-state='closed'].sheet-enter,
+  [data-state='closed'].sheet-exit {
+    transition-property: opacity, transform;
+    transition-timing-function: var(--ease);
+    transition-duration: var(--dur-base);
+    transition-behavior: allow-discrete;
+  }
+
+  /* 退场比进场快 —— 「撤掉要干脆」的那半句。DESIGN.md 登记的 150ms 例外。 */
+  [data-state='closed'].overlay-exit,
+  [data-state='closed'].overlay-scrim-exit,
+  [data-state='closed'].popover-exit,
+  [data-state='closed'].sheet-exit {
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-exit);
+  }
+
+  /*
+   * 遮罩（DialogOverlay / SheetContent 的遮罩）：只淡入淡出，不位移不缩放。
+   *
+   * 遮罩压暗的是整页，而它自己一动就变成「整页在动」—— 那比浮层本身滑动更
+   * 抢注意力。
+   *
+   * **遮罩与浮层内容用不同的类**（`overlay-scrim-enter` vs `overlay-enter`）——
+   * 早先两者共用 `overlay-enter`，靠 `:not(.overlay-scrim)` 区分，于是：
+   * 遮罩上的 `transform` 过渡没被取消（全屏遮罩缩放 = 整页缩放），而内容上
+   * 的 `overlay-enter` 也没能拿到自己的 `@starting-style` 起点。
+   */
+  [data-state='open'].overlay-scrim-enter,
+  [data-state='closed'].overlay-scrim-enter {
+    transition-property: opacity;
+    transition-duration: var(--dur-base);
+    transition-behavior: allow-discrete;
+  }
+  [data-state='closed'].overlay-scrim-enter {
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-exit);
+  }
+
+  /*
+   * 进场起点。
+   *
+   * `@starting-style` 里的值是「元素第一次渲染前的计算样式」—— 浏览器把它
+   * 当成 transition 的起点。**只能声明在 `@starting-style` 块里**，写在普通
+   * 规则里就是元素的常态值了。
+   */
+  @starting-style {
+    /* Dialog：居中缩放 + 位移。0.95 → 1，位移 8px → 0。 */
+    [data-state='open'].overlay-enter {
+      opacity: 0;
+      transform: translate(-50%, -48%) scale(0.95);
+    }
+    /* 遮罩：只淡入。 */
+    [data-state='open'].overlay-scrim-enter {
+      opacity: 0;
+    }
+    /*
+     * Popover：从触发器长出来。
+     *
+     * `transform-origin` 已经在组件里接了 reka 算好的原点
+     * （`--reka-popover-content-transform-origin`），所以缩放是真的从触发器
+     * 那个点扩开，而不是从菜单中心。
+     */
+    [data-state='open'].popover-enter {
+      opacity: 0;
+      transform: scale(0.95) translateY(-2px);
+    }
+    /*
+     * Sheet：从它停靠的那条边滑入。
+     *
+     * 四个方向各自的位移量取 8px —— 与页面切换的 8px 位移同一个量级（读者
+     * 感知到的是「它从那儿来」，而不是「它飞过来了」）。
+     */
+    [data-state='open'].sheet-enter {
+      opacity: 0;
+      transform: translateX(8px);
+    }
+    [data-state='open'].sheet-enter[data-side='left'] {
+      transform: translateX(-8px);
+    }
+    [data-state='open'].sheet-enter[data-side='top'] {
+      transform: translateY(-8px);
+    }
+    [data-state='open'].sheet-enter[data-side='bottom'] {
+      transform: translateY(8px);
+    }
+  }
+
+  /*
+   * 退场终点。
+   *
+   * 退场不需要 `@starting-style` —— 元素是从「开着」的状态开始退场的，而那个
+   * 状态是它的常态值。所以终点直接写在普通规则里，用 `data-state="closed"` 选中。
+   */
+  [data-state='closed'].overlay-exit {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.95);
+  }
+  [data-state='closed'].overlay-scrim-exit {
+    opacity: 0;
+  }
+  [data-state='closed'].popover-exit {
+    opacity: 0;
+    transform: scale(0.95) translateY(-2px);
+  }
+  [data-state='closed'].sheet-exit {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  [data-state='closed'].sheet-exit[data-side='left'] {
+    transform: translateX(-8px);
+  }
+  [data-state='closed'].sheet-exit[data-side='top'] {
+    transform: translateY(-8px);
+  }
+  [data-state='closed'].sheet-exit[data-side='bottom'] {
+    transform: translateY(8px);
+  }
+
+  /*
    * Tooltip。
    *
    * **进场用 keyframes，不用 transition。** reka 的 Presence 在 `present` 变真时
