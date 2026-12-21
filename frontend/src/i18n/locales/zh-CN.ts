@@ -363,7 +363,7 @@ export default {
     // 否则读者会把权限问题当成事实。
     permissionTitle: '没有权限查看节点',
     permissionDescription:
-      '当前身份无权读取节点列表。这不是「集群没有节点」—— 集群里的 Pod 正在某些节点上运行，但节点资源被访问控制裁掉了。请让管理员给你的角色加上 nodes 的读权限。',
+      '集群拒绝了这次读取。这不是「集群没有节点」—— 集群里的 Pod 正在某些节点上运行，但节点资源被访问控制裁掉了。这是集群侧（kubeconfig 凭证或 Teleport 角色）的限制，Culprit 这边没有额外门禁。',
     permissionHint: '节点信息仍可从 Pod 详情页查看',
   },
   // 事件正文的句式解释。lib/eventExplain.ts 只列收录了哪些句式，文案在
@@ -464,8 +464,8 @@ export default {
     emptyFilteredDescription: '当前筛选下 0 行，共 {total} 个 Service。',
     // 权限
     permissionTitle: '没有权限查看 Service',
-    permissionDescription: '这个账号缺少 services.read 权限。',
-    permissionHint: '请管理员在角色里授予 services.read。',
+    permissionDescription: '集群拒绝了这次读取 —— 这是集群侧的限制。',
+    permissionHint: '能不能读由集群的 kubeconfig 凭证或 Teleport 角色决定，Culprit 这边不设门禁。',
   },
   workloads: {
     subtitle: '{total} 个 {kind}',
@@ -522,8 +522,8 @@ export default {
     emptyFilteredDescription: '当前筛选下 0 行，共 {total} 个 {kind}。',
     // 权限
     permissionTitle: '没有权限查看工作负载',
-    permissionDescription: '这个账号缺少 workloads.read 权限。',
-    permissionHint: '请管理员在角色里授予 workloads.read。',
+    permissionDescription: '集群拒绝了这次读取 —— 这是集群侧的限制。',
+    permissionHint: '能不能读由集群的 kubeconfig 凭证或 Teleport 角色决定，Culprit 这边不设门禁。',
   },
   aggregatedLogs: {
     title: '{name} · 聚合日志',
@@ -542,8 +542,8 @@ export default {
     emptyTitle: '没有日志',
     emptyDescription: '这个工作负载的 Pod 没有可读的日志行。',
     permissionTitle: '没有权限查看日志',
-    permissionDescription: '这个账号缺少 pods.logs 权限。',
-    permissionHint: '请管理员在角色里授予 pods.logs。',
+    permissionDescription: '集群拒绝了这次读取 —— 这是集群侧的限制。',
+    permissionHint: '能不能读由集群的 kubeconfig 凭证或 Teleport 角色决定，Culprit 这边不设门禁。',
     needsTargetTitle: '没有选定工作负载',
     needsTarget: '这一页聚合一个工作负载的日志。从工作负载列表进去 —— 或者点那一行里的聚合日志。',
   },
@@ -569,8 +569,8 @@ export default {
     emptyTitle: '没有变更',
     emptyDescription: '当前集群与命名空间里，最近没有事件、发布或容器启动。',
     permissionTitle: '没有权限查看时间线',
-    permissionDescription: '这个账号缺少 timeline.read 权限。',
-    permissionHint: '请管理员在角色里授予 timeline.read。',
+    permissionDescription: '集群拒绝了这次读取 —— 这是集群侧的限制。',
+    permissionHint: '能不能读由集群的 kubeconfig 凭证或 Teleport 角色决定，Culprit 这边不设门禁。',
   },
   checks: {
     subtitle: '{scope} 个已检查对象 · {total} 条发现',
@@ -614,8 +614,8 @@ export default {
     emptyFilteredTitle: '没有符合条件的发现',
     emptyFilteredDescription: '当前筛选下 0 条，共 {total} 条。',
     permissionTitle: '没有权限运行检查器',
-    permissionDescription: '这个账号缺少 checks.read 权限。',
-    permissionHint: '请管理员在角色里授予 checks.read。',
+    permissionDescription: '集群拒绝了这次读取 —— 这是集群侧的限制。',
+    permissionHint: '能不能读由集群的 kubeconfig 凭证或 Teleport 角色决定，Culprit 这边不设门禁。',
     catalogueTitle: '规则目录（共 {n} 条）',
     rules: {
       'workload_no_readiness_probe': '容器没有 readinessProbe',
@@ -749,8 +749,8 @@ export default {
     emptyFilteredTitle: '没有符合条件的行',
     emptyFilteredDescription: '当前筛选下 0 行，共 {total} 个。',
     permissionTitle: '没有权限查看',
-    permissionDescription: '这个账号缺少对应的 read 权限。',
-    permissionHint: '请管理员在角色里授予对应的权限码。',
+    permissionDescription: '集群拒绝了这次读取 —— 这是集群侧的限制。',
+    permissionHint: '能不能读由集群的 kubeconfig 凭证或 Teleport 角色决定，Culprit 这边不设门禁。',
     issues: {
       no_load_balancer: '没有入口地址（没被 controller 接住）',
       no_class: '没写 IngressClass',

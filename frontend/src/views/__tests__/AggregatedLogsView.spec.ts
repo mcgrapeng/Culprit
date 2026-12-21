@@ -148,7 +148,8 @@ describe('AggregatedLogsView', () => {
     aggregate.mockRejectedValue(err)
     const w = await mountView()
     expect(w.text()).toContain('没有权限查看日志')
-    expect(w.text()).toContain('pods.logs')
+    // 拒绝来自集群，不是 Culprit 的某个权限码 —— 文案说清是哪一侧。
+    expect(w.text()).toContain('集群')
   })
 
   it('says what it needs when opened without a workload (no ?name)', async () => {

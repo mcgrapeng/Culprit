@@ -139,37 +139,28 @@ test.describe('回归的另一半：身份、集群、分页、权限', () => {
   test('权限门禁：权限不足时说「没有权限」，不是「这里是空的」', async ({ page }) => {
     const errs = watchErrors(page)
 
-    // **直接打 API**：把调用方的身份换成一个没有 `ai.manage` 的角色，看
-    // 后端怎么答。前端那一侧由 AISettingsView 的 403 分支负责（单测守着）。
+    // Culprit 没有自己的权限系统 —— 唯一的拒绝来自集群。这里把集群的 nodes
+    // 列表打成 403（apiserver 的 403，或 Teleport 角色把 nodes 裁成空列表时
+    // 适配器合成的 403），页面必须说「没有权限」，**不能**说「集群没有节点」。
     //
-    // 为什么用 API 而不是界面：权限门禁是**后端**的职责（界面只是把它的话
-    // 显示出来）。前端没有角色管理界面，所以从界面驱动角色变更这条路根本
-    // 不存在 —— 要验「后端真的挡住了」，就直接问后端。
-    const roles = await (await page.request.get('/api/v1/permissions/catalog')).json() as any[]
-    expect(roles.length, '权限目录应当有内容').toBeGreaterThan(5)
+    // 后者是一个关于集群的**假事实**：读者会以为集群是健康的，转头去做别的
+    // 检查。这条断言就是守着这两句话不混。
+    await page.route('**/api/v1/nodes**', (r) =>
+      r.fulfill({
+        status: 403,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: '没有权限查询节点' }),
+      }),
+    )
 
-    // 目录里应当有角色与用户管理这两个码 —— 它们是「谁能改权限」的开关。
-    const codes = (roles as any[]).map((r) => r.code)
-    expect(codes, '权限目录里应当有角色管理').toContain('roles.manage')
-    expect(codes, '权限目录里应当有用户管理').toContain('users.manage')
+    await page.goto('/nodes')
+    await page.waitForTimeout(2000)
 
-    // 开放模式下的 dev 是 `user` 角色 —— 没有 roles.manage / users.manage。
-    const me = await (await page.request.get('/api/v1/permissions/me')).json() as any
-    expect(me.permissions, 'dev 应当是 user 角色，没有角色管理权').not.toContain('roles.manage')
-
-    // 于是那两个接口应当是 403，而且 **body 里要点名缺哪个权限** ——
-    // 「没有权限查看角色列表」比「403」有用得多。
-    const r = await page.request.get('/api/v1/permissions/roles')
-    expect(r.status(), '没有 roles.manage 就应当被挡在角色列表之外').toBe(403)
-    const body = await r.json() as any
-    expect(body.detail?.permission, '403 的 body 应当点名缺哪个权限').toBe('roles.manage')
-    expect(body.detail?.message, '403 的 body 应当有一句能给人看的话').toBeTruthy()
-
-    // 同样对用户列表。
-    const r2 = await page.request.get('/api/v1/permissions/users')
-    expect(r2.status(), '没有 users.manage 就应当被挡在用户列表之外').toBe(403)
-    expect((await r2.json() as any).detail?.permission).toBe('users.manage')
+    const body = await page.locator('body').innerText()
+    expect(body, '被集群拒绝时说「没有权限」').toMatch(/没有权限/)
+    expect(body, '不能说成「集群没有节点」这个假事实').not.toMatch(/还没有.*节点|暂无节点|集群里没有节点/)
 
     expect(errs, `页面报错：${errs.join(' / ')}`).toEqual([])
   })
+
 })
