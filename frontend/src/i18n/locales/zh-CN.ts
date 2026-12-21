@@ -8,8 +8,15 @@ export default {
     openHint: '此部署未启用登录，无需凭据即可进入。',
     openDeployNote: '当前是开放模式：进入后使用运行 Culprit 的服务器上的 kubeconfig（KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config）。要启用登录，请在服务端 .env 设置 AUTH_PROVIDER 与对应凭据后重启。',
     openEnter: '直接进入',
-    modeOpen: '开放',
-    modeAuth: '鉴权',
+    // 登录模式徽标：只在需要鉴权时出现。
+    //
+    // 「开放」那个说法删掉了 —— 在 K8s 与安全的语境里，「开放」的第一联想
+    // 是「对外开放端口」，而它真正说的是「本部署不要求登录」。而且开放模式
+    // 下卡片里已经写着「此部署未启用登录」，徽标是重复信息。
+    //
+    // 「鉴权」也换成了「需要登录」：前者是术语，后者是读者要回答的那个
+    // 问题，而徽标上只有这两个字 —— 它得自己站得住。
+    modeAuth: '需要登录',
     providerHint: {
       token: '共享令牌模式：用户名（代表你，用于角色与收藏夹）可任意填写，访问令牌填服务端 .env 里的 API_TOKEN。',
       credentials: '自带凭据模式：API Server 必须能从运行 Culprit 的服务器访问；凭据至少需要集群的 view 权限。',
