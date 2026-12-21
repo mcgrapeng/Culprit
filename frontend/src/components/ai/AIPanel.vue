@@ -26,6 +26,7 @@ import { readApiError, isFetchNetworkError } from '@/lib/apiError'
 import { readItem, writeItem } from '@/lib/safeStorage'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { isComposingEvent } from '@/composables/useKeyboardShortcuts'
+import { useAutoFollow } from '@/composables/useAutoFollow'
 import { applyCollapse, originalFromCollapsed } from '@/domain/services/logDenoise'
 
 /**
@@ -71,6 +72,17 @@ const showRawContext = ref(false)
 const copied = ref(false)
 const elapsedMs = ref<number | null>(null)
 const answerModel = ref('')
+/**
+ * 面板里那块滚动区。
+ *
+ * 答案是一段几十秒里不断变长的文本，而这块区域原来**完全没有跟随逻辑**
+ * —— `scrollTop` 一动不动，于是模型写出来的每一段都堆在折线以下：读者盯
+ * 着一个字不动的「正在分析…」，直到流结束才发现下面已经有一整篇答案。
+ *
+ * 而答案常常比面板高好几倍 —— 不滚到底就等于没读。这个面板的主功能（读
+ * 一份分析）在默认状态下拿不到结果。
+ */
+const scrollerEl = ref<HTMLElement | null>(null)
 /** 403 时缺哪个权限——后端说的是对象，直接塞进界面会渲染成 JSON。 */
 const errorPermission = ref<string | null>(null)
 /** 流被干净截断（无 done 帧）：答案在屏上，但可能只是一半（08-P2-1）。 */
@@ -347,6 +359,33 @@ const lastExchange = ref<LastExchange | null>(null)
  */
 const restored = ref(false)
 
+/**
+ * 答案流式长出来时，视线跟着走。
+ *
+ * 面板原来完全没有跟随逻辑，于是 `scrollTop` 一动不动：模型写出来的每一段
+ * 都堆在折线以下，读者盯着一个不动的屏幕，直到流结束才发现下面已经有一整
+ * 篇答案。而答案常常比面板高好几倍 —— **不滚到底就等于没读**。
+ *
+ * 与日志面板的 auto-follow 是同一套模型（跟随尾巴 / 读者上滚就断开），但
+ * 少一样东西：日志面板的「N 条新」跳转。那边的尾部是**新日志到达**（另一
+ * 批数据），这边的尾部是**同一段流的增量** —— 内容一直在屏上，读者知道还
+ * 有多少，只是位置被拉上去了。所以这边只需要一个「跳到最新」把读者带回
+ * 底部。
+ *
+ * `live` 只在答案**正在流**时为真：还回来的上一条答案不跟着跳 —— 一打开
+ * 就滚到它的末尾，那行「这是上一次提问的答案」反而被顶到屏幕外去了。
+ */
+const {
+  following: followingAnswer,
+  onScroll: onScrollerScroll,
+  jumpToBottom: jumpToLatestAnswer,
+  reset: resetFollow,
+} = useAutoFollow({
+  scroller: scrollerEl,
+  content: result,
+  live: computed(() => !restored.value),
+})
+
 /** 存下当前这条：只在真的有答案时存（空答案存了也没用）。 */
 function rememberExchange(): void {
   if (!result.value) return
@@ -380,6 +419,8 @@ function startNewQuestion(): void {
   answerModel.value = ''
   elapsedMs.value = null
   copied.value = false
+  // 新的一条答案从零开始跟：读者上一条看哪，不该决定这一条从哪开始。
+  resetFollow()
 }
 
 watch(
@@ -402,6 +443,9 @@ watch(
     userStopped.value = false
     scopeStale.value = false
     resetDeltas()
+    // 重开是一次新的阅读：跟随从头算。上一条的位置不该带过来 ——
+    // 面板会还回上一条答案（restored），而那条不参与跟随。
+    resetFollow()
     result.value = ''
     error.value = ''
     errorPermission.value = null
@@ -881,7 +925,17 @@ function originalLineFor(text: string): string {
         </p>
       </div>
 
-      <div class="flex-1 overflow-auto p-4 space-y-4">
+      <!--
+        滚动区外面套一层 `relative`：里面的「跳到最新」按钮要相对**滚动
+        区**定位（不是相对面板），否则它在长答案里会停在面板的中间，而读
+        者要的是「回到正在写的那一段」。
+      -->
+      <div class="relative flex-1 min-h-0 flex">
+      <div
+        ref="scrollerEl"
+        class="flex-1 overflow-auto p-4 space-y-4"
+        @scroll="onScrollerScroll"
+      >
         <!--
           「还没配模型」是**状态**，不是错误。
 
@@ -1184,6 +1238,33 @@ function originalLineFor(text: string): string {
           <Bot :size="16" :stroke-width="1.75" class="mr-2" />
           {{ t('ai.analyzing') }}
         </div>
+      </div>
+      <!--
+        「跳到最新」。
+
+        读者自己往上滚了之后，跟随就断开了 —— 内容继续长，但不再抢他的位
+        置（他在读上面某一段，把它拽到底下是抢他的注意力）。于是他需要一个
+        出口回到正在写的那一段。
+
+        只在**跟随已断开**时出现：还跟着的时候它没有用（已经在底部了），
+        而一个点不动的控件占着位置是噪音。
+
+        也只在**答案正在流**时出现：还回来的上一条答案不参与跟随（见
+        `useAutoFollow` 的 `live`），那时这个按钮没有「最新」可跳 —— 它指
+        的那一份内容已经不再长了。
+
+        位置在滚动区的底部中央（与日志面板的「N 条新」同一处）—— 那是读者
+        视线离开的方向。
+      -->
+      <button
+        v-if="!followingAnswer && !restored"
+        type="button"
+        class="absolute bottom-2 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-foreground text-background text-xs font-medium shadow-md hover:opacity-90 transition-opacity ease-app dur-fast"
+        @click="jumpToLatestAnswer"
+      >
+        <ChevronDown :size="12" :stroke-width="2" />
+        {{ t('ai.jumpToLatest') }}
+      </button>
       </div>
 
       <div class="border-t border-border p-3">

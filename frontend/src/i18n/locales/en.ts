@@ -2,11 +2,36 @@ export default {
   login: {
     username: 'Username',
     usernamePlaceholder: 'Your username',
-    bearerOnly: 'This deployment accepts an API token only. Send it as an Authorization header from a script or CLI — there is nothing to type here.',
+    bearerOnly: 'This deployment has no browser sign-in: the server sets API_TOKEN but no login plugin is enabled.',
+    bearerOnlyFix: 'To sign in here, set AUTH_PROVIDER=token in the server .env and restart.',
+    bearerOnlyCli: 'Scripts and CLIs must send:',
     openHint: 'This deployment runs without login — no credentials needed.',
+    openDeployNote: 'Open mode: after entering, Culprit reads the kubeconfig on the server that runs it (KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config). To require sign-in, set AUTH_PROVIDER and its credentials in the server .env and restart.',
     openEnter: 'Enter',
     modeOpen: 'Open',
     modeAuth: 'Auth',
+    providerHint: {
+      token: 'Shared token mode: enter any username (it identifies your roles and favorites) and the API_TOKEN from the server .env.',
+      credentials: 'Bring-your-own-credentials mode: the API Server must be reachable from the server running Culprit; credentials need at least view access to the cluster.',
+      teleport: 'Teleport access: Teleport is itself a bastion, but Culprit uses its tsh protocol — sign in with your Teleport account and the proxy issues per-session cluster credentials and the cluster list.',
+      ssh_tunnel: 'SSH jump-host mode: the Culprit server connects to any standard SSH jump host (JumpServer direct accounts, cloud bastions, plain sshd, etc.) and forwards traffic; the jump host must allow non-interactive SSH login and TCP forwarding.',
+    },
+    guideOpen: 'How sign-in works',
+    guideTitle: 'How sign-in works',
+    guideIntro: 'Culprit\'s sign-in mode is set by AUTH_PROVIDER in the server .env. The login page renders the form for the active mode. Each section below lists what the deployment needs, what the cluster must provide, and what you enter to sign in.',
+    guideOpenTitle: 'Open mode (no sign-in)',
+    guideOpenBody: 'Server: leave AUTH_PROVIDER and API_TOKEN empty. Suited to local or trusted-network use.\nCluster: provide a kubeconfig readable by the server (KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config).\nSign in: nothing to enter; the startup log warns that the API is unauthenticated.',
+    guideTokenTitle: 'Shared token (AUTH_PROVIDER=token)',
+    guideTokenBody: 'Server: set AUTH_PROVIDER=token, API_TOKEN and a server kubeconfig.\nCluster: provide a read-only kubeconfig (ideally a ServiceAccount with the view role) and make sure the Culprit server can reach the API Server.\nSign in: any username (it identifies you) plus API_TOKEN; if several contexts are visible you pick a cluster next.',
+    guideCredentialsTitle: 'Bring your own credentials (AUTH_PROVIDER=credentials)',
+    guideCredentialsBody: 'Server: set AUTH_PROVIDER=credentials.\nCluster: the API Server must be reachable from the Culprit server; provide one of a full kubeconfig, API Server + bearer token, or API Server + username/password (at least view access).\nSign in: paste the kubeconfig or enter the server and credentials; self-signed clusters can skip TLS verification; exec credential plugins must be installed on the machine running Culprit.',
+    guideTeleportTitle: 'Teleport access (AUTH_PROVIDER=teleport)',
+    guideTeleportBody: 'Teleport is itself a bastion, but it uses its own tsh / Kubernetes Access protocol rather than a generic SSH tunnel.\nServer: install tsh and set AUTH_PROVIDER=teleport and TELEPORT_PROXY (plus TELEPORT_CLUSTER on multi-cluster proxies and TELEPORT_AUTH when needed).\nCluster: the Teleport proxy must be reachable from the Culprit server and your account must have access to the target Kubernetes clusters.\nSign in: Teleport username, password and the MFA code if enabled.',
+    guideSshTitle: 'SSH jump host / tunnel (AUTH_PROVIDER=ssh_tunnel)',
+    guideSshBody: 'Server: set AUTH_PROVIDER=ssh_tunnel. This only performs a standard SSH login plus local port forwarding; it does not handle interactive menus or OTP prompts.\nCluster and network: the Culprit server must reach the jump host over SSH; the jump host must allow TCP forwarding and reach the target API Server. Prepare the jump-host host/port, SSH username, private key or password, a known_hosts line, the target API Server URL and its bearer token.\nJumpServer: there is no dedicated plugin — it goes through ssh_tunnel; configure a direct SSH asset/account that allows port forwarding. If it forces interactive asset selection, MFA/OTP, approval or disables forwarding, write a custom plugin.\nSign in: fill in the form; tick the host-key skip only when no known_hosts line is available.',
+    guideCustomTitle: 'Custom plugin (AUTH_PROVIDER=<plugin id>)',
+    guideCustomBody: 'Server: implement AuthPlugin and register it as an entry point or in the built-in directory (see backend/examples/auth_plugin_example.py).\nSign in: the login page renders the fields the plugin declares; fields without a built-in translation fall back to the plugin\'s own label.',
+    guideFooter: 'For a new-machine deployment checklist, verification commands and troubleshooting, see LOGIN.md in the repository.',
     clustersUnavailable: 'Could not list the clusters available to you.',
     clustersUnavailableHint: 'Connecting now would show the server\'s own cluster, not yours, so Culprit stopped here. This is usually temporary — try again, or sign out and back in.',
     retryClusters: 'Try again',
@@ -1030,6 +1055,14 @@ export default {
     denoisedNotice: '{count} repeated log lines folded',
     answerCopy: 'Copy',
     answerCopied: 'Copied',
+    // The exit for a reader who scrolled up: the follow is broken, so the
+    // content keeps growing without taking their position away. This
+    // button takes them back to the part being written.
+    //
+    // Not the log panel's "N new" wording: there the tail is new log lines
+    // arriving (another batch), here it is the increment of one stream —
+    // the content is already on screen, the reader only lost their place.
+    jumpToLatest: 'Jump to latest',
     // The exit next to a restored answer. After a stray Esc the answer is
     // still there, but the reader needs a way to drop it deliberately —
     // otherwise they are locked into the previous question.

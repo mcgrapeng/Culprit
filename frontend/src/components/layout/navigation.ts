@@ -32,6 +32,13 @@ export interface NavEntry {
    *
    * AI 模型是配置页，住在设置里 —— 它可以从 ⌘K 直达，但不跟总览 / Pods
    * 这类每天干活的面并排（见 AppSidebar 里那段注释）。
+   *
+   * **设置自己也不在主列表里**：它在侧栏底部那一块（见 AppSidebar 的
+   * 偏好区）。主列表末尾已有它的时候，底部又有一枚 —— 同一个目的地出现两
+   * 次，读者会以为是两个不同的东西（一个内容页、一个偏好开关）。
+   *
+   * 它仍然在清单里：⌘K 要能搜到它，路由表也要求每个顶层页面都在清单里
+   * （`navCoverage.spec.ts`）。
    */
   inSidebar: boolean
 }
@@ -87,7 +94,7 @@ export const NAV_ENTRIES: NavEntry[] = [
     keywords: ['ai', 'model', 'models', 'provider', 'llm', '模型', '配置', 'openai'],
   },
   {
-    path: '/settings', labelKey: 'nav.settings', icon: Settings, inSidebar: true,
+    path: '/settings', labelKey: 'nav.settings', icon: Settings, inSidebar: false,
     keywords: ['setting', 'settings', '配置', 'preferences', 'preference'],
   },
 ]
