@@ -1312,6 +1312,64 @@
   background-color: hsl(var(--info));
   color: hsl(var(--info-foreground));
 }
+
+/*
+ * 登录模式 badge：宽度跟着内容，文字不滚动。
+ *
+ * ## 缺陷的活体
+ *
+ * 截图里右上角写着「鉴权 · 鉴权」—— 同一个词出现了两次。
+ *
+ * ## 根因
+ *
+ * `GlassBadge` 是为**滚动的长文字**设计的：它的 fallback 层里放四份同样的
+ * 文字副本（marquee），靠 mask（`transparent → #000 18% → #000 82% →
+ * transparent`）裁出中间那一段，动画把副本往左推，于是长文字看起来在滚动。
+ *
+ * 而它的宿主是**固定宽度** `w-16`（64px）。「鉴权」两个字加一颗圆点大约
+ * 40px —— 落在 mask 的可见区（中间 64%）里，于是**四份副本中有两份同时可
+ * 见**：左边一份「鉴权」和右边一份「鉴权」，中间隔着圆点，读成「鉴权 · 鉴权」。
+ *
+ * canvas 就绪后 fallback 会被 `visibility:hidden` 藏起来（库的 CSS：
+ * `[data-glass-ready] [data-glass-fallback]{visibility:hidden}`），但那一刻
+ * 已经是**画完**之后 —— 读者先看到的是 canvas，而 canvas 上画的是 marquee
+ * 的构图，不是「鉴权」两个字。
+ *
+ * ## 为什么这里不该滚动
+ *
+ * 这枚 badge 说的是**当前是开放模式还是要鉴权** —— 两个到三个字，永远不会
+ * 溢出。让它滚动没有意义，而「同一句话出现两次」是实打实的假事实：读者会
+ * 以为那是一个「鉴权 · 鉴权」的复合状态。
+ *
+ * 所以：宽度跟着内容（`w-auto`），并且**只留 marquee 的第一份副本**。
+ * 剩下的三份藏掉 —— 它们的存在只是为了让滚动有连续性，而这里不滚动。
+ */
+.login-mode-badge[data-glass-host] {
+  width: auto;
+  min-width: 0;
+}
+/*
+ * 只留第一份副本。
+ *
+ * `> [data-glass-marquee] > span` 是那四份副本（每一份是「文字 + 圆点」的
+ * 一组）。`span:nth-child(n+2)` 是第 2 份及以后 —— 藏掉它们，mask 也就只
+ * 裁得到第一份，宽度跟着内容走之后 mask 本来也就够用了（这里仍然保留，
+ * 因为它负责那一段渐隐的边缘）。
+ */
+.login-mode-badge [data-glass-fallback] [data-glass-marquee] > span:nth-child(n + 2) {
+  display: none;
+}
+/*
+ * 第一份副本不偏移。
+ *
+ * marquee 的关键帧是 `translateX(-50%)`（把四份副本的总长度的后半段挪到
+ * 前面，接上循环）。只剩一份之后那个 -50% 会把它挪出可视区 —— 徽标于是
+ * 空着。改成 `none` 让它停在原位。
+ */
+.login-mode-badge [data-glass-fallback] [data-glass-marquee] {
+  animation: none;
+  transform: none;
+}
 .glass-panel {
   --glass-accent-violet: 262 88% 68%;
   background:

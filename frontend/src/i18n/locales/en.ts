@@ -2,7 +2,9 @@ export default {
   login: {
     username: 'Username',
     usernamePlaceholder: 'Your username',
-    bearerOnly: 'This deployment sets API_TOKEN but has no browser login plugin (AUTH_PROVIDER is empty): scripts and CLIs must send Authorization: Bearer <API_TOKEN>; to allow browser sign-in, set AUTH_PROVIDER=token in the server .env and restart.',
+    bearerOnly: 'This deployment has no browser sign-in: the server sets API_TOKEN but no login plugin is enabled.',
+    bearerOnlyFix: 'To sign in here, set AUTH_PROVIDER=token in the server .env and restart.',
+    bearerOnlyCli: 'Scripts and CLIs must send:',
     openHint: 'This deployment runs without login — no credentials needed.',
     openDeployNote: 'Open mode: after entering, Culprit reads the kubeconfig on the server that runs it (KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config). To require sign-in, set AUTH_PROVIDER and its credentials in the server .env and restart.',
     openEnter: 'Enter',

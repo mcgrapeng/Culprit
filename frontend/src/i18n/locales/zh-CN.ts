@@ -2,7 +2,9 @@ export default {
   login: {
     username: '用户名',
     usernamePlaceholder: '用户名',
-    bearerOnly: '此部署设置了 API_TOKEN，但没有启用浏览器登录插件（AUTH_PROVIDER 为空）：脚本或 CLI 请发送 Authorization: Bearer <API_TOKEN>；要允许浏览器登录，请在服务端 .env 设置 AUTH_PROVIDER=token 并重启。',
+    bearerOnly: '此部署不提供浏览器登录：服务端设了 API_TOKEN，但没有启用登录插件。',
+    bearerOnlyFix: '要在这里登录，请在服务端 .env 里设置 AUTH_PROVIDER=token 并重启。',
+    bearerOnlyCli: '脚本或 CLI 调用请发送：',
     openHint: '此部署未启用登录，无需凭据即可进入。',
     openDeployNote: '当前是开放模式：进入后使用运行 Culprit 的服务器上的 kubeconfig（KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config）。要启用登录，请在服务端 .env 设置 AUTH_PROVIDER 与对应凭据后重启。',
     openEnter: '直接进入',

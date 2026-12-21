@@ -254,10 +254,35 @@ async function onRetryClusters() {
         <!-- Step 1: plugin auth. Empty `fields` means the server accepts an
              API_TOKEN but has no login plugin — nothing to type here. -->
         <div v-else-if="availableClusters.length === 0 && fields.length === 0" class="space-y-3">
+          <!--
+            三段，各说一件事。
+
+            原来是一整句：「此部署设置了 API_TOKEN，但没有启用浏览器登录插件
+            （AUTH_PROVIDER 为空）：脚本或 CLI 请发送 Authorization: Bearer
+            <API_TOKEN>；要允许浏览器登录，请在服务端 .env 设置
+            AUTH_PROVIDER=token 并重启。」
+
+            一句话里挤了三件事（部署现状 / CLI 怎么调 / 怎么改配置），而读者
+            此刻只问一个：**我为什么在这儿登录不了？** 答案在第一句 —— 后面
+            两句是给两种不同的人看的（要调 API 的人 / 要改部署的人），混在
+            一句话里就把那一句淹了。
+
+            拆开之后：
+              - 第一句：为什么不能登录（处境）
+              - 第二句：怎么改（管理员要做的）
+              - 第三段 + 代码块：怎么调（脚本 / CLI 要做的）
+
+            与开放模式那句（`openDeployNote`）是同一个形状：先说是什么，
+            再说怎么改。
+          -->
           <p class="text-base text-muted-foreground">{{ t('login.bearerOnly') }}</p>
-          <p class="text-xs text-muted-foreground font-mono break-all bg-muted/40 border border-border rounded-md px-3 py-2">
-            Authorization: Bearer &lt;API_TOKEN&gt;
-          </p>
+          <p class="text-sm text-muted-foreground">{{ t('login.bearerOnlyFix') }}</p>
+          <div>
+            <p class="text-sm text-muted-foreground mb-1.5">{{ t('login.bearerOnlyCli') }}</p>
+            <p class="text-xs text-muted-foreground font-mono break-all bg-muted/40 border border-border rounded-md px-3 py-2">
+              Authorization: Bearer &lt;API_TOKEN&gt;
+            </p>
+          </div>
         </div>
 
         <!-- Cluster enumeration failed. We do not know what this account can reach,
