@@ -8,6 +8,31 @@ export default {
     openHint: 'This deployment runs without login — no credentials needed.',
     openDeployNote: 'Open mode: after entering, Culprit reads the kubeconfig on the server that runs it (KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config). To require sign-in, set AUTH_PROVIDER and its credentials in the server .env and restart.',
     openEnter: 'Enter',
+    // The "first time here" guidance.
+    //
+    // The login page used to be one sentence ("This deployment runs
+    // without login — no credentials needed") plus a button. Someone
+    // opening Culprit for the first time sees a login page that tells
+    // them they do not need to log in — so do they log in or not? Where
+    // does the token come from? What goes in the username field?
+    //
+    // The answers are in the repository's LOGIN.md and DEPLOY.md, and
+    // reading a repository is not something a reader can do at this
+    // moment. The interface has to answer it.
+    //
+    // Two layers:
+    //   - **What to do now** (open by default): this deployment, and the
+    //     next step.
+    //   - **Every sign-in mode** (folded below): for whoever deploys the
+    //     machine.
+    firstTimeTitle: 'First time here?',
+    firstTimeOpenBody: 'This deployment needs no sign-in — press "Enter" and you are in. You will see the clusters of the machine that runs Culprit.',
+    firstTimeOpenNext: 'If this deployment is supposed to require sign-in, ask an admin to set AUTH_PROVIDER in the server .env and restart.',
+    firstTimeAuthBody: 'This deployment requires sign-in. Every field below says what to put in it and where that comes from.',
+    firstTimeAuthNext: 'No credentials to hand? Ask an admin to check AUTH_PROVIDER and its credentials in the server .env.',
+    firstTimeUnknownBody: 'This deployment requires sign-in, but no login plugin is enabled — ask an admin to check AUTH_PROVIDER in the server .env.',
+    firstTimeShowAll: 'See every sign-in mode',
+    firstTimeHideAll: 'Hide',
     // The login mode badge. It only appears when auth is required.
     //
     // "Open" is gone: in a Kubernetes and security context "open" reads as

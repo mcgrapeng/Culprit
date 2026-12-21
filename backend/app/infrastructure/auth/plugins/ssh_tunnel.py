@@ -100,7 +100,8 @@ class SshTunnelPlugin:
         return [
             FormField(name="bastion_host", label="堡垒机地址",
                       hint="host 或 host:port（SSH 默认 22）"),
-            FormField(name="bastion_user", label="堡垒机用户名"),
+            FormField(name="bastion_user", label="堡垒机用户名",
+                      hint="SSH 登录用的账号"),
             FormField(name="bastion_key", label="堡垒机私钥（PEM）", type="textarea", required=False,
                       hint="与密码二选一；只进内存，不落盘"),
             FormField(name="bastion_password", label="堡垒机密码", type="password", required=False,
