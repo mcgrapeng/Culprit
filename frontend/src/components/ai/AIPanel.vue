@@ -794,8 +794,8 @@ function originalLineFor(text: string): string {
       :trap-focus="!inline"
       @open-auto-focus="(e) => { if (inline) e.preventDefault() }"
       :class="inline
-        ? 'p-0 gap-0 sm:max-w-none sm:w-[360px] !top-[var(--app-header-h)] !h-[calc(100dvh-var(--app-header-h))] !border-l !shadow-none'
-        : 'w-full sm:w-[520px] p-0 gap-0'">
+        ? 'glass-panel p-0 gap-0 sm:max-w-none sm:w-[360px] !top-[var(--app-header-h)] !h-[calc(100dvh-var(--app-header-h))] !border-l !shadow-none'
+        : 'glass-panel w-full sm:w-[520px] p-0 gap-0'">
       <SheetHeader class="px-4 py-3 border-b border-border">
         <SheetTitle class="flex items-center gap-2">
           <BotIcon :size="18" />

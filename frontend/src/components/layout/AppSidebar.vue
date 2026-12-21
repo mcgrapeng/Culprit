@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Settings, Search } from '@lucide/vue'
+import { LayoutGroup, motion } from 'motion-v'
 import { cn } from '@/lib/utils'
 import { eventsApi } from '@/api/endpoints'
 import ThemeToggle from '@/components/common/ThemeToggle.vue'
@@ -180,9 +181,15 @@ const navItems = computed(() => NAV_ENTRIES.filter(e => e.inSidebar).map(e => ({
 
 const isActive = (path: string) =>
   route.path === path || route.path.startsWith(path + '/')
+
+// One shared layout id lets the active pill slide between entries instead of
+// cross-fading in place. Rail and drawer are independent mounted trees.
+const activePillId = computed(() => `sidebar-active-${props.collapsed ? 'rail' : 'drawer'}`)
+const activePillTransition = { type: 'spring', stiffness: 520, damping: 38, mass: 0.7 } as const
 </script>
 
 <template>
+  <LayoutGroup :id="activePillId">
   <nav class="flex flex-col h-full py-3" :aria-label="t('nav.main')">
     <div class="flex-1 flex flex-col gap-1 px-1.5" :class="!props.collapsed && 'gap-0.5'">
       <!--
@@ -223,17 +230,18 @@ const isActive = (path: string) =>
         :to="{ path: item.path, query: item.query }"
         :class="cn(
           'relative flex items-center gap-2.5 rounded-md text-base transition-colors ease-app dur-fast',
-          'hover:bg-sidebar-accent/60',
+          'hover:bg-sidebar-accent/50',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           // ponytail: 当前项是一枚填充药丸 + 左缘一道灯。
           //
           // 竖线在 16px 图标的行里几乎看不见 —— 截图里「总览」和旁边几项
-          // 几乎一样。药丸用 --sidebar-accent（比墨底亮一级），不是纯反色：
-          // 夜里三点，屏幕上一块纯黑比一段文字重得多。灯（.lamp-edge）是
-          // 轨态的判定：52px 里只有图标，一枚药丸读不出「我在哪」，一道贴边
-          // 的暖光读得出，而且和日志舞台的「下一个」光标是同一种语言。
+          // 几乎一样。药丸改用共享 layout id 的玻璃药丸：换页时从上一项滑到
+          // 当前项，读者能看见「我去了哪」而不是一处亮起、另一处瞬间熄灭。
+          // 灯（.lamp-edge）是轨态的判定：52px 里只有图标，一枚药丸读不出
+          // 「我在哪」，一道贴边的暖光读得出，而且和日志舞台的「下一个」光标
+          // 是同一种语言。
           isActive(item.path)
-            ? 'bg-sidebar-accent text-sidebar-foreground font-medium'
+            ? 'text-sidebar-foreground font-medium'
             : 'text-muted-foreground',
           props.collapsed
             ? 'justify-center size-10 mx-auto rail-hover:w-full rail-hover:justify-start rail-hover:px-2.5 rail-hover:mx-0 touch-target'
@@ -243,22 +251,29 @@ const isActive = (path: string) =>
         :aria-label="item.label"
         @click="$emit('navigate')"
       >
-        <span v-if="isActive(item.path)" class="lamp-edge" aria-hidden="true" />
+        <motion.span
+          v-if="isActive(item.path)"
+          :layout-id="activePillId"
+          :transition="activePillTransition"
+          class="sidebar-active-pill pointer-events-none absolute inset-0 rounded-md"
+          aria-hidden="true"
+        />
+        <span v-if="isActive(item.path)" class="lamp-edge z-10" aria-hidden="true" />
         <component
           :is="item.icon"
           :size="props.collapsed ? 18 : 16"
           :stroke-width="1.75"
-          class="shrink-0"
+          class="relative z-10 shrink-0"
           aria-hidden="true"
         />
         <!-- 轨态：标签在 hover 浮出的面板里才出现（group 在 AppLayout 的 nav 上）。 -->
         <span
-          :class="cn('flex-1 truncate font-menu', props.collapsed && 'hidden rail-hover:inline')"
+          :class="cn('relative z-10 flex-1 truncate font-menu', props.collapsed && 'hidden rail-hover:inline')"
         >{{ item.label }}</span>
         <span
           v-if="item.badge"
           :class="cn(
-            'ml-auto inline-flex items-center justify-center h-4 min-w-[16px] px-1 rounded-sm bg-warning/15 text-warning text-xs font-mono tabular-nums',
+            'relative z-10 ml-auto inline-flex items-center justify-center h-4 min-w-[16px] px-1 rounded-sm bg-warning/15 text-warning text-xs font-mono tabular-nums',
             props.collapsed && 'hidden rail-hover:inline-flex',
           )"
           :title="t('nav.warningBadgeHint')"
@@ -269,7 +284,7 @@ const isActive = (path: string) =>
         <!-- 轨态没有数字的位置（40px 里塞不下计数），改成图标角上一颗灯点。 -->
         <span
           v-if="props.collapsed && item.badge"
-          class="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-warning rail-hover:hidden"
+          class="absolute top-1.5 right-1.5 z-10 size-1.5 rounded-full bg-warning rail-hover:hidden"
           aria-hidden="true"
         />
       </router-link>
@@ -301,10 +316,10 @@ const isActive = (path: string) =>
         to="/settings"
         :class="cn(
           'relative flex items-center gap-2.5 rounded-md text-base transition-colors ease-app dur-fast',
-          'hover:bg-sidebar-accent/60',
+          'hover:bg-sidebar-accent/50',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           isActive('/settings')
-            ? 'bg-sidebar-accent text-sidebar-foreground font-medium'
+            ? 'text-sidebar-foreground font-medium'
             : 'text-muted-foreground',
           props.collapsed
             ? 'justify-center size-10 mx-auto rail-hover:w-full rail-hover:justify-start rail-hover:px-2.5 rail-hover:mx-0 touch-target'
@@ -314,9 +329,16 @@ const isActive = (path: string) =>
         :aria-label="t('nav.settings')"
         @click="$emit('navigate')"
       >
-        <span v-if="isActive('/settings')" class="lamp-edge" aria-hidden="true" />
-        <Settings :size="props.collapsed ? 18 : 16" :stroke-width="1.75" class="shrink-0" aria-hidden="true" />
-        <span :class="cn('flex-1 truncate font-menu', props.collapsed && 'hidden rail-hover:inline')">{{ t('nav.settings') }}</span>
+        <motion.span
+          v-if="isActive('/settings')"
+          :layout-id="activePillId"
+          :transition="activePillTransition"
+          class="sidebar-active-pill pointer-events-none absolute inset-0 rounded-md"
+          aria-hidden="true"
+        />
+        <span v-if="isActive('/settings')" class="lamp-edge z-10" aria-hidden="true" />
+        <Settings :size="props.collapsed ? 18 : 16" :stroke-width="1.75" class="relative z-10 shrink-0" aria-hidden="true" />
+        <span :class="cn('relative z-10 flex-1 truncate font-menu', props.collapsed && 'hidden rail-hover:inline')">{{ t('nav.settings') }}</span>
       </router-link>
       <!-- 偏好一行：主题 / 语言。 -->
       <div v-if="!props.collapsed" class="flex items-center gap-1 shrink-0 h-8">
@@ -325,4 +347,5 @@ const isActive = (path: string) =>
       </div>
     </div>
   </nav>
+  </LayoutGroup>
 </template>
