@@ -111,17 +111,46 @@ describe('LoginGuide', () => {
     }
   })
 
+  it('展开按钮不抢提交按钮的选择器（可访问名里不能含「登录」）', () => {
+    // 一个真实的 e2e 事故。
+    //
+    // 提交按钮叫「登录」。Playwright 的
+    // `getByRole('button', { name: '登录' })` 是**子串**匹配，所以表单里
+    // 任何名字里带「登录」的按钮都会抢走那个选择器 —— e2e 点的是
+    // 「展开说明」，登录压根没提交，路由不跳，测试超时。
+    //
+    // 当时那个按钮叫「看全部登录方式」。
+    const w = mountGuide({ providerId: 'token', authRequired: true })
+    const submitName = '登录'
+    for (const b of w.findAll('button')) {
+      const name = b.text().trim()
+      expect(
+        name.includes(submitName),
+        `引导里的按钮「${name}」的可访问名包含「${submitName}」，会抢走提交按钮的选择器`,
+      ).toBe(false)
+    }
+  })
+
+  it('展开按钮的点击目标不小于 24x24', () => {
+    // `text-xs` 只有 16px 高。24x24 是可点击目标的下限，少了它这个
+    // 按钮就是一个 16px 高的点 —— a11y 闸门会拦下。
+    const w = mountGuide({ providerId: 'token', authRequired: true })
+    const toggle = w.findAll('button').find((b) => b.text().includes('看全部可用方式'))
+    expect(toggle, '找不到「看全部可用方式」按钮').toBeTruthy()
+    expect(toggle!.classes().join(' ')).toContain('min-h-6')
+  })
+
   it('全部登录方式收在后面，默认不展开', () => {
     const w = mountGuide({ providerId: 'token', authRequired: true })
     // 默认看不见那六种方式的说明。
     expect(w.text()).not.toContain('AUTH_PROVIDER=token')
     expect(w.text()).not.toContain('AUTH_PROVIDER=credentials')
-    expect(w.text()).toContain('看全部登录方式')
+    expect(w.text()).toContain('看全部可用方式')
   })
 
   it('展开后给出每种方式的完整说明', async () => {
     const w = mountGuide({ providerId: 'token', authRequired: true })
-    const toggle = w.findAll('button').find((b) => b.text().includes('看全部登录方式'))
+    const toggle = w.findAll('button').find((b) => b.text().includes('看全部可用方式'))
     expect(toggle).toBeTruthy()
     await toggle!.trigger('click')
     const text = w.text()

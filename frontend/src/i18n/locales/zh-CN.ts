@@ -34,7 +34,16 @@ export default {
     firstTimeAuthBody: '这台部署要求登录。下面的每一项都说明了要填什么与它从哪来。',
     firstTimeAuthNext: '拿不到凭据？请让管理员确认服务端 .env 里的 AUTH_PROVIDER 与对应凭据。',
     firstTimeUnknownBody: '这台部署要求登录，但没有可用的登录插件 —— 请让管理员检查服务端 .env 里的 AUTH_PROVIDER。',
-    firstTimeShowAll: '看全部登录方式',
+    // 「看全部登录方式」改成了「看全部可用方式」。
+    //
+    // 原因是一个真实的测试事故：这个按钮在登录**表单里**，而表单里的
+    // 提交按钮自己叫「登录」。`getByRole('button', { name: '登录' })` 是
+    // **子串**匹配，所以这个按钮把那个选择器抢走了 —— e2e 点下去的是
+    // 「展开说明」，登录根本没提交，路由也不跳。
+    //
+    // 英文那边没有这个问题（"Sign in" 不是 "See every sign-in mode" 的
+    // 子串），所以只改中文。
+    firstTimeShowAll: '看全部可用方式',
     firstTimeHideAll: '收起',
     // 登录模式徽标：只在需要鉴权时出现。
     //
