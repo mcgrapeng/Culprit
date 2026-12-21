@@ -12,7 +12,6 @@ from app.infrastructure.logging import get_logger
 from app.interface.api.v1.dependencies import (
     dashboard_uc,
     pod_uc,
-    require_permission,
 )
 from app.interface.api.v1.k8s_errors import k8s_call
 
@@ -23,7 +22,6 @@ log = get_logger("api.pods")
 @router.get(
     "/pods",
     response_model=PodListOut,
-    dependencies=[Depends(require_permission("pods.read"))],
 )
 async def list_pods(
     context: str | None = Query(default=None),
@@ -53,7 +51,6 @@ async def list_pods(
 @router.get(
     "/pods/stats",
     response_model=DashboardOut,
-    dependencies=[Depends(require_permission("pods.read"))],
 )
 async def stats(
     context: str | None = Query(default=None),
@@ -72,7 +69,6 @@ async def stats(
 @router.get(
     "/pods/{namespace}/{name}",
     response_model=PodOut,
-    dependencies=[Depends(require_permission("pods.read"))],
 )
 async def get_pod(
     namespace: str,

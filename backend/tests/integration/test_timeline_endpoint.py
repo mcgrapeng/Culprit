@@ -179,36 +179,7 @@ def test_the_limit_is_bounded():
     assert client.get("/api/v1/timeline?limit=-5").status_code == 422
 
 
-def test_the_endpoint_requires_timeline_read_permission():
-    """没有 timeline.read 的调用者被 403 挡下（不是空轴）。"""
-    from app.application.use_cases.permissions import PermissionUseCases
-    from app.domain.entities.permissions import AppUser, Role
-    from app.interface.api.v1.dependencies import k8s_repo, permission_uc
-    from tests.fakes import FakePermissionRepo
-
-    repo = FakePermissionRepo()
-    repo.seed_builtin_roles()
-    # 一个只有 pods.read 的角色 —— 没有 timeline.read。
-    repo.users["dev"] = AppUser(id=1, username="dev", roles=("only-pods",))
-    repo.roles["only-pods"] = Role(
-        id=99, name="only-pods", description="", permissions=("pods.read",),
-        builtin=False)
-
-    app = create_app()
-    app.dependency_overrides[k8s_repo] = lambda: FakeK8s(events=[_event()])
-    app.dependency_overrides[permission_uc] = lambda: PermissionUseCases(
-        repo, cache_ttl=0)
-    r = TestClient(app).get("/api/v1/timeline")
-    assert r.status_code == 403
-
-
 def test_the_route_refuses_the_legacy_cluster_param():
     """`?cluster=` 是旧参数名 —— 必须 400，不能静默换上下文。"""
     r = _client(events=[_event()]).get("/api/v1/timeline?cluster=dev")
     assert r.status_code == 400
-
-
-def test_timeline_read_is_in_the_permission_catalog():
-    from app.domain.value_objects.permissions import PERMISSION_CODES
-
-    assert "timeline.read" in PERMISSION_CODES

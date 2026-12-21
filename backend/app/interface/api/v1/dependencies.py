@@ -10,7 +10,6 @@ import secrets
 from pathlib import Path
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.use_cases.ai import AIUseCases
@@ -23,10 +22,6 @@ from app.application.use_cases.history_logs import HistoryUseCases
 from app.application.use_cases.logs import LogUseCases
 from app.application.use_cases.namespaces import NamespaceUseCases
 from app.application.use_cases.nodes import NodeUseCases
-from app.application.use_cases.permissions import (
-    EffectivePermissions,
-    PermissionUseCases,
-)
 from app.application.use_cases.pods import PodUseCases
 from app.application.use_cases.services import ServiceUseCases
 from app.application.use_cases.workloads import WorkloadUseCases
@@ -34,20 +29,14 @@ from app.application.use_cases.access import AccessUseCases
 from app.application.use_cases.checks import ChecksUseCases
 from app.application.use_cases.timeline import TimelineUseCases
 from app.application.use_cases.aggregate_logs import AggregateLogUseCases
-from app.domain.value_objects.permissions import FALLBACK_READ_ONLY
 from app.infrastructure.ai.providers.litellm_provider import LiteLLMAIRepository
 from app.infrastructure.ai.providers.sql_provider import SQLAIProviderRepository
 from app.infrastructure.auth import session as session_store
 from app.infrastructure.auth.session import Session
 from app.infrastructure.config.settings import get_settings, is_open_mode
 from app.infrastructure.k8s.adapter import KubernetesAdapter
-from app.infrastructure.logging import get_logger
 from app.infrastructure.persistence.db import get_session
 from app.infrastructure.persistence.repositories.favorite_repo import SQLFavoriteRepository
-from app.infrastructure.persistence.repositories.permission_repo import SQLPermissionRepository
-
-
-log = get_logger("api.permissions")
 
 
 # ── Auth ─────────────────────────────────────────────────────────────────
@@ -97,130 +86,25 @@ def current_session(request: Request) -> Session:
     raise HTTPException(status_code=401, detail="未认证，请先登录")
 
 
-# ── Permissions ───────────────────────────────────────────────────────────
+# ── Identity ─────────────────────────────────────────────────────────────
 def current_username(request: Request) -> str:
     """The caller's username, as vouched for by the auth plugin.
 
     A Bearer-token or open-mode caller has no per-user identity, so it
     resolves to the shared `dev` identity — the same one `dev_session()`
     carries.
+
+    This is identity, not authorization: Culprit is self-hosted and
+    single-user, so what the caller may read from the cluster is decided by
+    the cluster itself (kubeconfig / Teleport role), never by a Culprit
+    role table. The username is only used to attribute local data
+    (favorites).
     """
     cookie_token = request.cookies.get(session_store.COOKIE_NAME)
     sess = session_store.get_session(cookie_token)
     if sess is not None:
         return sess.identity.username
     return session_store.DEV_TOKEN
-
-
-def permission_uc(session: AsyncSession = Depends(get_session)) -> PermissionUseCases:
-    return PermissionUseCases(
-        SQLPermissionRepository(session),
-        admin_users=tuple(get_settings().admin_user_list),
-    )
-
-
-async def effective_permissions_for(
-    request: Request,
-    uc: PermissionUseCases,
-) -> EffectivePermissions:
-    """Resolve a caller's effective permissions — the ONE implementation.
-
-    Extracted so the MCP endpoint checks permissions with exactly the same
-    rules as the HTTP routes: the same username derivation, the same
-    admin_users bootstrap, and the same read-only fallback when the
-    permission lookup itself fails. A second copy would drift, and a second
-    copy is how a viewer ends up with log access.
-
-    On a database failure this falls back to READ-ONLY access instead of
-    locking everybody out: reading the cluster is already limited by the
-    session's own kubeconfig, so refusing it would only turn a database
-    hiccup into an outage. Everything else — changing where an API key goes,
-    sending log content to a model, managing roles — is refused, because
-    substituting the whole default role handed a `viewer` the `user` role's
-    permissions (ai.manage included) for as long as SQLite was unhappy.
-    """
-    username = current_username(request)
-    try:
-        return await uc.effective_permissions(username)
-    except SQLAlchemyError as e:
-        log.warning("permissions.lookup_failed", error=str(e), username=username)
-        return EffectivePermissions(username, (), tuple(FALLBACK_READ_ONLY))
-
-
-def require_permission(code: str):
-    """Dependency factory: reject callers without `code` (403).
-
-    The 403 body carries the missing code so the frontend can explain what
-    is missing instead of showing a generic "forbidden".
-
-    On a database failure the check falls back to READ-ONLY access instead
-    of locking everybody out: reading the cluster is already limited by the
-    session's own kubeconfig, so refusing it would only turn a database
-    hiccup into an outage. Everything else — changing where an API key goes,
-    sending log content to a model, managing roles — is refused, because
-    substituting the whole default role handed a `viewer` the `user` role's
-    permissions (ai.manage included) for as long as SQLite was unhappy.
-    """
-    async def _guard(
-        request: Request,
-        uc: PermissionUseCases = Depends(permission_uc),
-    ) -> None:
-        effective = await effective_permissions_for(request, uc)
-        if not effective.allows(code):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "forbidden",
-                    "permission": code,
-                    # The frontend prints the detail verbatim. Without a
-                    # sentence to print it shows "[object Object]" — and this
-                    # is the message a blocked user most needs to read.
-                    "message": f"没有权限：{code}",
-                },
-            )
-
-    return _guard
-
-
-def require_any_permission(*codes: str):
-    """Reject callers who hold **none** of `codes` (403).
-
-    有时一个请求带的是**不同种类的证据**，而每种证据有自己的权限：
-
-    - 日志行 → `pods.logs`（日志是集群读取里敏感的那一半，viewer 故意没有）
-    - 事件原文 → `events.read`（viewer 有）
-
-    以前这两条走两个端点，各自一个权限；现在合成一条「带证据提问」的
-    通路，而证据的种类是**请求体里的内容**，不是路径。于是权限不能用
-    `Depends(require_permission(...))` 表达 —— 那只能声明一个码。
-
-    这里检查调用方是否至少持有其中一个。**注意是「至少一个」而不是
-    「全部」**：请求带的是哪一种证据，只有请求体知道，而依赖层看不到它。
-    所以这里只能放宽到「你有读事件或读日志的权限之一」。
-
-    更严的做法是把证据种类也放进路径（`/ai/analyze/logs/...` 与
-    `/ai/analyze/events/...`），那样权限就是精确的。现在不做，是因为
-    那会让前端多两个几乎一样的调用点，而实际泄漏面并没有变大：调用方
-    能发出去的证据，只能是他自己已经读到的那一半。
-    """
-    async def _guard(
-        request: Request,
-        uc: PermissionUseCases = Depends(permission_uc),
-    ) -> None:
-        effective = await effective_permissions_for(request, uc)
-        if not any(effective.allows(code) for code in codes):
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "code": "forbidden",
-                    # 报缺少哪一个：读者要知道自己缺的是哪一项权限，
-                    # 好去找管理员要。多个候选时列出全部。
-                    "permission": codes[0] if len(codes) == 1 else " | ".join(codes),
-                    "message": f"没有权限：{' | '.join(codes)}",
-                },
-            )
-
-    return _guard
 
 
 async def reject_legacy_cluster_param(request: Request) -> None:
@@ -382,12 +266,7 @@ def evidence_uc(
     s: Session = Depends(current_session),
     k8s: KubernetesAdapter = Depends(k8s_repo),
 ) -> EvidencePackUseCases:
-    """证据包用例。
-
-    它自己不做权限判断：`evidence.export` 的守卫和日志那一节的
-    `pods.logs` 判定都在路由里（一个决定能不能导，一个决定包里有没有
-    日志），依赖层只负责装配。
-    """
+    """证据包用例。依赖层只负责装配，不做权限判断。"""
     return EvidencePackUseCases(s.token, k8s, LogUseCases(k8s))
 
 

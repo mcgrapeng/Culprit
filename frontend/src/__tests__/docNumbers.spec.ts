@@ -123,21 +123,6 @@ describe('文档里的数字 = 代码里的数字', () => {
     expect(gate, 'a11y 门禁没有按 impact 过滤').toMatch(/critical.*serious|serious.*critical/s)
   })
 
-  it('README 说的权限码数 = 权限目录里的码数', () => {
-    // backend/README.md 说「the 12 codes that exist」—— 那个文件在 backend/ 下，
-    // 前端测试不该去读它；这里守的是前端 README / PRODUCT 里的三档角色说法。
-    const catalog = read('../backend/app/domain/value_objects/permissions.py')
-    const codes = [...catalog.matchAll(/Permission\("([a-z]+\.[a-z]+)"/g)].map((m) => m[1])
-    expect(codes.length, '权限目录里读不到码').toBeGreaterThan(0)
-
-    const backendReadme = read('../backend/README.md')
-    const m = backendReadme.match(/the (\d+) codes that exist/)
-    expect(m, 'backend/README.md 里读不到权限码数').not.toBeNull()
-    expect(Number(m![1]), `README 说 ${m![1]} 个权限码，目录里是 ${codes.length} 个`).toBe(
-      codes.length,
-    )
-  })
-
   it('两份 README 说的会话上限与 TTL = 代码里的数', () => {
     // 鉴权那节写了「会话数达到 MAX_SESSIONS（256）时被挤出去」和
     // 「TTL 过期（12 小时）」。这两个数是**行为承诺**：读者按它判断

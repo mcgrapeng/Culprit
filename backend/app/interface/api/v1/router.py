@@ -13,7 +13,6 @@ from app.interface.api.v1.routes import (
     evidence,
     favorites,
     logs,
-    permissions,
     pods,
     services,
     timeline,
@@ -49,7 +48,3 @@ v1_router.include_router(events.router, dependencies=_context_auth)
 v1_router.include_router(evidence.router, dependencies=_context_auth)
 v1_router.include_router(favorites.router, dependencies=_auth)
 v1_router.include_router(ai.router, dependencies=_context_auth)
-# /permissions/me + /permissions/catalog are readable by any signed-in
-# caller (the frontend needs them to decide what to render); the admin
-# endpoints carry their own `roles.manage` / `users.manage` guards.
-v1_router.include_router(permissions.router, dependencies=_auth)

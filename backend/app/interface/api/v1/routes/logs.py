@@ -24,7 +24,6 @@ from app.interface.api.v1.dependencies import (
     current_session,
     history_uc,
     log_uc,
-    require_permission,
 )
 
 router = APIRouter(tags=["logs"])
@@ -102,7 +101,6 @@ BATCH_MAX = 100
 @router.get(
     "/pods/{namespace}/{name}/logs",
     response_model=LogHistoryOut,
-    dependencies=[Depends(require_permission("pods.logs"))],
 )
 async def read_history(
     namespace: str,
@@ -172,7 +170,6 @@ async def read_history(
 @router.get(
     "/logs/history",
     response_model=HistorySearchOut,
-    dependencies=[Depends(require_permission("pods.logs"))],
 )
 async def search_history(
     namespace: str = Query(..., min_length=1, max_length=253),
@@ -211,7 +208,6 @@ async def search_history(
 
 @router.get(
     "/pods/{namespace}/{name}/logs/stream",
-    dependencies=[Depends(require_permission("pods.logs"))],
 )
 async def stream(
     request: Request,
