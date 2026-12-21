@@ -263,7 +263,7 @@ function clearFilters() {
     <!-- tab：三个资源回答三个不同的问题，但它们在同一个排查路径上。 -->
     <div
       v-if="!permissionDenied"
-      class="inline-flex items-center rounded-md border border-border"
+      class="glass-toolbar inline-flex items-center rounded-md border"
       role="tablist"
       :aria-label="t('access.tabsLabel')"
     >
@@ -278,7 +278,7 @@ function clearFilters() {
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           tab === opt.value
             ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'bg-background text-muted-foreground hover:bg-state-hover',
+            : 'glass-chip text-muted-foreground hover:bg-state-hover',
         )"
         @click="tab = opt.value"
       >{{ opt.label }}</button>
@@ -290,7 +290,7 @@ function clearFilters() {
       role="search"
       :aria-label="t('access.filtersLabel')"
     >
-      <div class="inline-flex items-center rounded-md border border-border" role="group" :aria-label="t('access.filterByStatus')">
+      <div class="glass-toolbar inline-flex items-center rounded-md border" role="group" :aria-label="t('access.filterByStatus')">
         <button
           v-for="opt in statusOptions"
           :key="opt.value"
@@ -301,7 +301,7 @@ function clearFilters() {
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             statusFilter === opt.value
               ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-              : 'bg-background text-muted-foreground hover:bg-state-hover',
+              : 'glass-chip text-muted-foreground hover:bg-state-hover',
           )"
           @click="statusFilter = opt.value"
         >
@@ -315,6 +315,7 @@ function clearFilters() {
       <div class="relative min-w-[180px] flex-1 max-w-xs">
         <Search :size="14" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" :stroke-width="1.75" aria-hidden="true" />
         <Input
+          variant="glass"
           :model-value="searchQuery"
           @update:model-value="(v) => (searchQuery = String(v))"
           :placeholder="t('access.searchPlaceholder')"

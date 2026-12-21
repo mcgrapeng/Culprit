@@ -49,7 +49,11 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
       v-bind="forwarded"
       :class="
         cn(
-          'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border bg-background p-6 shadow-lg sm:rounded-card data-[state=closed]:pointer-events-none',
+          'fixed left-1/2 top-1/2 z-50 grid w-full max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 border p-6 sm:rounded-card data-[state=closed]:pointer-events-none',
+          // 玻璃表面：对话框浮在内容之上，读者能看出自己站在什么上面。
+          // 遮罩已经压暗了背后的页面，所以这里的底色比工具栏更实一点 ——
+          // 对话框里是要读字的（表单、说明、错误），不是扫一眼就走的。
+          'glass-overlay',
           // 居中的模态框保持 `transform-origin: center`：它不锚在某个触发器上。
           !instant && 'duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] data-[state=closed]:duration-150',
           props.class,

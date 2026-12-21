@@ -14,14 +14,15 @@ const text = computed(() => props.message ?? t('state.loading'))
 
 <template>
   <!--
-    ponytail: LoadingState 视觉容器与 EmptyState/ErrorState 对齐 (Audit §12.5)。
+    ponytail: LoadingState 视觉容器与 EmptyState/ErrorState 对齐 (Audit §12.5)，
+    并且是同一块玻璃状态板 —— 「正在等」也是一种状态，不是数据。
 
     `fullscreen` prop 删掉了 —— 全站零引用，而它给的是 `fixed inset-0 z-50`：
     一个没人用的全屏遮罩，留在代码里下一个人会以为有地方在用它（而答案是
     没有）。
   -->
   <div
-    class="flex flex-col items-center justify-center gap-3 py-16"
+    class="glass-state flex flex-col items-center justify-center gap-3 rounded-card py-16"
     role="status"
     aria-live="polite"
   >
