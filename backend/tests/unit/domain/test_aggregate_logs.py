@@ -82,6 +82,24 @@ class TestMerge:
         assert [(l.pod, l.container) for l in out] == [
             ("web-1", "app"), ("web-2", "sidecar")]
 
+    def test_truncation_keeps_the_newest_lines_in_ascending_order(self):
+        """截断保留**最新**的 limit 行 —— 页面写着「只显示最近 N 行」。
+
+        保留最早的那几行会把刚发生的行丢掉，读者看到的就是一段错的（最旧
+        的）时间窗。返回仍按时间升序：轴是一段从左到右读的时间轴。
+        """
+        lines = [AggregatedLine(f"2026-01-01T00:00:0{i}Z", str(i), "web-1", "app")
+                 for i in range(10)]
+        out = merge(lines, limit=5)
+        assert [l.content for l in out.lines] == ["5", "6", "7", "8", "9"]
+        assert [l.timestamp for l in out.lines] == [
+            "2026-01-01T00:00:05Z", "2026-01-01T00:00:06Z",
+            "2026-01-01T00:00:07Z", "2026-01-01T00:00:08Z",
+            "2026-01-01T00:00:09Z",
+        ]
+        assert out.total == 10
+        assert out.truncated is True
+
     def test_total_is_the_count_before_truncation(self):
         lines = [AggregatedLine(f"2026-01-01T00:00:0{i}Z", str(i), "web-1", "app")
                  for i in range(5)]
@@ -105,6 +123,17 @@ class TestMerge:
         first = [l.pod for l in merge(lines).lines]
         second = [l.pod for l in merge(list(reversed(lines))).lines]
         assert first == second
+
+    def test_ties_with_truncation_keep_the_same_lines_for_any_input_order(self):
+        """裁到尾部的这一刀也不能变成「留哪几行取决于输入顺序」。
+
+        定序先于截断，所以同时间戳时裁出来的尾部是稳定的。
+        """
+        same_ts = "2026-01-01T00:00:00Z"
+        lines = [AggregatedLine(same_ts, n, n, "app") for n in "abcde"]
+        first = [l.pod for l in merge(lines, limit=2).lines]
+        second = [l.pod for l in merge(list(reversed(lines)), limit=2).lines]
+        assert first == second == ["d", "e"]
 
 
 class TestGatherPods:
@@ -199,6 +228,8 @@ class TestGatherPods:
         assert len(out.lines) == 5
         assert out.total == 20
         assert out.truncated is True
+        # 裁掉的是最旧的 15 行，轴上是最近 5 行。
+        assert [l.content for l in out.lines] == ["15", "16", "17", "18", "19"]
 
 
 class TestRedactionOnTheAggregateAxis:

@@ -50,10 +50,40 @@ describe('减少透明度（prefers-reduced-transparency: reduce）', () => {
     expect(css).toContain('@media (prefers-reduced-transparency: reduce)')
   })
 
+  /**
+   * 只取这条媒体查询**自己的块**，而不是从它往后的一切。
+   *
+   * `css.slice(css.indexOf(...))` 取的是「从这条媒体查询到文件末尾」——
+   * 块外面的一切（别的层、别的媒体查询）都会被算进来。之前一直没出事，
+   * 是因为块后面的 CSS 里没有第二处 `.overlay-scrim`；浮层动画改成
+   * `transition` + `@starting-style` 之后，`.overlay-enter.overlay-scrim`
+   * 这类规则出现在后面，于是「亮暗各一条」数成了四条。
+   *
+   * 数错了不是最要紧的 —— 要紧的是它**测的不是它声称测的东西**。
+   */
+  function reducedTransparencyBlock(): string {
+    const start = css.indexOf('@media (prefers-reduced-transparency: reduce)')
+    expect(start, 'main.css 里没有这条媒体查询').toBeGreaterThan(-1)
+    // 从 `{` 开始数括号深度，找到与它配对的 `}`。
+    let depth = 0
+    let opened = false
+    for (let i = start; i < css.length; i++) {
+      const ch = css[i]
+      if (ch === '{') {
+        depth++
+        opened = true
+      } else if (ch === '}') {
+        depth--
+        if (opened && depth === 0) return css.slice(start, i + 1)
+      }
+    }
+    throw new Error('这条媒体查询的块没有闭合')
+  }
+
   // 浮层遮罩是 45%/68% 的半透明黑 —— 对光敏感或前庭功能受影响的读者会把
   // 一屏突变的半透明黑读成闪烁。
   it('把浮层遮罩换成实色底', () => {
-    const block = css.slice(css.indexOf('@media (prefers-reduced-transparency: reduce)'))
+    const block = reducedTransparencyBlock()
     const scrims = block.match(/\.overlay-scrim\s*\{[^}]*\}/g) ?? []
     expect(scrims.length, '亮暗各一条').toBe(2)
     for (const rule of scrims) {
@@ -65,8 +95,7 @@ describe('减少透明度（prefers-reduced-transparency: reduce）', () => {
   // 刷新时整块降的 opacity-60 把字一起拉淡了。「旧数据」改由刷新按钮的
   // loading 态说。
   it('关掉了刷新时的整块降透明度', () => {
-    const block = css.slice(css.indexOf('@media (prefers-reduced-transparency: reduce)'))
-    expect(block).toMatch(/\.stale-dim\s*\{\s*opacity:\s*1;/)
+    expect(reducedTransparencyBlock()).toMatch(/\.stale-dim\s*\{\s*opacity:\s*1;/)
   })
 })
 

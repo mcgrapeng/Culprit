@@ -777,6 +777,10 @@ export interface paths {
          *
          *     `payload.log_lines` 在这条路上**不用**：节点的事实是结构化的，不是日志。
          *     带日志进来会让模型把结构化事实按日志的读法去读。
+         *
+         *     `payload.target_kind` 同理**不用**：这条路的对象永远是节点，
+         *     下面的 `ResourceRef` 写死了 `kind="Node"`。与 `log_lines` 一样，它是
+         *     共享请求体上一个用不到的字段，不报错也不生效。
          */
         post: operations["analyze_node_api_v1_ai_nodes__name__post"];
         delete?: never;
@@ -795,8 +799,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Answer a question about a pod, grounded in evidence
-         * @description 带着证据问一个 Pod 的问题。
+         * Answer a question about a Pod or a workload's Pods, grounded in evidence
+         * @description 带着证据问一个 Pod —— 或一个工作负载的几个 Pod —— 的问题。
          *
          *     证据有两种形态：`log_lines`（日志行）与 `context`（事件原文等）。
          *     至少要有一份 —— 两份都空的话，模型只能凭问题里的字编答案，而那正是
@@ -819,7 +823,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Answer a question about a pod, streaming the answer
+         * Answer a question about a Pod or a workload's Pods, streaming the answer
          * @description The same answer as `/ai/analyze`, delivered token by token.
          *
          *     A 500-line analysis regularly runs past the provider's hard timeout;
@@ -872,6 +876,11 @@ export interface components {
              * @default
              */
             scope: string;
+            /**
+             * Target Kind
+             * @default
+             */
+            target_kind: string;
             /**
              * Context
              * @default

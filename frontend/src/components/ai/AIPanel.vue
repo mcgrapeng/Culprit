@@ -130,6 +130,23 @@ const modelNotInName = computed(() => {
 const { isNode: isNodeTarget, submitNode } = useNodeTarget(() => ai.pod)
 
 /**
+ * 分析对象是**工作负载**的聚合日志吗？
+ *
+ * 与 Pod 那条路同样发日志行（摘录档位、范围声明、引用角标都适用），
+ * 但证据来自多个 Pod，每行带着 `[pod/container]` 归属 —— 标题、披露
+ * 与请求里的 `target_kind` 都得与这个事实一致。
+ */
+const isWorkloadTarget = computed(() => ai.pod?.kind === 'workload')
+
+/**
+ * 工作负载这条路的 `target_kind` —— 后端据此把 prompt 头写成
+ * `# Workload:` 而不是 `# Pod:`。不是工作负载时给 undefined（= 一个 Pod）。
+ */
+const targetKind = computed(() =>
+  isWorkloadTarget.value ? ai.pod?.workloadKind : undefined,
+)
+
+/**
  * 发出去的是**日志原文**吗？
  *
  * 日志原文和事件原文都是原始内容（可能带镜像名、内部对象名），敏感度不
@@ -259,7 +276,11 @@ watch(excerptLines, (v) => {
 })
 
 const logExcerpt = computed(() => {
+  // 空内容 = 0 行，不是 1 行：`''.split('\n')` 给的是 `['']`，直接拿它当
+  // 行数会把「屏幕上 0 行」写成「日志片段（最近 1 行 / 0 字符）」—— 一条
+  // 关于发出去多少的假事实（工作负载页筛到 0 行时就是这个状态）。
   const content = ai.pod?.logContent ?? ''
+  if (content === '') return { text: '', lines: 0, chars: 0 }
   const lines = content.split('\n')
   const excerpt = lines.slice(-excerptLines.value)
   return { text: excerpt.join('\n'), lines: excerpt.length, chars: excerpt.join('\n').length }
@@ -566,6 +587,15 @@ async function runRequest(): Promise<void> {
       error.value = t('ai.analyzeFailed')
       return
     }
+    // 工作负载目标却没说是哪个 kind：拒绝发，不默默按 Pod 那一档发。
+    //
+    // 不传 `target_kind` 时后端会把 prompt 头写成 `# Pod: ns/web` —— 几个副本的
+    // 聚合行被说成同一个进程的输出，而这正是 `target_kind` 要消除的那句假话。
+    // 宁可让读者看到一句「分析失败」，也不给模型一句假话。
+    if (isWorkloadTarget.value && !podReq.workloadKind) {
+      error.value = t('ai.analyzeFailed')
+      return
+    }
     // 节点走**另一条路**：证据由后端组装（节点事实清单），前端不拼。
     //
     // 前端拼的那份会与节点页看到的判定对不上 —— 而节点级提问的全部意义
@@ -607,6 +637,9 @@ async function runRequest(): Promise<void> {
         collapsed.value = info.collapsed ?? []
         denoisedCount.value = info.denoisedCount ?? 0
       },
+      // 工作负载的聚合行 —— 不传就是 Pod 那一档，prompt 头会说成同一个
+      // 进程的输出。
+      targetKind.value,
     )
     // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。
     flushDeltas(mine)
@@ -689,9 +722,13 @@ function stop(): void {
  *
  * 另外：上下文过期（`scopeStale`）时也不能重试 —— 重试会把旧证据配新范围，
  * 而面板已经停掉提交并说清原因了。
+ *
+ * 工作负载目标缺 `workloadKind` 时同样不能重试：`runRequest` 每次都拒绝发，
+ * 重试按下去只会再失败一次。「分析失败」后面的重试按钮在这里是空头承诺。
  */
 const canRetry = computed(() =>
-  !!error.value && !errorPermission.value && !userStopped.value && !scopeStale.value,
+  !!error.value && !errorPermission.value && !userStopped.value && !scopeStale.value
+  && !(isWorkloadTarget.value && !ai.pod?.workloadKind),
 )
 
 /**
@@ -845,16 +882,20 @@ function originalLineFor(text: string): string {
           <BotIcon :size="18" />
           {{ isNodeTarget
             ? t('ai.nodeAnalysisTitle')
-            : (ai.pod?.context && !ai.pod?.logContent
-              ? t('ai.eventsTitle')
-              : t('ai.logAnalysisTitle')) }}
+            : (isWorkloadTarget
+              ? t('ai.workloadAnalysisTitle')
+              : (ai.pod?.context && !ai.pod?.logContent
+                ? t('ai.eventsTitle')
+                : t('ai.logAnalysisTitle'))) }}
         </SheetTitle>
         <SheetDescription>
           {{ isNodeTarget
             ? t('ai.nodeAnalysisDescription')
-            : (ai.pod?.context && !ai.pod?.logContent
-              ? t('ai.eventsDescription')
-              : t('ai.logAnalysisDescription')) }}
+            : (isWorkloadTarget
+              ? t('ai.workloadAnalysisDescription')
+              : (ai.pod?.context && !ai.pod?.logContent
+                ? t('ai.eventsDescription')
+                : t('ai.logAnalysisDescription'))) }}
         </SheetDescription>
       </SheetHeader>
 
@@ -884,6 +925,7 @@ function originalLineFor(text: string): string {
           <template v-if="isNodeTarget">{{ t('ai.sendsNodeFactsTo') }}</template>
           <template v-else-if="sendsBothKinds">{{ t('ai.sendsBothTo') }}</template>
           <template v-else-if="sendsEventContent">{{ t('ai.sendsEventsTo') }}</template>
+          <template v-else-if="sendsRawContent && isWorkloadTarget">{{ t('ai.sendsWorkloadLogsTo') }}</template>
           <template v-else-if="sendsRawContent">{{ t('ai.sendsLogsTo') }}</template>
           <template v-else>{{ t('ai.sendsContextTo') }}</template>
           <!--

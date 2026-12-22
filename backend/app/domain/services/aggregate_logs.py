@@ -137,11 +137,20 @@ def merge(lines, *, limit: int = MAX_LINES) -> AggregatedLogs:
     """把来自多个 Pod 的行合成一条按时间排序的轴。
 
     `lines` 是 `AggregatedLine` 的可迭代。`total` 记**截断前**的条数。
+
+    截断保留**最新**的 `limit` 行（升序轴的尾部），返回时仍按时间升序。
+    为什么是尾部：读者打开这一页是因为刚刚发生了一件事，他要看的是最近
+    那几行。`tail_lines` 是按 Pod 裁的（见模块文档第 2 条），所以按轴这一
+    刀必须裁在旧的一端 —— 保留头部等于把刚发生的行丢掉、把一个话多的 Pod
+    的旧日志当成整条轴的最新内容，而页面写着「只显示最近 N 行」。
+
+    同时间戳用 `(timestamp, pod, container)` 定序，先定序再裁，所以保留
+    哪几行与 `lines` 的输入顺序无关。
     """
     ordered = sorted(lines, key=lambda l: (l.timestamp, l.pod, l.container))
     total = len(ordered)
-    if limit and limit > 0:
-        ordered = ordered[:limit]
+    if limit and limit > 0 and len(ordered) > limit:
+        ordered = ordered[-limit:]
     return AggregatedLogs(lines=tuple(ordered), total=total)
 
 

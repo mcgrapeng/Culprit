@@ -386,15 +386,28 @@ components:
 | 登录页交互网格（Inspira UI `InteractiveGridPattern`，MIT，已本地化） | 登录页背景 + 卡片入场 | 指针跟随的径向光斑与所在格点亮；卡片一次 520ms 淡入上浮；无常驻循环动画，reduced-motion 下只保留静态网格与淡入 |
 | `animate-log-flash`（400ms） | 新到达的 ERROR 行 | SSE 推来的新错误和历史行长得一模一样，读者不知道自己错过了什么 |
 | `animate-pulse` | 日志「实时」圆点、行首「最新一行」的点、AI 流式光标 | **只有三处**，全部是「此刻有数据在流动」 |
+| **品牌层循环**（`glass-ambient-drift` 26s / `glass-ribbon-drift` 24s / `glass-panel-beam` 7s） | 登录页与外壳的背景彩带、环境光斑、面板顶边的那道光 | **登记在案的例外**（见下方「品牌层的循环」一节）——它们只出现在登录页与外壳这类「背后没有数据」的地方 |
 | `animate-spin` | 刷新按钮、按钮 loading 态、LoadingState | 「正在等」 |
 | **灯点亮**（`igniteLamp`，200ms `scaleY` 0→1 + 淡入） | 「下一个」光标跳到新行（`g` / `G` / 点分布条 / 点「下一个」/ 引用跳转） | 那道光是全产品唯一的签名动作，而它跳过去的时候原本是两次硬切（旧行那根瞬间消失、新行那根瞬间出现）。点亮给了它一个落下的瞬间 |
 | 浮层 enter/exit | Dialog / Popover / Sheet 四个基座 | 面板出现与消失。命令面板、AI 侧滑、移动抽屉自己**没有**动画类，它们分别走 `CommandDialog` / `Sheet` / `Sheet`，动画来自基座 |
 
 ### Named Rules
 
-**Motion libraries.** 根组件用 `motion-v` 的 `<MotionConfig reduced-motion="user">` 兜底；全局动效库采用 MIT 组合：`motion-v`（悬停弹簧 / AI 扫描线 / 标志扫描）、`@number-flow/vue`（数字滚动）、`@animateicons/vue`（悬停图标）、`@thegw/liquidglass-vue`（液态玻璃卡），以及改写自 Inspira UI（MIT）的登录页交互网格。它们不改变产品边界：不做逐列表的入场编排、不做常驻循环、核心密集界面不加装饰性 WebGL。`prefers-reduced-motion` 下 Motion 的 transform/layout 动画关闭，NumberFlow 由自身开关退化为静态数字；页面切换与事件到达只保留 opacity/color 的淡入。
+**Motion libraries.** 根组件用 `motion-v` 的 `<MotionConfig reduced-motion="user">` 兜底；全局动效库采用 MIT 组合：`motion-v`（悬停弹簧 / AI 扫描线 / 标志扫描）、`@number-flow/vue`（数字滚动）、`@animateicons/vue`（悬停图标）、`thegw/liquidglass-vue`（液态玻璃卡），以及改写自 Inspira UI（MIT）的登录页交互网格。它们不改变产品边界：不做逐列表的入场编排、核心密集界面不加装饰性 WebGL。`prefers-reduced-motion` 下 Motion 的 transform/layout 动画关闭，NumberFlow 由自身开关退化为静态数字；页面切换与事件到达只保留 opacity/color 的淡入。
 
 **标志的扫描不走 WAAPI。** `motion-v` 的 `opacity` 在 motion-dom 的 `acceleratedValues` 里，于是走 WAAPI 加速路径，而 happy-dom 21 的 WAAPI 垫片在动画结束时会抛（`onNativeFinish` 读一个已经清空的 `native.tracks`）。这不是 motion-v 的 bug，但会落到本仓库头上：顶栏与登录页都挂着 `LogoMark`，于是每个渲染它们的测试都会多一条 unhandled error。所以标志的**环变暗**走 CSS 过渡（一个 200ms 的颜色变化，不需要 WAAPI），而**扫描线**与**方块弹起**仍然走 motion——`pathLength` 与 `scale` 不在加速集里，而那里需要的是弧长归一化与关键帧数组，CSS 做不了。
+
+**品牌层的循环（登记在案的例外）。** 三处常驻循环：`glass-ambient-drift`（26s，环境光斑缓缓漂）、`glass-ribbon-drift`（24s / 31s，背景彩带流动）、`glass-panel-beam`（7s，面板顶边那道光扫过）。
+
+它们与「不要常驻循环动效」那条禁令不矛盾，因为**它们只出现在背后没有数据的地方** —— 登录页背景、外壳背景、浮层面板的顶边。禁令的理由是「一屏几百行的时候，背后透上来一层会动的东西，等于给每行字加一层底噪」；而这三处的背后要么是登录页的渐变，要么是外壳的空底，要么是浮层自己。数据表面（表格 / 日志）背后**没有**这三样东西。
+
+三条约束：
+
+1. **只在品牌层出现。** 任何表格、日志行、Pod 列表的数据表面上不得有循环动效 —— 那正是禁令要防的事。
+2. **周期很长（7s 起）。** 短周期的循环读成「闪烁」，长周期的读成「环境」。7s 的扫光、24s 的彩带，慢到不会被注意到，但余光里能看出「这层是活的」。
+3. **reduced-motion 下全部关掉**（`animation: none`）—— 已在 `main.css` 的 reduced-motion 块里逐条写明（`.glass-ambient__blob` / `.glass-ribbon` / `.glass-panel::before`）。
+
+这条登记是 2026-12-21 补的：实现早于文档，而「文档与实现互相指控」的代价是下一个人按文档「修回归」，推翻的正是实测验证过的取舍。
 
 **The Glass Boundary Rule.** 界面分两层表面，边界按**读字**划，不按好看划。
 
@@ -422,7 +435,22 @@ components:
 
 **The No-List-Choreography Rule.** 列表行与表格行不做逐项入场编排；页面切换和登录页卡片各保留一次轻量入场（页面 220–280ms 淡入位移，登录卡片一次 520ms 淡入上浮），让读者知道「换了一个页面 / 进入了登录页」，而不是让屏幕硬切。数据变化用状态反馈（数字脉冲、阶段条扫光、新事件到达）表达，不重新进场。日志面板的折叠行展开**没有动画**，而这是实测的结果：那里原来有一套 `.fade-fast-*`（opacity + max-height + transform），而它包的那个元素是 `class="contents"`，而 `display: contents` 不生成盒子 —— 三个声明全部无效（`max-height: 0` 下包装器高度不变、`transform` 解析成 `none`、`opacity: 0` 下子行照旧画出）。它从来没生效过，所以连同 `<Transition>` 一起删了，而不是留一套不生效的声明。
 
-**浮层打断的已知代价（登记，不修）。** `tailwindcss-animate` 的 `enter` 只有 `from`、`exit` 只有 `to`，另一端取 underlying 值 —— 所以在 200ms 进场 / 150ms 退场的窗口内打断（打开中按 Esc、退场中再打开）会先跳到完全态再走。键盘路径不受影响（`instant` 面板零动画）。这是 keyframes 的代价，只影响鼠标路径；真修要动四个基座换成 `transition` + `@starting-style`，而 200ms 窗口内的一次跳变不值得那份改动量。
+**浮层动画走 `transition` + `@starting-style`（2026-12-21 改）。** 早先浮层用 `tailwindcss-animate` 的 `animate-in` / `animate-out`（keyframes）。keyframes 的 `enter` 只有 `from`、`exit` 只有 `to`，另一端取 underlying 值 —— 所以浮层在**进场的头一帧**就已经是最终态（opacity 1、scale 1），动画只是从 from 播到那个终态。
+
+后果是「打断会跳」：打开中按 Esc（200ms 窗口内），Presence 立刻卸载元素，而 exit 的 `to` 之外没有 `from`，浏览器取当前计算样式 —— 元素先跳到完全态再走退场。
+
+现在浮层走 `transition` + `@starting-style`（Chrome 117 / Firefox 129 / Safari 17.5 / iOS 17.5，实测 MDN BCD —— 无 polyfill 缺口）。两件事同时到位才走得通：
+
+- **`@starting-style`** 让全新挂载的元素也能有 transition —— 浏览器在元素第一次渲染时用 `@starting-style` 里的值当作「上一个计算样式」，于是 transition 从那里开始跑。
+- **reka-ui 2.12.0 的 `unmountOnHide`** —— `unmountOnHide: false` 时浮层内容**保持挂载**，关闭靠 `display: none`。这是前提：`@starting-style` 只在元素首次渲染时生效。
+
+**transition 的两端都存在，所以打断是连续的**：打开中按 Esc，元素从当前位置继续退场，不跳到完全态。上面那个代价消失了。
+
+**`transition-behavior: allow-discrete` 是必需的**：`display` 是离散属性，默认不在 transition 的插值范围内 —— 少了它，退场时 `display: none` 会在动画开始前就生效，浮层硬切（比 keyframes 更糟：完全没有动画）。
+
+**遮罩与浮层内容用不同的类**（`overlay-scrim-enter/exit` vs `overlay-enter/exit`）：遮罩是全屏的，它带缩放就是整页缩放。两者早先共用 `overlay-enter` 靠 `:not(.overlay-scrim)` 区分，结果是遮罩的 transform 没被取消、而内容的 `@starting-style` 起点也没拿到。
+
+**浮层基座保持挂载的代价**：内容常驻 DOM。浮层内容都很小（一个菜单、一个对话框），关着时是 `display: none`，不参与布局也不渲染。AI 面板（Sheet）的内容较大，但同理。
 
 **The Reduced-Motion Rule.** `prefers-reduced-motion: reduce` 下做**三件事**（`main.css` 的实现）：① 过渡白名单只保留颜色与透明度（位移 / 缩放 / 变形一律去掉）；② 浮层的 `enter` / `exit` 与 `value-in` 在这个媒体查询里重定义为 opacity-only（状态反馈不消失，只去掉动的部分）；页面切换、数字脉冲、新事件到达和阶段条扫光同样有 opacity/color-only 的替代；③ `animation-iteration-count` 压到 1 —— 只压时长不压迭代次数的话，无限动画会变成一圈的空转：画面不动，CPU 照转。**曾经的方案是全局压到 0.01ms**，它把新 ERROR 行的到达闪光这类状态反馈一起砍没了（回归过一次）；「更少、更温和、不是零」才是这条规则要的。JS 侧也有对应判断：日志滚动与 ERROR 行闪烁在 reduced motion 下改走瞬时 / 静态底色。
 
@@ -725,7 +753,7 @@ AI 面板那块滚动区跟随答案的尾部：答案流式长出来时，视�
 ### 行为
 
 - **不要入场编排动画**（见 Motion 的 No-Entrance-Choreography Rule）。
-- **不要常驻循环动效**，除了三处真正表示「此刻有数据在流动」的 `animate-pulse`（见 Motion 的允许动效表）。
+- **不要常驻循环动效**，除了三处真正表示「此刻有数据在流动」的 `animate-pulse`（见 Motion 的允许动效表），以及**登记在案的品牌层循环**（登录页与外壳的背景彩带与光斑，见 Motion 的「品牌层的循环」一节）—— 后者只在背后没有数据的地方出现。
 - **不要给权限类错误配「重试」。** 重试不会授予权限。
 - **不要把「读不到」渲染成「没有」。**
 - **不要让点不动的控件占位。** 计数为 0 的筛选项不渲染。

@@ -47,10 +47,11 @@ from app.domain.services.aggregate_logs import (
     gather_pods,
     pods_for,
 )
+from app.domain.value_objects.enums import WORKLOAD_KINDS
 from app.domain.value_objects.primitives import LabelSelector, ResourceRef
 
-#: 可聚合的 kind。与 Workloads 页的四个资源同词汇。
-KINDS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet")
+#: 可聚合的 kind。清单在 domain 里，与 Workloads 页、AI 提示头共用同一份。
+KINDS = WORKLOAD_KINDS
 
 #: 每个 Pod 读多少行。与 `/pods/{ns}/{name}/logs` 同一个区间（10..5000），
 #: 默认 500 —— 它是「一个 Pod 最多能贡献多少行」。

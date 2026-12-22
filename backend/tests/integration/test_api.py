@@ -511,6 +511,92 @@ def test_ai_analyze_reports_the_redaction_count_in_the_response(client):
     assert r.json()["redacted_count"] == 2
 
 
+# ── target_kind：单 Pod 还是工作负载（多个 Pod 的行）────────────────────
+#
+# 聚合日志的行来自一个工作负载的**多个** Pod。路由以前永远造一个
+# `ResourceRef(kind="Pod")`，于是发给模型的 prompt 头写成 `# Pod: ns/name`
+# —— 模型会把几个副本的输出当成一个 Pod 说的。请求里多一个 target_kind：
+# 空 = Pod（与以前一样），四个工作负载类型 = 多 Pod。
+
+
+def test_ai_analyze_accepts_a_workload_target_kind(client):
+    """target_kind="Deployment" → 请求里的 kind 就是 Deployment，不是 Pod。"""
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    r = client.post("/api/v1/ai/analyze/default/web", json={
+        "provider_id": 1,
+        "question": "why?",
+        "log_lines": ["[web-0/app] boom", "[web-1/app] boom"],
+        "target_kind": "Deployment",
+    })
+    assert r.status_code == 200, r.text
+    req = FakeAIProviderRepo.last_request
+    assert req is not None
+    assert req.pod_ref.kind == "Deployment"
+    assert req.pod_ref.name == "web"
+
+
+def test_ai_analyze_stream_accepts_a_workload_target_kind(client):
+    """流式那条路同样要把 kind 带进去 —— 它不是非流式的副本。"""
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    with client.stream("POST", "/api/v1/ai/analyze/default/web/stream", json={
+        "provider_id": 1,
+        "question": "why?",
+        "log_lines": ["[web-0/app] boom"],
+        "target_kind": "StatefulSet",
+    }) as resp:
+        assert resp.status_code == 200
+        resp.read()
+    req = FakeAIProviderRepo.last_request
+    assert req is not None
+    assert req.pod_ref.kind == "StatefulSet"
+
+
+def test_ai_analyze_rejects_an_unknown_target_kind(client):
+    """认不出的 kind 是 400 —— 不能让 prompt 头说一句不存在的对象。"""
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    r = client.post("/api/v1/ai/analyze/default/web", json={
+        "provider_id": 1,
+        "question": "why?",
+        "log_lines": ["boom"],
+        "target_kind": "Bogus",
+    })
+    assert r.status_code == 400, r.text
+    assert "Deployment" in r.json()["detail"]
+    # 流式那条路同一个校验。
+    r2 = client.post("/api/v1/ai/analyze/default/web/stream", json={
+        "provider_id": 1,
+        "question": "why?",
+        "log_lines": ["boom"],
+        "target_kind": "Bogus",
+    })
+    assert r2.status_code == 400, r2.text
+
+
+def test_ai_analyze_without_target_kind_is_still_a_pod(client):
+    """不传 target_kind = 以前的请求：kind 就是 Pod。"""
+    client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "is_default": True,
+    })
+    r = client.post("/api/v1/ai/analyze/default/p1", json={
+        "provider_id": 1, "question": "why?", "log_lines": ["boom"],
+    })
+    assert r.status_code == 200, r.text
+    req = FakeAIProviderRepo.last_request
+    assert req is not None
+    assert req.pod_ref.kind == "Pod"
+    assert req.pod_ref.name == "p1"
+
+
 # ── 上下文降噪 ──────────────────────────────────────────────────────────────
 
 

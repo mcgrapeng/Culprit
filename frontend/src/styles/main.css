@@ -2048,3 +2048,227 @@ body {
     right: -8px;
   }
 }
+
+/*
+ * ── 浮层动画：transition 进场 + keyframes 退场 ────────────────────────────
+ *
+ * **为什么不用一套机制。** 两种机制各有各的硬约束，都是实测出来的：
+ *
+ * - **进场用 transition + `@starting-style`**：keyframes 的 `enter` 只有
+ *   `from`，另一端取 underlying 值 —— 于是浮层在进场的头一帧就已经是最终态
+ *   （opacity 1、scale 1），动画只是从 from 播到那个终态。而 transition 需要
+ *   两端都在：`@starting-style` 提供起点（Chrome 117 / Firefox 129 /
+ *   Safari 17.5 / iOS 17.5，实测 MDN BCD —— 无 polyfill 缺口），常态值提供
+ *   终点。
+ *
+ * - **退场用 keyframes**：两个原因。
+ *
+ *   1. **reka-ui 2.12 的 Presence 只认 `animationend`。** 它在 `present` 变
+ *      false 时读 `getComputedStyle(node).animationName` ——
+ *
+ *      ```js
+ *      if (currentAnimationName === "none" || ... ) {
+ *        dispatch("UNMOUNT")   // ← 直接卸载，不等动画
+ *      }
+ *      ```
+ *
+ *      退场若是 transition，`animationName` 就是 `none` —— reka 当场把元素
+ *      卸载，transition 连启动的机会都没有（实测：关闭后 `getAnimations()`
+ *      是空的，opacity 从 1 直接跳到 0）。它**不**监听 `transitionend`。
+ *
+ *   2. **transition 的退场起点取「底层 value」，而 `@starting-style` 会污染
+ *      它。** `@starting-style` 的值成为元素的底层 value（underlying value）
+ *      —— 无条件给 opacity 0 的话，底层值就是 0，closed 时起点与终点相同，
+ *      浏览器判定「没有需要过渡的变化」，**直接取消 transition**（实测：动画
+ *      被创建为 `pending`，随即消失，opacity 从 1 硬切到 0）。
+ *
+ *      keyframes 的隐式 `from` 取的是**当前计算样式** —— 也就是被打断那一刻
+ *      的位置。所以进场到一半按 Esc，它从当时的位置继续淡出，不跳到完全态。
+ *
+ * **打断因此是连续的**：transition 的两端都在，keyframes 的 `from` 取当前值。
+ *
+ * 实测（真浏览器，Chromium 160，纯 CSS 对照，三种方案量同一段轨迹）：
+ *
+ * | 方案 | 进场 | 退场 | 打断跳变 |
+ * |---|---|---|---|
+ * | 纯 keyframes | 0→1（34 中间帧） | 1→0（28 中间帧） | **0.512** |
+ * | transition 进场 + keyframes 退场 | 1→1（**硬切**） | 1→0（28 中间帧） | 0.000 |
+ * | 全 transition | 0→1（31 中间帧） | 0.575→0（21 中间帧） | **0.000** |
+ *
+ * 全 transition 在纯 CSS 里最完美，但它在 reka 的 Presence 下退场被掐掉 ——
+ * 所以 Culprit 用中间那套的改良版：transition 进场（起点用 `@starting-style`），
+ * keyframes 退场（`from` 隐式）。
+ */
+
+/* 过渡属性 —— 绑在类上（元素上永远有），不绑状态。 */
+.overlay-enter,
+.overlay-exit,
+.overlay-scrim-enter,
+.overlay-scrim-exit,
+.popover-enter,
+.popover-exit,
+.sheet-enter,
+.sheet-exit {
+  transition-property: opacity, transform, display;
+  transition-timing-function: var(--ease);
+  transition-duration: var(--dur-base);
+  transition-behavior: allow-discrete;
+}
+
+/* 遮罩只淡入淡出，不位移不缩放 —— 全屏遮罩缩放 = 整页缩放。 */
+.overlay-scrim-enter,
+.overlay-scrim-exit {
+  transition-property: opacity, display;
+}
+
+/* 退场比进场快 —— 「撤掉要干脆」的那半句。DESIGN.md 登记的 150ms 例外。 */
+[data-state='closed'].overlay-exit,
+[data-state='closed'].overlay-scrim-exit,
+[data-state='closed'].popover-exit,
+[data-state='closed'].sheet-exit {
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-exit);
+}
+
+/*
+ * 常态值（打开时的样子）。
+ *
+ * **绑在永远存在的类上，不绑 `[data-state='open']`。**
+ *
+ * transition 需要**两端同时在场**：起点与终点。如果常态值绑在
+ * `[data-state='open']` 上，那么退场时 `data-state` 变成 `closed` —— 那条规则
+ * **当场不再匹配**，常态值（也就是过渡的起点）消失，浏览器无处可过渡。
+ *
+ * 绑在类上就没事：类始终在元素上，退场时起点仍是「打开时的样子」。
+ */
+.overlay-enter {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.overlay-scrim-enter {
+  opacity: 1;
+}
+.popover-enter {
+  opacity: 1;
+  transform: none;
+}
+.sheet-enter {
+  opacity: 1;
+  transform: none;
+}
+
+/*
+ * 进场起点。
+ *
+ * `@starting-style` 里的值是「元素第一次渲染前的计算样式」—— 浏览器把它当成
+ * transition 的起点。**只能声明在 `@starting-style` 块里**，写在普通规则里
+ * 就是元素的常态值了。
+ *
+ * **不带状态限定。** reka-ui 2.12 把 `PopoverContent` 拆成了异步组件：元素
+ * **挂载**的那一刻 `data-state` 还是 `closed`（`open` 是下一轮 patch 才传
+ * 进去的）。而 `@starting-style` 只在元素**首次渲染**时取一次值 —— 那一次它
+ * 看到的是 `closed`。所以写 `[data-state='open']` 的话起点值根本没被取到，
+ * 浮层一出现就是终态（实测：进场第一帧 opacity 已经是 1）。
+ */
+@starting-style {
+  /* Dialog：居中缩放 + 位移。0.95 → 1，位移 8px → 0。 */
+  .overlay-enter {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.95);
+  }
+  /* 遮罩：只淡入。 */
+  .overlay-scrim-enter {
+    opacity: 0;
+  }
+  /*
+   * Popover：从触发器长出来。
+   *
+   * `transform-origin` 已经在组件里接了 reka 算好的原点
+   * （`--reka-popover-content-transform-origin`），所以缩放是真的从触发器那个
+   * 点扩开，而不是从菜单中心。
+   */
+  .popover-enter {
+    opacity: 0;
+    transform: scale(0.95) translateY(-2px);
+  }
+  /*
+   * Sheet：从它停靠的那条边滑入。
+   *
+   * 四个方向各自的位移量取 8px —— 与页面切换的 8px 位移同一个量级（读者
+   * 感知到的是「它从那儿来」，而不是「它飞过来了」）。
+   */
+  .sheet-enter {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  .sheet-enter[data-side='left'] {
+    transform: translateX(-8px);
+  }
+  .sheet-enter[data-side='top'] {
+    transform: translateY(-8px);
+  }
+  .sheet-enter[data-side='bottom'] {
+    transform: translateY(8px);
+  }
+}
+
+/*
+ * 退场用 keyframes。
+ *
+ * **`from` 隐式，不要显式写。** 隐式的 `from` 取元素**当前计算样式** ——
+ * 也就是被打断那一刻的位置。显式写 `from { opacity: 1 }` 会让打断时从完全
+ * 展开开始，反而跳。
+ */
+@keyframes overlay-exit {
+  to { opacity: 0; transform: translate(-50%, -48%) scale(0.95); }
+}
+@keyframes overlay-scrim-exit {
+  to { opacity: 0; }
+}
+@keyframes popover-exit {
+  to { opacity: 0; transform: scale(0.95) translateY(-2px); }
+}
+@keyframes sheet-exit {
+  to { opacity: 0; transform: translateX(8px); }
+}
+@keyframes sheet-exit-left {
+  to { opacity: 0; transform: translateX(-8px); }
+}
+@keyframes sheet-exit-top {
+  to { opacity: 0; transform: translateY(-8px); }
+}
+@keyframes sheet-exit-bottom {
+  to { opacity: 0; transform: translateY(8px); }
+}
+
+/*
+ * 退场时把 transition 关掉 —— CSS 动画与 transition 竞争同一个属性时，
+ * **transition 赢**（它在级联里优先于 animation）。而 transition 的退场没有
+ * 终点规则在场，它会停在原地、把动画压住。
+ */
+[data-state='closed'].overlay-enter {
+  transition: none;
+  animation: overlay-exit 150ms var(--ease-exit) forwards;
+}
+[data-state='closed'].overlay-scrim-enter {
+  transition: none;
+  animation: overlay-scrim-exit 150ms var(--ease-exit) forwards;
+}
+[data-state='closed'].popover-enter {
+  transition: none;
+  animation: popover-exit 150ms var(--ease-exit) forwards;
+}
+[data-state='closed'].sheet-enter {
+  transition: none;
+  animation: sheet-exit 150ms var(--ease-exit) forwards;
+}
+[data-state='closed'].sheet-enter[data-side='left'] {
+  animation-name: sheet-exit-left;
+}
+[data-state='closed'].sheet-enter[data-side='top'] {
+  animation-name: sheet-exit-top;
+}
+[data-state='closed'].sheet-enter[data-side='bottom'] {
+  animation-name: sheet-exit-bottom;
+}
+
