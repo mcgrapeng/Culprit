@@ -1717,6 +1717,8 @@ export interface components {
             fields?: {
                 [key: string]: string;
             };
+            /** Provider */
+            provider?: string | null;
         };
         /**
          * LoginOut
@@ -2084,6 +2086,11 @@ export interface components {
             /** Configured */
             configured: boolean;
             provider?: components["schemas"]["ProviderInfoOut"] | null;
+            /**
+             * Providers
+             * @default []
+             */
+            providers: components["schemas"]["ProviderInfoOut"][];
             /** Auth Required */
             auth_required: boolean;
             /** Client Session */

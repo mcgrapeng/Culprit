@@ -80,16 +80,19 @@ def _check_auth_provider() -> None:
     misconfigured provider must not stop the console from booting, and a bare
     empty provider (open mode) is a valid configuration with nothing to check.
     """
-    try:
-        from app.infrastructure.auth.plugins import active_plugin
-        active_plugin()
-    except Exception as e:  # noqa: BLE001 — a bad provider must not stop startup
-        log.error(
-            "auth.provider.unknown",
-            error=str(e),
-            hint="AUTH_PROVIDER 指向了不存在的认证插件 id，登录会一直返回 503；"
-                 "请改成已注册的插件 id，或留空使用开放模式",
-        )
+    from app.infrastructure.auth.plugins import configured_provider_ids, create_plugin
+
+    for pid in configured_provider_ids():
+        try:
+            create_plugin(pid)
+        except Exception as e:  # noqa: BLE001 — a bad provider must not stop startup
+            log.error(
+                "auth.provider.unknown",
+                provider=pid,
+                error=str(e),
+                hint="AUTH_PROVIDER / AUTH_PROVIDERS 里有不存在的认证插件 id，"
+                     "那一种方式不会出现在登录页；请改成已注册的插件 id，或留空使用开放模式",
+            )
 
 
 # How often expired login sessions are reaped. Each one holds a private
