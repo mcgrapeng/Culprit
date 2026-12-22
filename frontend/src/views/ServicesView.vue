@@ -9,6 +9,7 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
+import ResourceAskAiButton from '@/components/ai/ResourceAskAiButton.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { motion } from 'motion-v'
@@ -415,7 +416,12 @@ function clearFilters() {
                   {{ p.port }}/{{ p.protocol }}<span v-if="p.node_port"> ({{ p.node_port }})</span>
                 </span>
               </td>
-              <td class="px-3 py-2 tabular-nums text-muted-foreground">{{ s.age ?? '—' }}</td>
+              <td class="px-3 py-2 text-muted-foreground">
+                <span class="inline-flex items-center gap-2">
+                  <span class="tabular-nums">{{ s.age ?? '—' }}</span>
+                  <ResourceAskAiButton kind="Service" :namespace="s.namespace" :name="s.name" />
+                </span>
+              </td>
             </tr>
           </tbody>
         </table>

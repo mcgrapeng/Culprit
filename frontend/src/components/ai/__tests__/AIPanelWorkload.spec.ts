@@ -104,6 +104,28 @@ function sentBody(): Record<string, unknown> {
   return JSON.parse(call[1].body as string)
 }
 
+describe('AIPanel — 尾部窗口省略声明', () => {
+  it('筛选出 600 行只发最后 500 行时，scope 带 window=last:500/600，不把末尾当成全部', async () => {
+    localStorage.setItem('culprit:ai-excerpt-lines', '500')
+    const store = useAiStore()
+    mountPanel()
+    const lines = Array.from({ length: 600 }, (_, i) => `line-${i}`)
+    store.openAnalyze({
+      namespace: 'default', name: 'web',
+      logContent: lines.join('\n'),
+      scope: 'filtered=600/600',
+    })
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+
+    const body = sentBody()
+    expect(body.log_lines).toHaveLength(500)
+    expect((body.log_lines as string[])[0]).toBe('line-100')
+    expect(String(body.scope)).toContain('window=last:500/600')
+  })
+})
+
 describe('AIPanel — 工作负载目标', () => {
   it('工作负载请求的 JSON 体带 target_kind，行带 [pod/container] 前缀', async () => {
     const store = useAiStore()
