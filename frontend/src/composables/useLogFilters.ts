@@ -30,11 +30,11 @@ export function parseTraceQuery(q: string): string | null {
 }
 
 /** 一行对一个条件的命中判定。 */
-function termMatches(
+function termMatches<T extends LogLineOut>(
   t: LogTerm,
-  l: LogLineOut,
+  l: T,
   o: MatchOptions,
-  traceIdOf: ((line: LogLineOut) => string | null) | undefined,
+  traceIdOf: ((line: T) => string | null) | undefined,
 ): boolean {
   switch (t.field) {
     case 'level':
@@ -66,8 +66,8 @@ function termMatches(
   }
 }
 
-export interface UseLogFiltersOpts {
-  lines: Ref<readonly LogLineOut[]>
+export interface UseLogFiltersOpts<T extends LogLineOut = LogLineOut> {
+  lines: Ref<readonly T[]>
   search: Ref<string>
   minSeverity: Ref<number>
   max?: Ref<number>
@@ -86,10 +86,18 @@ export interface UseLogFiltersOpts {
    *
    * 不传就退回「行里的第一个 UUID」—— 那是旧行为，也是这个选项的默认值。
    */
-  traceIdOf?: (line: LogLineOut) => string | null
+  traceIdOf?: (line: T) => string | null
 }
 
-export function useLogFilters(opts: UseLogFiltersOpts) {
+/**
+ * `T` 是行的实际类型，且**原样返回**。
+ *
+ * 聚合日志页的行带 `pod`（`AggregatedLineOut` 在 `LogLineOut` 之上多这一个
+ * 字段），而那一列是那一页的一半意义 —— 过滤器若把行抹成 `LogLineOut`，
+ * 调用方只剩一个「再查回去」的选项。泛型让它返回喂进来的那批对象（同一个
+ * 引用）：归属还在，且不为了一个类型字段跑一趟拷贝/匹配。
+ */
+export function useLogFilters<T extends LogLineOut = LogLineOut>(opts: UseLogFiltersOpts<T>) {
   /**
    * 这批日志里真实存在的 JSON 顶层字段名（小写）。
    *
@@ -123,13 +131,13 @@ export function useLogFilters(opts: UseLogFiltersOpts) {
         // 这个 key 不是这批日志的字段 —— `a=b` 可能是 base64 的一段。
         // 回落成子串条件：老语义。
         const needle = t.key + '=' + t.value
-        return (l: LogLineOut) => l.content.includes(needle)
+        return (l: T) => l.content.includes(needle)
       }
-      return (l: LogLineOut) => termMatches(t, l, o, opts.traceIdOf)
+      return (l: T) => termMatches(t, l, o, opts.traceIdOf)
     })
     const legacyHit = legacy !== null ? compileText(legacy, o) : null
 
-    const out: LogLineOut[] = []
+    const out: T[] = []
     for (const l of opts.lines.value) {
       if (legacyHit !== null) {
         // 整串不构成语法（悬空引号等）：老的子串语义，一个字都不变。
@@ -158,7 +166,7 @@ export function useLogFilters(opts: UseLogFiltersOpts) {
     const minSev = opts.minSeverity.value
     const max = opts.max?.value ?? 50000
 
-    const out: LogLineOut[] = []
+    const out: T[] = []
     for (const l of searchMatched.value) {
       if (opts.unknownOnly?.value) {
         if (!isUnknownSeverity(l.severity)) continue

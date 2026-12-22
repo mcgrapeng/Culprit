@@ -488,6 +488,8 @@ export default {
   aggregatedLogs: {
     title: '{name} · Aggregated logs',
     subtitlePods: '{read}/{total} Pods with logs',
+    // "N shown / M on the axis". Without it a filtered subset reads as the whole axis.
+    subtitleLines: '{shown} of {total} lines shown',
     subtitleUnreadable: '{n} unreadable',
     subtitleSkipped: '{n} skipped',
     subtitleTruncated: 'showing the latest {shown} lines',
@@ -499,8 +501,26 @@ export default {
     skippedTitle: '{n} Pods skipped over the cap',
     selectorUnreadable: 'This workload\'s selector could not be read — we cannot tell which Pods it has, so we cannot say it has none.',
     redactedNotice: '{count} suspected credentials masked',
+    // Header action: send the currently filtered lines to the AI analysis.
+    // Same label as on the pod detail page.
+    aiAnalyze: 'AI analysis',
+    // The button is disabled when no line is left; the title says why —
+    // a button that will not click without a reason reads as broken.
+    aiAnalyzeEmpty: 'The current filter leaves no line to analyze',
     emptyTitle: 'No logs',
     emptyDescription: 'None of this workload\'s Pods has any readable log lines.',
+    // A filtered-out axis is not "this workload has no logs": the first is a
+    // fact about the query just typed, the second about the workload.
+    noMatchTitle: 'No line matches the current filter',
+    // The count is the lines at hand (the kept part when truncated), not the whole
+    // axis — claiming the axis total there would be false under truncation.
+    noMatchDescription: 'None of the {total} lines here passed the current filter.',
+    // Filter bar
+    filterSearchPlaceholder: 'Filter (level:err, -exclude, "phrase", trace:…)',
+    filterSearchLabel: 'Filter aggregated logs',
+    filterByPod: 'Filter by Pod',
+    podAll: 'All Pods',
+    podLabel: 'Pod',
     permissionTitle: 'No permission to read logs',
     permissionDescription: 'The cluster refused this read — the limit is on its side.',
     permissionHint: 'What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate.',
@@ -1039,6 +1059,14 @@ export default {
     subject: 'the AI model settings',
     askAdmin: 'The cluster refused this read — the limit is on its side.',
     sendsLogsTo: 'This sends the pod\u2019s log excerpt to ',
+    // Workload aggregated logs: not one pod's output but lines from several
+    // pods of that workload — each line carries a [pod/container] attribution.
+    // Reusing the pod wording would be a false statement about what is sent.
+    //
+    // "may come from" rather than "several": a single-replica Deployment or a
+    // pod-chip filter leaves one pod's lines — the backend prompt says the
+    // same thing ("may come from several Pods").
+    sendsWorkloadLogsTo: 'This sends log lines that may come from several pods of this workload (each prefixed with [pod/container]) to ',
     // Cluster-level asking is gone — there is no "cluster summary"
     // disclosure left. The two that remain: log excerpts and event
     // records (plus node facts, slice 3).
@@ -1142,10 +1170,16 @@ export default {
     noProvider: 'Configure and enable a model in AI settings first',
     // What it does once configured — PRODUCT.md names these two questions,
     // and their context sources differ (a cluster snapshot vs a log excerpt).
-    noProviderHint: 'Once configured, it can answer “why it will not start” with a log excerpt, or “what happened to this pod” with its event records.',
+    // No subject: the panel opens for a pod, a workload or a node — naming
+    // "this pod" is wrong on the other two.
+    noProviderHint: 'Once configured, it can answer “why it will not start” with a log excerpt, or “what happened” with its event records.',
     askTimeout: 'The request timed out — the model did not answer in time',
     logAnalysisTitle: 'AI log analysis',
     logAnalysisDescription: 'Send a log excerpt to an AI model to find the root cause',
+    // Workload aggregated logs: the title must not say "log analysis" as if
+    // it were one process — the evidence is a multi-pod axis.
+    workloadAnalysisTitle: 'AI workload log analysis',
+    workloadAnalysisDescription: 'Send this workload\u2019s aggregated log excerpt to an AI model to find the root cause',
     // The events entry point's title and description — the evidence is a
     // different shape, so the title must not still say "log analysis".
     eventsTitle: 'AI event analysis',
