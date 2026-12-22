@@ -320,7 +320,7 @@ flowchart TB
     UC["命令 · 查询"]
     PK["端口：Kubernetes"]
     PL["端口：AI provider"]
-    PS["端口：收藏夹 · 角色"]
+    PS["端口：收藏夹"]
   end
 
   subgraph Dom["领域层 · 纯函数"]

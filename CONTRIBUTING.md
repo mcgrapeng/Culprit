@@ -196,7 +196,7 @@ If a bug lived at a seam between two things that each tested fine, the fix
 belongs with a test at the seam.
 
 See `frontend/e2e/README.md` for the layout, and `backend/README.md` for the
-permissions model.
+no-permission-system stance.
 
 ## Traps that have already cost a bug
 

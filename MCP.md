@@ -2,12 +2,12 @@
 
 Culprit 暴露一个 **只读** 的 MCP 服务端（Model Context Protocol），让外部
 agent（Claude Code、Codex、Gemini 等）能读到你在这个控制台里能读到的同一份
-东西 —— 同一个判定、同一套权限、同一份「读不到 ≠ 没有」。
+东西 —— 同一个判定、同一份集群侧的裁剪、同一份「读不到 ≠ 没有」。
 
 ## 它是什么 / 不是什么
 
 - **是**：13 个只读工具（下面有清单），每个背后就是一个既有的 use case，
-  权限码与 HTTP 路由一字不差。
+  能读到什么由集群自己决定（与对应的 HTTP 路由相同）。
 - **不是**：没有任何写工具。没有 restart、没有 scale、没有 delete、没有
   apply。只读是产品边界，不是"还没做"——有一条测试按工具名扫写动词。
 
@@ -62,21 +62,21 @@ MCP 规范要求校验 `Origin` 头（防 DNS rebinding —— 一个网页可�
 
 ## 工具
 
-| 工具 | 权限码 | 读什么 |
-|---|---|---|
-| `cluster_overview` | `pods.read` | Pod 计数、判定桶、告警、节点就绪数、命名空间数 |
-| `list_pods` | `pods.read` | Pod 列表 + 判定（可按 status/error 筛） |
-| `get_pod` | `pods.read` | 一个 Pod 的详情 |
-| `list_workloads` | `workloads.read` | Deployment / StatefulSet / DaemonSet / ReplicaSet |
-| `list_services` | `services.read` | Service + endpoint 计数 + 判定 |
-| `list_ingresses` | `ingresses.read` | Ingress + 入口地址 / class / host |
-| `list_pvcs` | `pvcs.read` | PVC + 绑定状态 |
-| `list_hpas` | `hpas.read` | HPA + 副本数与指标可用性 |
-| `run_checks` | `checks.read` | 确定性检查器发现 + 完整规则目录 |
-| `list_events` | `events.read` | Kubernetes 事件 |
-| `list_nodes` | `nodes.read` | 节点状态、条件、压力 |
-| `list_namespaces` | `namespaces.read` | 命名空间 |
-| `read_pod_logs` | `pods.logs` | Pod 日志（**服务端脱敏**） |
+| 工具 | 读什么 |
+|---|---|
+| `cluster_overview` | Pod 计数、判定桶、告警、节点就绪数、命名空间数 |
+| `list_pods` | Pod 列表 + 判定（可按 status/error 筛） |
+| `get_pod` | 一个 Pod 的详情 |
+| `list_workloads` | Deployment / StatefulSet / DaemonSet / ReplicaSet |
+| `list_services` | Service + endpoint 计数 + 判定 |
+| `list_ingresses` | Ingress + 入口地址 / class / host |
+| `list_pvcs` | PVC + 绑定状态 |
+| `list_hpas` | HPA + 副本数与指标可用性 |
+| `run_checks` | 确定性检查器发现 + 完整规则目录 |
+| `list_events` | Kubernetes 事件 |
+| `list_nodes` | 节点状态、条件、压力 |
+| `list_namespaces` | 命名空间 |
+| `read_pod_logs` | Pod 日志（**服务端脱敏**） |
 
 每个 `list_*` 都接受 `context`（kubeconfig 上下文）与 `namespace`；多数还接受
 `status` / `search` / `sort` / `dir`（与对应 HTTP 端点同名同义）。
