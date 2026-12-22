@@ -69,6 +69,22 @@ const apiBaseInput = computed<string>({
   set: (v: string) => { form.value.api_base = v || null },
 })
 
+// 自定义 OpenAI 兼容端点：底层就是 provider='openai' + api_base（LiteLLM 对任意
+// OpenAI 协议网关的原生支持），不污染 provider 枚举，后端模型调用零改动。
+const customCompat = ref(false)
+watch(
+  [() => props.open, () => props.initial],
+  () => {
+    customCompat.value = form.value.provider === 'openai' && !!form.value.api_base
+  },
+  { immediate: true },
+)
+watch(customCompat, (on) => {
+  if (on) {
+    form.value.provider = 'openai'
+  }
+})
+
 const providerOptions = [
   { value: 'openai',    label: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic' },
@@ -111,8 +127,17 @@ function close() {
             v-model="form.provider"
             :options="providerOptions"
             class="w-full"
+            :disabled="customCompat"
           />
         </div>
+
+        <label class="flex items-start gap-2 text-xs text-muted-foreground -mt-1 cursor-pointer">
+          <input id="custom-openai-compatible" v-model="customCompat" type="checkbox" class="mt-0.5 h-4 w-4 rounded-sm border-input" />
+          <span>
+            <span class="block text-foreground font-medium">{{ t('ai.customOpenaiCompat') }}</span>
+            {{ t('ai.customOpenaiCompatHint') }}
+          </span>
+        </label>
 
         <div class="grid gap-1.5">
           <label class="text-base font-medium" for="provider-model">{{ t('ai.fieldModel') }}</label>
@@ -126,7 +151,7 @@ function close() {
 
         <div class="grid gap-1.5">
           <label class="text-base font-medium" for="provider-base">{{ t('ai.fieldBaseUrl') }}</label>
-          <Input id="provider-base" v-model="apiBaseInput" placeholder="https://api.openai.com/v1" />
+          <Input id="provider-base" v-model="apiBaseInput" :placeholder="customCompat ? 'https://llm-gw.internal.example/v1' : 'https://api.openai.com/v1'" :required="customCompat" />
         </div>
 
         <label class="flex items-center gap-2 text-base">
