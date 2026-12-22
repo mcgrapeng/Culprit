@@ -63,6 +63,10 @@ def _load_entry_point_plugins() -> tuple[tuple[str, type], ...]:
             found[ep.name] = ep.load()
         except Exception:  # noqa: BLE001
             log.warning("auth.plugin.load_failed", name=ep.name)
+    if eps and not found:
+        # 环境里声明了插件但一个都没加载成功：不能把这个空结果固化进缓存，
+        # 否则用户修好包之后还要重启 Culprit 进程才能恢复。
+        return ()
     _ENTRY_POINT_CACHE = found
     return tuple(found.items())
 
