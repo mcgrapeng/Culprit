@@ -25,6 +25,8 @@ class LoginIn(BaseModel):
 
     username: str = Field(min_length=1, max_length=128)
     fields: dict[str, str] = Field(default_factory=dict)
+    #: 第一步选中的登录方式 id（多种方式并存时必填）。
+    provider: str | None = None
 
 
 class LoginOut(BaseModel):
@@ -111,6 +113,8 @@ class StatusOut(BaseModel):
     # `provider`).
     configured: bool
     provider: ProviderInfoOut | None = None
+    #: 这台部署提供的全部登录方式（登录页先让读者选一种，再给表单）。
+    providers: list[ProviderInfoOut] = []
     # True when the server demands authentication. False in open mode.
     auth_required: bool
     # True when THIS HTTP caller has a valid session (cookie or bearer).
