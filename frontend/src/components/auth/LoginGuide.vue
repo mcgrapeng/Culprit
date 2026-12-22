@@ -84,9 +84,12 @@ const headline = computed(() => {
 })
 
 /** 第二段：卡住的时候找谁。 */
-const next = computed(() =>
-  props.authRequired ? t('login.firstTimeAuthNext') : t('login.firstTimeOpenNext'),
-)
+const next = computed(() => {
+  // bearer-only：上一句已经说了「找管理员检查服务端 .env 里的 AUTH_PROVIDER」，
+  // 再说一遍「拿不到凭据？找管理员确认 AUTH_PROVIDER」是同一件事说两次。
+  if (props.authRequired && !props.providerId) return ''
+  return props.authRequired ? t('login.firstTimeAuthNext') : t('login.firstTimeOpenNext')
+})
 
 /**
  * 全部登录方式。
@@ -117,19 +120,22 @@ const allModes = computed(() => [
     所以：图标 + 一句话 + 一个入口，剩下的靠留白分隔。
   -->
   <div class="space-y-2">
-    <p class="flex items-start gap-2 text-sm text-muted-foreground leading-relaxed">
-      <CircleHelp :size="15" :stroke-width="1.75" class="mt-0.5 shrink-0" aria-hidden="true" />
-      <span>
+    <p class="flex items-start gap-2 text-base text-muted-foreground">
+      <CircleHelp :size="15" :stroke-width="1.75" class="mt-0.5 shrink-0 opacity-70" aria-hidden="true" />
+      <span class="min-w-0">
         <!--
           「第一次用 Culprit？」用问句而不是「说明」：读者在登录页上找的正是
           这个问题的答案，而「说明」是个名词，读起来像一段要通读的文档。
+
+          它自己占一行：和后面那句挤在同一行时，窄栏里会折出「…登」/「录。」
+          这种孤字。
         -->
-        <span class="font-medium text-foreground">{{ t('login.firstTimeTitle') }}</span>
-        {{ headline }}
+        <span class="block font-medium text-foreground">{{ t('login.firstTimeTitle') }}</span>
+        <span class="block text-muted-foreground">{{ headline }}</span>
       </span>
     </p>
 
-    <p class="text-sm text-muted-foreground leading-relaxed pl-[23px]">{{ next }}</p>
+    <p v-if="next" class="text-xs text-muted-foreground pl-[23px]">{{ next }}</p>
 
     <!--
       「看全部登录方式」的入口。
@@ -143,16 +149,18 @@ const allModes = computed(() => [
       方式」，而读屏读到的是另一个名字（「登录方式的完整说明」）—— 两者指向
       同一个东西，而后者不与提交按钮撞。
     -->
-    <button
-      type="button"
-      class="pl-[23px] inline-flex items-center gap-1 min-h-6 text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-sm touch-target-y"
-      :aria-label="t('login.firstTimeShowAllLabel')"
-      @click="guideOpen = true"
-    >
-      <BookOpen :size="13" :stroke-width="1.75" aria-hidden="true" />
-      {{ t('login.firstTimeShowAll') }}
-      <ChevronRight :size="13" :stroke-width="2" aria-hidden="true" />
-    </button>
+    <div class="pl-[23px]">
+      <button
+        type="button"
+        class="-ml-1.5 inline-flex items-center gap-1.5 min-h-6 px-1.5 rounded-md text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06] transition-colors ease-app dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background touch-target-y"
+        :aria-label="t('login.firstTimeShowAllLabel')"
+        @click="guideOpen = true"
+      >
+        <BookOpen :size="13" :stroke-width="1.75" aria-hidden="true" />
+        {{ t('login.firstTimeShowAll') }}
+        <ChevronRight :size="13" :stroke-width="2" aria-hidden="true" />
+      </button>
+    </div>
   </div>
 
   <!--
@@ -169,18 +177,18 @@ const allModes = computed(() => [
           <BookOpen :size="16" :stroke-width="1.75" aria-hidden="true" />
           {{ t('login.guideTitle') }}
         </DialogTitle>
-        <DialogDescription class="text-sm text-muted-foreground leading-relaxed">
+        <DialogDescription class="text-base text-muted-foreground leading-relaxed">
           {{ t('login.guideIntro') }}
         </DialogDescription>
       </DialogHeader>
       <div class="overflow-y-auto -mx-6 px-6 pb-2 space-y-5">
         <section v-for="mode in allModes" :key="mode.key" class="space-y-1.5">
-          <h3 class="text-sm font-semibold text-foreground">{{ mode.title }}</h3>
+          <h3 class="text-base font-semibold text-foreground">{{ mode.title }}</h3>
           <!--
             `whitespace-pre-line`：这三段（部署 / 集群 / 登录）是用换行分的，
             压成一行就成了一长串读不下去的话。
           -->
-          <p class="text-sm text-muted-foreground whitespace-pre-line leading-relaxed">
+          <p class="text-base text-muted-foreground whitespace-pre-line leading-relaxed">
             {{ mode.body }}
           </p>
         </section>
