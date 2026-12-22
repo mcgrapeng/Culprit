@@ -321,8 +321,8 @@ class CredentialsPlugin:
                 hint="如 https://10.0.0.5:6443",
             ),
             # Named `bearer_token`, not `token`: the frontend keys its own field
-            # labels by name, and the token plugin's `token` means the console's
-            # access token — a different thing entirely.
+            # labels by name, and `token` reads like the console's own access
+            # token — a different thing entirely.
             FormField(
                 name="bearer_token", label="Bearer Token", type="password", required=False,
                 hint="ServiceAccount 的 token",

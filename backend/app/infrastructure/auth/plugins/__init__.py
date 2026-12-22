@@ -1,17 +1,18 @@
-"""插件注册表。新增跳板机 = 新建 adapter + 在 REGISTRY 注册一行。"""
+"""插件注册表：内置的两种接入方式，外加 `culprit.auth` entry point 第三方插件。
+
+内置只有两条路：`teleport`（tsh）与 `credentials`（集群原生凭据：kubeconfig /
+API Server + Token / 账号密码）。JumpServer 走仓库自带的插件包
+`plugins/culprit-auth-jumpserver`，不占注册表 —— 它是第三方插件，不是产品内置。
+"""
 from __future__ import annotations
 
 from app.infrastructure.auth.plugins.base import AuthPlugin
 from app.infrastructure.auth.plugins.credentials import CredentialsPlugin
-from app.infrastructure.auth.plugins.ssh_tunnel import SshTunnelPlugin
 from app.infrastructure.auth.plugins.teleport import TeleportPlugin
-from app.infrastructure.auth.plugins.token import TokenPlugin
 
 REGISTRY: dict[str, type] = {
-    "token": TokenPlugin,
     "teleport": TeleportPlugin,
     "credentials": CredentialsPlugin,
-    "ssh_tunnel": SshTunnelPlugin,
 }
 
 

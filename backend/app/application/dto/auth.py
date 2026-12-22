@@ -53,7 +53,7 @@ class ClusterSelectIn(BaseModel):
     """Pick a K8s cluster to log into.
 
     The name is whatever the active plugin lists. Teleport reports Kubernetes
-    cluster names; the token plugin reports kubeconfig **context** names — and
+    cluster names; the credentials plugin reports kubeconfig **context** names — and
     kubectl's default context name is `user@cluster`, EKS contexts are ARNs
     (`arn:aws:eks:…:cluster/name`), and JumpServer asset names are often
     Chinese. A whitelist of `A-Za-z0-9._-` rejected every one of those, so

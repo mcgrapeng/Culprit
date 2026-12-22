@@ -9,12 +9,12 @@
                   起本机桥 → 合成指向 127.0.0.1 的 kubeconfig
   logout          关桥、关会话
 
-**为什么不是 `ssh_tunnel`。** `ssh_tunnel` 要你自己再填 API Server 地址与
-ServiceAccount token，而且走的是「SSH 转发 TCP」—— 在 JumpServer 上那需要
-KoKo 打开 `ENABLE_VSCODE_SUPPORT` / `ENABLE_LOCAL_PORT_FORWARD` 并持有 SSH 协议
-的令牌。这里走的是 JumpServer 文档里就在支持范围内的用法：**k8s 协议的连接
-令牌**，让 KoKo 自己拿 ServiceAccount token 去连集群；凭证从不出现在 Culprit
-的磁盘上，也不经它转发。
+**为什么不是「SSH 转发 TCP」。** 那条路要你自己再填 API Server 地址与
+ServiceAccount token，而且「SSH 转发 TCP」在 JumpServer 上还要求 KoKo 打开
+`ENABLE_VSCODE_SUPPORT` / `ENABLE_LOCAL_PORT_FORWARD` 并持有 SSH 协议的令牌。
+这里走的是 JumpServer 文档里就在支持范围内的用法：**k8s 协议的连接令牌**，
+让 KoKo 自己拿 ServiceAccount token 去连集群；凭证从不出现在 Culprit 的磁盘
+上，也不经它转发。
 
 **只读。** 桥只放行 GET；其它方法在本机就是 405，永远不会变成会话里的一条命令。
 """
@@ -72,7 +72,7 @@ class _Session:
 
 
 #: 会话目录 → 会话状态。插件实例每次调用新建（见 plugins/__init__.py），
-#: 所以状态活在这里 —— 和 ssh_tunnel._TUNNELS 同一个理由、同一个生命周期。
+#: 所以状态活在这里；生命周期跟着会话（`session.on_evict`）。
 _SESSIONS: dict[str, _Session] = {}
 _HOOK_REGISTERED = False
 
