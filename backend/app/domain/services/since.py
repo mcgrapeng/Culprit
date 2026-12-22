@@ -1,4 +1,4 @@
-"""日志时间窗 `since` 的解析 —— 「5m / 1h / 7d」或 ISO 时间戳 → 秒数。
+"""日志时间窗 `since` / `until` 的解析 —— 「5m / 1h / 7d」或 ISO 时间戳。
 
 ## 为什么这个解析器住在 domain
 
@@ -28,11 +28,18 @@ kubelet 拒绝 `sinceSeconds=0`（请求直接 400），而让 0 通过就等于
 其余行为与旧实现一致：短格式 `^(\\d+)([smhd])$`（容忍首尾空白）；否则按
 ISO 8601 解析（`Z` 与偏移由 datetime 处理）；无时区的按 UTC；算出的秒数
 至少为 1。
+
+## `until` 共用同一套规则
+
+`until` 是窗口的**上界**（kubelet 只认 `sinceSeconds`，所以上界由适配器
+按每行时间戳裁）。它解析回一个绝对时刻：短格式表示「从现在往前推 N」，
+ISO 表示那个时刻本身。零宽、越界、无法解析同样在用例层、任何 Pod 读取
+之前抛 `ValueError` —— 否则又会变成「全部 Pod 读不到」。
 """
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 _SHORT_FORM = re.compile(r"^(\d+)([smhd])$")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
@@ -42,6 +49,28 @@ _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _MAX_SECONDS = 2**63 - 1
 
 
+def _short_seconds(value: str, name: str) -> int | None:
+    m = _SHORT_FORM.match(value.strip())
+    if not m:
+        return None
+    n = int(m.group(1))
+    if n == 0:
+        raise ValueError(f"{name} 的时间窗不能是 0: {value!r}")
+    seconds = n * _UNIT_SECONDS[m.group(2)]
+    if seconds > _MAX_SECONDS:
+        raise ValueError(f"{name} 的时间窗超出了可表达的范围: {value!r}")
+    return seconds
+
+
+def _parse_iso(value: str, name: str) -> datetime:
+    try:
+        # stdlib since 3.11 handles the "Z" suffix and offsets natively.
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError as e:
+        raise ValueError(f"unparseable {name}: {value!r}") from e
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
 def since_to_seconds(since: str) -> int:
     """把 `since`（短格式或 ISO 8601）换成「多少秒之前」。
 
@@ -49,21 +78,39 @@ def since_to_seconds(since: str) -> int:
     短格式计数为 0 也抛（见模块文档：kubelet 拒绝 sinceSeconds=0，放过去
     等于「没有时间窗」）。
     """
-    m = _SHORT_FORM.match(since.strip())
-    if m:
-        n = int(m.group(1))
-        unit = m.group(2)
-        if n == 0:
-            raise ValueError(f"since 的时间窗不能是 0: {since!r}")
-        seconds = n * _UNIT_SECONDS[unit]
-        if seconds > _MAX_SECONDS:
-            raise ValueError(f"since 的时间窗超出了 sinceSeconds 能表达的范围: {since!r}")
+    seconds = _short_seconds(since, "since")
+    if seconds is not None:
         return seconds
-    try:
-        # stdlib since 3.11 handles the "Z" suffix and offsets natively.
-        dt = datetime.fromisoformat(since.strip().replace("Z", "+00:00"))
-    except ValueError as e:
-        raise ValueError(f"unparseable since: {since!r}") from e
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+    dt = _parse_iso(since, "since")
     return max(1, int((datetime.now(timezone.utc) - dt).total_seconds()))
+
+
+def since_cutoff(since: str, *, now: datetime | None = None) -> datetime:
+    """`since` 对应的绝对起点，用来和 `until` 比较先后。"""
+    seconds = since_to_seconds(since)
+    base = now or datetime.now(timezone.utc)
+    try:
+        return base - timedelta(seconds=seconds)
+    except OverflowError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def until_to_datetime(until: str, *, now: datetime | None = None) -> datetime:
+    """把 `until`（短格式或 ISO 8601）换成绝对上界时刻（UTC）。
+
+    短格式 `5m` 表示「从现在往前推 5 分钟」；ISO 表示那个时刻本身。
+    """
+    seconds = _short_seconds(until, "until")
+    base = now or datetime.now(timezone.utc)
+    if seconds is not None:
+        try:
+            return (base - timedelta(seconds=seconds)).astimezone(timezone.utc)
+        except OverflowError as e:
+            raise ValueError(f"until 的时间窗超出了可表达的范围: {until!r}") from e
+    return _parse_iso(until, "until").astimezone(timezone.utc)
+
+
+def normalize_until(until: str) -> str:
+    """把 `until` 归一成 UTC ISO 串，交给适配器按行裁剪。"""
+    dt = until_to_datetime(until)
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")

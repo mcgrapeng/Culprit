@@ -39,4 +39,19 @@ describe('logsApi.aggregate', () => {
       get.mockRestore()
     }
   })
+
+  it('until 进查询参数；未设（null / undefined）时不带这个参数', async () => {
+    const get = vi.spyOn(http, 'get').mockResolvedValue({ data: {} } as never)
+    try {
+      await logsApi.aggregate({ ...base, until: '2026-01-01T00:00:00Z' })
+      expect(get.mock.calls[0][1]!.params).toMatchObject({ until: '2026-01-01T00:00:00Z' })
+
+      await logsApi.aggregate({ ...base, until: null })
+      expect((get.mock.calls[1][1]!.params as { until?: string }).until).toBeUndefined()
+      await logsApi.aggregate(base)
+      expect((get.mock.calls[2][1]!.params as { until?: string }).until).toBeUndefined()
+    } finally {
+      get.mockRestore()
+    }
+  })
 })

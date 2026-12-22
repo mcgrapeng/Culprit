@@ -128,9 +128,9 @@ function pressedInGroup(w: VueWrapper, groupLabel: string) {
   return w.find(`[aria-label="${groupLabel}"]`).findAll('button[aria-pressed="true"]')
 }
 
-/** 最后一次调 aggregate 的参数（断言发出去的那个 `since`）。 */
-function lastAggregateParams(): { since?: string | null } {
-  return aggregate.mock.calls.at(-1)![0] as { since?: string | null }
+/** 最后一次调 aggregate 的参数（断言发出去的那个 `since` / `until`）。 */
+function lastAggregateParams(): { since?: string | null; until?: string | null } {
+  return aggregate.mock.calls.at(-1)![0] as { since?: string | null; until?: string | null }
 }
 
 /** 时间窗触发器（筛选栏里那枚带时钟图标的按钮）。 */
@@ -165,6 +165,39 @@ async function pickWindow(w: VueWrapper, label: string) {
     .find((b) => (b.textContent ?? '').trim() === label)
   if (!opt) throw new Error(`时间窗菜单里没有「${label}」`)
   opt.click()
+  await flushPromises()
+}
+
+/** 截止时间触发器（筛选栏里第二枚带时钟图标的按钮）。 */
+function untilTrigger(w: VueWrapper) {
+  const b = w.findAll('button').find((x) => x.attributes('aria-label') === '截止时间')
+  if (!b) throw new Error('没有截止时间按钮')
+  return b
+}
+
+/** 打开截止时间 Popover 并返回它的菜单（传送到 body，role=dialog）。 */
+async function openUntilMenu(w: VueWrapper) {
+  await untilTrigger(w).trigger('click')
+  await w.vm.$nextTick()
+  await flushPromises()
+  await w.vm.$nextTick()
+  const dialog = Array.from(document.body.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)
+  if (!dialog) throw new Error('截止时间菜单没打开')
+  return dialog
+}
+
+/** 选一个本地时间并点「应用」。 */
+async function pickUntil(w: VueWrapper, local: string) {
+  const dialog = await openUntilMenu(w)
+  const input = dialog.querySelector<HTMLInputElement>('input[type="datetime-local"]')
+  if (!input) throw new Error('截止时间输入框没找到')
+  input.value = local
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await flushPromises()
+  const apply = Array.from(dialog.querySelectorAll('button'))
+    .find((b) => (b.textContent ?? '').trim() === '应用')
+  if (!apply) throw new Error('截止时间菜单里没有「应用」')
+  apply.click()
   await flushPromises()
 }
 
@@ -423,6 +456,100 @@ describe('AggregatedLogsView · 时间窗', () => {
     // 窗口内真的没有：现在 0/0 才是实话（副标题也同时在说这段时间窗）。
     expect(ai.pod?.logContent).toBe('')
     expect(ai.pod?.scope).toBe('filtered=0/0 since=5m')
+  })
+})
+
+describe('AggregatedLogsView · 截止时间 until', () => {
+  const LOCAL = '2026-01-01T12:30'
+  const ISO = new Date(LOCAL).toISOString()
+
+  it('默认不带 until；选了时刻之后按 UTC ISO 发出去', async () => {
+    const w = await mountView()
+    expect(lastAggregateParams().until, '默认不该有上界').toBeUndefined()
+
+    await pickUntil(w, LOCAL)
+    expect(lastAggregateParams().until).toBe(ISO)
+    expect(untilTrigger(w).text()).toContain('2026-01-01 12:30')
+    // 副标题要说这段时间窗 —— 不然这 1 行读起来像「到此刻为止只有 1 行」。
+    expect(w.text()).toContain('时间窗 截至 2026-01-01 12:30')
+  })
+
+  it('上界进缓存键 —— 两个上界各一份快照，且不设时键保持原样', async () => {
+    const w = await mountView()
+    await pickUntil(w, LOCAL)
+    // 切回「至今」：两个上界是两份证据，第二次不能命中同一个槽。
+    const dialog = await openUntilMenu(w)
+    const latest = Array.from(dialog.querySelectorAll('button'))
+      .find((b) => (b.textContent ?? '').trim() === '至今')
+    latest!.click()
+    await flushPromises()
+
+    expect(aggregate).toHaveBeenCalledTimes(3)
+    expect(lastAggregateParams().until).toBeUndefined()
+    const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+    expect(keys).toContain('cached:agglogs:demo-cluster:default:Deployment:web:all')
+    expect(keys).toContain(`cached:agglogs:demo-cluster:default:Deployment:web:all:u=${ISO}`)
+  })
+
+  it('起点与上界同时设置时，副标题与范围声明都写出两段', async () => {
+    const w = await mountView()
+    await pickWindow(w, '最近 5 分钟')
+    await pickUntil(w, LOCAL)
+    expect(lastAggregateParams().since).toBe('5m')
+    expect(lastAggregateParams().until).toBe(ISO)
+    expect(w.text()).toContain('时间窗 最近 5 分钟 至 2026-01-01 12:30')
+
+    const ai = useAiStore()
+    await aiButton(w).trigger('click')
+    expect(ai.pod?.scope).toContain(`since=5m until=${ISO}`)
+  })
+
+  it('换上界时旧窗口的行不留在新窗口的副标题下', async () => {
+    let resolveUntil: (v: unknown) => void = () => {}
+    aggregate.mockImplementation((params: { until?: string }) => {
+      if (params.until === ISO) return new Promise((r) => { resolveUntil = r })
+      return Promise.resolve(payload([line({ content: 'latest-line', pod: 'web-1' })]))
+    })
+    const w = await mountView()
+    expect(w.text()).toContain('latest-line')
+
+    await pickUntil(w, LOCAL)
+    expect(w.text()).not.toContain('latest-line')
+    expect(w.text()).toContain('正在读取聚合日志')
+
+    resolveUntil(payload([line({ content: 'until-line', pod: 'web-1' })]))
+    await flushPromises()
+    expect(w.text()).toContain('until-line')
+  })
+
+  it('只设上界且 0 行：空态说这段时间窗内没有，并给清除上界的出口', async () => {
+    aggregate.mockImplementation((params: { until?: string }) => {
+      if (params.until === ISO) return Promise.resolve(payload([]))
+      return Promise.resolve(payload([line({ content: 'latest-line', pod: 'web-1' })]))
+    })
+    const w = await mountView()
+    await pickUntil(w, LOCAL)
+
+    expect(w.find('h2').text()).toBe('这段时间窗内没有读到日志')
+    expect(w.text()).toContain('2026-01-01 12:30')
+    const seeAll = w.findAll('button').find((b) => b.text().includes('看全部时间'))
+    expect(seeAll).toBeTruthy()
+    await seeAll!.trigger('click')
+    await flushPromises()
+    expect(lastAggregateParams().until).toBeUndefined()
+    expect(w.text()).toContain('latest-line')
+  })
+
+  it('上界写进 AI 范围声明，并且面板开着时换上界会刷新证据', async () => {
+    aggregate.mockResolvedValue(payload([line({ content: 'fresh-line', pod: 'web-1' })]))
+    const w = await mountView()
+    const ai = useAiStore()
+    await aiButton(w).trigger('click')
+    expect(ai.pod?.scope).toBe('filtered=1/1')
+
+    await pickUntil(w, LOCAL)
+    expect(ai.pod?.logContent).toContain('fresh-line')
+    expect(ai.pod?.scope).toContain(`until=${ISO}`)
   })
 })
 

@@ -55,3 +55,48 @@ def test_an_unparseable_since_raises_before_calling_the_sdk() -> None:
     with pytest.raises(ValueError):
         asyncio.run(_repo(api).read_logs(REF, "app", 100, "not-a-time"))
     assert api.calls == []
+
+
+# ── `until`：kubelet 没有 untilSeconds，所以是逐行裁剪 ──────────────
+
+
+def test_until_cuts_lines_newer_than_the_upper_bound() -> None:
+    api = _Api(logs=(
+        "2026-10-21T10:00:01.000Z inside\n"
+        "2026-10-21T10:00:05.000Z after\n"
+        "2026-10-21T10:00:03.000Z boundary\n"
+    ))
+    entries = asyncio.run(_repo(api).read_logs(
+        REF, "app", 100, None, until="2026-10-21T10:00:03Z"))
+    # boundary 本身属于窗口（cutoff 是上界，不是排除点）
+    assert [e.content for e in entries] == ["inside", "boundary"]
+
+
+def test_no_until_keeps_every_line() -> None:
+    api = _Api(logs="2026-10-21T10:00:05.000Z later\n")
+    entries = asyncio.run(_repo(api).read_logs(REF, "app", 100, None))
+    assert [e.content for e in entries] == ["later"]
+
+
+def test_until_is_not_sent_to_the_apiserver() -> None:
+    """kubelet 只认 sinceSeconds —— 不得把 until 塞进 SDK 参数。"""
+    api = _Api()
+    asyncio.run(_repo(api).read_logs(
+        REF, "app", 100, None, until="2026-10-21T10:00:03Z"))
+    assert api.calls
+    assert not any("until" in k for k in api.calls[0])
+
+
+def test_an_unparseable_until_raises_before_calling_the_sdk() -> None:
+    api = _Api()
+    with pytest.raises(ValueError):
+        asyncio.run(_repo(api).read_logs(REF, "app", 100, None, until="not-a-time"))
+    assert api.calls == []
+
+
+def test_a_line_without_a_timestamp_is_kept_under_until() -> None:
+    """没有时间戳的行不能因为 until 而静默消失 —— 保留而不是假装知道它的时间。"""
+    api = _Api(logs="plain unstructured line\n")
+    entries = asyncio.run(_repo(api).read_logs(
+        REF, "app", 100, None, until="2026-10-21T10:00:03Z"))
+    assert [e.content for e in entries] == ["plain unstructured line"]
