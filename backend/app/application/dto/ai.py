@@ -40,6 +40,17 @@ class AIAnalyzeIn(BaseModel):
     # 范围声明：这些行是怎么筛出来的（level>=error · trace=…）。它进 prompt
     # 头 —— 不说清范围，模型会把「只有 error 行」误当成「日志只有 error」。
     scope: str = Field(default="", max_length=500)
+    # 这些日志行属于一个 Pod 还是一个工作负载。
+    #
+    # - 空 = 一个 Pod（默认，与以前的请求一致）；
+    # - 四个工作负载类型（Deployment / StatefulSet / DaemonSet / ReplicaSet）
+    #   = 该工作负载的聚合日志：行**可能**来自它的几个 Pod。
+    #
+    # 不传的话 prompt 头会写成 `# Pod: ns/name`，而聚合日志的几行来自不同
+    # 副本 —— 那等于告诉模型它们是同一个进程的输出。实际发了几个副本的行，
+    # 后端不知道（单副本的 Deployment 也只有一行），所以提示里只说「可能」。
+    # 校验在路由里做，这里只留一个普通字符串。
+    target_kind: str = Field(default="", max_length=64)
     # 一段**证据文本**（不是日志行）：Pod 事件原文、节点快照等。
     #
     # 它和 log_lines 是两条不同的证据形态，所以分成两个字段而不是塞进

@@ -20,6 +20,7 @@ from app.application.dto.workloads import WorkloadListOut, WorkloadOut
 from app.application.ports.outbound import K8sRepositoryPort
 from app.domain.entities.resources import Workload
 from app.domain.services.workload_verdict import workload_verdict
+from app.domain.value_objects.enums import WORKLOAD_KINDS
 from app.infrastructure.cache.ttl_cache import ScopedCaches
 from app.infrastructure.config.settings import get_settings
 
@@ -33,8 +34,9 @@ DEFAULT_DIR = "asc"
 # 判定桶。`all` = 不筛。
 ISSUE_BUCKETS = ("all", "error", "warning", "ok")
 
-# 支持的 kind。顺序也决定 kind 分面里出现的顺序。
-KINDS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet")
+# 支持的 kind。清单在 domain 里（`WORKLOAD_KINDS`），这里只留一个本名 ——
+# callers 与测试 import 的是 `KINDS`。
+KINDS = WORKLOAD_KINDS
 
 
 def _cache_key(scope: str, kind: str, cluster: str | None, namespace: str | None) -> str:

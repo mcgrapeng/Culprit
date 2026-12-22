@@ -90,3 +90,28 @@ describe('流式终止帧', () => {
     expect(err!.name).toBe('TruncatedStreamError')
   })
 })
+
+describe('流式请求体的 target_kind', () => {
+  beforeEach(() => vi.restoreAllMocks())
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('工作负载目标把 target_kind 写进请求体', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([DELTA, DONE]) as unknown as Response)
+    vi.stubGlobal('fetch', fetchMock)
+    await aiApi.analyzeStream(
+      'c', 'ns', 'web', 1, ['[web-1/app] boom'], 'q', 'lines=1/1', vi.fn(),
+      undefined, undefined, false, undefined, 'Deployment',
+    )
+    const body = JSON.parse((fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit])[1].body as string)
+    expect(body.target_kind).toBe('Deployment')
+    expect(body.log_lines).toEqual(['[web-1/app] boom'])
+  })
+
+  it('Pod 目标不写 target_kind 字段（undefined 进不了 JSON）', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([DELTA, DONE]) as unknown as Response)
+    vi.stubGlobal('fetch', fetchMock)
+    await aiApi.analyzeStream('c', 'ns', 'pod', 1, ['l1'], 'q', '', vi.fn())
+    const body = JSON.parse((fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit])[1].body as string)
+    expect('target_kind' in body).toBe(false)
+  })
+})

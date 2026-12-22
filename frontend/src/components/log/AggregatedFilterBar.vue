@@ -1,0 +1,255 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { TooltipProvider } from 'reka-ui'
+import { Search, X } from '@lucide/vue'
+import { Input } from '@/components/ui/input'
+import { Tooltip } from '@/components/ui/tooltip'
+import { SEVERITY_FILTER_CHIPS } from '@/composables/useLogSeverityCounts'
+import type { AggregatedFilter } from '@/composables/useAggregatedLogFilter'
+import { cn, formatNumber } from '@/lib/utils'
+
+/**
+ * 聚合日志页的筛选栏 —— 搜索（同一套查询语法）/ 级别芯片 / Pod 与容器芯片。
+ *
+ * 收的是 `useAggregatedLogFilter` 的整份返回：它全是 ref，传对象下去不破坏
+ * 响应性，而把这一百多行留在视图里会把那一页撑成两个主题。
+ *
+ * 芯片与日志面板同一副样子（筛选器用药丸）：同一类控件在同一页里不该长得像
+ * 两个东西。
+ */
+const props = defineProps<{ filter: AggregatedFilter }>()
+const { t } = useI18n()
+
+const CHIP_ACTIVE = 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
+const CHIP_IDLE = 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
+const CHIP_BASE = 'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target'
+
+/**
+ * 两个不进查询语法的维度，同一种芯片行渲染两次。
+ *
+ * 它们只在「轴上真的有多于一个取值」时出现：只有一个 Pod 的轴没有可筛的东西，
+ * 一枚写着与「全部」同数的芯片是个点了不动的坏控件。
+ */
+const axisRows = computed(() => [
+  {
+    key: 'pod' as const,
+    // K8s 术语保留原文；与容器那一行（`t('log.container')`）一样走 i18n ——
+    // 同一类控件在同一个面板里都过一道 t()。
+    label: t('aggregatedLogs.podLabel'),
+    allLabel: t('aggregatedLogs.podAll'),
+    groupLabel: t('aggregatedLogs.filterByPod'),
+    options: props.filter.podOptions.value,
+    selected: props.filter.selectedPod.value,
+    counts: props.filter.podChipCounts.value,
+  },
+  {
+    key: 'container' as const,
+    label: t('log.container'),
+    allLabel: t('log.containerAll'),
+    groupLabel: t('log.containerFilterLabel'),
+    options: props.filter.containerOptions.value,
+    selected: props.filter.selectedContainer.value,
+    counts: props.filter.containerChipCounts.value,
+  },
+].filter((r) => r.options.length > 1))
+
+function selectAxis(key: 'pod' | 'container', value: string | null): void {
+  if (key === 'pod') props.filter.selectedPod.value = value
+  else props.filter.selectedContainer.value = value
+}
+
+/**
+ * 级别芯片只在「点了会看到不一样的行」时出现 —— 与日志面板同一条规则
+ * （DESIGN.md：计数为 0 的筛选项不渲染；与「全部」同数 = 点了列表不动）。
+ * **选中的那枚始终保留** —— 哪怕它计数为 0：选中态从面板上消失的话，
+ * 屏幕被筛成「显示 0 / N 行」却没有任何一枚芯片说得出是什么在过滤。
+ */
+const severityChips = computed(() => {
+  const counts = props.filter.severityChipCounts.value
+  const all = props.filter.levelAllCount.value
+  const active = props.filter.minSeverity.value
+  return SEVERITY_FILTER_CHIPS
+    .map((chip) => ({ ...chip, count: counts[chip.bucket] }))
+    .filter((chip) => active === chip.rank || (chip.count > 0 && chip.count !== all))
+})
+
+/**
+ * 「未识别」是单独一个筛选（不是第四个档位）：只有真有未识别行、且它不是
+ * 「全部」时才出现（全轴都未识别时两枚芯片同数，点了列表不动）。
+ * 选中时保留，哪怕刷新后轴上没有未识别行了。
+ */
+const showUnknownChip = computed(() => {
+  const unknown = props.filter.counts.value.unknown
+  return props.filter.unknownOnly.value
+    || (unknown > 0 && unknown !== props.filter.levelAllCount.value)
+})
+</script>
+
+<template>
+  <div class="rounded-md border border-border bg-card px-3 py-2 space-y-2">
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="relative min-w-0 w-full sm:w-auto sm:flex-1">
+        <Search
+          :size="14"
+          class="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+          :stroke-width="1.75"
+        />
+        <Input
+          v-model="filter.search.value"
+          :placeholder="t('aggregatedLogs.filterSearchPlaceholder')"
+          :aria-label="t('aggregatedLogs.filterSearchLabel')"
+          class="pl-8 pr-8 h-7 text-xs coarse:h-9"
+        />
+        <button
+          v-if="filter.search.value"
+          type="button"
+          class="absolute right-0.5 top-1/2 -translate-y-1/2 inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-target"
+          :aria-label="t('log.clearFilterLabel')"
+          @click="filter.clearSearch()"
+        >
+          <X :size="14" :stroke-width="1.75" />
+        </button>
+      </div>
+      <!--
+        正则 / 大小写只作用于裸词与短语（`level:` / `container:` 的语义不变）。
+        非法正则按字面量匹配并在旁边说一句 —— 读者打到一半的半个括号不该让
+        整页变成「没有匹配」。
+
+        窄屏上只有 `.*` / `Aa` 两个缩写字形，宽屏才显示文字（`hidden sm:inline`），
+        所以每枚都带 Tooltip：原生 `title` 触屏上不出现，缩写就没了唯一的解释。
+        共用一个 Provider，让「首枚延迟、后续瞬开」成立（同日志面板的工具栏）。
+      -->
+      <div class="inline-flex items-center rounded-md border border-input shrink-0">
+        <TooltipProvider :delay-duration="400" :skip-delay-duration="300">
+          <Tooltip :content="t('log.regexToggle')" :standalone="false">
+            <template #trigger>
+              <button
+                type="button"
+                :aria-pressed="filter.regexMode.value"
+                :aria-label="t('log.regexToggle')"
+                :class="cn(
+                  'inline-flex items-center justify-center gap-1 min-h-7 min-w-11 px-1.5 rounded-l-md rounded-r-none border-r border-input/60 text-xs font-mono touch-target-y',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'transition-colors ease-app dur-fast',
+                  filter.regexMode.value ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground' : 'text-muted-foreground hover:text-foreground',
+                )"
+                @click="filter.regexMode.value = !filter.regexMode.value"
+              >
+                <span aria-hidden="true">.*</span>
+                <span class="hidden sm:inline">{{ t('log.regexToggle') }}</span>
+              </button>
+            </template>
+          </Tooltip>
+          <Tooltip :content="t('log.caseToggle')" :standalone="false">
+            <template #trigger>
+              <button
+                type="button"
+                :aria-pressed="filter.caseSensitive.value"
+                :aria-label="t('log.caseToggle')"
+                :class="cn(
+                  'inline-flex items-center justify-center gap-1 min-h-7 min-w-11 px-1.5 rounded-r-md rounded-l-none text-xs font-mono touch-target-y',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'transition-colors ease-app dur-fast',
+                  filter.caseSensitive.value ? 'bg-foreground text-background dark:bg-accent dark:text-accent-foreground' : 'text-muted-foreground hover:text-foreground',
+                )"
+                @click="filter.caseSensitive.value = !filter.caseSensitive.value"
+              >
+                <span aria-hidden="true">Aa</span>
+                <span class="hidden sm:inline">{{ t('log.caseToggle') }}</span>
+              </button>
+            </template>
+          </Tooltip>
+        </TooltipProvider>
+      </div>
+      <span
+        v-if="filter.regexInvalid.value"
+        class="text-xs text-warning shrink-0 whitespace-nowrap"
+        role="status"
+      >{{ t('log.invalidRegex') }}</span>
+      <!-- 搜索框里那串 `trace:<uuid>` 对读者不是自解释的：它存在 = 这个筛选在生效，点它清除。 -->
+      <button
+        v-if="filter.traceFilterActive.value"
+        type="button"
+        :class="cn(CHIP_BASE, CHIP_ACTIVE, 'shrink-0')"
+        :title="t('log.traceFilterTitle')"
+        @click="filter.clearSearch()"
+      >
+        <span>{{ t('log.traceFilterActive') }}</span>
+        <X :size="12" :stroke-width="2" aria-hidden="true" />
+      </button>
+    </div>
+
+    <!-- 级别芯片：数字是「点了之后会看到几行」（≥ 某档的累积数）。 -->
+    <div class="flex flex-wrap items-center gap-1" data-filter="severity">
+      <button
+        type="button"
+        :aria-pressed="filter.minSeverity.value === 0 && !filter.unknownOnly.value"
+        :class="cn(CHIP_BASE, filter.minSeverity.value === 0 && !filter.unknownOnly.value ? CHIP_ACTIVE : CHIP_IDLE)"
+        @click="filter.setSeverity(0)"
+      >
+        {{ t('log.filterAll') }}
+        <span class="tabular-nums font-normal">{{ formatNumber(filter.levelAllCount.value) }}</span>
+      </button>
+      <button
+        v-for="chip in severityChips"
+        :key="chip.bucket"
+        type="button"
+        :aria-pressed="filter.minSeverity.value === chip.rank"
+        :class="cn(CHIP_BASE, filter.minSeverity.value === chip.rank ? CHIP_ACTIVE : CHIP_IDLE)"
+        :title="t('log.severityLines', { bucket: chip.bucket, count: formatNumber(chip.count) })"
+        @click="filter.setSeverity(chip.rank)"
+      >
+        <span class="uppercase tracking-wider">{{ chip.bucket }}+</span>
+        <span class="tabular-nums font-normal">{{ formatNumber(chip.count) }}</span>
+      </button>
+      <!--
+        未识别的行没有 severity 可比（rank 0），所以它是单独一个筛选而不是第四个
+        档位。只在真有未识别行时出现 —— 一枚写着 0 的芯片只是噪声。
+      -->
+      <button
+        v-if="showUnknownChip"
+        type="button"
+        :aria-pressed="filter.unknownOnly.value"
+        :class="cn(CHIP_BASE, filter.unknownOnly.value ? CHIP_ACTIVE : CHIP_IDLE)"
+        :title="t('log.severityUnknownLines', { count: formatNumber(filter.counts.value.unknown) })"
+        @click="filter.toggleUnknownOnly()"
+      >
+        <span>{{ t('log.severityUnknown') }}</span>
+        <span class="tabular-nums font-normal">{{ formatNumber(filter.counts.value.unknown) }}</span>
+      </button>
+    </div>
+
+    <!-- Pod / 容器芯片行：都是单选切换，每枚的数字是「点了会看到几行」。 -->
+    <div
+      v-for="row in axisRows"
+      :key="row.key"
+      class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap"
+      role="group"
+      :aria-label="row.groupLabel"
+    >
+      <span class="text-xs text-muted-foreground label-caps shrink-0 mr-1">{{ row.label }}</span>
+      <button
+        type="button"
+        :aria-pressed="row.selected === null"
+        :class="cn(CHIP_BASE, row.selected === null ? CHIP_ACTIVE : CHIP_IDLE)"
+        @click="selectAxis(row.key, null)"
+      >
+        {{ row.allLabel }}
+        <span class="tabular-nums font-normal">{{ formatNumber(row.counts.all) }}</span>
+      </button>
+      <button
+        v-for="opt in row.options"
+        :key="opt"
+        type="button"
+        :aria-pressed="row.selected === opt"
+        :title="opt"
+        :class="cn(CHIP_BASE, 'max-w-[180px] truncate', row.selected === opt ? CHIP_ACTIVE : CHIP_IDLE)"
+        @click="selectAxis(row.key, row.selected === opt ? null : opt)"
+      >
+        {{ opt }}
+        <span class="tabular-nums font-normal shrink-0">{{ formatNumber(row.counts.byValue[opt] ?? 0) }}</span>
+      </button>
+    </div>
+  </div>
+</template>

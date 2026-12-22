@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import LogViewer from '../LogViewer.vue'
 import type { LogLineOut } from '@/api/types'
 import { getI18n } from '@/i18n'
@@ -794,6 +794,12 @@ describe('LogViewer', () => {
     await wrapper.find('button[aria-label="更多"]').trigger('click')
     await wrapper.vm.$nextTick()
     // popover content teleports to body
+    //
+    // 这次 flushPromises 是 reka-ui 2.12.0 起的必需步骤：它把 PopoverContent
+    // 的 Modal / NonModal 拆成了 `defineAsyncComponent`，弹层内容要先解析完
+    // 异步组件才会挂到 body 上。这里等的是测试环境的模块解析，不是产品的时序。
+    await flushPromises()
+    await wrapper.vm.$nextTick()
     const items = [...document.querySelectorAll('button')].filter((b) =>
       /下载日志|复制全部/.test(b.textContent ?? ''),
     )
