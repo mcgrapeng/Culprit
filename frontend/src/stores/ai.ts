@@ -34,7 +34,7 @@ import { ref } from 'vue'
  * 而 Pod 那一档是同一个进程的输出 —— 后端据此选提示头（`# Workload:` vs
  * `# Pod:`），所以这里是三个取值，不是一个加布尔标志的 Pod。
  */
-export type AiTargetKind = 'pod' | 'node' | 'workload'
+export type AiTargetKind = 'pod' | 'node' | 'workload' | 'resource'
 
 export interface AiPodRequest {
   /**
@@ -53,6 +53,8 @@ export interface AiPodRequest {
    * 个副本说成同一个进程。
    */
   workloadKind?: string
+  /** 当 `kind === 'resource'` 时的具体资源类型（Service / Ingress / Deployment / …）。 */
+  resourceKind?: string
   namespace: string
   name: string
   /**
@@ -249,7 +251,8 @@ export const useAiStore = defineStore('ai', () => {
     } else if (workloadKind) return
     // **节点那条路不能被日志覆盖。** 节点的事实是后端组装的，证据形态
     // 与日志完全不同 —— 把日志塞进去会让模型按日志的读法去读结构化事实。
-    if (p.kind === 'node') return
+    // 节点与资源的事实都由后端实时组装，不能被日志面板的刷新覆盖。
+    if (p.kind === 'node' || p.kind === 'resource') return
     // 事件那条路也不能被日志覆盖。
     //
     // 事件提问的证据是**事件原文**（context），不是日志行。日志筛选一变

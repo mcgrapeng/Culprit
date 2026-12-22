@@ -9,6 +9,7 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
+import ResourceAskAiButton from '@/components/ai/ResourceAskAiButton.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -20,16 +21,7 @@ import { onOnline } from '@/composables/useOnline'
 import { useStaleNotice } from '@/composables/useStaleNotice'
 import type { HPAListOut, IngressListOut, PVCListOut } from '@/api/types'
 
-/**
- * 「入口与容量」—— Ingress / PVC / HPA 三张表，一个 page。
- *
- * 三个资源回答三个不同的问题（域名打不开 / 卷绑不上 / 扩不上去），判定
- * 各不相同（后端三条）。但「怎么把这批行读出来」是同一套：分面、搜索、
- * 排序、状态筛选、URL 里的状态。三页会把那套抄三遍。
- *
- * 用 tab 而不是三个路由：读者关心的是「集群里哪一环坏了」，而不是「我要看
- * 哪一种资源」—— 它们在同一个排查路径上。
- */
+/** 「入口与容量」：Ingress / PVC / HPA 共用分面、筛选、排序与 URL 状态。 */
 type Tab = 'ingresses' | 'pvcs' | 'hpas'
 
 const cluster = useClusterStore()
@@ -89,9 +81,6 @@ const searchQuery = computed<string>({
   },
 })
 
-// 排序与 ServicesView 同一套：键与方向都进 URL，后端做排序。
-// 三个 tab 共用 name / namespace / age 三个键 —— 后端三条链路的 SORT_KEYS
-// 就是这三个，不多不少。
 const SORT_KEYS = new Set(['name', 'namespace', 'age'])
 
 const sortKey = computed<string>({
@@ -462,7 +451,16 @@ function clearFilters() {
               <td class="px-3 py-2 tabular-nums text-muted-foreground">{{ item.min_replicas ?? '—' }}–{{ item.max_replicas ?? '—' }}</td>
             </template>
 
-            <td class="px-3 py-2 tabular-nums text-muted-foreground">{{ item.age ?? '—' }}</td>
+            <td class="px-3 py-2 text-muted-foreground">
+              <span class="inline-flex items-center gap-2">
+                <span class="tabular-nums">{{ item.age ?? '—' }}</span>
+                <ResourceAskAiButton
+                  :kind="tab === 'ingresses' ? 'Ingress' : tab === 'pvcs' ? 'PVC' : 'HPA'"
+                  :namespace="item.namespace"
+                  :name="item.name"
+                />
+              </span>
+            </td>
           </tr>
         </tbody>
       </table>

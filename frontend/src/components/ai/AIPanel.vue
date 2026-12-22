@@ -20,6 +20,7 @@ import MarkdownAnswer from './MarkdownAnswer.vue'
 import { useClusterStore } from '@/stores/cluster'
 import { aiApi } from '@/api/endpoints'
 import { useNodeTarget } from '@/composables/useNodeTarget'
+import { useResourceTarget } from '@/composables/useResourceTarget'
 import { cn, formatNumber } from '@/lib/utils'
 import { modelEndpoint, nameCoversModel } from '@/lib/modelEndpoint'
 import { readApiError, isFetchNetworkError } from '@/lib/apiError'
@@ -129,6 +130,8 @@ const modelNotInName = computed(() => {
  */
 const { isNode: isNodeTarget, submitNode } = useNodeTarget(() => ai.pod)
 
+const { isResource: isResourceTarget, submitResource } = useResourceTarget(() => ai.pod)
+
 /**
  * 分析对象是**工作负载**的聚合日志吗？
  *
@@ -164,7 +167,7 @@ const sendsRawContent = computed(() =>
  * 而实发事件原文，是关于数据流向的假话。
  */
 const sendsEventContent = computed(() =>
-  !!(ai.pod?.context && !ai.pod?.logContent),
+  !isResourceTarget.value && !!(ai.pod?.context && !ai.pod?.logContent),
 )
 
 /**
@@ -191,23 +194,27 @@ const sendsBothKinds = computed(() =>
  * 所以标题与描述切换模式时，**提问框也得跟着切**。
  */
 const isEventTarget = computed(() =>
-  !isNodeTarget.value && !!(ai.pod?.context && !ai.pod?.logContent),
+  !isNodeTarget.value && !isResourceTarget.value && !!(ai.pod?.context && !ai.pod?.logContent),
 )
 
 const questionPlaceholder = computed(() =>
   isNodeTarget.value
     ? t('ai.nodeAnalyzePrompt')
-    : (isEventTarget.value
-      ? t('ai.eventsAnalyzePrompt')
-      : t('ai.analyzePrompt')),
+    : isResourceTarget.value
+      ? t('ai.resourceAnalyzePrompt')
+      : (isEventTarget.value
+        ? t('ai.eventsAnalyzePrompt')
+        : t('ai.analyzePrompt')),
 )
 
 const questionHint = computed(() =>
   isNodeTarget.value
     ? t('ai.nodeQuestionHint')
-    : (isEventTarget.value
-      ? t('ai.eventsQuestionHint')
-      : t('ai.analyzeQuestionHint')),
+    : isResourceTarget.value
+      ? t('ai.resourceQuestionHint')
+      : (isEventTarget.value
+        ? t('ai.eventsQuestionHint')
+        : t('ai.analyzeQuestionHint')),
 )
 
 /**
@@ -228,6 +235,9 @@ const canSubmit = computed(() => {
   // 没权限读日志时 logContent 是空的，按钮必须禁用 —— 但界面要说是权限，
   // 不是「这个 Pod 没有日志」。
   if (ai.pod?.logPermission) return false
+  if (isResourceTarget.value) {
+    return !!(ai.pod?.resourceKind && ai.pod.context)
+  }
   // 至少要有一段证据 —— 没有证据的提问只会让模型编。
   return !!(ai.pod?.logContent || ai.pod?.context)
 })
@@ -284,6 +294,19 @@ const logExcerpt = computed(() => {
   const lines = content.split('\n')
   const excerpt = lines.slice(-excerptLines.value)
   return { text: excerpt.join('\n'), lines: excerpt.length, chars: excerpt.join('\n').length }
+})
+
+/**
+ * 实际发出的 scope：当匹配行多于摘录档位时，显式声明 `window=last:N/M`，
+ * 告诉模型「这是 M 行匹配结果里的末尾 N 行」，避免把末尾连锁症状当成最早根因。
+ */
+const effectiveScope = computed(() => {
+  const base = ai.pod?.scope ?? ''
+  if (!ai.pod?.logContent) return base
+  const total = ai.pod.logContent.split('\n').length
+  if (total <= excerptLines.value) return base
+  const extra = `window=last:${logExcerpt.value.lines}/${total}`
+  return (base ? `${base} ${extra}` : extra).slice(0, 500)
 })
 
 /**
@@ -616,6 +639,30 @@ async function runRequest(): Promise<void> {
       ai.setLastAnswer(result.value, answerModel.value)
       return
     }
+    // 资源目标：后端在提交时重新实时读集群组装事实，前端只发问题与范围。
+    if (isResourceTarget.value) {
+      if (!podReq.resourceKind) {
+        error.value = t('ai.analyzeFailed')
+        return
+      }
+      const res = await submitResource({
+        cluster: cluster.activeCluster,
+        namespace: podReq.namespace,
+        kind: podReq.resourceKind,
+        name: podReq.name,
+        providerId: p.id,
+        question: question.value.trim() || t('ai.resourceAnalyzePrompt'),
+        scope: podReq.scope ?? '',
+        signal: controller.signal,
+      })
+      if (mine !== answerSeq) return
+      result.value = res.answer
+      answerModel.value = res.model
+      redactedCount.value = res.redactedCount
+      elapsedMs.value = Date.now() - started
+      ai.setLastAnswer(result.value, answerModel.value)
+      return
+    }
     await aiApi.analyzeStream(
       cluster.activeCluster,
       podReq.namespace,
@@ -625,7 +672,7 @@ async function runRequest(): Promise<void> {
       // 的」。事件提问的证据在 context 里，log_lines 要真的为空。
       logExcerpt.value.text ? logExcerpt.value.text.split('\n') : [],
       question.value.trim() || t('ai.analyzePrompt'),
-      podReq.scope ?? '',
+      effectiveScope.value,
       (text) => onDelta(text, mine),
       controller.signal,
       podReq.context,
@@ -882,20 +929,24 @@ function originalLineFor(text: string): string {
           <BotIcon :size="18" />
           {{ isNodeTarget
             ? t('ai.nodeAnalysisTitle')
-            : (isWorkloadTarget
-              ? t('ai.workloadAnalysisTitle')
-              : (ai.pod?.context && !ai.pod?.logContent
-                ? t('ai.eventsTitle')
-                : t('ai.logAnalysisTitle'))) }}
+            : isResourceTarget
+              ? t('ai.resourceAnalysisTitle')
+              : (isWorkloadTarget
+                ? t('ai.workloadAnalysisTitle')
+                : (ai.pod?.context && !ai.pod?.logContent
+                  ? t('ai.eventsTitle')
+                  : t('ai.logAnalysisTitle'))) }}
         </SheetTitle>
         <SheetDescription>
           {{ isNodeTarget
             ? t('ai.nodeAnalysisDescription')
-            : (isWorkloadTarget
-              ? t('ai.workloadAnalysisDescription')
-              : (ai.pod?.context && !ai.pod?.logContent
-                ? t('ai.eventsDescription')
-                : t('ai.logAnalysisDescription'))) }}
+            : isResourceTarget
+              ? t('ai.resourceAnalysisDescription')
+              : (isWorkloadTarget
+                ? t('ai.workloadAnalysisDescription')
+                : (ai.pod?.context && !ai.pod?.logContent
+                  ? t('ai.eventsDescription')
+                  : t('ai.logAnalysisDescription'))) }}
         </SheetDescription>
       </SheetHeader>
 
@@ -923,6 +974,7 @@ function originalLineFor(text: string): string {
             况」，实发事件原文，是关于数据流向的假话）。
           -->
           <template v-if="isNodeTarget">{{ t('ai.sendsNodeFactsTo') }}</template>
+          <template v-else-if="isResourceTarget">{{ t('ai.sendsResourceFactsTo') }}</template>
           <template v-else-if="sendsBothKinds">{{ t('ai.sendsBothTo') }}</template>
           <template v-else-if="sendsEventContent">{{ t('ai.sendsEventsTo') }}</template>
           <template v-else-if="sendsRawContent && isWorkloadTarget">{{ t('ai.sendsWorkloadLogsTo') }}</template>
@@ -961,7 +1013,7 @@ function originalLineFor(text: string): string {
 
             只在真的会发原文的时候说：节点那条不发日志（也没有凭据）。
           -->
-          <span v-if="sendsRawContent || sendsEventContent || sendsBothKinds" class="block mt-0.5">
+          <span v-if="sendsRawContent || sendsEventContent || sendsBothKinds || isResourceTarget" class="block mt-0.5">
             {{ t('ai.redactsCredentials') }}
           </span>
         </p>
@@ -1028,7 +1080,7 @@ function originalLineFor(text: string): string {
             <AlertTriangle :size="14" :stroke-width="1.75" class="mt-px shrink-0" />
             <span>{{ t('ai.askAdmin', { permission: ai.pod.logPermission }) }}</span>
           </div>
-          <div v-else-if="!isNodeTarget && !isEventTarget">
+          <div v-else-if="!isNodeTarget && !isEventTarget && !isResourceTarget">
             <!--
               发出去多少 —— 读者自己选。
 
@@ -1062,10 +1114,10 @@ function originalLineFor(text: string): string {
               </div>
             </div>
             <p
-              v-if="ai.pod?.scope"
+              v-if="effectiveScope"
               class="mb-1.5 text-xs font-mono text-muted-foreground"
-            >{{ t('ai.scopeLabel') }} {{ ai.pod.scope }}</p>
-            <pre class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap">{{ logExcerpt.text }}</pre>
+            >{{ t('ai.scopeLabel') }} {{ effectiveScope }}</p>
+            <pre tabindex="0" class="text-xs font-mono leading-relaxed bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{{ logExcerpt.text }}</pre>
           </div>
           <!--
             非日志的证据（事件原文、节点快照）。
@@ -1074,14 +1126,14 @@ function originalLineFor(text: string): string {
             时间，不是「一行一条日志」—— 塞进去会让模型按日志的读法去读它，
             把 `Warning OOMKilled` 当成一行应用输出。
           -->
-          <div v-if="isNodeTarget">
+          <div v-if="isResourceTarget || isNodeTarget">
             <h3 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
-              {{ t('ai.nodeFactsLabel') }}
+              {{ isResourceTarget ? t('ai.resourceFactsLabel') : t('ai.nodeFactsLabel') }}
             </h3>
             <p v-if="contextSummary" class="text-base text-foreground mb-1.5">
               {{ contextSummary }}
             </p>
-            <pre class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap">{{ ai.pod.context }}</pre>
+            <pre tabindex="0" class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{{ ai.pod.context }}</pre>
           </div>
           <div v-else-if="ai.pod?.context">
             <h3 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
@@ -1090,7 +1142,7 @@ function originalLineFor(text: string): string {
             <p v-if="contextSummary" class="text-base text-foreground mb-1.5">
               {{ contextSummary }}
             </p>
-            <pre class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap">{{ ai.pod.context }}</pre>
+            <pre tabindex="0" class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{{ ai.pod.context }}</pre>
           </div>
           <!--
             分析什么 —— 读者也可以自己定。

@@ -9,6 +9,7 @@ import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import StatusChip from '@/components/common/StatusChip.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
+import ResourceAskAiButton from '@/components/ai/ResourceAskAiButton.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
@@ -435,11 +436,14 @@ function clearFilters() {
               </td>
               <td class="px-3 py-2 tabular-nums text-muted-foreground">{{ w.age ?? '—' }}</td>
               <td class="px-3 py-2 text-right">
-                <router-link
+                <span class="inline-flex items-center justify-end gap-3">
+                  <ResourceAskAiButton :kind="w.kind" :namespace="w.namespace" :name="w.name" />
+                  <router-link
                   :to="{ path: '/logs/aggregate', query: { kind: w.kind, namespace: w.namespace, name: w.name } }"
                   class="text-xs text-info hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   :aria-label="t('workloads.viewLogs', { name: w.name })"
-                >{{ t('workloads.colLogs') }}</router-link>
+                  >{{ t('workloads.colLogs') }}</router-link>
+                </span>
               </td>
             </tr>
           </tbody>

@@ -524,7 +524,7 @@ export default {
     // axis — claiming the axis total there would be false under truncation.
     noMatchDescription: 'None of the {total} lines here passed the current filter.',
     // Filter bar
-    filterSearchPlaceholder: 'Filter (level:err, -exclude, "phrase", trace:…)',
+    filterSearchPlaceholder: 'Filter (level:err, container:app, pod:…, trace:…, key=value)',
     filterSearchLabel: 'Filter aggregated logs',
     filterByPod: 'Filter by Pod',
     podAll: 'All Pods',
@@ -534,6 +534,34 @@ export default {
     permissionHint: 'What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate.',
     needsTargetTitle: 'No workload selected',
     needsTarget: 'This page aggregates one workload\'s logs. Pick it from the workloads list — or follow a link from a workload.',
+    pickerTitle: 'Pick a workload for aggregated logs',
+    pickerDescription: 'Logs from all replicas merge onto one timeline, with each line tagged by Pod and container.',
+    pickerSearchPlaceholder: 'Search workloads by name…',
+    pickerKindLabel: 'Workload kind',
+    stageHint: '⌘/Ctrl-click to select, Shift-click for range; click a trace bar or trace item to isolate that request.',
+    tracePanelTitle: 'Traces & error distribution',
+    tracePanelEmpty: 'No cross-line shared trace in the current filter range.',
+    tracePanelShowAll: 'Collapse',
+    tracePanelShow: 'Expand',
+    traceCountLabel: '{n} traces',
+    jumpNextError: 'Next error',
+    jumpPrevError: 'Previous error',
+    errorPosition: 'Error {index}/{total}',
+    noErrorInView: 'No error lines in the current filter',
+    selectedSummary: '{n} selected (kept across filters)',
+    clearSelection: 'Clear selection',
+    aiAnalyzeSelected: 'Analyze selection with AI',
+    selectionScope: 'selection={n}',
+    detailTitle: 'Selected log detail',
+    detailClose: 'Close detail',
+    detailFullContent: 'Full content (attribution and uncollapsed fields)',
+    copyLine: 'Copy line',
+    copiedOk: 'Copied',
+    timeColumn: 'Time',
+    contentColumn: 'Log message',
+    stageRegionLabel: 'Aggregated log stage',
+    traceJumpGroup: 'Error navigation',
+    filterByThisPod: 'Filter to this Pod and container',
   },
   timeline: {
     subtitleTotal: '{total} changes',
@@ -1058,6 +1086,8 @@ export default {
     fieldModel: 'Model',
     fieldApiKey: 'API key',
     fieldBaseUrl: 'Base URL (optional)',
+    customOpenaiCompat: 'Custom OpenAI-compatible endpoint (gateway / vLLM / LiteLLM proxy)',
+    customOpenaiCompatHint: 'Sends via the OpenAI protocol (provider=openai) to your gateway. Base URL is required; model name is passed through verbatim.',
     formSetDefault: 'Set as the default provider',
     formEnabled: 'Enable this model',
     formEnableTakesOver: 'Enabling it disables the model currently in use (only one can be enabled).',
@@ -1093,6 +1123,7 @@ export default {
     // its sensitivity sits between logs and a cluster summary. That is why
     // it gets its own wording rather than reusing the log-excerpt line.
     sendsNodeFactsTo: 'This sends this node\u2019s facts list (status, reason, headroom, pod density) to ',
+    sendsResourceFactsTo: 'This sends this resource\u2019s live facts list (read by the server at submit time, including related Pods, backend Services and recent events) to ',
     // Both kinds of evidence at once (the backend supports it; the UI
     // does not produce it today). The disclosure has to follow what
     // actually leaves — naming one kind while sending two is a
@@ -1104,6 +1135,14 @@ export default {
     nodeAnalysisTitle: 'AI node analysis',
     nodeAnalysisDescription: 'Send a node\u2019s facts list to an AI model to find what is wrong',
     nodeFactsLabel: 'Node facts list',
+    resourceFactsLabel: 'Resource facts (snapshot read when opened; the server re-reads live facts at submit time)',
+    resourceAnalysisTitle: 'AI resource diagnosis',
+    resourceAnalysisDescription: 'The server reads cluster state, verdicts and related evidence to explain why this resource is unhealthy',
+    resourceAnalyzePrompt: 'Analyze this resource\u2019s current state, likely root cause, blast radius and next troubleshooting steps',
+    resourceQuestionHint: 'Leave empty for a default diagnosis, or ask specifically — why replicas are not ready, which backend is down, or what to check next.',
+    loadingResourceFacts: 'Reading live cluster facts…',
+    resourceFactsUnreadable: 'Some facts could not be read and are marked unreadable:',
+    askAiResource: 'Ask AI',
     nodeAnalyzePrompt: 'Find what is wrong with this node, what it affects, and what to do next',
     // The judgement is about the shape of the address, not a fact:
     // split-horizon DNS and private IPs across segments are both
