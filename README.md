@@ -177,9 +177,9 @@ The third rule is that the console is read-only. It never writes to your cluster
 | Finding a line | A query language in the filter box (`level:err container:app -healthz "connection refused"`), regex and case switches, an n/N counter that walks the hits, a trace panel and a severity strip. |
 | Checks | 38 deterministic rules over one cluster snapshot: no probes, `latest` tags, a single replica with no PDB, a selector that matches nothing, a deprecated API still served. No model is involved. |
 | What changed | Events, rollout revisions and container starts on one time axis. |
-| Aggregated logs | One workload's pods on one axis, every line attributed to its pod and container. |
+| Aggregated logs | One workload's pods on one axis, every line attributed to its pod and container. Virtualized up to 5000 lines, `pod:`/`trace:` (shared cross-line UUID)/severity/JSON-field queries, `since` time windows, trace bars and trace list, and multi-line selection straight into AI. |
 | Evidence pack | One incident as a single HTML file that opens offline. |
-| AI | Any model through LiteLLM, with line citations, a disclosure before sending, and server-side masking and denoising. |
+| AI | Any model through LiteLLM (including custom OpenAI-compatible gateways), for pod logs/events, aggregated or selected log fragments, nodes, and Service, Ingress, workload replica, PVC and HPA state (resource evidence assembled live on the server). Line citations, a disclosure before sending, and server-side masking and denoising. |
 | MCP | 13 read-only tools at `POST /mcp`; what you can read is decided by the cluster. |
 | Access | No permission system of its own: what you can read comes from the cluster's kubeconfig or Teleport role. Five ways to authenticate. |
 | Languages | English and Chinese interfaces, chosen by the browser and switchable from the sidebar. 41 Kubernetes terms explained inline, in both. |
