@@ -31,7 +31,7 @@ export default {
     // 所以这一层只说**事实**（要登录 / 不要登录），具体内容由字段说。
     firstTimeOpenBody: '这台部署不需要登录 —— 点「直接进入」就行。登录后你看到的是运行 Culprit 的那台服务器上的集群。',
     firstTimeOpenNext: '如果这台部署本该要求登录，请让管理员在服务端 .env 里设置 AUTH_PROVIDER 并重启。',
-    firstTimeAuthBody: '这台部署要求登录。下面的每一项都说明了要填什么与它从哪来。',
+    firstTimeAuthBody: '这台部署要求登录。',
     firstTimeAuthNext: '拿不到凭据？请让管理员确认服务端 .env 里的 AUTH_PROVIDER 与对应凭据。',
     firstTimeUnknownBody: '这台部署要求登录，但没有可用的登录插件 —— 请让管理员检查服务端 .env 里的 AUTH_PROVIDER。',
     // 「看全部登录方式」改成了「看全部可用方式」。
