@@ -350,6 +350,8 @@ def test_cluster_name_accepts_real_context_names(fake_plugin, monkeypatch):
         "arn:aws:eks:cn-north-1:123456789012:cluster/prod",
         "kind-kind",
         "gke_my-project_us-central1-a_my-cluster",
+        # JumpServer 资产名常常是中文。旧白名只会拒它们 —— 登录完永远选不上集群。
+        "生产库-01",
     ):
         r = client.post("/api/v1/auth/cluster", json={"cluster": name})
         assert r.status_code == 200, (name, r.text)
@@ -368,9 +370,27 @@ def test_cluster_name_rejects_option_injection(fake_plugin, monkeypatch):
         "/api/v1/auth/login",
         json={"username": "alice", "fields": {"token": "x"}},
     )
-    for name in ("--insecure", "-x", "a b", "a\nb", "a\tb"):
+    for name in ("--insecure", "-x", "a b", "a\nb", "a\tb", "\x00x", "a\x9fb"):
         r = client.post("/api/v1/auth/cluster", json={"cluster": name})
         assert r.status_code == 422, (name, r.text)
+
+
+def test_cluster_select_dto_accepts_unicode_and_rejects_whitespace():
+    """DTO 层直接验：中文名过，空白/控制字符/前导 `-` 不过。"""
+    import pytest as _pytest
+    from pydantic import ValidationError
+
+    from app.application.dto.auth import ClusterSelectIn
+
+    assert ClusterSelectIn(cluster="生产库-01").cluster == "生产库-01"
+    for bad in ("a b", "a\nb", "a\tb", "--x", "-x", "", "x" * 254):
+        with _pytest.raises(ValidationError):
+            ClusterSelectIn(cluster=bad)
+    # 控制字符不只 C0 与 DEL：C1（\x80-\x9f）、格式符 Cf（\u202e RLO、\u200b）
+    # 与代理项 Cs 也会进日志与 argv。
+    for bad in ("a\x9fb", "a\u202eb", "a\u200bb"):
+        with _pytest.raises(ValidationError):
+            ClusterSelectIn(cluster=bad)
 
 
 # ── Rate limit (10 failures / 5min / IP) ──────────────────────────────────

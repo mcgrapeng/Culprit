@@ -7,7 +7,7 @@
     "corp_sso" = "corp_auth:CORPAuthPlugin"
 
 `pip install .` 之后 `AUTH_PROVIDER=corp_sso` 就能用它，不用改主仓库一行。
-契约的逐方法说明与错误码表见 `docs/plugin-auth.md`。
+契约（方法清单、错误码表）见：`README.md` 的登录方式表，以及本文件本身的方法 docstring。
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class CorpAuthPlugin:
         """验证身份，返回这个用户的身份。
 
         验证不了就抛 AuthError(code, message)：
-        - invalid_credentials → 登录页显示「用户名或密码错误」（400）
+        - invalid_credentials → 登录页显示「用户名或密码错误」（401）
         - unavailable → 503（登录页给重试）
         session_dir 是这个会话的私有目录（0700）：要存的秘密放这里。
         """

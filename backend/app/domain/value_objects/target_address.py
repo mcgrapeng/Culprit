@@ -21,7 +21,9 @@
 **三档策略。** `TargetPolicy.allow_private` 决定私网段（RFC1918 / loopback /
 CGNAT）能不能连：
 
-- credentials 那两处：登录页是**未认证**的，默认**不允许**私网。
+- credentials 那两处：登录页是**未认证**的，默认**允许**私网
+  （`CREDENTIALS_ALLOW_PRIVATE_NETWORK` 默认为 true），靠下面的无条件规则挡住
+  metadata / link-local。
 - AI 的 api_base：模型服务**本来就在内网**（Ollama / vLLM），默认**允许**。
 
 而 link-local 与云 metadata **任何策略下都不允许** —— 那些地址上没有模型
