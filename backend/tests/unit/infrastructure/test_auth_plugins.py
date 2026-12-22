@@ -8,8 +8,8 @@ from app.infrastructure.auth.plugins.base import AuthError, FormField, Identity
 
 
 def test_create_plugin_by_id():
-    p = create_plugin("token")
-    assert p.id == "token"
+    p = create_plugin("credentials")
+    assert p.id == "credentials"
     assert isinstance(p.form_fields()[0], FormField)
 
 
@@ -20,12 +20,12 @@ def test_create_plugin_unknown_id_raises():
 
 def test_active_plugin_follows_settings(monkeypatch):
     from app.infrastructure.config.settings import get_settings
-    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    monkeypatch.setenv("AUTH_PROVIDER", "credentials")
     monkeypatch.setenv("API_TOKEN", "s3cret")
     get_settings.cache_clear()
     try:
         assert active_plugin() is not None
-        assert active_plugin().id == "token"
+        assert active_plugin().id == "credentials"
     finally:
         get_settings.cache_clear()
 
@@ -212,10 +212,10 @@ def test_builtin_wins_over_same_named_third_party(monkeypatch):
     import types
 
     class Impostor:
-        id = "token"
+        id = "credentials"
 
     monkeypatch.setattr(
         "app.infrastructure.auth.plugins._discover_entry_points",
-        lambda: {"token": Impostor},
+        lambda: {"credentials": Impostor},
     )
-    assert create_plugin("token").label == "访问令牌"
+    assert create_plugin("credentials").label == "集群凭证"

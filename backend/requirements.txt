@@ -20,8 +20,9 @@ sqlalchemy>=2.0.0
 aiosqlite>=0.20.0
 greenlet>=3.1.0
 httpx[socks]>=0.28.0
-# asyncssh —— 堡垒机（SSH 隧道）插件的转发引擎。上限挡住 3.x：连接与转发
-# 的异常族谱在大版本之间会变，而 ssh_tunnel.py 的错误映射按 2.x 写。
+# asyncssh —— JumpServer 插件（plugins/culprit-auth-jumpserver）的 SSH 通道
+# 引擎（KoKo 的 k8s 会话）。上限挡住 3.x：连接的异常族谱在大版本之间会变，
+# 插件的错误映射按 2.x 写。
 asyncssh>=2.17,<3
 # Transitive floors, declared so that no resolver can pick a version with a
 # published CVE: anyio 4.9.0 (PYSEC-2026-4024, PYSEC-2026-4025),

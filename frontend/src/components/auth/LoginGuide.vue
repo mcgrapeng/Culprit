@@ -54,8 +54,8 @@ const { t } = useI18n()
 
 const props = defineProps<{
   /**
-   * 当前部署的登录方式（`status.provider.id`）：`token` / `credentials` /
-   * `teleport` / `ssh_tunnel`，或者第三方插件的 id。
+   * 当前部署的登录方式（`status.provider.id`）：`credentials` / `teleport` /
+   * `jumpserver`，或者第三方插件的 id。
    *
    * 空 = 开放模式（不需要登录）。
    */
@@ -99,10 +99,9 @@ const next = computed(() =>
  */
 const allModes = computed(() => [
   { key: 'open', title: t('login.guideOpenTitle'), body: t('login.guideOpenBody') },
-  { key: 'token', title: t('login.guideTokenTitle'), body: t('login.guideTokenBody') },
   { key: 'credentials', title: t('login.guideCredentialsTitle'), body: t('login.guideCredentialsBody') },
   { key: 'teleport', title: t('login.guideTeleportTitle'), body: t('login.guideTeleportBody') },
-  { key: 'ssh_tunnel', title: t('login.guideSshTitle'), body: t('login.guideSshBody') },
+  { key: 'jumpserver', title: t('login.guideJumpserverTitle'), body: t('login.guideJumpserverBody') },
   { key: 'custom', title: t('login.guideCustomTitle'), body: t('login.guideCustomBody') },
 ])
 </script>

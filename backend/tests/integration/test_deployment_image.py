@@ -94,7 +94,6 @@ def container(image, tmp_path_factory):
         "docker", "run", "-d", "--name", name,
         "-p", "18099:8002",
         "-e", "API_TOKEN=deploytesttoken",
-        "-e", "AUTH_PROVIDER=token",
         image,
     ])
     if r.returncode != 0:

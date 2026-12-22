@@ -234,7 +234,7 @@ class ShellChannel:
         """关闭通道（同步：会话丢弃钩子在同步上下文里跑）。
 
         asyncssh 的 `close()` 是同步的「发起关闭」，不用 await；这一步必须能
-        在同步上下文里做完 —— 和 `ssh_tunnel._Tunnel.close()` 同一条口径。
+        在同步上下文里做完 —— 会话丢弃钩子跑在同步上下文里。
         """
         self._closed = True
         chan, conn = self._chan, self._conn

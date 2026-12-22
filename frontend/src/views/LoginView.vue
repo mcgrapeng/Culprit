@@ -350,10 +350,10 @@ async function onRetryClusters() {
             />
           </div>
 
-          <!-- Dynamic fields driven by provider.fields — token plugin shows
-               ONE token field, teleport shows password + optional otp, the
-               credentials plugin shows a kubeconfig textarea plus the
-               API-Server alternatives and a TLS checkbox. -->
+          <!-- Dynamic fields driven by provider.fields — teleport shows
+               password + optional otp, the credentials plugin shows a
+               kubeconfig textarea plus the API-Server alternatives and a TLS
+               checkbox, the JumpServer plugin shows its own form. -->
           <div v-for="f in fields" :key="f.name">
             <!-- A checkbox carries its own label; a label above it would say
                  the same thing twice. -->
