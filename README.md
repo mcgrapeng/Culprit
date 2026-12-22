@@ -255,9 +255,31 @@ The Kubernetes Dashboard was archived in January 2026, and the Kubernetes projec
 | Teleport | `TELEPORT_PROXY`, `TELEPORT_AUTH`, `AUTH_PROVIDER=teleport` | Each browser session runs its own `tsh login` and gets its own kubeconfig. Real per-user RBAC. |
 | Bring your own | `AUTH_PROVIDER=credentials` | The user pastes a kubeconfig, or an API server with a token or an account and password. Per session, never logged, never falling back to the operator's kubeconfig. |
 | Bastion | `AUTH_PROVIDER=ssh_tunnel` | The user logs into your jump host over SSH; the API server is forwarded to a local port for that session. Host keys are verified unless the user opts out. |
+| JumpServer | `AUTH_PROVIDER=jumpserver` | Plugin package [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver): sign in with your JumpServer account (plus a one-time code when MFA is on), then a **connection token** takes you into that k8s asset's KoKo session. The ServiceAccount token never leaves JumpServer. Read-only: the bridge only forwards GET. |
 | Your own | `AUTH_PROVIDER=<your-plugin-id>` | One file implementing `AuthPlugin`, or a pip package that declares a `culprit.auth` entry point. See [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py). |
 
 Open mode and the shared token share one Kubernetes identity: the server's kubeconfig. For per-user RBAC, use Teleport or the credentials plugin.
+
+### JumpServer plugin (`AUTH_PROVIDER=jumpserver`)
+
+It is a separate pip package registered through the `culprit.auth` entry point, not a built-in registry entry:
+
+```bash
+cd backend && source .venv/bin/activate
+pip install ../plugins/culprit-auth-jumpserver     # or: pip install . inside the plugin directory
+# then .env: AUTH_PROVIDER=jumpserver
+```
+
+At sign-in you give the JumpServer URL and your account password (plus a one-time code when MFA is on). When you pick a cluster the plugin:
+
+1. lists your Kubernetes assets with `GET /api/v1/perms/users/my/assets/?protocols=k8s`;
+2. picks an account with the `connect` action and a stored secret, creates a **k8s-protocol connection token** (`connect_method=web_cli`), and walks the token's ACL steps (reason / MFA / login review);
+3. logs into KoKo with that token (SSH username `JMS-<token id>`, password `<token value>`) to open the asset's k8s session;
+4. turns the in-session `kubectl` proxy into a **loopback-only** HTTP bridge, and hands Culprit a kubeconfig pointing at `http://127.0.0.1:<random port>`.
+
+The ServiceAccount token therefore stays inside JumpServer / KoKo the whole time: Culprit never reads it, never writes it to disk and never sends a request with it. The bridge forwards `GET` only — every other method is a 405 locally. KoKo's host key is verified unless you paste a `known_hosts` line or explicitly opt out.
+
+**Known limits**: the `face`, `face_online` and `push_account` ACL steps are not supported and fail with an honest message; JumpServer's login/connection review has to be approved in the JumpServer web UI (the login request waits up to 45 s, inside the frontend's 90 s budget). `ssh_tunnel` remains the path for a direct SSH asset that allows TCP forwarding.
 
 **Culprit has no permission system of its own.** It is self-hosted and single-user: whoever signs in owns the machine, and what they can read from the cluster is decided by the cluster itself (kubeconfig credentials, a Teleport role's `kubernetes_resources`, the ServiceAccount behind a bearer token). A refusal from the cluster is the only refusal there is — reported as such, never passed off as "this cluster has none".
 

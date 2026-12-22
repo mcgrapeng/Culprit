@@ -80,7 +80,7 @@ export default {
     guideTeleportTitle: 'Teleport 接入（AUTH_PROVIDER=teleport）',
     guideTeleportBody: 'Teleport 本身也是堡垒机，但走的是它自己的 tsh / Kubernetes Access 协议，不是通用 SSH 隧道。\n部署：安装 tsh，设置 AUTH_PROVIDER=teleport、TELEPORT_PROXY（多集群代理还需 TELEPORT_CLUSTER，必要时设 TELEPORT_AUTH）。\n集群：Teleport 代理需从 Culprit 服务器可达，账号需拥有目标 Kubernetes 集群的访问权限。\n登录：Teleport 用户名、密码，以及启用 MFA 时的一次性码。',
     guideSshTitle: 'SSH 跳板机 / 隧道（AUTH_PROVIDER=ssh_tunnel）',
-    guideSshBody: '部署：设置 AUTH_PROVIDER=ssh_tunnel。只做标准 SSH 登录 + 本地端口转发，不处理交互式菜单或 OTP。\n集群与网络：Culprit 服务器能 SSH 到跳板机，跳板机允许 TCP 转发且能访问目标 API Server；准备跳板机地址/端口、SSH 用户名、私钥或密码、known_hosts 指纹、目标 API Server 地址与 Bearer Token。\nJumpServer：没有独立插件，归在这里；需配置可直连的 SSH 资产/账号并允许端口转发。若强制交互选资产、MFA/OTP、审批或禁用转发，需自定义插件。\n登录：按表单填写；拿不到 known_hosts 行时才勾选跳过主机密钥校验。',
+    guideSshBody: '部署：设置 AUTH_PROVIDER=ssh_tunnel。只做标准 SSH 登录 + 本地端口转发，不处理交互式菜单或 OTP。\n集群与网络：Culprit 服务器能 SSH 到跳板机，跳板机允许 TCP 转发且能访问目标 API Server；准备跳板机地址/端口、SSH 用户名、私钥或密码、known_hosts 指纹、目标 API Server 地址与 Bearer Token。\nJumpServer：装仓库里的 jumpserver 插件包（plugins/culprit-auth-jumpserver）并设 AUTH_PROVIDER=jumpserver —— 它用连接令牌登录，ServiceAccount token 留在 JumpServer 里；ssh_tunnel 仍适用于允许端口转发的直连 SSH 资产。\n登录：按表单填写；拿不到 known_hosts 行时才勾选跳过主机密钥校验。',
     guideCustomTitle: '自定义插件（AUTH_PROVIDER=<插件 id>）',
     guideCustomBody: '部署：实现 AuthPlugin 并以 entry point 或内置目录注册（示例见 backend/examples/auth_plugin_example.py）。\n登录：登录页按插件声明的字段渲染，没有内置翻译的字段会回退到插件提供的 label。',
     guideFooter: '新机器部署清单、验证命令与排查对照见仓库 DEPLOY.md。',
