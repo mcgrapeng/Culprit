@@ -243,6 +243,7 @@ useKeyboardShortcuts(() => [
   { combo: 'g d', handler: () => router.push({ name: 'dashboard' }) },
   { combo: 'g p', handler: () => router.push({ name: 'pods' }) },
   { combo: 'g l', handler: () => router.push({ name: 'aggregate-logs' }) },
+  { combo: 'g n', handler: () => router.push({ name: 'nodes' }) },
   { combo: 'g e', handler: () => router.push({ name: 'events' }) },
   { combo: 'g f', handler: () => router.push({ name: 'favorites' }) },
   // ponytail: 原来的 `g a` → /ai 去掉了 —— AI 模型是配置页，住在设置里，
