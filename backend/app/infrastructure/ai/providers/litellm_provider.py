@@ -185,9 +185,12 @@ class LiteLLMAIRepository(AIRepositoryPort):
                 body = build_user_prompt(
                     req.question, req.pod_ref, req.log_lines, req.scope,
                 )
-                body += "\n\n" + build_context_prompt(
-                    req.question, req.context, req.context_is_user_supplied, req.scope,
-                ).split("\n\n", 1)[-1]
+                # 用显式参数而非 `.split('\n\n', 1)`：问题里含空行时按字符串切
+                # 会把问题后半段切进证据块，还会产生两个 `# Scope:`。
+                body += "\n\n## Supplemental evidence\n" + build_context_prompt(
+                    "", req.context, req.context_is_user_supplied, req.scope,
+                    include_question=False,
+                )
                 return [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": body},
@@ -205,11 +208,18 @@ class LiteLLMAIRepository(AIRepositoryPort):
 
     @staticmethod
     def _build_call_kwargs(cfg: AIProviderConfig, messages: list[dict]) -> dict:
-        model = (
-            f"{cfg.provider}/{cfg.model}"
-            if cfg.provider not in ("ollama", "openai") or "/" not in cfg.model
-            else cfg.model
-        )
+        # 自定义 OpenAI 兼容网关（provider='openai' + api_base）：模型名若含
+        # `deepseek/...` 这样的 `/`，LiteLLM 会优先按 model 前缀选厂商公网 API，
+        # 忽略 api_base，把 key 与日志发去未披露的外网。强制 `openai/` 前缀锁定
+        # 走 OpenAI 兼容协议到配置的 api_base。
+        if cfg.provider == "openai" and cfg.api_base:
+            model = f"openai/{cfg.model}"
+        else:
+            model = (
+                f"{cfg.provider}/{cfg.model}"
+                if cfg.provider not in ("ollama", "openai") or "/" not in cfg.model
+                else cfg.model
+            )
         kwargs: dict = {
             "model": model,
             "messages": messages,

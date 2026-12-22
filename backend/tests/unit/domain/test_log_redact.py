@@ -146,3 +146,18 @@ def test_redact_lines_reports_the_count_and_keeps_line_count():
 def test_empty_input_is_a_noop():
     assert redact_text("") == (r := redact_text("")) and r.count == 0
     assert redact_lines([]) == ([], 0)
+
+
+def test_trace_id_uuid_is_not_masked_for_link_tracing():
+    """trace_id / traceId 不在凭据键白名单里：UUID 形式的 trace id 保持原样，链路追踪可用。"""
+    line = '{"traceId":"11111111-2222-3333-4444-555555555555","httpRequestId":"aaaaaaaa-0000-0000-0000-000000000001","msg":"ok"}'
+    out = redact_text(line)
+    assert out.count == 0
+    assert "11111111-2222-3333-4444-555555555555" in out.text
+
+
+def test_session_id_is_always_masked_even_when_value_is_uuid():
+    """session_id / sessionId 即使值是 UUID 也遮蔽——UUID 形态的会话令牌不能外泄给模型。"""
+    out = redact_text('{"sessionId":"11111111-2222-3333-4444-555555555555"}')
+    assert out.count == 1
+    assert "11111111-2222-3333-4444" not in out.text
