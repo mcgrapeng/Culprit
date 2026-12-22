@@ -41,7 +41,8 @@ log = get_logger("auth.credentials")
 
 _KUBECONFIG_FILE = "kubeconfig.yaml"
 
-#: ClusterSelectIn 允许的字符集；合成 context 名时把其余字符换成 '-'。
+#: 合成 context 名的安全字符：ClusterSelectIn 接受非空白非控制字符且不以
+#: '-' 开头（允许 Unicode），所以这里只把可能造成混淆的字符换成 '-'。
 _UNSAFE_CONTEXT_CHARS = re.compile(r"[^A-Za-z0-9._@:/-]")
 
 _TRUTHY = frozenset({"1", "true", "on", "yes"})
@@ -55,11 +56,22 @@ def _yaml_scalar(value: str) -> str:
 
 
 def _context_name(raw: str) -> str:
-    """A context name ClusterSelectIn accepts (must start alphanumeric)."""
+    """A context name ClusterSelectIn accepts (non-blank, no leading '-')."""
     out = _UNSAFE_CONTEXT_CHARS.sub("-", raw).strip("-")
     if not out or not out[0].isalnum():
         out = f"cluster-{out}" if out else "cluster"
     return out[:120]
+
+
+def _check_http_allowed(url: str) -> None:
+    """The cleartext-http gate: plain http needs the operator's explicit opt-in.
+
+    Shared by the login form and the pasted kubeconfig — a Bearer Token or a
+    password crosses the wire in cleartext either way, and the paste path used
+    to skip this check while only the form had it.
+    """
+    if urlparse(url).scheme.lower() == "http" and not get_settings().credentials_allow_http:
+        raise AuthError("invalid_credentials", "服务端不允许明文 http，请改用 https")
 
 
 def _validate_server(raw: str, *, allow_private: bool | None = None) -> str:
@@ -70,8 +82,10 @@ def _validate_server(raw: str, *, allow_private: bool | None = None) -> str:
     1. it must be an http(s) URL (a bare host gets `https://`),
     2. plain http needs the operator's explicit opt-in — the Bearer Token
        or password would otherwise cross the wire in cleartext,
-    3. the shared address gate: no cloud metadata, no link-local, and (by
-       default) no private address ranges either.
+    3. the shared address gate: no cloud metadata, no link-local — and
+       private ranges too when `CREDENTIALS_ALLOW_PRIVATE_NETWORK` is off
+       (it defaults to on: reaching an internal cluster is this plugin's
+       normal use), while metadata / link-local are blocked unconditionally.
 
     Gate 3 lives in `app.infrastructure.net.target_guard` because the same
     three questions apply to the AI provider's `api_base` and to the
@@ -90,8 +104,7 @@ def _validate_server(raw: str, *, allow_private: bool | None = None) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise AuthError("invalid_credentials", "API Server 地址必须是 http(s) 地址")
-    if parsed.scheme == "http" and not get_settings().credentials_allow_http:
-        raise AuthError("invalid_credentials", "服务端不允许明文 http，请改用 https")
+    _check_http_allowed(url)
     if allow_private is None:
         allow_private = get_settings().credentials_allow_private_network
     try:
@@ -107,14 +120,45 @@ def _validate_server(raw: str, *, allow_private: bool | None = None) -> str:
     return url.rstrip("/")
 
 
+def _check_kubeconfig_url(url: str, *, label: str) -> None:
+    """The two gates every URL inside a pasted kubeconfig must pass.
+
+    Both are the same ones the login form applies: the cleartext-http gate
+    (a pasted kubeconfig was the way around it), then the shared address gate
+    (no cloud metadata, no link-local). A bare host without a scheme is left
+    to `check_target`, which refuses anything that is not an http(s) URL.
+    """
+    _check_http_allowed(url)
+    try:
+        check_target(
+            url,
+            policy=TargetPolicy(
+                allow_private=get_settings().credentials_allow_private_network,
+                label=label,
+            ),
+        )
+    except UnsafeTargetError as e:
+        raise AuthError("invalid_credentials", str(e)) from None
+
+
 def _validate_kubeconfig_servers(kubeconfig_text: str) -> None:
-    """Check every `server:` in a pasted kubeconfig.
+    """Check every URL in a pasted kubeconfig the SDK will contact.
 
     The pasted kubeconfig used to skip the address gate entirely — the
     form path was checked and the paste path was not, so pasting a
     kubeconfig was the easy way around. A kubeconfig is a list of
     clusters, and the SDK will contact whichever one the session selects,
     so every one of them has to pass.
+
+    The `users[].user.auth-provider.config.idp-issuer-url` entries are gated
+    too: an OIDC auth-provider makes the SDK fetch
+    `{idp-issuer-url}/.well-known/openid-configuration` when the id-token
+    expires — with `verify_ssl=False` unless an idp CA is configured — so it
+    is a second user-chosen address the server will request.
+
+    `clusters[].cluster.proxy-url` is a third one: the SDK hands it to the
+    REST client as the HTTP proxy (`kube_config.py` sets `self.proxy`), so a
+    pasted kubeconfig can route the apiserver request through any address.
 
     The text is parsed the same way the SDK parses it (see
     `app.infrastructure.auth.exec_policy` for why that matters), and the
@@ -130,7 +174,7 @@ def _validate_kubeconfig_servers(kubeconfig_text: str) -> None:
     if not isinstance(doc, dict):
         return
 
-    servers: list[str] = []
+    targets: list[tuple[str, str]] = []
     for cluster in doc.get("clusters") or []:
         if not isinstance(cluster, dict):
             continue
@@ -139,19 +183,29 @@ def _validate_kubeconfig_servers(kubeconfig_text: str) -> None:
             continue
         server = body.get("server")
         if isinstance(server, str) and server.strip():
-            servers.append(server.strip())
+            targets.append((server.strip(), "kubeconfig 里的 API Server 地址"))
+        proxy_url = body.get("proxy-url")
+        if isinstance(proxy_url, str) and proxy_url.strip():
+            targets.append((proxy_url.strip(), "kubeconfig 里的代理地址"))
 
-    for server in servers:
-        try:
-            check_target(
-                server,
-                policy=TargetPolicy(
-                    allow_private=get_settings().credentials_allow_private_network,
-                    label="kubeconfig 里的 API Server 地址",
-                ),
-            )
-        except UnsafeTargetError as e:
-            raise AuthError("invalid_credentials", str(e)) from None
+    for user in doc.get("users") or []:
+        if not isinstance(user, dict):
+            continue
+        block = user.get("user")
+        if not isinstance(block, dict):
+            continue
+        provider = block.get("auth-provider")
+        if not isinstance(provider, dict):
+            continue
+        config = provider.get("config")
+        if not isinstance(config, dict):
+            continue
+        issuer = config.get("idp-issuer-url")
+        if isinstance(issuer, str) and issuer.strip():
+            targets.append((issuer.strip(), "kubeconfig 里的 OIDC issuer 地址"))
+
+    for url, label in targets:
+        _check_kubeconfig_url(url, label=label)
 
 
 def _synth_kubeconfig(

@@ -19,8 +19,9 @@ IP 字面量 —— 不做 I/O，所以纯层能依赖它）。**这个模块补
 **三档策略。** `TargetPolicy.allow_private` 决定私网段（RFC1918 / loopback /
 CGNAT）能不能连：
 
-- credentials 那两处：登录页是**未认证**的，默认**不允许**私网
-  （`CREDENTIALS_ALLOW_PRIVATE_NETWORK`）。
+- credentials 那两处：登录页是**未认证**的，默认**允许**私网
+  （`CREDENTIALS_ALLOW_PRIVATE_NETWORK` 默认为 true —— 连内网集群是这个插件
+  的正常用法），真正把住的是下面那段：metadata / link-local 无条件挡。
 - AI 的 api_base：模型服务**本来就在内网**（Ollama / vLLM），默认**允许**。
 
 而 link-local 与云 metadata **任何策略下都不允许** —— 那些地址上没有模型

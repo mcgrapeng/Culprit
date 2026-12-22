@@ -81,6 +81,54 @@ async def test_login_with_otp_forces_otp_mfa_mode(plugin, tmp_path, monkeypatch)
     assert "--mfa-mode=otp" in captured["cmd"]
 
 
+async def test_login_refuses_an_auth_mode_it_cannot_drive(plugin, tmp_path, monkeypatch):
+    """TELEPORT_AUTH 透传给了 tsh，但只有 local/password 能走通。
+
+    oidc/saml 之类要浏览器交互，而这里只有 PTY 里的两行输入 —— 不拦就会等到
+    超时，然后报「用户名或密码错误」，那是关于用户密码的假事实。
+    """
+    from app.infrastructure.config.settings import get_settings
+
+    monkeypatch.setenv("TELEPORT_AUTH", "oidc")
+    get_settings.cache_clear()
+
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+        raise AssertionError("tsh must not be launched for an unsupported auth mode")
+
+    monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
+    with pytest.raises(AuthError) as ei:
+        await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
+    assert ei.value.code == "unavailable"
+    assert "local" in ei.value.message and "oidc" in ei.value.message
+    # 不能把代理地址之类的配置泄漏给未认证的调用方。
+    assert "proxy.example" not in ei.value.message
+
+
+async def test_login_refuses_an_empty_auth_mode(plugin, tmp_path, monkeypatch):
+    """空 TELEPORT_AUTH 比 oidc 更糟：它会传给 `tsh --auth=` 并永远走不通。"""
+    from app.infrastructure.config.settings import get_settings
+
+    monkeypatch.setenv("TELEPORT_AUTH", "")
+    get_settings.cache_clear()
+    with pytest.raises(AuthError) as ei:
+        await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
+    assert ei.value.code == "unavailable"
+
+
+async def test_login_rejects_a_non_ascii_otp_as_invalid_credentials(
+    plugin, tmp_path, monkeypatch,
+):
+    """非 ASCII 的 otp 曾经在 `otp.encode("ascii")` 抛 UnicodeEncodeError → 500。"""
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+        raise AssertionError("tsh must not be launched with an unusable code")
+
+    monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
+    for bad in ("一二三四五六", "12345６", "12a456"):
+        with pytest.raises(AuthError) as ei:
+            await plugin.login("bob", {"password": "pw", "otp": bad}, tmp_path)
+        assert ei.value.code == "invalid_credentials", bad
+
+
 async def test_login_env_paths_are_absolute(plugin, tmp_path, monkeypatch):
     """`tsh kube login` copies TELEPORT_HOME into the kubeconfig's exec block,
     and the Kubernetes SDK runs that exec with CWD = the kubeconfig's own
@@ -103,6 +151,22 @@ async def test_login_env_paths_are_absolute(plugin, tmp_path, monkeypatch):
 async def test_login_maps_mfa_prompt(plugin, tmp_path, monkeypatch):
     async def fake_run(cmd, lines, *, env=None, timeout=60.0):
         return 124, "Enter an OTP code from a device:", "timeout"
+    monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
+    with pytest.raises(AuthError) as ei:
+        await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
+    assert ei.value.code == "mfa_required"
+
+
+async def test_login_maps_a_security_key_prompt_to_mfa_required(
+    plugin, tmp_path, monkeypatch,
+):
+    """只用安全密钥的账号：tsh 说「Tap your security key」，那也是 MFA 要求。
+
+    没有这条关键词的话它会落成 invalid_credentials（「用户名或密码错误」）——
+    关于用户密码的假事实。
+    """
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+        return 1, "Tap your security key", ""
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
     with pytest.raises(AuthError) as ei:
         await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
