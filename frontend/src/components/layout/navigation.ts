@@ -12,7 +12,7 @@
 import type { Component } from 'vue'
 import {
   Activity, Box, Boxes, Globe, History, LayoutDashboard, Network,
-  Server, Settings, ShieldCheck, Sparkles, Star,
+  ScrollText, Server, Settings, ShieldCheck, Sparkles, Star,
 } from '@lucide/vue'
 
 export interface NavEntry {
@@ -51,6 +51,12 @@ export const NAV_ENTRIES: NavEntry[] = [
   {
     path: '/pods', labelKey: 'nav.pods', icon: Box, inSidebar: true,
     keywords: ['pod', 'pods', '容器', 'workload', 'deployment'],
+  },
+  {
+    // 聚合日志是产品的第一卖点：页内已经自带 WorkloadTargetPicker，
+    // 不再依赖 query 参数才能进入，所以它必须是导航目的地（侧栏 + ⌘K）。
+    path: '/logs/aggregate', labelKey: 'nav.aggregatedLogs', icon: ScrollText, inSidebar: true,
+    keywords: ['logs', 'log', 'aggregate', 'aggregated', 'workload', '日志', '聚合', '聚合日志', '检索', '过滤'],
   },
   {
     path: '/nodes', labelKey: 'nav.nodes', icon: Server, inSidebar: true,

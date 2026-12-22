@@ -184,3 +184,69 @@ describe('AggregatedLogsView — 新舞台集成', () => {
     expect(ai.citeLine).toBeNull()
   })
 })
+
+describe('AggregatedLogsView — trace id 单一口径与键盘快捷键', () => {
+  it('筛选子集后 trace 色条仍用整轴 trace id，点击筛出该 trace 而不是 0 行', async () => {
+    const A = '11111111-2222-4333-8444-555555555555'
+    const B = '22222222-3333-4444-8555-666666666666'
+    const row = (content: string) => ({
+      timestamp: '2026-01-01T00:00:01Z', content,
+      pod: 'web-1', container: 'app', severity: 'info',
+    })
+    aggregate.mockResolvedValue({
+      total: 4, truncated: false, redacted_count: 0, selector_readable: true,
+      pods_total: 1, pods_read: 1, unreadable_pods: [], skipped_pods: [],
+      items: [
+        row(`needle ${B} ${A}`),
+        row(`needle ${A}`),
+        row(`later ${A}`),
+        row(`later2 ${A}`),
+      ],
+    })
+    const w = await mountView()
+    const input = w.find('input[aria-label="过滤聚合日志"]')
+    await input.setValue('needle')
+    await new Promise((r) => setTimeout(r, 160))
+    await flushPromises()
+
+    const traceBtn = w.findAll('button').find((b) => (b.attributes('aria-label') ?? '').startsWith('按 trace_id'))
+    expect(traceBtn, '可见子集里应有 trace 色条').toBeTruthy()
+    expect(traceBtn!.attributes('aria-label')).toContain(A)
+    await traceBtn!.trigger('click')
+    await flushPromises()
+    await new Promise((r) => setTimeout(r, 160))
+    await flushPromises()
+
+    expect(w.text()).not.toContain('没有符合当前筛选的日志行')
+    expect(w.text()).toContain('needle')
+    // 整轴里 trace A 有 4 行（包括筛选子集外的 later 行）—— 不是 0 行。
+    expect(w.findAll('tr[data-line-index]').length).toBe(4)
+  })
+
+  it('/ 聚焦搜索框，e 跳到下一个错误', async () => {
+    aggregate.mockResolvedValue({
+      total: 3, truncated: false, redacted_count: 0, selector_readable: true,
+      pods_total: 1, pods_read: 1, unreadable_pods: [], skipped_pods: [],
+      items: [
+        { timestamp: '2026-01-01T00:00:01Z', content: 'first error', pod: 'web-1', container: 'app', severity: 'error' },
+        { timestamp: '2026-01-01T00:00:02Z', content: 'info line', pod: 'web-1', container: 'app', severity: 'info' },
+        { timestamp: '2026-01-01T00:00:03Z', content: 'second error', pod: 'web-1', container: 'app', severity: 'error' },
+      ],
+    })
+    const w = await mountView()
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))
+    await flushPromises()
+    const input = w.find('input[aria-label="过滤聚合日志"]').element
+    expect(document.activeElement).toBe(input)
+
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    const errorLabels = () => w.findAll('span')
+      .map((s) => s.text().trim())
+      .filter((t) => /^\d+\/\d+$/.test(t))
+    expect(errorLabels()[0]).toBe('1/2')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true }))
+    await w.vm.$nextTick()
+    expect(errorLabels()[0]).toBe('2/2')
+  })
+})

@@ -92,6 +92,14 @@ def test_is_at_least():
     assert LogSeverity.INFO.is_at_least(LogSeverity.INFO)
 
 
+def test_unknown_severity_never_clears_a_threshold():
+    """UNKNOWN 不是「最严重的级别」—— 它不能通过 error 过滤。"""
+    assert LogSeverity.UNKNOWN.rank() == -1
+    for threshold in LogSeverity:
+        assert LogSeverity.UNKNOWN.is_at_least(threshold) is False
+        assert LogSeverity.ERROR.is_at_least(LogSeverity.UNKNOWN) is False
+
+
 def test_ordered():
     sevs = LogSeverity.ordered()
     assert sevs[0] is LogSeverity.TRACE
@@ -177,3 +185,25 @@ def test_structured_level_beats_message_text(clf):
 def test_level_key_with_unknown_value_is_not_a_level(clf):
     # 不是已知级别词就不当级别（`level=custom` 落回普通关键词规则）。
     assert clf.classify("level=custom msg=nothing here") is LogSeverity.UNKNOWN
+
+
+@pytest.mark.parametrize("level,expected", [
+    (10, LogSeverity.TRACE),
+    (20, LogSeverity.DEBUG),
+    (30, LogSeverity.INFO),
+    (40, LogSeverity.WARN),
+    (50, LogSeverity.ERROR),
+    (60, LogSeverity.FATAL),
+])
+def test_pino_numeric_json_levels(clf, level, expected):
+    assert clf.classify(f'{{"level":{level},"msg":"request handled"}}') is expected
+
+
+def test_json_level_wins_even_when_message_mentions_level_equals(clf):
+    line = '{"msg":"wrote level=error for testing","level":30}'
+    assert clf.classify(line) is LogSeverity.INFO
+
+
+def test_body_level_equals_phrase_is_not_an_app_level(clf):
+    assert clf.classify("wrote config with level=error for testing") is LogSeverity.UNKNOWN
+    assert clf.classify('{"msg":"level=error printed"}') is LogSeverity.UNKNOWN

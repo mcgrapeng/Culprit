@@ -55,4 +55,26 @@ describe('ResourceAskAiButton', () => {
     expect(ai.open).toBe(true)
     expect(ai.pod?.logPermission).toBeTruthy()
   })
+
+  it('对象不存在时标记 previewError 且不伪装成集群事实', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    resourceContext.mockResolvedValue({
+      kind: 'Service', namespace: 'prod', name: 'gone', cluster: 'prod-1',
+      found: false, verdict_tone: '', verdict_issue: null,
+      unavailable: ["not found in namespace 'prod'"], prompt: '',
+    })
+    const i18n = getI18n()
+    const w = mount(ResourceAskAiButton, {
+      props: { kind: 'Service', namespace: 'prod', name: 'gone' },
+      global: { plugins: [i18n, pinia] },
+    })
+    await w.find('button').trigger('click')
+    await flushPromises()
+    const ai = useAiStore()
+    expect(ai.open).toBe(true)
+    expect(ai.pod?.previewError).toContain('not found')
+    expect(ai.pod?.contextIsUserSupplied).toBe(true)
+    expect(ai.pod?.logPermission).toBeNull()
+  })
 })

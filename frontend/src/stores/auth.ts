@@ -34,6 +34,10 @@ export const useAuthStore = defineStore('auth', () => {
   // none). Kept separate from `pendingClusters` because the difference decides
   // whether the user may proceed at all.
   const clustersError = ref<string | null>(null)
+  // Set when a logout request failed to reach the server: the local view is
+  // cleared but the HttpOnly cookie/session may still be alive. Kept so the
+  // next status refresh does not silently log the reader back in.
+  const logoutFailed = ref(false)
 
   /**
    * Who the current session belongs to.
@@ -62,15 +66,24 @@ export const useAuthStore = defineStore('auth', () => {
       // session (plugin and/or API_TOKEN configured) and this caller
       // doesn't hold one yet.
       required.value = status.value.auth_required && !status.value.client_session
+      if (logoutFailed.value && status.value.client_session) {
+        // A previous logout could not reach the server. Do not let a reload
+        // silently sign the reader back into the still-live session.
+        required.value = true
+      }
       // The server is the only authority on who this session is. Open mode
       // has no session at all, so its owner is the fixed 'open'.
       sessionOwner.value = status.value.client_session
         ? (status.value.session?.username ?? 'open')
         : 'open'
     } catch {
+      // Status could not be read. Fail CLOSED: keep the login gate armed so
+      // the router does not let the reader into an app shell that will only
+      // answer 401/409, and let LoginView show a retryable error instead of
+      // misreporting the deployment as bearer-only.
       status.value = null
-      required.value = false
-      sessionOwner.value = 'open'
+      required.value = true
+      sessionOwner.value = null
     }
   }
 
@@ -157,19 +170,18 @@ export const useAuthStore = defineStore('auth', () => {
         // The session's owner is settled here: the plugin authenticated, so
         // this is a fact now, not a claim.
         sessionOwner.value = ownerOf(r)
+        logoutFailed.value = false
         // 刷新一次 status：登录之前的那份是**过期的**（`client_session`
         // 还是 false，`session` 是 null，权限列表也没有）。不刷新的话，
         // 后面每一次读 status 的地方都在读一个已经不成立的事实 ——
         // 而 status 是这个应用里「这个浏览器有没有会话」的唯一权威。
         await refreshStatusAfterLogin()
         if (!pendingClusters.value.length && !clustersError.value) {
-          // Token login (host-bound deployment) or Teleport with zero
-          // accessible clusters — genuinely none, so no kube-cluster step.
-          required.value = false
-          // There is no cluster step, so nothing else will load the scope —
-          // do it here, or the reader walks into an empty console.
-          // 走网络：缓存里是**上一个会话**的集群列表。
-          await loadScope(true)
+          // Zero clusters means no session kubeconfig was written: every data
+          // route would answer 409. Do not unlock the gate — LoginView shows
+          // an explicit "no clusters" state instead of walking into an
+          // unusable shell.
+          required.value = true
         }
         // else: required stays true until chooseCluster() lands. An
         // enumeration failure also stays here, so the guard keeps the user on
@@ -201,10 +213,9 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const list = await authApi.kubeClusters()
       pendingClusters.value = list
-      if (!list.length) {
-        // This time we really do have none.
-        required.value = false
-      }
+      // A zero-cluster session has no kubeconfig; keep the gate armed so the
+      // reader stays on the login page's explicit empty state.
+      required.value = true
       return true
     } catch (e: unknown) {
       clustersError.value = apiErrorMessage(e, t('login.clustersUnavailable'))
@@ -318,13 +329,22 @@ export const useAuthStore = defineStore('auth', () => {
     }
     sessionOwner.value = null
     useClusterStore().reset()
-    // Revoke the server session; ignore network errors (local state is
-    // already cleared — the TTL will reap the cookie anyway).
-    await authApi.logout().catch(() => {})
+    // Revoke the server session. A network failure must NOT be swallowed:
+    // the HttpOnly cookie and server session may still be alive, so keep the
+    // gate armed, surface the error, and remember the failure so the next
+    // status refresh cannot silently log the reader back in.
+    try {
+      await authApi.logout()
+      logoutFailed.value = false
+    } catch (e: unknown) {
+      logoutFailed.value = true
+      error.value = apiErrorMessage(e, t('login.logoutFailed'))
+      required.value = true
+    }
   }
 
   return { status, required, busy, error,
-           pendingClusters, clustersError, sessionOwner,
+           pendingClusters, clustersError, sessionOwner, logoutFailed,
            refreshStatus, refreshStatusAfterLogin, requireLogin, loadScope,
            login, retryClusters, chooseCluster, logout }
 })

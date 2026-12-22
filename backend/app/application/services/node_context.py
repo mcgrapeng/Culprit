@@ -65,6 +65,9 @@ class NodeContext:
     unavailable: dict[str, list[str]] = field(default_factory=dict)
     #: 组装时读不到的**整体**项（比如整个节点列表读不到）。
     unavailable_summary: list[str] = field(default_factory=list)
+    #: True when the requested focus node is absent from the successfully read
+    #: node list (typo / deleted node) — callers should refuse to answer.
+    focus_missing: bool = False
 
     @property
     def has_data(self) -> bool:
@@ -113,8 +116,8 @@ def _node_line(node: Node) -> str:
 
     # NotReady 原因 —— 没就绪时这是最关键的一句。
     if not node.is_ready:
-        reason = node.not_ready_reason or "unreadable"
-        message = node.not_ready_message or "unreadable"
+        reason = " ".join(str(node.not_ready_reason or "unreadable").split())
+        message = " ".join(str(node.not_ready_message or "unreadable").split())
         lines.append(f"  not_ready_reason: {reason}")
         lines.append(f"  not_ready_message: {message}")
 
@@ -248,6 +251,7 @@ def build_node_context(
         nodes=named,
         unavailable=unavailable,
         unavailable_summary=summary,
+        focus_missing=focus_missing,
     )
 
 
@@ -301,4 +305,10 @@ async def build_node_context_for_ai(
             unavailable={},
             unavailable_summary=[f"node list: {exc}"],
         )
-    return build_node_context(nodes, cluster=cluster, focus=focus)
+    # A successful read of an empty list is a fact (0 nodes), not unreadable.
+    return build_node_context(
+        nodes, cluster=cluster, focus=focus,
+        total=len(nodes),
+        ready=sum(1 for n in nodes if n.is_ready),
+        not_ready=sum(1 for n in nodes if not n.is_ready),
+    )

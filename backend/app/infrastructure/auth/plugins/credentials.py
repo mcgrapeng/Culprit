@@ -283,12 +283,27 @@ def _contexts(path: Path) -> tuple[list[str], str | None]:
 
 
 def _probe(path: Path, context: str) -> None:
-    """Blocking: load the kubeconfig and read ``/version``."""
+    """Blocking: load the kubeconfig and read ``/version``.
+
+    Uses a private ``Configuration``/``ApiClient`` instead of the SDK's
+    process-global default: ``load_kube_config`` without
+    ``client_configuration`` calls ``Configuration.set_default``, so two
+    concurrent logins could probe each other's host/token and the last
+    caller's credentials would stay installed process-wide.
+    """
     from kubernetes import client, config as _kconfig
-    _kconfig.load_kube_config(config_file=str(path), context=context)
-    client.VersionApi().get_code(
-        _request_timeout=get_settings().k8s_request_timeout,
+
+    cfg = client.Configuration()
+    _kconfig.load_kube_config(
+        config_file=str(path), context=context, client_configuration=cfg,
     )
+    api_client = client.ApiClient(configuration=cfg)
+    try:
+        client.VersionApi(api_client).get_code(
+            _request_timeout=get_settings().k8s_request_timeout,
+        )
+    finally:
+        api_client.close()
 
 
 def _classify(exc: Exception) -> AuthError:

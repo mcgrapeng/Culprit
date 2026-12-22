@@ -28,8 +28,9 @@ from app.infrastructure.logging import get_logger
 
 log = get_logger("auth.ssh_tunnel")
 
-# 每个会话一条隧道。插件实例是每次调用新建的（见 plugins/__init__.py），
-# 状态活在这里 —— 键是会话目录，与 session.py 的丢弃钩子一一对上。
+# 每个会话一条隧道。插件实例现在按 provider 进程级缓存（见 plugins/__init__.py），
+# 但隧道本身是**按会话目录**分别保存的 —— 两个会话用同一个实例也互不串线，
+# 键与 session.py 的丢弃钩子一一对上。
 _TUNNELS: dict[str, "_Tunnel"] = {}
 _HOOK_REGISTERED = False
 
@@ -141,7 +142,8 @@ class SshTunnelPlugin:
             host=host, port=port, user=user, key=key, password=password,
             known_hosts=known_hosts,
             insecure_host_key=_checked(fields.get("insecure_host_key", "")),
-            dest_host=dest.hostname or "", dest_port=dest.port or 443,
+            dest_host=dest.hostname or "",
+            dest_port=dest.port or (80 if dest.scheme == "http" else 443),
         )
         tunnel = _Tunnel(
             conn, forward, target=target, token=token,
@@ -169,6 +171,9 @@ class SshTunnelPlugin:
             # 隧道随会话死过一次（过期 / 重启）：拿到的 kubeconfig 会指向一个
             # 没人听的端口。直说，让读者重新登录，不要给他一份假的凭证。
             raise AuthError("unavailable", "隧道已失效，请重新登录")
+        expected = urlparse(t.target).netloc
+        if cluster != expected:
+            raise AuthError("invalid_credentials", "该隧道只能访问目标集群")
         target = urlparse(t.target)
         scheme = target.scheme or "https"
         # 隧道这端是 127.0.0.1，证书校验按真实主机名（tls-server-name）——

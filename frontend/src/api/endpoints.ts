@@ -1,7 +1,7 @@
 import { http } from './client'
 import { readSSE, TruncatedStreamError } from './sse'
 import type {
-  AIAnalyzeOut, AIContextOut, AINodeContextOut, AIResourceContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
+  AIAnalyzeOut, AIHistoryTurn, AIContextOut, AINodeContextOut, AIResourceContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
   EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
   NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
   IngressListOut, PVCListOut, HPAListOut,
@@ -456,6 +456,9 @@ export const aiApi = {
   /** 停用它（停用最后一个是可以的）。 */
   disableProvider: (id: number) =>
     http.post<AIProviderOut>(`/ai/providers/${id}/disable`).then((r) => r.data),
+  /** Send a minimal probe to a saved provider (works even while disabled). */
+  testProvider: (id: number) =>
+    http.post<AIAnalyzeOut>(`/ai/providers/${id}/test`, undefined, { timeout: 60_000 }).then((r) => r.data),
   /**
    * The cluster snapshot a cluster-level question is grounded in.
    *
@@ -497,7 +500,9 @@ export const aiApi = {
               * 该工作负载的聚合行：prompt 头会写成 `# Workload: …` 并说明
               * 每行带 `[pod/container]` 归属。其它任何值后端 400。
               */
-             targetKind?: string) =>
+            targetKind?: string,
+            evidenceWindow?: string,
+            history?: AIHistoryTurn[]) =>
     http.post<AIAnalyzeOut>(
       `/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       {
@@ -507,6 +512,8 @@ export const aiApi = {
         context: context || undefined,
         context_is_user_supplied: contextIsUserSupplied,
         target_kind: targetKind || undefined,
+        evidence_window: evidenceWindow || undefined,
+        history: history?.length ? history : undefined,
       },
       { params: { context: cluster || undefined }, timeout: 90_000, signal },
     ).then((r) => r.data),
@@ -524,9 +531,9 @@ export const aiApi = {
    * 与 `/ai/context`（集群快照）同一个理由：浏览器拼的那份不受权限约束，
    * 也不跟着节点页的判定走。
    */
-  nodeContext: (cluster: string | null) =>
+  nodeContext: (cluster: string | null, focus?: string) =>
     http.get<AINodeContextOut>('/ai/nodes/context', {
-      params: { context: cluster || undefined },
+      params: { context: cluster || undefined, focus: focus || undefined },
     }).then((r) => r.data),
   /**
    * 就一个**节点**提问。
@@ -538,10 +545,10 @@ export const aiApi = {
    */
   analyzeNode: (cluster: string | null, name: string,
                 providerId: number, question: string,
-                signal?: AbortSignal) =>
+                signal?: AbortSignal, history?: AIHistoryTurn[]) =>
     http.post<AIAnalyzeOut>(
       `/ai/nodes/${encodeURIComponent(name)}`,
-      { provider_id: providerId, question },
+      { provider_id: providerId, question, history: history?.length ? history : undefined },
       { params: { context: cluster || undefined }, timeout: 90_000, signal },
     ).then((r) => r.data),
   /** 服务端实时组装单个资源的事实清单（Service / Ingress / 工作负载 / PVC / HPA）。 */
@@ -557,10 +564,10 @@ export const aiApi = {
   analyzeResource: (
     cluster: string | null, kind: string, namespace: string, name: string,
     providerId: number, question: string, scope: string,
-    signal?: AbortSignal,
+    signal?: AbortSignal, history?: AIHistoryTurn[],
   ) => http.post<AIAnalyzeOut>(
     `/ai/resources/${encodeURIComponent(kind)}/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
-    { provider_id: providerId, question, scope },
+    { provider_id: providerId, question, scope, history: history?.length ? history : undefined },
     { params: { context: cluster || undefined }, timeout: 90_000, signal },
   ).then((r) => r.data),
   analyzeStream: async (
@@ -586,6 +593,8 @@ export const aiApi = {
      * prompt 头会写成 `# Pod:`。
      */
     targetKind?: string,
+    evidenceWindow?: string,
+    history?: AIHistoryTurn[],
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -601,6 +610,8 @@ export const aiApi = {
           context: context || undefined,
           context_is_user_supplied: contextIsUserSupplied,
           target_kind: targetKind || undefined,
+          evidence_window: evidenceWindow || undefined,
+          history: history?.length ? history : undefined,
         }),
         signal,
       },

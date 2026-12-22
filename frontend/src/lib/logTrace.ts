@@ -14,6 +14,10 @@
  *
  * 退化情形：每行都不同的 UUID（每行唯一）—— 频次都是 1，于是取行内最靠前
  * 的那个，与旧行为一致。
+ *
+ * 统计默认覆盖**全部传入行**（缓冲可到 10k）。即使调用方显式传了 `maxRows`
+ * 窗口，窗口外的行也用同一张全局频次表选 UUID，而不是退回「行内第一个」——
+ * 两种判据并存会让同一行在筛选前后换 trace id。
  */
 
 const UUID_RE = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/gi
@@ -36,14 +40,20 @@ export interface TraceIdMap {
  * 为一批日志行算出 trace id。
  *
  * @param contents 每行的原始文本
- * @param maxRows   只看前多少行来统计频次。缓冲可能有 10k 行，而频次在
- *                  几千行内就已经稳定了 —— 全量统计是白花的 CPU。
+ * @param maxRows   统计频次时看前多少行；默认全部（Infinity）。窗口外的行
+ *                  仍按同一张频次表选（频次未知的 UUID 记 1），不存在
+ *                  「窗口内共享 / 窗口外取第一个」的语义分裂。
  */
-export function buildTraceIdMap(contents: readonly string[], maxRows = 2000): TraceIdMap {
+export function buildTraceIdMap(
+  contents: readonly string[],
+  maxRows: number = Number.POSITIVE_INFINITY,
+): TraceIdMap {
   // 频次：UUID（小写）→ 出现次数。
   const freq = new Map<string, number>()
   // 每行的 UUID 列表，按行内容缓存（同一行可能被算两次：统计 + 取用）。
   const perLine = new Map<string, string[]>()
+  // 已经选好的 trace id，按行内容缓存。
+  const chosenByContent = new Map<string, string | null>()
 
   const limit = Math.min(contents.length, maxRows)
   for (let i = 0; i < limit; i++) {
@@ -53,30 +63,38 @@ export function buildTraceIdMap(contents: readonly string[], maxRows = 2000): Tr
     for (const u of uuids) freq.set(u, (freq.get(u) ?? 0) + 1)
   }
 
-  // 最高频次（并列时取最靠前的行内 UUID —— 那也是旧行为）。
-  let best = 1
-  for (const n of freq.values()) if (n > best) best = n
+  const uuidsOf = (content: string): string[] => {
+    let uuids = perLine.get(content)
+    if (uuids === undefined) {
+      uuids = extractUuids(content)
+      perLine.set(content, uuids)
+    }
+    return uuids
+  }
+
+  const choose = (uuids: readonly string[]): string | null => {
+    if (uuids.length === 0) return null
+    // 频次最高的那一个；并列时取行内最靠前的。
+    let chosen: string | null = null
+    let chosenFreq = 0
+    for (const u of uuids) {
+      const f = freq.get(u) ?? 1
+      if (f > chosenFreq) {
+        chosen = u
+        chosenFreq = f
+      }
+    }
+    return chosen ?? uuids[0] ?? null
+  }
 
   return {
     get(content: string): string | null {
-      const uuids = perLine.get(content)
-      if (!uuids) {
-        // 超出统计窗口的行：取行内第一个（退化行为，与旧行为一致）。
-        const first = extractUuids(content)
-        return first[0] ?? null
-      }
-      if (uuids.length === 0) return null
-      // 频次最高的那一个；并列时取行内最靠前的。
-      let chosen: string | null = null
-      let chosenFreq = 0
-      for (const u of uuids) {
-        const f = freq.get(u) ?? 1
-        if (f > chosenFreq) {
-          chosen = u
-          chosenFreq = f
-        }
-      }
-      return chosen ?? uuids[0] ?? null
+      const cached = chosenByContent.get(content)
+      if (cached !== undefined) return cached
+      const uuids = uuidsOf(content)
+      const picked = choose(uuids)
+      chosenByContent.set(content, picked)
+      return picked
     },
   }
 }

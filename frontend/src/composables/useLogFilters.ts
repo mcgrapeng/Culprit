@@ -2,7 +2,7 @@ import { computed, type Ref } from 'vue'
 import type { LogLineOut } from '@/api/types'
 import { isUnknownSeverity } from '@/composables/useLogSeverityCounts'
 import { parseLogQuery, SEVERITY_RANK, compileText, type LogTerm, type MatchOptions } from '@/lib/logQuery'
-import { jsonFieldMatches, parseJsonLine } from '@/lib/logJson'
+import { jsonFieldMatchForLine, parseJsonLineForLine } from '@/lib/logJson'
 export { SEVERITY_RANK }
 
 const TRACE_ID_RE = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i
@@ -47,61 +47,78 @@ const jsonKeysCache = new WeakMap<LogLineOut, string[]>()
 export function lineJsonFieldNames(line: LogLineOut): string[] {
   let keys = jsonKeysCache.get(line)
   if (keys === undefined) {
-    const fields = parseJsonLine(line.content)
+    const fields = parseJsonLineForLine(line)
     keys = fields ? Object.keys(fields).map((k) => k.toLowerCase()) : []
     jsonKeysCache.set(line, keys)
   }
   return keys
 }
 
-/** 裸词/短语的命中判定：content / container / severity 任一包含即命中，
- *  正则/大小写开关只作用在这里（老语义）。 */
-function matchesText(value: string, l: LogLineOut, o: MatchOptions): boolean {
-  if (o.regex) {
-    const re = compileText(value, o)
-    return re.test(l.content) || re.test(l.container) || re.test(l.severity ?? '')
+/** 每行的小写缓存（content / container / severity）—— 避免每次过滤都重新分配字符串。 */
+interface LowerFields { content: string; container: string; severity: string }
+const lowerCache = new WeakMap<LogLineOut, LowerFields>()
+function lowerOf(l: LogLineOut): LowerFields {
+  let v = lowerCache.get(l)
+  if (v === undefined) {
+    v = {
+      content: l.content.toLowerCase(),
+      container: (l.container ?? '').toLowerCase(),
+      severity: (l.severity ?? '').toLowerCase(),
+    }
+    lowerCache.set(l, v)
   }
-  const needle = o.caseSensitive ? value : value.toLowerCase()
-  const hit = (s: string) => (o.caseSensitive ? s : s.toLowerCase()).includes(needle)
-  return hit(l.content) || hit(l.container) || hit(l.severity ?? '')
+  return v
 }
 
-/** 一行对一个条件的命中判定。 */
-function termMatches<T extends LogLineOut>(
-  t: LogTerm,
-  l: T,
-  o: MatchOptions,
-  traceIdOf: ((line: T) => string | null) | undefined,
-): boolean {
-  switch (t.field) {
-    case 'level':
-      return t.unknownOnly
-        ? isUnknownSeverity(l.severity)
-        : (SEVERITY_RANK[l.severity.toLowerCase()] ?? 0) >= t.rank
-    case 'container':
-      return l.container.toLowerCase() === t.value
-    case 'pod': {
-      const p = (l as { pod?: unknown }).pod
-      if (typeof p === 'string') return p.toLowerCase() === t.value
-      // 单 Pod 页的行没有 pod 字段：回落成文本匹配 —— 按老 token 的形态
-      // `pod:<value>` 子串命中（旧行为不丢，不是悄悄扩大成搜 <value>），
-      // 正则/大小写选项与 text 条件同口径。value 已小写归一，区分大小写
-      // 模式下大小写与原输入的差异是可接受的边界。
-      return matchesText(`pod:${t.value}`, l, o)
-    }
-    case 'trace':
-      return (traceIdOf ? traceIdOf(l) : cachedTraceId(l)) === t.value
-    case 'json':
-      // `key=value` —— 字段的**值**精确匹配。
-      //
-      // 不区分大小写，且比的是解析后的值而不是原始文本：搜索 `result=success`
-      // 不会命中 `"result":"successful"`。
-      return jsonFieldMatches(l.content, t.key, t.value)
-    case 'text':
-      // 老语义：content / container / severity 任一包含即命中 ——
-      // 所以打 "error" 能找到 error 行（级别是搜索能命中的维度）。
-      return matchesText(t.value, l, o)
+/**
+ * 查询级别条件（`level:debug` 等）用的行侧档位：
+ * 已识别级别至少是 1（trace/debug 与 info 同属「有级别」档），未识别是 0。
+ *
+ * `SEVERITY_RANK` 保持芯片的原始档位（debug/trace=0），所以 `minSeverity`
+ * 芯片过滤仍用原始表——那里 0 是「全部」档，不能把 debug 并进 INFO+。
+ */
+export function rowSeverityRank(severity: string | null | undefined): number {
+  if (isUnknownSeverity(severity)) return 0
+  return Math.max(SEVERITY_RANK[(severity ?? '').toLowerCase()] ?? 1, 1)
+}
+
+/** 裸词/短语的命中判定：content / container / severity 任一命中。 */
+function makeTextMatcher(value: string, o: MatchOptions): (l: LogLineOut) => boolean {
+  if (o.regex) {
+    const re = compileText(value, o)
+    return (l) => re.test(l.content) || re.test(l.container) || re.test(l.severity ?? '')
   }
+  if (o.caseSensitive) {
+    return (l) => l.content.includes(value)
+      || l.container.includes(value)
+      || (l.severity ?? '').includes(value)
+  }
+  const needle = value.toLowerCase()
+  return (l) => {
+    const low = lowerOf(l)
+    return low.content.includes(needle)
+      || low.container.includes(needle)
+      || low.severity.includes(needle)
+  }
+}
+
+/** JSON key 不是这批日志字段时的回退：只比 content，遵循大小写/正则开关。 */
+function makeContentMatcher(value: string, o: MatchOptions): (l: LogLineOut) => boolean {
+  if (o.regex) {
+    const re = compileText(value, o)
+    return (l) => re.test(l.content)
+  }
+  if (o.caseSensitive) return (l) => l.content.includes(value)
+  const needle = value.toLowerCase()
+  return (l) => lowerOf(l).content.includes(needle)
+}
+
+/** `key=value` 的 key 是不是这批日志的字段（支持 `a.b` 嵌套：看顶层段）。 */
+function jsonKeyIsField(fields: ReadonlySet<string>, key: string): boolean {
+  const lower = key.toLowerCase()
+  if (fields.has(lower)) return true
+  const dot = lower.indexOf('.')
+  return dot > 0 && fields.has(lower.slice(0, dot))
 }
 
 export interface UseLogFiltersOpts<T extends LogLineOut = LogLineOut> {
@@ -168,14 +185,44 @@ export function useLogFilters<T extends LogLineOut = LogLineOut>(opts: UseLogFil
     }
     const fields = jsonFieldNames.value
     // 预编译：一个查询编一次谓词，不逐行编正则（10k 行 × 每行编译 = 长任务）。
-    const predicates = terms.map((t) => {
-      if (t.field === 'json' && !fields.has(t.key.toLowerCase())) {
-        // 这个 key 不是这批日志的字段 —— `a=b` 可能是 base64 的一段。
-        // 回落成子串条件：老语义。
-        const needle = t.key + '=' + t.value
-        return (l: T) => l.content.includes(needle)
+    const predicates = terms.map((t): ((l: T) => boolean) => {
+      switch (t.field) {
+        case 'level':
+          return t.unknownOnly
+            ? (l) => isUnknownSeverity(l.severity)
+            : (l) => rowSeverityRank(l.severity) >= t.rank
+        case 'container':
+          return (l) => lowerOf(l).container === t.value
+        case 'pod': {
+          // 单 Pod 页的行没有 pod 字段：回落成文本匹配 —— 按老 token 的形态
+          // `pod:<value>` 子串命中（旧行为不丢，不是悄悄扩大成搜 <value>），
+          // 正则/大小写选项与 text 条件同口径。value 已小写归一，区分大小写
+          // 模式下大小写与原输入的差异是可接受的边界。
+          const fallback = makeTextMatcher(`pod:${t.value}`, o)
+          return (l) => {
+            const p = (l as { pod?: unknown }).pod
+            return typeof p === 'string' ? p.toLowerCase() === t.value : fallback(l)
+          }
+        }
+        case 'trace':
+          return (l) => (opts.traceIdOf ? opts.traceIdOf(l) : cachedTraceId(l)) === t.value
+        case 'json': {
+          if (!jsonKeyIsField(fields, t.key)) {
+            // 这个 key 不是这批日志的字段 —— `a=b` 可能是 base64 的一段。
+            // 回落成子串条件：老语义（但遵循大小写/正则开关）。
+            const fallback = makeContentMatcher(`${t.key}=${t.value}`, o)
+            return fallback
+          }
+          // `key=value` —— 字段的**值**精确匹配（不区分大小写）。
+          // 非 JSON 行是 unknown：正条件保留（不藏证据），排除条件也保留
+          // （不因为读不懂字段就把纯文本行一起藏掉）。
+          return t.exclude
+            ? (l) => jsonFieldMatchForLine(l, t.key, t.value) === 'match'
+            : (l) => jsonFieldMatchForLine(l, t.key, t.value) !== 'miss'
+        }
+        case 'text':
+          return makeTextMatcher(t.value, o)
       }
-      return (l: T) => termMatches(t, l, o, opts.traceIdOf)
     })
     const legacyHit = legacy !== null ? compileText(legacy, o) : null
 
@@ -212,7 +259,7 @@ export function useLogFilters<T extends LogLineOut = LogLineOut>(opts: UseLogFil
     for (const l of searchMatched.value) {
       if (opts.unknownOnly?.value) {
         if (!isUnknownSeverity(l.severity)) continue
-      } else if (minSev > 0 && (SEVERITY_RANK[l.severity.toLowerCase()] ?? 0) < minSev) {
+      } else if (minSev > 0 && (SEVERITY_RANK[lowerOf(l).severity] ?? 0) < minSev) {
         continue
       }
       out.push(l)
@@ -222,7 +269,7 @@ export function useLogFilters<T extends LogLineOut = LogLineOut>(opts: UseLogFil
   })
 
   const traceFilterActive = computed(() =>
-    parseLogQuery(opts.search.value).terms.some((t) => t.field === 'trace'),
+    parseLogQuery(opts.search.value).terms.some((t) => t.field === 'trace' && !t.exclude),
   )
 
   return { filtered, searchMatched, traceFilterActive }

@@ -1,6 +1,8 @@
 """插件注册表。新增跳板机 = 新建 adapter + 在 REGISTRY 注册一行。"""
 from __future__ import annotations
 
+from threading import Lock
+
 from app.infrastructure.auth.plugins.base import AuthPlugin
 from app.infrastructure.auth.plugins.credentials import CredentialsPlugin
 from app.infrastructure.auth.plugins.ssh_tunnel import SshTunnelPlugin
@@ -70,15 +72,47 @@ def _load_entry_point_plugins() -> tuple[tuple[str, type], ...]:
     _ENTRY_POINT_CACHE = found
     return tuple(found.items())
 
+#: Process-wide plugin instances, keyed by provider id. A stateful plugin
+#: (one that keeps a JumpServer session, an OAuth device flow or a cached
+#: token on ``self``) must see the SAME instance across ``login`` →
+#: ``list_clusters``/``acquire`` → ``logout``, which are separate requests.
+#: A plugin that serves multiple users must key its own state by
+#: ``session_dir`` / ``identity`` — the instance is shared per provider per
+#: process, not per user.
+_PLUGIN_CACHE: dict[str, AuthPlugin] = {}
+_PLUGIN_LOCK = Lock()
+
 
 def create_plugin(provider_id: str) -> AuthPlugin:
+    """Instantiate a fresh plugin (tests / explicit construction)."""
     cls = REGISTRY.get(provider_id) or _discover_entry_points().get(provider_id)
     if cls is None:
         raise ValueError(f"unknown auth provider: {provider_id!r}")
     return cls()
 
 
+def get_plugin(provider_id: str) -> AuthPlugin:
+    """Return the process-wide instance of a plugin.
+
+    Cached per provider id so state set in ``login`` survives into the
+    following requests; construct with ``create_plugin`` for a throwaway
+    instance.
+    """
+    with _PLUGIN_LOCK:
+        inst = _PLUGIN_CACHE.get(provider_id)
+        if inst is None:
+            inst = create_plugin(provider_id)
+            _PLUGIN_CACHE[provider_id] = inst
+        return inst
+
+
+def _reset_plugin_cache() -> None:
+    """Drop cached plugin instances (tests / configuration reload)."""
+    with _PLUGIN_LOCK:
+        _PLUGIN_CACHE.clear()
+
+
 def active_plugin() -> AuthPlugin | None:
     from app.infrastructure.config.settings import get_settings
     pid = (get_settings().auth_provider or "").strip()
-    return create_plugin(pid) if pid else None
+    return get_plugin(pid) if pid else None

@@ -12,6 +12,7 @@ import {
   collectJsonFieldValues,
   fieldValueToString,
   isOpaqueIdentifier,
+  jsonFieldMatchResult,
   jsonFieldMatches,
   parseJsonLine,
   readJsonField,
@@ -181,5 +182,28 @@ describe('buildJsonSummary', () => {
 describe('parseJsonLine — 带 ANSI 颜色前缀的 JSON', () => {
   it('ANSI 包裹的 JSON 仍识别为结构化对象，不被当成纯文本', () => {
     expect(parseJsonLine('\x1b[31m{"level":"ERROR","message":"boom"}\x1b[0m')).toEqual({ level: 'ERROR', message: 'boom' })
+  })
+})
+
+describe('logJson — 原型键 / 摘要复用 / 三态匹配', () => {
+  it('constructor / toString 这类原型键不抛错也不命中普通 JSON 行', () => {
+    expect(readJsonField({ a: 1 }, 'constructor')).toBeUndefined()
+    expect(readJsonField({ a: 1 }, 'toString')).toBeUndefined()
+    expect(jsonFieldMatches('{"a":1}', 'constructor', 'x')).toBe(false)
+    expect(jsonFieldMatches('{"a":1}', 'toString', 'x')).toBe(false)
+    expect(fieldValueToString(() => 1)).toBe('')
+  })
+
+  it('buildJsonSummary 可复用已解析字段（避免二次 JSON.parse），结果一致', () => {
+    const content = '{"event":"x","result":"success","status":200,"id":"11111111-2222-3333-4444-555555555555"}'
+    const fields = parseJsonLine(content)
+    expect(buildJsonSummary(content, fields)).toEqual(buildJsonSummary(content))
+  })
+
+  it('jsonFieldMatchResult 区分 match / miss / unknown（非 JSON 是 unknown）', () => {
+    expect(jsonFieldMatchResult(parseJsonLine('{"r":"ok"}'), 'r', 'ok')).toBe('match')
+    expect(jsonFieldMatchResult(parseJsonLine('{"r":"no"}'), 'r', 'ok')).toBe('miss')
+    expect(jsonFieldMatchResult(parseJsonLine('{"other":1}'), 'r', 'ok')).toBe('miss')
+    expect(jsonFieldMatchResult(parseJsonLine('plain'), 'r', 'ok')).toBe('unknown')
   })
 })

@@ -23,6 +23,7 @@ vi.mock('vue-router', () => ({
     get fullPath() { return `/${routeName.value}` },
     get path() { return `/${routeName.value}` },
   }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))
 
 // The cluster store is mocked: App.vue reads `activeCluster` and calls

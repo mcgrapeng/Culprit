@@ -131,7 +131,7 @@ async def test_acquire_returns_a_kubeconfig_pointing_into_the_tunnel(fake_ssh, t
 async def test_insecure_tls_is_explicit_never_default(fake_ssh, tmp_path: Path):
     plugin = st.SshTunnelPlugin()
     ident = await plugin.login("alice", {**GOOD, "insecure_tls": "true"}, tmp_path)
-    text = (await plugin.acquire(ident, "c", tmp_path)).yaml.decode()
+    text = (await plugin.acquire(ident, "10.0.0.5:6443", tmp_path)).yaml.decode()
     assert "insecure-skip-tls-verify: true" in text
     assert "tls-server-name" not in text
 
@@ -162,6 +162,36 @@ async def test_http_target_keeps_http_scheme_in_kubeconfig(
         assert "tls-server-name" not in text
     finally:
         get_settings.cache_clear()
+
+
+async def test_http_target_without_a_port_defaults_to_80(
+    fake_ssh, tmp_path: Path, monkeypatch,
+):
+    """A plain http target with no explicit port must forward to 80, not 443."""
+    from app.infrastructure.config.settings import get_settings
+
+    monkeypatch.setenv("CREDENTIALS_ALLOW_HTTP", "true")
+    get_settings.cache_clear()
+    try:
+        ident = await st.SshTunnelPlugin().login(
+            "alice", {**GOOD, "target_server": "http://10.0.0.5"}, tmp_path,
+        )
+        assert fake_ssh.conns[0].forwards == [("127.0.0.1", 0, "10.0.0.5", 80)]
+        assert "http://127.0.0.1:43210" in (await st.SshTunnelPlugin().acquire(
+            ident, "10.0.0.5", tmp_path,
+        )).yaml.decode()
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_acquire_rejects_a_cluster_other_than_the_tunnel_target(
+    fake_ssh, tmp_path: Path,
+):
+    plugin = st.SshTunnelPlugin()
+    ident = await plugin.login("alice", GOOD, tmp_path)
+    with pytest.raises(AuthError) as e:
+        await plugin.acquire(ident, "10.0.0.99:6443", tmp_path)
+    assert e.value.code == "invalid_credentials"
 
 
 async def test_host_key_is_required_unless_explicitly_skipped(fake_ssh, tmp_path: Path):
@@ -253,7 +283,7 @@ async def test_relogin_on_same_session_dir_closes_previous_tunnel(fake_ssh, tmp_
 
     assert first.closed and first.forward.closed, "旧转发端口仍在监听"
     assert not second.closed
-    kc = await plugin.acquire(st.Identity("alice"), "c", tmp_path)
+    kc = await plugin.acquire(st.Identity("alice"), "10.0.0.6:6443", tmp_path)
     assert f"127.0.0.1:{second.forward.get_port()}" in kc.yaml.decode()
     assert "10.0.0.6" in kc.yaml.decode()
 

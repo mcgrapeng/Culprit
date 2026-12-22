@@ -22,12 +22,14 @@
  */
 import { computed } from 'vue'
 import { aiApi } from '@/api/endpoints'
+import type { AIHistoryTurn } from '@/api/types'
 
 /**
  * 面板在分析的**对象**是节点吗？
  *
  * 读的是 store 上的 `kind` —— 它在打开时就定了（`openNode` / `openAnalyze`）。
  */
+
 export function useNodeTarget(pod: () => { kind?: string } | null) {
   const isNode = computed(() => pod()?.kind === 'node')
 
@@ -45,6 +47,7 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
     providerId: number
     question: string
     signal?: AbortSignal
+    history?: AIHistoryTurn[]
   }): Promise<{ answer: string; model: string }> {
     const res = await aiApi.analyzeNode(
       args.cluster,
@@ -52,6 +55,7 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
       args.providerId,
       args.question,
       args.signal,
+      args.history,
     )
     return { answer: res.answer, model: res.model }
   }

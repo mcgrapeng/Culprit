@@ -177,6 +177,64 @@ async def test_termination_leaves_no_producer_thread_running():
     assert uc.unwound, "the blocking watch was still driven after the stream ended"
 
 
+class _FloodUseCase:
+    """Yields more lines than the SSE queue can hold (100 batches × 100)."""
+
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def stream(self, ref, container, tail, stop_event=None):
+        for i in range(self.n):
+            if stop_event is not None and stop_event.is_set():
+                return
+            yield LogStreamParams(
+                timestamp="2026-01-01T00:00:00Z",
+                content=f"line-{i}",
+                container="c",
+                severity="INFO",
+            )
+
+
+def _pending_producer_tasks() -> list[asyncio.Task]:
+    return [
+        t for t in asyncio.all_tasks()
+        if t is not asyncio.current_task()
+        and getattr(t.get_coro(), "__name__", "") == "producer"
+    ]
+
+
+async def test_disconnect_with_a_full_queue_does_not_strand_the_producer():
+    """队列满时断连：producer 的 finally 不能永久挂在 `await queue.put(None)`。
+
+    取消可能已经被 `asyncio.to_thread` 那个 await 消费掉，于是 finally 里的
+    无界 put 再没人取消 —— 任务永久泄漏。有界哨兵投递必须让 producer 收敛。
+    """
+    uc = _FloodUseCase(logs_route.QUEUE_MAX_BATCHES * logs_route.BATCH_MAX + 500)
+    resp = await logs_route.stream(
+        request=_Request(),
+        namespace="ns",
+        name="p",
+        context="ctx",
+        container=None,
+        tail_lines=500,
+        keepalive_seconds=5,
+        uc=uc,
+        s=_Session(),
+    )
+    it = resp.body_iterator.__aiter__()
+    await it.__anext__()  # start the producer, then stop consuming
+    await asyncio.sleep(0.4)  # let the bounded queue fill
+    assert _pending_producer_tasks(), "producer task should still be blocked on the full queue"
+
+    await asyncio.wait_for(it.aclose(), timeout=2.0)
+
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and _pending_producer_tasks():
+        await asyncio.sleep(0.05)
+    assert _pending_producer_tasks() == []
+    assert logs_route._session_slots == {}
+
+
 def _lines(events: list[dict]) -> int:
     return sum(
         len(json.loads(e["data"]))

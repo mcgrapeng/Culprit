@@ -100,6 +100,11 @@ export default {
     relogin: '重新登录',
     failed: '登录失败',
     clusterFailed: '选择集群失败',
+    statusUnavailable: '无法从服务端读取登录状态。',
+    retryStatus: '重试',
+    noClusters: '登录成功，但没有可用的 Kubernetes 集群。',
+    noClustersHint: '请检查服务端 kubeconfig 或账号权限，然后退出并重新登录。',
+    logoutFailed: '退出登录失败 —— 服务端会话可能仍然有效。',
     // ponytail: 动态字段的标签归前端管。
     //
     // 这些标签以前是后端 auth plugin 写死的中文（「访问令牌」「密码」
@@ -119,10 +124,33 @@ export default {
       cluster_user: '集群账号',
       cluster_password: '集群密码',
       insecure: '跳过 TLS 证书校验',
+      bastion_host: '堡垒机地址',
+      bastion_user: '堡垒机用户名',
+      bastion_key: '堡垒机私钥（PEM）',
+      bastion_password: '堡垒机密码',
+      known_hosts: '堡垒机指纹（known_hosts 行）',
+      insecure_host_key: '跳过主机密钥校验（不安全）',
+      target_server: '集群 API Server',
+      api_token: 'API Server Bearer Token',
+      insecure_tls: '跳过 API Server 的 TLS 校验',
     },
     fieldHint: {
+      token: '用户名任意（代表你）；访问令牌填服务端 .env 里的 API_TOKEN。',
       kubeconfig: '三选一：粘贴完整 kubeconfig；或填 API Server + Token；或 API Server + 账号密码',
       insecure: '自签证书的集群才需要勾选',
+      server: '如 https://10.0.0.5:6443',
+      bearer_token: 'ServiceAccount 的 token',
+      cluster_user: '有账号密码时填这个',
+      cluster_password: '有账号密码时填这个',
+      bastion_host: 'host 或 host:port（SSH 默认 22）',
+      bastion_user: 'SSH 登录用的账号',
+      bastion_key: '与密码二选一；只进内存，不落盘',
+      bastion_password: '与私钥二选一',
+      known_hosts: 'ssh-keyscan <host> 的输出；不填则必须勾选下面的跳过项',
+      insecure_host_key: '仅当拿不到 known_hosts 行时勾选',
+      target_server: '如 https://10.0.0.5:6443 —— 隧道的另一端',
+      api_token: '隧道只通网络，API 认证仍需要',
+      insecure_tls: '流量已由 SSH 隧道加密时可勾选；不勾则按目标主机名校验证书',
     },
   },
   dashboard: {
@@ -1135,6 +1163,11 @@ export default {
     formSetDefault: '设为默认 provider',
     formEnabled: '启用这个模型',
     formEnableTakesOver: '启用它会停用现在正在用的那个模型（同时只能启用一个）。',
+    fieldTemperature: '温度 Temperature（0–2）',
+    fieldMaxTokens: '最大输出 Token（1–8192）',
+    testConnection: '测试连接',
+    testing: '测试中…',
+    testPassed: '连接成功 — {model} 在 {ms} ms 内响应',
     // 数据流向告知。模型部署位置没有硬约束（内网自托管或外部 SaaS 都可能），
     // 所以这三句必须按当前配置选，不能写死。
     subject: 'AI 模型配置',
@@ -1218,6 +1251,9 @@ export default {
     // 还回来的上一条答案上面那行。上一条的依据可能已经过时（重开时上下文
     // 会重新抓），不说清的话读者会把它当成对当前问题的回答。
     restoredAnswer: '这是上一次提问的答案，重开面板时保留下来的。上下文可能已经变了。',
+    historyLabel: '之前的问答',
+    historyTurn: '第 {n} 轮：{question}',
+    followUpSent: '继续追问时，之前的问题与回答也会一并发给模型。',
     // 答案下面那行：引用里的行号指的是哪一次运行。重启过的 Pod 只留最后一次
     // 的输出 —— 不说清，读者会把「模型说这一行说明 X」当成「这一行说明 X」，
     // 而上一轮崩溃的行根本不在片段里。只陈述我们自己的 started_at。
@@ -1630,7 +1666,7 @@ export default {
     },
     shortcuts: {
       openPalette: '打开命令面板',
-      quickNav: '快速跳转：先按 g，再按 d 总览 / p Pod / n 节点 / e 事件 / f 收藏夹',
+      quickNav: '快速跳转：先按 g，再按 d 总览 / p Pod / l 聚合日志 / n 节点 / e 事件 / f 收藏夹',
       showPanel: '显示快捷键面板',
       searchNative: 'LogViewer 搜索（保留原生行为）',
       logPanelScope: '仅在日志面板内生效',

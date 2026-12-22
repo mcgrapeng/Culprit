@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { KeyRound, LogIn, Loader2, RefreshCw, Server } from '@lucide/vue'
@@ -17,6 +17,7 @@ import ThemeToggle from '@/components/common/ThemeToggle.vue'
 import LocaleSwitcher from '@/i18n/LocaleSwitcher.vue'
 import LoginGuide from '@/components/auth/LoginGuide.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useClusterStore } from '@/stores/cluster'
 import type { ProviderField } from '@/api/endpoints'
 
 const auth = useAuthStore()
@@ -24,13 +25,51 @@ const route = useRoute()
 const router = useRouter()
 const { t, te } = useI18n()
 const reduceMotion = useReducedMotion()
-const glassLive = computed(() => !reduceMotion.value)
+// Live WebGL glass is expensive: mounting it synchronously on first paint
+// blocked the login page for seconds on software GL. Keep the static glass
+// fallback for first paint and enable the live layer only after idle — and
+// never on reduced-motion, coarse-pointer (touch) or small screens.
+const liveGlassEnabled = ref(false)
+const glassLive = computed(() => liveGlassEnabled.value && !reduceMotion.value)
+let cancelGlassEnable: (() => void) | null = null
+onMounted(() => {
+  if (typeof window === 'undefined') return
+  const matches = (q: string) =>
+    typeof window.matchMedia === 'function' && window.matchMedia(q).matches
+  if (
+    reduceMotion.value
+    || matches('(prefers-reduced-motion: reduce)')
+    || matches('(pointer: coarse)')
+    || matches('(max-width: 640px)')
+  ) {
+    return
+  }
+  const enable = () => {
+    liveGlassEnabled.value = true
+    cancelGlassEnable = null
+  }
+  if (typeof window.requestIdleCallback === 'function') {
+    const id = window.requestIdleCallback(enable, { timeout: 1500 })
+    cancelGlassEnable = () => window.cancelIdleCallback(id)
+  } else {
+    const id = window.setTimeout(enable, 350)
+    cancelGlassEnable = () => window.clearTimeout(id)
+  }
+})
+onBeforeUnmount(() => {
+  cancelGlassEnable?.()
+  cancelGlassEnable = null
+})
 
 const username = ref('')
 // One reactive bag per field, named by f.name — empty string default so the
 // final payload `fields` is always shaped exactly like the provider wants.
 const fieldValues = reactive<Record<string, string>>({})
 const cluster = ref('')
+// True after a successful login that found zero Kubernetes clusters: there
+// is no session kubeconfig, so entering the app would 409 on every page.
+const noClusters = ref(false)
+const statusLoading = ref(false)
 
 const availableClusters = computed(() => auth.pendingClusters)
 const fields = computed<ProviderField[]>(() => auth.status?.provider?.fields ?? [])
@@ -84,6 +123,7 @@ function clearForm() {
   username.value = ''
   for (const f of fields.value) fieldValues[f.name] = ''
   cluster.value = ''
+  noClusters.value = false
 }
 
 /**
@@ -133,6 +173,23 @@ async function prepareOpenMode() {
   await auth.loadScope()
 }
 
+/** Retry reading /auth/status after a transient network/server failure. */
+async function retryStatus() {
+  if (statusLoading.value) return
+  statusLoading.value = true
+  try {
+    await auth.refreshStatus()
+  } finally {
+    statusLoading.value = false
+  }
+}
+
+/** Pre-select the cluster this identity used last, if it is still offered. */
+function preselectCluster() {
+  const saved = useClusterStore().savedClusterFor(auth.sessionOwner ?? 'open')
+  cluster.value = saved && availableClusters.value.includes(saved) ? saved : ''
+}
+
 const openModeSweep = {
   from: 'center' as const,
   change: () => router.push('/dashboard'),
@@ -149,6 +206,7 @@ async function submitAuth() {
     const raw = fieldValues[f.name] ?? ''
     payload[f.name] = f.type === 'textarea' ? raw : raw.trim()
   }
+  noClusters.value = false
   const r = await auth.login(username.value.trim(), payload)
   if (!r) return
   if (r.clusters_error) {
@@ -158,9 +216,10 @@ async function submitAuth() {
     return
   }
   if (r.kube_clusters.length === 0) {
-    // Token plugin or Teleport genuinely returning zero clusters — straight in.
+    // No kubeconfig was written for this session, so every data route would
+    // answer 409. Show an explicit empty state instead of walking in.
     clearForm()
-    await redirectAfterLogin()
+    noClusters.value = true
     return
   }
   if (r.kube_clusters.length === 1) {
@@ -169,8 +228,10 @@ async function submitAuth() {
       clearForm()
       await redirectAfterLogin()
     }
+  } else {
+    // Multiple clusters: render the picker with the saved choice preselected.
+    preselectCluster()
   }
-  // else: render the cluster-picker form (v-if on availableClusters.length > 1)
 }
 
 async function submitPick() {
@@ -189,7 +250,7 @@ async function onRetryClusters() {
   if (!ok) return
   if (availableClusters.value.length === 0) {
     clearForm()
-    await redirectAfterLogin()
+    noClusters.value = true
     return
   }
   if (availableClusters.value.length === 1) {
@@ -198,8 +259,9 @@ async function onRetryClusters() {
       clearForm()
       await redirectAfterLogin()
     }
+  } else {
+    preselectCluster()
   }
-  // else: the picker renders on the next tick.
 }
 </script>
 
@@ -209,11 +271,9 @@ async function onRetryClusters() {
     <GlassAmbient variant="login" />
     <InteractiveGridPattern class="z-0" :squares="[24, 16]" />
     <div class="login-card-in relative z-10 w-full max-w-sm">
-    <GlassCard
-      :live="glassLive"
-      :blur="4"
-      :tint="0.48"
-      :optics="culpritGlassOptics"
+    <component
+      :is="glassLive ? GlassCard : 'div'"
+      v-bind="glassLive ? { live: true, blur: 4, tint: 0.48, optics: culpritGlassOptics } : {}"
       class="login-glass-card w-full rounded-[24px]"
     >
       <CardContent class="p-8">
@@ -256,6 +316,42 @@ async function onRetryClusters() {
             :action="prepareOpenMode"
             :sweep="openModeSweep"
           />
+        </div>
+
+        <!-- Auth status could not be read: fail closed with a retry instead
+             of rendering the bearer-only copy or entering the app shell. -->
+        <div
+          v-else-if="auth.status === null"
+          data-testid="login-status-unavailable"
+          class="space-y-3"
+        >
+          <p class="text-base text-muted-foreground">{{ t('login.statusUnavailable') }}</p>
+          <Button class="w-full" :loading="statusLoading" @click="retryStatus">
+            <template #icon>
+              <RefreshCw :size="14" :stroke-width="1.75" />
+            </template>
+            {{ t('login.retryStatus') }}
+          </Button>
+        </div>
+
+        <!-- Authenticated, but the account can reach zero Kubernetes clusters.
+             No session kubeconfig exists, so entering the app would leave every
+             page 409. Offer re-login instead of walking in. -->
+        <div
+          v-else-if="noClusters"
+          data-testid="login-no-clusters"
+          class="space-y-3"
+        >
+          <p class="text-base text-muted-foreground">{{ t('login.noClusters') }}</p>
+          <p class="text-xs text-muted-foreground">{{ t('login.noClustersHint') }}</p>
+          <button
+            type="button"
+            class="text-xs text-muted-foreground hover:text-foreground"
+            :disabled="auth.busy"
+            @click="relogin"
+          >
+            {{ t('login.relogin') }}
+          </button>
         </div>
 
         <!-- Step 1: plugin auth. Empty `fields` means the server accepts an
@@ -488,7 +584,7 @@ async function onRetryClusters() {
           </button>
         </form>
       </CardContent>
-    </GlassCard>
+    </component>
     <!--
       登录模式徽标。
 
@@ -534,3 +630,23 @@ async function onRetryClusters() {
     </div>
   </div>
 </template>
+
+<style scoped>
+/*
+ * The status badge is a label, not a ticker. GlassBadge animates its text as
+ * a marquee inside a canvas; on English ("Sign-in required") that starts
+ * off-screen and a screenshot catches it clipped as "gn-in required". Keep
+ * the static fallback copy (single copy, no mask/marquee via main.css) and
+ * drop the canvas draw; also keep the badge's own tint, which the library
+ * clears once the canvas is "ready".
+ */
+.login-mode-badge :deep(canvas) {
+  display: none !important;
+}
+.login-mode-badge[data-glass-ready] :deep([data-glass-fallback]) {
+  visibility: visible !important;
+}
+.login-mode-badge--auth[data-glass-ready] {
+  background-color: hsl(var(--info)) !important;
+}
+</style>

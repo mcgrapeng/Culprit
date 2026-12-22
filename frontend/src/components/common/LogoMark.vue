@@ -138,6 +138,7 @@ const arc = scanArcPath()
     xmlns="http://www.w3.org/2000/svg"
     viewBox="0 0 256 256"
     aria-hidden="true"
+    focusable="false"
     :width="size"
     :height="size"
     class="logo-mark"
@@ -246,6 +247,8 @@ const arc = scanArcPath()
       width="64"
       height="64"
       fill="#E5482C"
+      tabindex="-1"
+      focusable="false"
       :animate="{ scale: scanning ? [1, CELL_POP_SCALE, 1] : 1 }"
       :transition="{
         duration: CELL_POP_MS / 1000,

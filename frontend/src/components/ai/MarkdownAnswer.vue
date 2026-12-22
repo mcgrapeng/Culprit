@@ -30,6 +30,7 @@ import { RouterLink } from 'vue-router'
 import { parseMarkdown, type Block, type InlineNode, type ListItem } from '@/utils/markdown'
 import { useI18n } from 'vue-i18n'
 import { findCitation, indexExcerpt } from '@/domain/services/aiCitations'
+import { ansiToHtml } from '@/utils/ansiToHtml'
 
 // 角标的 title / aria-label 走 i18n：英文界面的读者与读屏用户拿到的是中文句子
 // （08-P3-3；DESIGN.md 为术语解释立的同一条规矩）。
@@ -65,7 +66,9 @@ const emit = defineEmits<{
   cite: [text: string]
 }>()
 
-const blocks = computed(() => parseMarkdown(props.text))
+// Strip ANSI SGR escapes the model may echo back from Pod logs — otherwise the
+// reader sees literal `[31m`/`[0m` fragments in the answer instead of clean text.
+const blocks = computed(() => parseMarkdown(ansiToHtml(props.text).plain))
 
 /** 片段的行索引；没有片段时是 null（findCitation 会直接返回 null）。 */
 const excerptIndex = computed(() =>
@@ -180,6 +183,26 @@ function linkify(value: string): VNode[] {
   return out
 }
 
+/** 行内节点的纯文本（用于列表项整行逐字引用的角标匹配）。 */
+function inlinePlainText(nodes: InlineNode[]): string {
+  let out = ''
+  for (const node of nodes) {
+    if (node.type === 'text' || node.type === 'code') out += node.value
+    else out += inlinePlainText(node.children)
+  }
+  return out
+}
+
+function hasInlineCode(nodes: InlineNode[]): boolean {
+  for (const node of nodes) {
+    if (node.type === 'code') return true
+    if (node.type === 'strong' || node.type === 'em' || node.type === 'link') {
+      if (hasInlineCode(node.children)) return true
+    }
+  }
+  return false
+}
+
 function renderInline(nodes: InlineNode[]): VNode[] {
   return nodes.map((node, i) => {
     switch (node.type) {
@@ -191,12 +214,12 @@ function renderInline(nodes: InlineNode[]): VNode[] {
         return h('strong', { class: 'font-semibold text-foreground' }, renderInline(node.children))
       case 'em':
         return h('em', { class: 'italic' }, renderInline(node.children))
-      case 'code':
-        // 反引号里的名字是最常见的写法（`default/nginx`），而读者最想点的
-        // 也是它。链接化不改变它的等宽外观。
+      case 'code': {
+        const badge = citationBadge(node.value)
         return h('code', {
           class: 'font-mono text-[0.92em] bg-muted border border-border rounded-sm px-1 py-0.5 text-foreground',
-        }, [...linkify(node.value), ...(citationBadge(node.value) ? [citationBadge(node.value)!] : [])])
+        }, [...linkify(node.value), ...(badge ? [badge] : [])])
+      }
       case 'link':
         return h('a', {
           class: 'text-info underline underline-offset-2 hover:opacity-80',
@@ -245,9 +268,14 @@ function renderBlock(block: Block): VNode {
       //    被渲染成 `1.` —— 编号是读者定位内容的唯一线索。
       // 2. **嵌套**。之前把子项的文字拼进了父项的正文，读者看到的是一段
       //    没有层级的文字。
-      const renderItem = (item: ListItem): VNode =>
-        h('li', [
+      const renderItem = (item: ListItem): VNode => {
+        // Prompt asks the model to list verbatim suspicious lines as bullets (`- {line}`).
+        // Inline code spans already carry a badge; plain bullet text needs the same
+        // exact-match badge so the reader can jump from "L12" to the log row.
+        const badge = hasInlineCode(item.children) ? null : citationBadge(inlinePlainText(item.children))
+        return h('li', [
           h(Inline, { nodes: item.children }),
+          ...(badge ? [badge] : []),
           // 子列表：缩进一级。子项的编号从它自己的 `start` 重新数。
           ...(item.items.length > 0
             ? [h(
@@ -262,6 +290,7 @@ function renderBlock(block: Block): VNode {
               )]
             : []),
         ])
+      }
       return h(
         block.ordered ? 'ol' : 'ul',
         {

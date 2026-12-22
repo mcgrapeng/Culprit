@@ -501,6 +501,12 @@ export interface paths {
          *     "unreadable pods". `until` must be later than `since`; the adapter trims
          *     lines newer than the upper bound per container.
          *
+         *     Optional `level` (minimum severity) and `query` (case-insensitive literal
+         *     substring) filter each Pod's lines server-side before the merged axis is
+         *     cut. Response fields keep their meaning: `total` is the number of matching
+         *     lines before axis truncation, and `pods_read` still counts Pods whose log
+         *     fetch succeeded even if every line was filtered out.
+         *
          *     Four Pod counts are returned together: `pods_total`, `pods_read`,
          *     `unreadable_pods` (read failed — that is not "no logs"), `skipped_pods`
          *     (over the cap and therefore never read).
@@ -693,6 +699,29 @@ export interface paths {
          *     **停用最后一个启用的模型是允许的** —— 那样面板会说「还没配模型」。
          */
         post: operations["disable_provider_api_v1_ai_providers__provider_id__disable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/providers/{provider_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a saved provider with a minimal model call
+         * @description Send a tiny probe through a saved provider (works while disabled too).
+         *
+         *     Provider SDK exceptions are collapsed into a generic 502: their message can
+         *     echo the request payload (including log lines) or the API key.
+         */
+        post: operations["test_provider_api_v1_ai_providers__provider_id__test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -960,6 +989,13 @@ export interface components {
              * @default false
              */
             context_is_user_supplied: boolean;
+            /**
+             * Evidence Window
+             * @default
+             */
+            evidence_window: string;
+            /** History */
+            history?: components["schemas"]["AIHistoryTurn"][];
         };
         /** AIAnalyzeOut */
         AIAnalyzeOut: {
@@ -1036,6 +1072,22 @@ export interface components {
             prompt: string;
         };
         /**
+         * AIHistoryTurn
+         * @description One completed question/answer turn sent back as conversation context.
+         */
+        AIHistoryTurn: {
+            /**
+             * Question
+             * @default
+             */
+            question: string;
+            /**
+             * Answer
+             * @default
+             */
+            answer: string;
+        };
+        /**
          * AINodeContextOut
          * @description 节点上下文 —— 给节点级提问用的那份事实清单。
          *
@@ -1063,6 +1115,11 @@ export interface components {
             };
             /** Unavailable Summary */
             unavailable_summary?: string[];
+            /**
+             * Focus Missing
+             * @default false
+             */
+            focus_missing: boolean;
             /** Prompt */
             prompt: string;
         };
@@ -2960,6 +3017,10 @@ export interface operations {
                 since?: string | null;
                 /** @description ISO timestamp or short form like 5m / 1h / 7d — the upper bound of each Pod's log window */
                 until?: string | null;
+                /** @description minimum severity (trace/debug/info/notice/warn/error/critical/fatal/unknown); unknown matches only unclassified lines */
+                level?: string | null;
+                /** @description case-insensitive literal substring filter on line content */
+                query?: string | null;
             };
             header?: never;
             path?: never;
@@ -3399,6 +3460,58 @@ export interface operations {
             };
         };
     };
+    test_provider_api_v1_ai_providers__provider_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIAnalyzeOut"];
+                };
+            };
+            /** @description Provider not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Model call failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Model call timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     ai_context_api_v1_ai_context_get: {
         parameters: {
             query?: {
@@ -3437,6 +3550,8 @@ export interface operations {
         parameters: {
             query?: {
                 context?: string | null;
+                /** @description Node name to focus (matches submit) */
+                focus?: string | null;
             };
             header?: never;
             path?: never;

@@ -219,4 +219,14 @@ describe('ServicesView', () => {
     const w = await mountView()
     expect(w.text()).toContain('读不到：endpoints')
   })
+
+  it('把表格放进横向滚动容器并给最小宽度（390px 不裁列）', async () => {
+    servicesList.mockResolvedValue(payload([svc()]))
+    const w = await mountView()
+    const table = w.find('table')
+    expect(table.exists()).toBe(true)
+    expect(table.classes()).toContain('min-w-[40rem]')
+    const scroller = table.element.parentElement
+    expect(scroller?.className).toContain('overflow-x-auto')
+  })
 })
