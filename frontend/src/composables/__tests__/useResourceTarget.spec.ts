@@ -21,7 +21,7 @@ describe('useResourceTarget', () => {
     expect(isResource.value).toBe(true)
     const res = await submitResource({ cluster: 'c1', namespace: 'prod', kind: 'Service', name: 'web', providerId: 3, question: '为何不通' })
     expect(res).toEqual({ answer: '根因是 selector 不匹配', model: 'm1', redactedCount: 2 })
-    expect(analyzeResource).toHaveBeenCalledWith('c1', 'Service', 'prod', 'web', 3, '为何不通', '', undefined)
+    expect(analyzeResource).toHaveBeenCalledWith('c1', 'Service', 'prod', 'web', 3, '为何不通', '', undefined, undefined)
   })
 
   it('非 resource 目标 isResource 为 false', () => {

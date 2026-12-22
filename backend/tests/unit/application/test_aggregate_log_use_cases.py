@@ -305,3 +305,69 @@ class TestSinceWindow:
         # 一次 Pod 日志读都没发生；错误信息点名参数是什么。
         assert calls == []
         assert "since" in str(exc.value)
+
+
+class TestServerSideFilters:
+    async def test_level_keeps_threshold_and_above_and_drops_unknown(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [
+                _entry("INFO starting"),
+                _entry("WARN slow"),
+                _entry("ERROR boom"),
+                _entry("plain line"),
+            ]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", level="warn")
+        assert sorted(i.content for i in out.items) == ["boom", "slow"]
+        assert out.pods_read == 1
+
+    async def test_level_unknown_matches_only_unclassified_lines(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("INFO starting"), _entry("plain line")]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", level="unknown")
+        assert [i.content for i in out.items] == ["plain line"]
+
+    async def test_query_filters_content_case_insensitively(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("connection REFUSED"), _entry("listening")]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", query="refused")
+        assert [i.content for i in out.items] == ["connection REFUSED"]
+
+    async def test_a_filter_that_matches_nothing_still_counts_the_pod_as_read(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("listening on :8080")]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", query="not-there")
+        assert out.total == 0
+        assert out.pods_read == 1
+        assert out.unreadable_pods == []
+
+    async def test_a_bad_level_raises_before_any_pod_is_read(self):
+        calls: list[str] = []
+
+        class Recording(FakeRepo):
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False, until=None):
+                calls.append(ref.name)
+                return [_entry()]
+
+        repo = Recording(workloads=[_workload()], pods=[_pod("web-1")])
+        with pytest.raises(ValueError) as exc:
+            await _uc(repo).read_workload_logs(
+                None, "default", "Deployment", "web", level="bogus")
+        assert calls == []
+        assert "level" in str(exc.value)

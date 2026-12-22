@@ -38,7 +38,7 @@
 from __future__ import annotations
 
 from app.application.dto.aggregate_logs import AggregatedLineOut, AggregatedLogsOut
-from app.application.use_cases.logs import LogUseCases
+from app.application.use_cases.logs import LogUseCases, apply_filter
 from app.application.ports.outbound import K8sRepositoryPort
 from app.domain.services.aggregate_logs import (
     MAX_CONCURRENT_PODS,
@@ -53,8 +53,8 @@ from app.domain.services.since import (
     since_to_seconds,
     until_to_datetime,
 )
-from app.domain.value_objects.enums import WORKLOAD_KINDS
-from app.domain.value_objects.primitives import LabelSelector, ResourceRef
+from app.domain.value_objects.enums import WORKLOAD_KINDS, LogSeverity
+from app.domain.value_objects.primitives import LabelSelector, LogFilter, ResourceRef
 
 #: 可聚合的 kind。清单在 domain 里，与 Workloads 页、AI 提示头共用同一份。
 KINDS = WORKLOAD_KINDS
@@ -81,9 +81,26 @@ class AggregateLogUseCases:
         container: str | None = None,
         since: str | None = None,
         until: str | None = None,
+        level: str | None = None,
+        query: str | None = None,
     ) -> AggregatedLogsOut:
         if kind not in KINDS:
             raise ValueError(f"unknown workload kind: {kind}")
+
+        # 可选的服务端过滤：同样在**任何 Pod 读之前**校验/构造。否则坏 level
+        # 会被 `gather_pods` 记成「全部 Pod 读不到」，把输入错误说成集群事实。
+        severities: frozenset[str] = frozenset()
+        if level and level.strip():
+            try:
+                severity = LogSeverity(level.strip().lower())
+            except ValueError as e:
+                allowed = " / ".join(s.value for s in LogSeverity)
+                raise ValueError(
+                    f"level 无法识别：{level!r}；可选值：{allowed}"
+                ) from e
+            severities = frozenset({severity.value})
+        keyword = query.strip() if query and query.strip() else ""
+        log_filter = LogFilter(keyword=keyword, severities=severities)
 
         # 先校验 since，**在任何 Pod 读之前**。`gather_pods` 把每个 Pod 的异常
         # 都记成「读不到」，所以坏 since 如果一路传到 adapter 去抛，端点会
@@ -143,9 +160,12 @@ class AggregateLogUseCases:
                 cluster=cluster or "", namespace=pod.namespace,
                 kind="Pod", name=pod.name,
             )
-            return await self._logs.read_history(
+            entries = await self._logs.read_history(
                 ref, container, tail_lines, since=since, until=until_norm,
             )
+            if log_filter.is_active():
+                entries = [e for e in entries if apply_filter(e, log_filter)]
+            return entries
 
         result = await gather_pods(
             mine, read_one=_read_one,

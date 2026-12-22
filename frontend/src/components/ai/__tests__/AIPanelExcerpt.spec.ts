@@ -147,4 +147,21 @@ describe('AIPanel — 发出去的日志行数由读者选', () => {
     await flushPromises()
     expect(sentLines()).toHaveLength(200)
   })
+  it('长 scope 不会把窗口声明截掉', async () => {
+    const store = useAiStore()
+    mountPanel()
+    const lines = Array.from({ length: 300 }, (_, i) => `line-${i}`)
+    store.openAnalyze({
+      namespace: 'default', name: 'p',
+      logContent: lines.join('\n'),
+      scope: `q=${'x'.repeat(520)}`,
+    })
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+    const calls = vi.mocked(aiApi.analyzeStream).mock.calls
+    const scope = calls[0]?.[6]
+    expect(scope?.length).toBeLessThanOrEqual(500)
+    expect(scope).toContain('window=last:200/300')
+  })
 })

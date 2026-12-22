@@ -384,6 +384,7 @@ describe('PodListView — 行底色跟判定走', () => {
     const w = await mountWithRows(ROWS)
     const row = w.findAll('tbody tr').find((r) => r.text().includes('not-ready'))
     expect(row!.classes().join(' ')).toContain('bg-warning/')
+    expect(row!.classes()).toContain('pod-row--watch')
     expect(row!.classes().join(' ')).not.toContain('bg-error')
   })
 

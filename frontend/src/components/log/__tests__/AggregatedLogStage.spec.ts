@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, type VueWrapper } from '@vue/test-utils'
 import AggregatedLogStage from '../AggregatedLogStage.vue'
 import { getI18n } from '@/i18n'
 import type { AggregatedLineOut } from '@/api/types'
@@ -18,11 +18,16 @@ function mk(i: number, over: Partial<AggregatedLineOut> = {}): AggregatedLineOut
   }
 }
 
-function mountStage(lines: AggregatedLineOut[]) {
+function mountStage(lines: AggregatedLineOut[], extra: Record<string, unknown> = {}) {
   const i18n = getI18n()
   i18n.global.locale.value = 'zh-CN'
   return mount(AggregatedLogStage, {
-    props: { lines, citedKey: null, selectedLines: new Set<AggregatedLineOut>() },
+    props: {
+      lines,
+      citedKey: null,
+      selectedLines: new Set<AggregatedLineOut>(),
+      ...extra,
+    },
     global: { plugins: [i18n] },
     attachTo: document.body,
   })
@@ -84,3 +89,80 @@ describe('AggregatedLogStage', () => {
     w.unmount()
   })
 })
+
+describe('AggregatedLogStage — 搜索高亮/命中跳转与错误循环', () => {
+  it('搜索文本条件高亮 <mark> 并显示 n/N，按钮逐命中环绕', async () => {
+    const rows = [
+      mk(0, { content: 'timeout at a', severity: 'info' }),
+      mk(1, { content: 'other', severity: 'info' }),
+      mk(2, { content: 'timeout at b', severity: 'info' }),
+    ]
+    const w = mountStage(rows, { search: 'timeout' })
+    expect(w.findAll('mark').length).toBe(2)
+    const counter = w.findAll('[role="status"]')
+      .map((d) => d.text())
+      .find((t) => /\d+\/\d+|–\/\d+/.test(t)) ?? ''
+    expect(counter).toContain('–/2')
+    const next = w.findAll('button').find((b) => b.attributes('aria-label') === '下一处命中')!
+    const prev = w.findAll('button').find((b) => b.attributes('aria-label') === '上一处命中')!
+    await next.trigger('click')
+    expect(counterText(w)).toContain('1/2')
+    await next.trigger('click')
+    expect(counterText(w)).toContain('2/2')
+    await next.trigger('click')
+    expect(counterText(w)).toContain('1/2')
+    await prev.trigger('click')
+    expect(counterText(w)).toContain('2/2')
+    w.unmount()
+  })
+
+  it('下一个/上一个错误按当前光标环绕：1/3 → 2/3 → 3/3 → 1/3，可到中间行', async () => {
+    const rows = [
+      mk(0, { severity: 'error' }),
+      mk(1, { severity: 'info' }),
+      mk(2, { severity: 'error' }),
+      mk(3, { severity: 'info' }),
+      mk(4, { severity: 'error' }),
+    ]
+    const w = mountStage(rows)
+    expect(errorText(w)).toBe('1/3')
+    const next = w.findAll('button').find((b) => b.attributes('aria-label') === '下一个错误')!
+    const prev = w.findAll('button').find((b) => b.attributes('aria-label') === '上一个错误')!
+    await next.trigger('click')
+    expect(errorText(w)).toBe('2/3')
+    expect(w.find('tr[data-line-index="2"]').classes()).toContain('lamp-row')
+    await next.trigger('click')
+    expect(errorText(w)).toBe('3/3')
+    expect(w.find('tr[data-line-index="4"]').classes()).toContain('lamp-row')
+    await next.trigger('click')
+    expect(errorText(w)).toBe('1/3')
+    expect(w.find('tr[data-line-index="0"]').classes()).toContain('lamp-row')
+    await prev.trigger('click')
+    expect(errorText(w)).toBe('3/3')
+    expect(w.find('tr[data-line-index="4"]').classes()).toContain('lamp-row')
+    w.unmount()
+  })
+
+  it('trace 色条按钮有 24×24 触控目标', () => {
+    const rows = [mk(0, { content: `{"sessionId":"${SHARED}"}` })]
+    const w = mountStage(rows)
+    const btn = w.find('button[aria-label^="按 trace_id"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.classes()).toContain('size-6')
+    w.unmount()
+  })
+})
+
+function counterText(w: VueWrapper): string {
+  return w.findAll('[role="status"]')
+    .map((d) => d.text())
+    .find((t) => /\d+\/\d+|–\/\d+/.test(t)) ?? ''
+}
+
+function errorText(w: VueWrapper): string {
+  const group = w.find('[aria-label="错误定位"]')
+  if (group.exists()) return group.text().replace(/\s+/g, '')
+  // 直接读错误导航组里的计数文本（两个按钮中间那个）。
+  const spans = w.findAll('span').map((s) => s.text().trim()).filter((t) => /^\d+\/\d+$/.test(t))
+  return spans[0] ?? ''
+}

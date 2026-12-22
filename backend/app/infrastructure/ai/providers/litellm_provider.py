@@ -6,6 +6,7 @@ pydantic v2 settings cannot introspect).
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import TYPE_CHECKING, AsyncIterator
 
@@ -18,6 +19,7 @@ from app.infrastructure.ai.prompts.templates import (
     build_user_prompt,
 )
 from app.infrastructure.ai.providers.sql_provider import SQLAIProviderRepository
+from app.domain.services.log_redact import redact_text
 from app.infrastructure.logging import get_logger
 
 if TYPE_CHECKING:
@@ -43,6 +45,15 @@ class LLMTimeoutError(RuntimeError):
     """
 
 
+class LLMProviderError(RuntimeError):
+    """A categorized provider failure with a user-safe actionable message."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 def _is_timeout_error(e: Exception, litellm_module) -> bool:
     """Whether the model call gave up because it timed out.
 
@@ -55,6 +66,40 @@ def _is_timeout_error(e: Exception, litellm_module) -> bool:
     timeout_cls = getattr(getattr(litellm_module, "exceptions", None), "Timeout", None)
     return timeout_cls is not None and isinstance(e, timeout_cls)
 
+
+def _safe_error_text(e: Exception, cfg: AIProviderConfig) -> str:
+    """Redact the API key and credential-shaped text before logging an error."""
+    text = str(e)
+    if cfg.api_key:
+        text = text.replace(cfg.api_key, "***")
+    return redact_text(text).text[:500]
+
+
+def _classify_provider_error(e: Exception) -> LLMProviderError | None:
+    """Map a provider SDK exception to an actionable, user-safe error."""
+    name = type(e).__name__
+    status = getattr(e, "status_code", None)
+    low = str(e).lower()
+    if (
+        "context_length" in low or "context length" in low
+        or "maximum context" in low or "too many tokens" in low
+        or "context window" in low
+    ):
+        return LLMProviderError(
+            "context_length",
+            "输入超出模型上下文上限，请减小日志片段（降低摘录行数）后重试",
+        )
+    if name in ("AuthenticationError", "PermissionDeniedError") or status in (401, 403):
+        return LLMProviderError("auth", "模型鉴权失败：请检查 API Key 与模型地址")
+    if name in ("RateLimitError",) or status == 429:
+        return LLMProviderError("rate_limit", "模型限流或额度不足，请稍后重试或检查账户额度")
+    if name in ("NotFoundError",) or status == 404:
+        return LLMProviderError("not_found", "模型或接口不存在：请检查模型名与模型地址")
+    if name in ("BadRequestError",) or status == 400:
+        return LLMProviderError("bad_request", "模型拒绝了请求：请检查模型名、参数与上下文长度")
+    if name in ("APIConnectionError", "ConnectTimeout", "APIConnectionTimeoutError"):
+        return LLMProviderError("connection", "连不上模型服务：请检查模型地址与网络")
+    return None
 
 class LiteLLMAIRepository(AIRepositoryPort):
     def __init__(self, providers: SQLAIProviderRepository):
@@ -107,11 +152,17 @@ class LiteLLMAIRepository(AIRepositoryPort):
         try:
             response = await litellm.acompletion(**kwargs)
         except Exception as e:
-            log.error("ai.call.failed", error=str(e), provider=cfg.provider, model=cfg.model)
+            log.error(
+                "ai.call.failed", error=_safe_error_text(e, cfg),
+                error_type=type(e).__name__, provider=cfg.provider, model=cfg.model,
+            )
             if _is_timeout_error(e, litellm):
                 raise LLMTimeoutError(
                     f"模型响应超时（{LLM_CALL_TIMEOUT_SECONDS}s）"
                 ) from e
+            classified = _classify_provider_error(e)
+            if classified is not None:
+                raise classified from e
             raise
         latency_ms = int((time.perf_counter() - started) * 1000)
         choices = getattr(response, "choices", None) or []
@@ -152,6 +203,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
         # open indefinitely; the browser giving up does not cancel the
         # provider's work.
         kwargs["timeout"] = LLM_CALL_TIMEOUT_SECONDS
+        stream = None
         try:
             stream = await litellm.acompletion(**kwargs)
             async for chunk in stream:
@@ -162,16 +214,52 @@ class LiteLLMAIRepository(AIRepositoryPort):
                 text = getattr(delta, "content", None) if delta is not None else None
                 if text:
                     yield text
+        except asyncio.CancelledError:
+            # Client disconnected (or the task was cancelled): stop the upstream
+            # provider request in `finally` without logging it as a model error.
+            raise
         except Exception as e:
-            log.error("ai.stream.failed", error=str(e), provider=cfg.provider, model=cfg.model)
+            log.error(
+                "ai.stream.failed", error=_safe_error_text(e, cfg),
+                error_type=type(e).__name__, provider=cfg.provider, model=cfg.model,
+            )
             if _is_timeout_error(e, litellm):
                 raise LLMTimeoutError(
                     f"模型响应超时（{LLM_CALL_TIMEOUT_SECONDS}s）"
                 ) from e
+            classified = _classify_provider_error(e)
+            if classified is not None:
+                raise classified from e
             raise
+        finally:
+            if stream is not None:
+                aclose = getattr(stream, "aclose", None)
+                try:
+                    if aclose is not None:
+                        await aclose()
+                    else:
+                        close = getattr(stream, "close", None)
+                        if close is not None:
+                            close()
+                except Exception:  # noqa: BLE001 — cleanup must not mask the real error
+                    pass
+
+    @staticmethod
+    def _history_messages(req: AIAnalysisRequest) -> list[dict]:
+        """Earlier turns as conversation messages before the current prompt."""
+        messages: list[dict] = []
+        for question, answer in req.history:
+            messages.append({
+                "role": "user",
+                "content": "Earlier question (conversation context only, not evidence):\n"
+                           + question,
+            })
+            messages.append({"role": "assistant", "content": answer})
+        return messages
 
     @staticmethod
     def _build_messages(req: AIAnalysisRequest) -> list[dict]:
+        history = LiteLLMAIRepository._history_messages(req)
         if req.context:
             # 证据是**另一种形态**（事件原文、节点快照），不是日志行。
             #
@@ -184,6 +272,8 @@ class LiteLLMAIRepository(AIRepositoryPort):
             if req.log_lines:
                 body = build_user_prompt(
                     req.question, req.pod_ref, req.log_lines, req.scope,
+                    evidence_window=req.evidence_window,
+                    denoised_count=req.denoised_count,
                 )
                 # 用显式参数而非 `.split('\n\n', 1)`：问题里含空行时按字符串切
                 # 会把问题后半段切进证据块，还会产生两个 `# Scope:`。
@@ -193,33 +283,48 @@ class LiteLLMAIRepository(AIRepositoryPort):
                 )
                 return [
                     {"role": "system", "content": SYSTEM_PROMPT},
+                    *history,
                     {"role": "user", "content": body},
                 ]
             return [
                 {"role": "system", "content": ASK_SYSTEM_PROMPT},
+                *history,
                 {"role": "user", "content": build_context_prompt(
                     req.question, req.context, req.context_is_user_supplied, req.scope,
                 )},
             ]
         return [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": build_user_prompt(req.question, req.pod_ref, req.log_lines, req.scope)},
+            *history,
+            {"role": "user", "content": build_user_prompt(
+                req.question, req.pod_ref, req.log_lines, req.scope,
+                evidence_window=req.evidence_window,
+                denoised_count=req.denoised_count,
+            )},
         ]
 
     @staticmethod
+    def _qualified_model(provider: str, model: str) -> str:
+        """Ensure exactly one configured-provider prefix.
+
+        Without a prefix (or with a slash inside an unprefixed model name),
+        LiteLLM routes by the first path segment — `provider=openai` +
+        `model=deepseek/deepseek-chat` would send the OpenAI key and logs to
+        DeepSeek's public endpoint. A model already carrying the configured
+        prefix is left alone so `anthropic/claude-*` does not double-prefix.
+        """
+        prefix = f"{provider}/"
+        if model.startswith(prefix):
+            return model
+        return f"{prefix}{model}"
+
+    @staticmethod
     def _build_call_kwargs(cfg: AIProviderConfig, messages: list[dict]) -> dict:
-        # 自定义 OpenAI 兼容网关（provider='openai' + api_base）：模型名若含
-        # `deepseek/...` 这样的 `/`，LiteLLM 会优先按 model 前缀选厂商公网 API，
-        # 忽略 api_base，把 key 与日志发去未披露的外网。强制 `openai/` 前缀锁定
-        # 走 OpenAI 兼容协议到配置的 api_base。
-        if cfg.provider == "openai" and cfg.api_base:
-            model = f"openai/{cfg.model}"
-        else:
-            model = (
-                f"{cfg.provider}/{cfg.model}"
-                if cfg.provider not in ("ollama", "openai") or "/" not in cfg.model
-                else cfg.model
-            )
+        # Custom OpenAI-compatible gateways (provider='openai' + api_base) and
+        # plain OpenAI providers both pin the openai protocol; every provider
+        # is qualified once so a slash in the model name cannot pick another
+        # vendor route behind the disclosed endpoint's back.
+        model = LiteLLMAIRepository._qualified_model(cfg.provider, cfg.model)
         kwargs: dict = {
             "model": model,
             "messages": messages,

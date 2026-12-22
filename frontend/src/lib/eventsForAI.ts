@@ -29,13 +29,15 @@ export function composeEventsContext(
   events: readonly EventLike[],
   label: string,
 ): EventsContext {
+  const clean = (value: unknown): string => String(value ?? '').replace(/\s+/g, ' ').trim()
+  const cleanLabel = clean(label)
   const total = events.length
   const lines = events.map((ev) => {
-    const when = ev.last_seen ?? ev.first_seen ?? 'unknown time'
+    const when = clean(ev.last_seen ?? ev.first_seen ?? 'unknown time')
     const times = ev.count && ev.count > 1 ? ` (x${ev.count})` : ''
-    return `- ${when} ${ev.type ?? '?'} ${ev.reason ?? '?'}${times}: ${ev.message ?? ''}`
+    return `- ${when} ${clean(ev.type ?? '?')} ${clean(ev.reason ?? '?')}${times}: ${clean(ev.message ?? '')}`
   })
-  const head = `# Pod: ${label}\n# Events: ${total}\n\n`
+  const head = `# Pod: ${cleanLabel}\n# Events: ${total}\n\n`
   let shown = total
   let body = lines.join('\n')
   if (head.length + body.length > CONTEXT_LIMIT) {

@@ -196,4 +196,4 @@ def is_open_mode() -> bool:
     a matching Bearer header — handled in `require_auth`).
     """
     s = get_settings()
-    return not (s.auth_provider or s.api_token)
+    return not ((s.auth_provider or "").strip() or (s.api_token or "").strip())

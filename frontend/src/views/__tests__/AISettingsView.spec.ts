@@ -114,6 +114,23 @@ describe('AISettingsView', () => {
     )
   })
 
+  it('keeps provider extra settings when editing and saving', async () => {
+    ;(aiApi.listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { ...provider, extra: { api_version: '2024-02-01' } },
+    ])
+    const wrapper = mountView()
+    await flushPromises()
+    const edit = wrapper.findAll('button').find((b) => b.attributes('aria-label') === '编辑')
+    edit!.trigger('click')
+    await flushPromises()
+    buttonByText('保存').click()
+    await flushPromises()
+    expect(aiApi.updateProvider).toHaveBeenCalledWith(
+      7,
+      expect.objectContaining({ extra: { api_version: '2024-02-01' } }),
+    )
+  })
+
   it('reports a rejected save instead of swallowing it', async () => {
     ;(aiApi.listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([provider])
     ;(aiApi.updateProvider as ReturnType<typeof vi.fn>).mockRejectedValue({

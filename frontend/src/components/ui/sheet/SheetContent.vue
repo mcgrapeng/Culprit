@@ -27,17 +27,22 @@ interface SheetContentProps extends DialogContentProps {
    * 慢、跟手断开。鼠标点「问 AI」按钮时照旧滑入（那是偶尔一次的抽屉）。
    */
   instant?: boolean
+  /**
+   * 关闭按钮的读屏文案。默认英文保持兼容；调用方按当前语言传入
+   * （AI 面板可传 `:close-label="t('ai.close')"`）。
+   */
+  closeLabel?: string
 }
 
 defineOptions({
   inheritAttrs: false,
 })
 
-const props = defineProps<SheetContentProps>()
+const props = withDefaults(defineProps<SheetContentProps>(), { closeLabel: 'Close' })
 
 const emits = defineEmits<DialogContentEmits>()
 
-const delegatedProps = reactiveOmit(props, "class", "side", "inline", "instant")
+const delegatedProps = reactiveOmit(props, "class", "side", "inline", "instant", "closeLabel")
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits)
 
@@ -128,7 +133,7 @@ function onInteractOutside(e: Event): void {
         class="absolute right-2 top-2 flex min-h-11 min-w-11 items-center justify-center rounded-sm opacity-70 ring-offset-background transition-opacity ease-app dur-fast hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary"
       >
         <X class="w-4 h-4 text-muted-foreground" aria-hidden="true" />
-        <span class="sr-only">Close</span>
+        <span class="sr-only">{{ closeLabel }}</span>
       </DialogClose>
     </DialogContent>
   </DialogPortal>

@@ -20,6 +20,7 @@ import { onOnline } from '@/composables/useOnline'
 import { useStaleNotice } from '@/composables/useStaleNotice'
 import { useAggregatedLogFilter } from '@/composables/useAggregatedLogFilter'
 import { useLogCitationReveal } from '@/composables/useLogCitationReveal'
+import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { useAiStore } from '@/stores/ai'
 import { buildAggregatedScope } from '@/lib/aggregatedLogScope'
 import { timeRangeLabelKey } from '@/lib/timeRanges'
@@ -111,10 +112,34 @@ const filterKey = computed(() => (
 const axisKey = ref<string | null>(null)
 
 const filter = useAggregatedLogFilter(items, filterKey, axisKey)
-const { visibleLines, clearAllFilters } = filter
+const {
+  visibleLines, clearAllFilters,
+  appliedSearch, caseSensitive, regexMode, traceIdOf,
+} = filter
 
 // ── 舞台交互状态 ─────────────────────────────────────────────────
 const selectedLines = ref<Set<AggregatedLineOut>>(new Set())
+
+const filterBarRef = ref<{ focusSearch: () => void; blurSearch: () => void } | null>(null)
+const stageRef = ref<{
+  jumpError: (dir: 1 | -1) => void
+  jumpToHit: (dir: 1 | -1) => void
+  moveSelection: (dir: 1 | -1) => void
+} | null>(null)
+function focusSearch(): void { filterBarRef.value?.focusSearch() }
+function blurSearch(): void { filterBarRef.value?.blurSearch() }
+function nextHit(): void { stageRef.value?.jumpToHit(1) }
+function prevHit(): void { stageRef.value?.jumpToHit(-1) }
+
+// `/` 聚焦搜索、`e`/`g` 下一个错误、`n`/`N` 命中、F3 命中、j/k 行选择。
+useLogKeyboardShortcuts({
+  focusSearch,
+  blurSearch,
+  jumpErrorOnE: () => stageRef.value?.jumpError(1),
+  jumpError: (dir) => stageRef.value?.jumpError(dir),
+  jumpHit: (dir) => stageRef.value?.jumpToHit(dir),
+  jumpLine: (dir) => stageRef.value?.moveSelection(dir),
+})
 
 function onFilterTrace(traceId: string): void {
   filter.search.value = `trace:${traceId}`
@@ -464,18 +489,26 @@ watch([namespace, name, kind], () => {
         这一页多出来的两个维度。
       -->
       <AggregatedFilterBar
+        ref="filterBarRef"
         :filter="filter"
         :since="since"
         :until="until"
         @update:since="setSince"
         @update:until="setUntil"
+        @next-hit="nextHit"
+        @prev-hit="prevHit"
       />
 
       <AggregatedLogStage
         v-if="visibleLines.length"
+        ref="stageRef"
         :lines="visibleLines"
         :cited-key="citedKey"
         :cited-seq="citedSeq"
+        :search="appliedSearch"
+        :case-sensitive="caseSensitive"
+        :regex-mode="regexMode"
+        :trace-id-of="traceIdOf"
         :selected-lines="selectedLines"
         @update:selected-lines="selectedLines = $event"
         @filter-trace="onFilterTrace"

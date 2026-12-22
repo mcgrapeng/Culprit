@@ -362,7 +362,8 @@ function clearFilters() {
       </p>
 
       <div class="rounded-md border border-border bg-card overflow-hidden">
-        <table class="w-full text-xs">
+        <div class="overflow-x-auto scroll-x-hint">
+        <table class="w-full min-w-[36rem] text-xs">
           <thead class="bg-muted/40 text-muted-foreground">
             <tr>
               <th class="w-8 px-3 py-2" aria-hidden="true"></th>
@@ -448,6 +449,7 @@ function clearFilters() {
             </tr>
           </tbody>
         </table>
+        </div>
       </div>
     </div>
 

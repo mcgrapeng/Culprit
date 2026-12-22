@@ -45,6 +45,7 @@ class FakeTokenPlugin:
         self._raise = raise_on_login
         self._raise_on_acquire = raise_on_acquire
         self.acquired: list[str] = []
+        self.listed_dirs: list[Path] = []
 
     def form_fields(self) -> list[FormField]:
         return self._fields
@@ -55,6 +56,7 @@ class FakeTokenPlugin:
         return Identity(username=username)
 
     async def list_clusters(self, identity: Identity, session_dir: Path) -> list[str]:
+        self.listed_dirs.append(session_dir)
         return ["ctx-a", "ctx-b"]
 
     async def acquire(self, identity: Identity, cluster: str, session_dir: Path) -> Kubeconfig:
@@ -874,3 +876,180 @@ def test_login_reports_who_the_session_belongs_to(fake_plugin, monkeypatch):
     # And the status endpoint agrees — it is the server's own record.
     s = client.get("/api/v1/auth/status").json()
     assert s["session"] == {"username": "alice"}
+
+
+# ── hardening: unknown provider, non-AuthError cleanup, cookie precedence ──
+def test_unknown_provider_returns_503_not_500(monkeypatch):
+    monkeypatch.setenv("AUTH_PROVIDER", "does-not-exist")
+    get_settings.cache_clear()
+    try:
+        from fastapi.testclient import TestClient
+        from app.main import app
+        client = TestClient(app)
+        r = client.get("/api/v1/auth/status")
+        assert r.status_code == 503, r.text
+        assert r.json()["detail"]["code"] == "unavailable"
+        r = client.post("/api/v1/auth/login", json={"username": "a", "fields": {}})
+        assert r.status_code == 503, r.text
+    finally:
+        get_settings.cache_clear()
+
+
+def test_login_plugin_crash_revokes_the_new_session_and_returns_500(
+    fake_plugin, monkeypatch,
+):
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+    fake_plugin._raise = RuntimeError("plugin bug")
+    from fastapi.testclient import TestClient
+    from app.infrastructure.auth import session as session_store
+    from app.main import app
+    before = set(session_store._sessions)
+    client = TestClient(app)
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 500, r.text
+    assert r.json()["detail"]["code"] == "internal_error"
+    # No half-created session leaked, and no session cookie was issued.
+    assert set(session_store._sessions) == before
+    assert session_store.COOKIE_NAME not in client.cookies
+
+
+def test_acquire_plugin_crash_revokes_the_session_and_allows_relogin(
+    fake_plugin, monkeypatch,
+):
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+    from fastapi.testclient import TestClient
+    from app.infrastructure.auth import session as session_store
+    from app.main import app
+    client = TestClient(app)
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+    token = client.cookies.get(session_store.COOKIE_NAME)
+    assert token is not None
+    fake_plugin._raise_on_acquire = RuntimeError("plugin bug")
+    r = client.post("/api/v1/auth/cluster", json={"cluster": "ctx-a"})
+    assert r.status_code == 500, r.text
+    assert r.json()["detail"]["code"] == "internal_error"
+    assert session_store.get_session(token) is None
+    # The session's directory is gone too.
+    assert client.get("/api/v1/clusters").status_code == 401
+    # The user can sign in again.
+    fake_plugin._raise_on_acquire = None
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_bearer_and_cookie_together_target_the_cookie_session(fake_plugin, monkeypatch):
+    """A Bearer header must not redirect cookie-endpoint operations to the
+    shared dev session (its directory is shared by every open/Bearer caller)."""
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    monkeypatch.setenv("API_TOKEN", "s3cret")
+    get_settings.cache_clear()
+    from fastapi.testclient import TestClient
+    from app.infrastructure.auth import session as session_store
+    from app.main import app
+    client = TestClient(app)
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+    )
+    assert r.status_code == 200, r.text
+    token = client.cookies.get(session_store.COOKIE_NAME)
+    cookie_sess = session_store.get_session(token)
+    assert cookie_sess is not None
+    dev = session_store.dev_session()
+    assert dev.kubeconfig_path.exists() is False
+
+    r = client.post(
+        "/api/v1/auth/cluster",
+        json={"cluster": "ctx-a"},
+        headers={"authorization": "Bearer s3cret"},
+    )
+    assert r.status_code == 200, r.text
+    # Wrote the COOKIE session's kubeconfig, not the shared dev session's.
+    assert cookie_sess.kubeconfig_path.exists()
+    assert dev.kubeconfig_path.exists() is False
+
+    fake_plugin.listed_dirs.clear()
+    r = client.get(
+        "/api/v1/auth/kube-clusters",
+        headers={"authorization": "Bearer s3cret"},
+    )
+    assert r.status_code == 200, r.text
+    assert fake_plugin.listed_dirs == [cookie_sess.dir]
+
+    # Logout with both credentials still revokes the cookie session, and
+    # leaves the shared dev session alive.
+    r = client.post("/api/v1/auth/logout", headers={"authorization": "Bearer s3cret"})
+    assert r.status_code == 200, r.text
+    assert session_store.get_session(token) is None
+    assert session_store.dev_session() is dev
+
+
+def test_stateful_plugin_state_survives_across_requests(monkeypatch):
+    """A plugin that stores state on `self` sees the same instance across
+    login → list_clusters/acquire → logout route calls."""
+    from app.infrastructure.auth import plugins as pmod
+    from app.infrastructure.auth.plugins import base as plugin_base
+
+    class StatefulPlugin:
+        id = "stateful_route_test"
+        label = "stateful"
+
+        def __init__(self) -> None:
+            self.session_token = ""
+
+        def form_fields(self):
+            return [plugin_base.FormField(name="password", label="pw", type="password")]
+
+        async def login(self, username, fields, session_dir):
+            self.session_token = "tok-" + username
+            return plugin_base.Identity(username=username)
+
+        async def list_clusters(self, identity, session_dir):
+            assert self.session_token == "tok-" + identity.username
+            return ["ctx-state"]
+
+        async def acquire(self, identity, cluster, session_dir):
+            assert self.session_token == "tok-" + identity.username
+            return plugin_base.Kubeconfig(b"state: ok\n", context=cluster)
+
+        async def logout(self, identity, session_dir):
+            self.session_token = ""
+
+    monkeypatch.setitem(pmod.REGISTRY, "stateful_route_test", StatefulPlugin)
+    monkeypatch.setenv("AUTH_PROVIDER", "stateful_route_test")
+    get_settings.cache_clear()
+    pmod._reset_plugin_cache()
+    try:
+        from fastapi.testclient import TestClient
+        from app.main import app
+        client = TestClient(app)
+        r = client.post(
+            "/api/v1/auth/login",
+            json={"username": "alice", "fields": {"password": "x"}},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["kube_clusters"] == ["ctx-state"]
+        r = client.post("/api/v1/auth/cluster", json={"cluster": "ctx-state"})
+        assert r.status_code == 200, r.text
+        r = client.get("/api/v1/auth/kube-clusters")
+        assert r.status_code == 200, r.text
+        assert r.json() == ["ctx-state"]
+        assert pmod.get_plugin("stateful_route_test").session_token == "tok-alice"
+        r = client.post("/api/v1/auth/logout")
+        assert r.status_code == 200, r.text
+        assert pmod.get_plugin("stateful_route_test").session_token == ""
+    finally:
+        pmod._reset_plugin_cache()
+        get_settings.cache_clear()

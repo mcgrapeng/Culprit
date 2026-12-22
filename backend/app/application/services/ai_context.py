@@ -78,6 +78,9 @@ class ClusterContext:
 
         机器面向，所以保持英文：模型读它，不是读者读它。
         """
+        def _one_line(value: object) -> str:
+            return " ".join(str(value).split())
+
         lines: list[str] = [
             f"# Cluster: {self.cluster or 'default'}",
             f"# Namespace: {self.namespace}",
@@ -101,16 +104,19 @@ class ClusterContext:
         ]
         if self.pods:
             lines += ["", "## Pods that need attention"]
-            lines += [f"- {p}" for p in self.pods]
+            lines += [f"- {_one_line(p)}" for p in self.pods]
         if self.events:
             lines += ["", "## Recent warning events"]
-            lines += [f"- [{reason}] {kind}/{name}: {msg}" for reason, kind, name, msg in self.events]
+            lines += [
+                f"- [{_one_line(reason)}] {_one_line(kind)}/{_one_line(name)}: {_one_line(msg)}"
+                for reason, kind, name, msg in self.events
+            ]
         if self.unavailable:
             lines += [
                 "",
                 "## Not available",
                 "These could not be read; do not state them as facts:",
-                *[f"- {u}" for u in self.unavailable],
+                *[f"- {_one_line(u)}" for u in self.unavailable],
             ]
         if self.extra:
             lines += ["", self.extra]

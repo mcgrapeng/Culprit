@@ -263,3 +263,99 @@ describe('useLogFilters — 正则与大小写', () => {
     expect(folded.filtered.value).toHaveLength(3)
   })
 })
+
+describe('useLogFilters — 级别语义（A-P1-1）', () => {
+  const rows = () => ref<readonly LogLineOut[]>([
+    line('t', 'trace'), line('d', 'debug'), line('i', 'info'),
+    line('n', 'notice'), line('w', 'warn'), line('e', 'error'),
+    line('c', 'critical'), line('u', 'unknown'),
+  ])
+
+  it('level:debug / level:trace 保留有级别行（含 debug/trace），排除未识别', () => {
+    for (const q of ['level:debug', 'level:trace']) {
+      const { filtered } = useLogFilters({ lines: rows(), search: ref(q), minSeverity: ref(0) })
+      expect(filtered.value.map((l) => l.content)).toEqual(['t', 'd', 'i', 'n', 'w', 'e', 'c'])
+    }
+  })
+
+  it('level:info 保留有级别行，level:warn 排除 info/debug/trace，level:error 只留 error+', () => {
+    const info = useLogFilters({ lines: rows(), search: ref('level:info'), minSeverity: ref(0) })
+    expect(info.filtered.value.map((l) => l.content)).toEqual(['t', 'd', 'i', 'n', 'w', 'e', 'c'])
+    const warn = useLogFilters({ lines: rows(), search: ref('level:warn'), minSeverity: ref(0) })
+    expect(warn.filtered.value.map((l) => l.content)).toEqual(['w', 'e', 'c'])
+    const err = useLogFilters({ lines: rows(), search: ref('level:error'), minSeverity: ref(0) })
+    expect(err.filtered.value.map((l) => l.content)).toEqual(['e', 'c'])
+  })
+
+  it('minSeverity 芯片语义不变：INFO+ 仍不含 debug/trace', () => {
+    const { filtered } = useLogFilters({ lines: rows(), search: ref(''), minSeverity: ref(1) })
+    expect(filtered.value.map((l) => l.content)).toEqual(['i', 'n', 'w', 'e', 'c'])
+  })
+})
+
+describe('useLogFilters — 引号短语 / JSON 字段 / 原型键（A-P2-1/P2-3/P2-4）', () => {
+  it('引号短语 "level:error" 只匹配字面文本，不做级别过滤', () => {
+    const lines = ref<readonly LogLineOut[]>([
+      line('config says "level:error" here', 'info'),
+      line('plain error line', 'error'),
+    ])
+    const { filtered } = useLogFilters({ lines, search: ref('"level:error"'), minSeverity: ref(0) })
+    expect(filtered.value.map((l) => l.content)).toEqual(['config says "level:error" here'])
+  })
+
+  it('嵌套点号字段 a.b=c 命中 JSON 行（不再永远走子串）', () => {
+    const lines = ref<readonly LogLineOut[]>([
+      line('{"a":{"b":"c"}}'),
+      line('{"a":{"b":"other"}}'),
+      line('literal a.b=c text'),
+    ])
+    const { filtered } = useLogFilters({ lines, search: ref('a.b=c'), minSeverity: ref(0) })
+    // JSON 嵌套条件命中 a.b=c 那行；非 JSON 行是 unknown -> 保留（不藏证据）。
+    expect(filtered.value.map((l) => l.content)).toContain('{"a":{"b":"c"}}')
+    expect(filtered.value.map((l) => l.content)).not.toContain('{"a":{"b":"other"}}')
+  })
+
+  it('key 不是字段时的回退子串遵循大小写开关', () => {
+    const lines = ref<readonly LogLineOut[]>([
+      line('PAYLOAD A=B HERE'),
+      line('payload a=b here'),
+    ])
+    const folded = useLogFilters({ lines, search: ref('a=b'), minSeverity: ref(0) })
+    expect(folded.filtered.value).toHaveLength(2)
+    const exact = useLogFilters({
+      lines, search: ref('A=B'), minSeverity: ref(0), caseSensitive: ref(true),
+    })
+    expect(exact.filtered.value.map((l) => l.content)).toEqual(['PAYLOAD A=B HERE'])
+  })
+
+  it('排除 -result=success 保留非 JSON 行（正/负都不藏读不懂的行）', () => {
+    const lines = ref<readonly LogLineOut[]>([
+      line('{"result":"success"}'),
+      line('{"result":"failed"}'),
+      line('plain text line'),
+    ])
+    const { filtered } = useLogFilters({ lines, search: ref('-result=success'), minSeverity: ref(0) })
+    expect(filtered.value.map((l) => l.content)).toEqual(['{"result":"failed"}', 'plain text line'])
+  })
+
+  it('constructor=x / toString=x 不抛错，也不匹配普通 JSON 行', () => {
+    const lines = ref<readonly LogLineOut[]>([
+      line('{"a":1}'),
+      line('{"constructor":"x"}'),
+    ])
+    const { filtered } = useLogFilters({ lines, search: ref('constructor=x'), minSeverity: ref(0) })
+    expect(filtered.value.map((l) => l.content)).toEqual(['{"constructor":"x"}'])
+    const { filtered: ts } = useLogFilters({ lines, search: ref('toString=x'), minSeverity: ref(0) })
+    expect(ts.value.map((l) => l.content)).toEqual([])
+  })
+
+  it('范围声明 token（level>=warn / container=app）与查询语法同义', () => {
+    const lines = ref<readonly LogLineOut[]>([
+      line('a', 'warn', 'app'), line('b', 'info', 'app'), line('c', 'warn', 'sidecar'),
+    ])
+    const { filtered } = useLogFilters({
+      lines, search: ref('level>=warn container=app'), minSeverity: ref(0),
+    })
+    expect(filtered.value.map((l) => l.content)).toEqual(['a'])
+  })
+})

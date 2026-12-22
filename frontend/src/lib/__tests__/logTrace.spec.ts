@@ -59,3 +59,26 @@ describe('buildTraceIdMap', () => {
     expect(map.get(lines[20]!)).toBe(UUID_A)
   })
 })
+
+describe('buildTraceIdMap — 大缓冲与统计窗口稳定', () => {
+  it('2000 行之后的行仍取跨行共享 UUID（默认统计整批，不退回第一个）', () => {
+    const lines = Array.from({ length: 2500 }, (_, i) => {
+      const unique = `aaaaaaaa-0000-4000-8000-${String(i).padStart(12, '0')}`
+      return `{"httpRequestId":"${unique}","sessionId":"${UUID_B}","msg":"row ${i}"}`
+    })
+    const map = buildTraceIdMap(lines)
+    expect(map.get(lines[0]!)).toBe(UUID_B)
+    expect(map.get(lines[2001]!)).toBe(UUID_B)
+    expect(map.get(lines[2499]!)).toBe(UUID_B)
+  })
+
+  it('显式 maxRows 窗口外的行也用同一张频次表，不退回行内第一个 UUID', () => {
+    const lines = Array.from({ length: 20 }, (_, i) => {
+      const unique = `aaaaaaaa-0000-4000-8000-${String(i).padStart(12, '0')}`
+      return `{"first":"${unique}","shared":"${UUID_B}"}`
+    })
+    const map = buildTraceIdMap(lines, 10)
+    // 第 15 行在统计窗口外：行内第一个是 unique，但共享 UUID_B 频次最高。
+    expect(map.get(lines[15]!)).toBe(UUID_B)
+  })
+})

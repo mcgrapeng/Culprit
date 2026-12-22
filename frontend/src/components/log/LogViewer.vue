@@ -20,7 +20,7 @@ import { chipClasses } from '@/lib/chip'
 import { useLogFilters } from '@/composables/useLogFilters'
 import { buildLogScope } from '@/lib/logScope'
 import { parseLogQuery, compileText, hasInvalidRegex, type MatchOptions } from '@/lib/logQuery'
-import { collectJsonFieldValues, fieldValueToString, buildJsonSummary, SUMMARY_SKIP_KEYS, type JsonSummary } from '@/lib/logJson'
+import { collectJsonFieldValues, fieldValueToString, buildJsonSummary, parseJsonLineForLine, SUMMARY_SKIP_KEYS, type JsonSummary } from '@/lib/logJson'
 import { buildTraceIdMap } from '@/lib/logTrace'
 import { orderSelection, selectRange, toggleLines } from '@/lib/logSelection'
 import { summarizeTraces, traceIdColor } from '@/lib/traceList'
@@ -3047,7 +3047,7 @@ const jsonSummaryCache = new WeakMap<LogLineOut, JsonSummary | null>()
 function cachedJsonSummary(line: LogLineOut): JsonSummary | null {
   let v = jsonSummaryCache.get(line)
   if (v === undefined) {
-    v = buildJsonSummary(line.content)
+    v = buildJsonSummary(line.content, parseJsonLineForLine(line))
     jsonSummaryCache.set(line, v)
   }
   return v
@@ -3058,14 +3058,53 @@ function jsonSummaryHidden(line: LogLineOut): number {
   return cachedJsonSummary(line)?.hidden ?? 0
 }
 
-const MARK = '<mark class="bg-warning/30 text-foreground rounded-sm px-0.5">$1</mark>'
+const MARK_OPEN = '<mark class="bg-warning/30 text-foreground rounded-sm px-0.5">'
+const MARK_CLOSE = '</mark>'
+
+/**
+ * 把 ansiToHtml / escapeHtml 产出的 5 种实体还原成纯文本。
+ *
+ * 高亮匹配必须在**还原后的纯文本**上做：否则搜 `lt`/`amp` 会命中 `&lt;`/
+ * `&amp;` 的实体名，把 `<mark>` 插进实体中间，浏览器渲染出字面 `&lt;`，
+ * 行正文被损坏。
+ */
+function decodeHtmlEntities(s: string): string {
+  return s.replace(/&(amp|lt|gt|quot|#039|#39);/g, (_m, e: string) => {
+    switch (e) {
+      case 'amp': return '&'
+      case 'lt': return '<'
+      case 'gt': return '>'
+      case 'quot': return '"'
+      default: return "'"
+    }
+  })
+}
+
+function highlightTextPart(part: string, re: RegExp): string {
+  const plain = decodeHtmlEntities(part)
+  re.lastIndex = 0
+  let out = ''
+  let last = 0
+  let matched = false
+  let m: RegExpExecArray | null
+  while ((m = re.exec(plain)) !== null) {
+    if (m[0].length === 0) {
+      re.lastIndex++
+      continue
+    }
+    matched = true
+    if (m.index > last) out += escapeHtml(plain.slice(last, m.index))
+    out += MARK_OPEN + escapeHtml(m[0]) + MARK_CLOSE
+    last = m.index + m[0].length
+  }
+  if (!matched) return part
+  if (last < plain.length) out += escapeHtml(plain.slice(last))
+  return out
+}
+
 function applySearchHighlight(html: string): string {
   const q = appliedSearch.value.trim()
   if (!q) return html
-  // ponytail: skip highlight when filter is a `trace:` lookup — the visible
-  // content never contains the bare query string, only an embedded UUID, so
-  // highlighting wastes a regex pass per row.
-  if (traceFilterActive.value) return html
   // 高亮查询里 include 的文本条件；字段条件（level:…）的值不硬塞进内容。
   // 悬空引号等不构成语法时整串按老语义高亮。
   const { terms, legacy } = parseLogQuery(q)
@@ -3073,18 +3112,16 @@ function applySearchHighlight(html: string): string {
     ? [legacy]
     : terms.flatMap((t) => (!t.exclude && t.field === 'text' ? [t.value] : []))
   if (!words.length) return html
-  // 高亮跑在 escapeHtml 之后的文本上：正则模式的模式也按转义后的形态配
-  // （日志排错的模式几乎不含 HTML 特殊字符）。非法正则回落字面量。
   const o: MatchOptions = { caseSensitive: caseSensitive.value, regex: regexMode.value }
-  const src = words.map((w) => compileText(escapeHtml(w), o).source).join('|')
-  const re = new RegExp(`(${src})`, o.caseSensitive ? 'g' : 'gi')
+  const src = words.map((w) => `(?:${compileText(w, o).source})`).join('|')
+  const re = new RegExp(src, o.caseSensitive ? 'g' : 'gi')
   // Only the text BETWEEN tags is content. The HTML carries class names —
   // `text-red-600` — and replacing every match in the whole string put the
   // <mark> INSIDE the class attribute, so searching for "red" (or "text",
   // or "600") broke the span's colour.
   return html
     .split(/(<[^>]*>)/)
-    .map((part) => (part.startsWith('<') ? part : part.replace(re, MARK)))
+    .map((part) => (part.startsWith('<') ? part : highlightTextPart(part, re)))
     .join('')
 }
 
@@ -4140,7 +4177,7 @@ const helpRows = computed(() => [
                 focusing && group.key !== focusKey && 'opacity-50',
               )"
               @click="onRowClick($event, group)"
-              v-memo="[group.lines[0].raw.content, group.lines[0].raw.severity, jsonExpanded.has(`${group.key}`), group.lines[0].traceId, truncatedExpanded.has(group.lines[0].raw.content), wrapMode, locale, arrivalFlashClass(group), livePulse, focusKey, focusing, citedKey, isSelected(group)]"
+              v-memo="[group.lines[0].raw.content, group.lines[0].raw.severity, jsonExpanded.has(`${group.key}`), group.lines[0].traceId, truncatedExpanded.has(group.lines[0].raw.content), wrapMode, locale, appliedSearch, caseSensitive, regexMode, arrivalFlashClass(group), livePulse, focusKey, focusing, citedKey, isSelected(group)]"
             >
               <!-- 「下一个」光标：常驻在当前视图第一个 ERROR 上。 -->
               <span v-if="group.key === focusKey" class="next-cursor" aria-hidden="true" />
@@ -4298,7 +4335,7 @@ const helpRows = computed(() => [
                 isSelected(group) && 'sel-row',
                 focusing && group.key !== focusKey && 'opacity-50',
               )"
-              v-memo="[group.lines.length, group.expanded, group.lines[0].raw.content, group.lines[0].traceId, wrapMode, locale, arrivalFlashClass(group), livePulse, focusKey, focusing, citedKey, isSelected(group)]"
+              v-memo="[group.lines.length, group.expanded, group.lines[0].raw.content, group.lines[0].traceId, wrapMode, locale, appliedSearch, caseSensitive, regexMode, arrivalFlashClass(group), livePulse, focusKey, focusing, citedKey, isSelected(group)]"
               role="button"
               tabindex="0"
               :aria-expanded="group.expanded"
@@ -4447,7 +4484,7 @@ const helpRows = computed(() => [
                 <template v-for="(line, li) in group.lines.slice(1)" :key="`${group.key}:${li}`">
                   <div
                     class="grid grid-cols-[5.5rem_1fr] sm:grid-cols-[5.5rem_4.5rem_1fr] gap-x-3 items-baseline pl-7 pr-3 leading-[1.375rem] min-h-[1.375rem] border-l-[3px] border-l-foreground/20 text-foreground relative severity-row"
-                    v-memo="[line.raw.content, line.raw.severity, line.traceId, truncatedExpanded.has(line.raw.content), wrapMode, locale]"
+                    v-memo="[line.raw.content, line.raw.severity, line.traceId, truncatedExpanded.has(line.raw.content), wrapMode, locale, appliedSearch, caseSensitive, regexMode]"
                   >
                   <button
                     v-if="line.traceId"

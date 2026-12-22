@@ -75,6 +75,10 @@ def parse_timestamp(ts: str) -> datetime | None:
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
+def _format_timestamp(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
 def normalize_timestamp(ts: str) -> str:
     """One shape for every timestamp the app emits: UTC, milliseconds, 'Z'.
 
@@ -88,7 +92,7 @@ def normalize_timestamp(ts: str) -> str:
     dt = parse_timestamp(ts)
     if dt is None:
         return ts
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    return _format_timestamp(dt)
 
 
 def line_timestamp(raw: str) -> str | None:
@@ -104,14 +108,34 @@ def line_timestamp(raw: str) -> str | None:
     return normalize_timestamp(m.group("ts")) if m else None
 
 
+def parse_timestamped_line(
+    raw: str, container: str = "", *, now: datetime | None = None,
+) -> tuple[str, str, datetime | None]:
+    """Return (timestamp_iso, content, moment).
+
+    `moment` is the line's own timestamp as a datetime, or None when the line
+    carried no parseable timestamp. On an unstamped line the returned
+    `timestamp_iso` still falls back to `now` for display, but `moment` stays
+    None so a time-window cut (`until`) can keep the line instead of
+    pretending it arrived at `now`. Parsing once here saves callers from
+    re-matching and re-normalizing the timestamp string per line.
+    """
+    if not raw:
+        return (now_iso(now), "", None)
+    m = _TS_RE.match(raw)
+    if not m:
+        return (now_iso(now), raw, None)
+    raw_ts = m.group("ts")
+    moment = parse_timestamp(raw_ts)
+    if moment is None:
+        return (raw_ts, m.group("rest"), None)
+    return (_format_timestamp(moment), m.group("rest"), moment)
+
+
 def parse_log_line(raw: str, container: str, *, now: datetime | None = None) -> tuple[str, str]:
     """Return (timestamp_iso, content). If no timestamp in line, use `now`."""
-    if not raw:
-        return (now_iso(now), "")
-    m = _TS_RE.match(raw)
-    if m:
-        return normalize_timestamp(m.group("ts")), m.group("rest")
-    return now_iso(now), raw
+    ts, content, _ = parse_timestamped_line(raw, now=now)
+    return ts, content
 
 
 def now_iso(now: datetime | None = None) -> str:

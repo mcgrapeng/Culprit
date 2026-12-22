@@ -59,6 +59,7 @@ async function open(): Promise<void> {
 }
 
 function openWithNotice(ai: ReturnType<typeof useAiStore>, notice: string): void {
+  const denied = notice === 'permission denied reading cluster facts'
   ai.openAnalyze({
     kind: 'resource',
     resourceKind: props.kind,
@@ -66,10 +67,12 @@ function openWithNotice(ai: ReturnType<typeof useAiStore>, notice: string): void
     name: props.name,
     logContent: '',
     context: notice,
-    contextIsUserSupplied: false,
+    // This notice is client-generated text, not server-read cluster state.
+    contextIsUserSupplied: true,
     contextSummary: `${props.kind} ${props.namespace}/${props.name} · ${notice}`,
     scope: `kind=${props.kind}`,
-    logPermission: notice === 'permission denied reading cluster facts' ? `${props.kind} read` : null,
+    logPermission: denied ? `${props.kind} read` : null,
+    previewError: denied ? null : notice,
   })
 }
 </script>

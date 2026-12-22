@@ -241,4 +241,13 @@ describe('AccessView', () => {
     const w = await mountView()
     expect(w.text()).toContain('没有权限')
   })
+
+  it('把表格放进横向滚动容器并给最小宽度（右侧列在 390px 可达）', async () => {
+    const w = await mountView()
+    const table = w.find('table')
+    expect(table.exists()).toBe(true)
+    expect(table.classes()).toContain('min-w-[32rem]')
+    const scroller = table.element.parentElement
+    expect(scroller?.className).toContain('overflow-x-auto')
+  })
 })

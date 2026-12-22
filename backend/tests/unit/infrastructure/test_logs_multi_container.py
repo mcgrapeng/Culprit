@@ -104,3 +104,16 @@ def test_naming_a_container_reads_only_that_one():
 def test_a_pod_with_no_containers_reads_as_empty():
     api = _Api({}, containers=[])
     assert asyncio.run(_repo(api).read_logs(REF, None, 100, None)) == []
+
+
+@pytest.mark.parametrize("status", [403, 404])
+def test_missing_or_forbidden_pod_raises_instead_of_empty_logs(status):
+    from kubernetes.client.exceptions import ApiException
+
+    class _FailingPodApi(_Api):
+        def read_namespaced_pod(self, **kw):
+            raise ApiException(status=status, reason="denied")
+
+    with pytest.raises(ApiException) as info:
+        asyncio.run(_repo(_FailingPodApi({})).read_logs(REF, None, 100, None))
+    assert info.value.status == status

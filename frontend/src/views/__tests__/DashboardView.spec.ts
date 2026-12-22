@@ -442,3 +442,18 @@ describe('DashboardView 零集群', () => {
     __cluster.activeCluster = 'demo-cluster'
   })
 })
+
+describe('DashboardView 数据表面与 WebGL 预算', () => {
+  it('分诊板与数据卡是不透明表面，不挂 liquidglass / 环境光 / canvas', async () => {
+    const wrapper = mountDashboard()
+    await flushPromises()
+    // 首屏不初始化 WebGL 玻璃（无 GPU 下 3–4s 长任务），也不用彩带光斑垫数据。
+    expect(wrapper.find('canvas').exists()).toBe(false)
+    expect(wrapper.find('.glass-ambient').exists()).toBe(false)
+    expect(wrapper.find('.glass-card').exists()).toBe(false)
+    // 分诊板 hero + 下方两张数据卡都显式带实心底（bg-card）。
+    expect(wrapper.findAll('.bg-card').length).toBeGreaterThanOrEqual(3)
+    const board = wrapper.find('section')
+    expect(board.find('.bg-card').exists()).toBe(true)
+  })
+})

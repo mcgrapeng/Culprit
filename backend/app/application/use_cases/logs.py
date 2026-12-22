@@ -66,6 +66,13 @@ class LogUseCases:
         )
 
 
+def _severity_of(raw: str) -> LogSeverity:
+    try:
+        return LogSeverity(raw)
+    except ValueError:
+        return LogSeverity.UNKNOWN
+
+
 def apply_filter(entry: LogStreamParams, flt: LogFilter) -> bool:
     """Apply a LogFilter to a classified entry. Pure."""
     if not flt.is_active():
@@ -73,12 +80,18 @@ def apply_filter(entry: LogStreamParams, flt: LogFilter) -> bool:
     if flt.container and entry.container != flt.container:
         return False
     if flt.severities:
-        try:
-            threshold = min(LogSeverity(s) for s in flt.severities)
-        except ValueError:
-            threshold = LogSeverity.UNKNOWN
-        entry_sev = LogSeverity(entry.severity)
-        if not entry_sev.is_at_least(threshold):
+        requested = {_severity_of(s) for s in flt.severities}
+        entry_sev = _severity_of(entry.severity)
+        # Threshold semantics ("warn or worse"): pick the lowest requested
+        # rank by semantic order, not str/Enum lexicographic order (where
+        # "error" < "warn"). UNKNOWN has no rank and never clears a real
+        # threshold; asking for only UNKNOWN matches only unclassified rows.
+        known = [s for s in requested if s is not LogSeverity.UNKNOWN]
+        if known:
+            threshold = min(known, key=lambda s: s.rank())
+            if not entry_sev.is_at_least(threshold):
+                return False
+        elif entry_sev is not LogSeverity.UNKNOWN:
             return False
     if flt.since:
         # Compare instants, not strings. The client sends its own ISO shape
