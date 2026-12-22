@@ -10,7 +10,7 @@ web
 
 **主要用户是值班/平台工程师（SRE）**，在凌晨两三点排查线上故障。他们要回答的是「这个 Pod 为什么会这样」，而不是「集群里有什么」。产品被打开的时间点决定了暗色主题不是可选项。
 
-**同一批人手里的只读账号会分发给同事，其中有应用开发**——他们不熟 Kubernetes 术语。这决定了 K8s 术语（`CrashLoopBackOff`、`ImagePullBackOff`、`OOMKilled`、`StatefulSet`）在界面上首次出现时需要给出解释，而不只是一个英文串。集群里内置三个角色：`admin` / `user`（默认）/ `viewer`（发给同事的只读档案，**故意不含 `pods.logs`**——日志是集群读取里敏感的那一半）。
+**同一批人手里的只读账号会分发给同事，其中有应用开发**——他们不熟 Kubernetes 术语。这决定了 K8s 术语（`CrashLoopBackOff`、`ImagePullBackOff`、`OOMKilled`、`StatefulSet`）在界面上首次出现时需要给出解释，而不只是一个英文串。**Culprit 没有自己的权限系统**：把只读账号分发给同事是在集群那一侧做的——能读到什么由 kubeconfig 凭证、Teleport 角色或 ServiceAccount 决定（见 `README.zh-CN.md`「Culprit 没有自己的权限系统」）。
 
 ## Product Purpose
 
@@ -44,7 +44,7 @@ Culprit 是一个自托管的 Kubernetes 控制台。`kubectl` 告诉你**正在
 - **有意只读**：不提供任何对集群资源的写操作（重启 Pod、扩缩容、删资源等一律不做）。这是产品立场，不是待办缺口。收藏夹会写，但它写的是 Culprit 自己的库。
 - **判定优先于字段**：`phase` 会撒谎，所以任何地方显示状态都要经过共享的判定函数（`lib/container.ts`、`lib/restart.ts`），不能直接读字段的当前取值。状态的**外观**由 `lib/chip.ts` 统一（那是样式系统，不是判定）。
 - **K8s 术语保留原文**：`CrashLoopBackOff`、`ImagePullBackOff`、`OOMKilled`、`Running` / `Pending` / `Failed` 按 kubectl 的拼写原样显示，因为读者要能复制这些串去搜、去敲 kubectl。界面自己的判断（"失败""就绪""需要人看一眼"）用中文。
-- **权限模型**：内置 `admin` / `user` / `viewer` 三档。`viewer` 故意不含 `pods.logs`——日志是敏感的那一半。日志分析接口（`/ai/analyze`）要 **同时** 有 `ai.use` 和 `pods.logs`：它把日志原文发给模型，所以能用它的人本来就该能读日志。这条由后端强制，不依赖内置角色的巧合——自定义角色可以配出任意权限组合。节点分析（`/ai/nodes/{name}`）要 `ai.use` **和** `nodes.read`：它把节点事实清单发给模型，而那份清单要读集群才能拿到——只有 `ai.use` 的人读不到节点，却能让模型替他读，只要他自己编一份 context 发过去。
+- **没有自己的权限系统**：没有角色表、没有权限码、没有用户分配。能读什么由集群自己决定（kubeconfig 凭证 / Teleport 角色 / ServiceAccount），集群拒绝是唯一的拒绝，并如实报成「读不到」而不是「集群里没有」。AI 接口（`/ai/analyze`、`/ai/nodes/{name}`）的证据由**后端自己去读集群**，读不到就如实说明缺了什么、不补 0 —— 所以客户端自己编一份 context 发过去，也不会凭空多读到集群没给的东西。
 - **鉴权可插拔**：四种 provider（bearer / session / Teleport / 自定义插件），换一个是一个文件的事。
 - **K8s 术语带解释**：界面上的 `CrashLoopBackOff`、`OOMKilled` 这类词可以点开看「是什么 + 怎么办」。主要用户是 SRE，他们不需要；但只读账号会分发给应用开发，他们需要。收录清单在 `lib/k8sTerms.ts`（41 个词），**文案在 i18n 文件里**——界面语言跟随浏览器，英文界面下的解释也必须是英文。
 - **数据流向被告知**：AI 面板在提问之前就说清内容发去了哪里，并按当前配置分三种说法（内网自托管 / 外部地址 / LiteLLM 默认路由）。模型部署位置没有硬约束，所以这句话不能写死。
