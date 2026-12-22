@@ -219,3 +219,54 @@ def test_builtin_wins_over_same_named_third_party(monkeypatch):
         lambda: {"credentials": Impostor},
     )
     assert create_plugin("credentials").label == "集群凭证"
+
+
+# ── AUTH_PROVIDERS：多种登录方式 ──────────────────────────────────────
+
+def _settings_with(monkeypatch, **env):
+    from app.infrastructure.config.settings import get_settings
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    get_settings.cache_clear()
+
+
+def test_configured_provider_ids_reads_the_list_and_falls_back_to_the_single(monkeypatch):
+    from app.infrastructure.auth.plugins import configured_provider_ids
+    try:
+        _settings_with(monkeypatch, AUTH_PROVIDERS="credentials, teleport", AUTH_PROVIDER="")
+        assert configured_provider_ids() == ["credentials", "teleport"]
+        _settings_with(monkeypatch, AUTH_PROVIDERS="", AUTH_PROVIDER="teleport")
+        assert configured_provider_ids() == ["teleport"]
+        _settings_with(monkeypatch, AUTH_PROVIDERS="", AUTH_PROVIDER="")
+        assert configured_provider_ids() == []
+    finally:
+        get_settings_clear()
+
+
+def get_settings_clear():
+    from app.infrastructure.config.settings import get_settings
+    get_settings.cache_clear()
+
+
+def test_available_plugins_keeps_order_and_skips_unknown_ids(monkeypatch):
+    from app.infrastructure.auth.plugins import available_plugins
+    try:
+        _settings_with(monkeypatch, AUTH_PROVIDERS="credentials, nope, teleport", AUTH_PROVIDER="")
+        assert [p.id for p in available_plugins()] == ["credentials", "teleport"]
+    finally:
+        get_settings_clear()
+
+
+def test_plugin_for_needs_an_explicit_id_when_several_are_offered(monkeypatch):
+    from app.infrastructure.auth.plugins import plugin_for
+    try:
+        _settings_with(monkeypatch, AUTH_PROVIDERS="credentials,teleport", AUTH_PROVIDER="")
+        assert plugin_for(None) is None
+        assert plugin_for("") is None
+        assert plugin_for("teleport").id == "teleport"
+        _settings_with(monkeypatch, AUTH_PROVIDERS="", AUTH_PROVIDER="teleport")
+        assert plugin_for(None).id == "teleport"
+    finally:
+        get_settings_clear()
+    with pytest.raises(ValueError):
+        plugin_for("nope")

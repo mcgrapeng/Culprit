@@ -190,7 +190,7 @@ describe('LoginView', () => {
     expect(authApi.login).toHaveBeenCalledWith('alice', {
       password: 'secret',
       otp: '',          // optional field still sent as an explicit empty string
-    })
+    }, 'teleport')
   })
 
   it('stays put and offers a retry when cluster enumeration fails', async () => {
@@ -357,6 +357,71 @@ describe('LoginView', () => {
       cluster_user: '',
       cluster_password: '',
       insecure: 'true',
+    }, 'credentials')
+  })
+})
+
+describe('LoginView 多种登录方式先选后填', () => {
+  let pinia: Pinia
+
+  beforeEach(() => {
+    pinia = createPinia()
+    setActivePinia(pinia)
+    getI18n().global.locale.value = 'zh-CN'
+    vi.clearAllMocks()
+    vi.mocked(authApi.logout).mockResolvedValue({ ok: true })
+  })
+
+  const twoProviders = {
+    configured: true,
+    provider: null,
+    providers: [teleportStatus.provider, credentialsStatus.provider],
+    auth_required: true,
+    client_session: false,
+    session: null,
+  }
+
+  it('第一步只给方式选择，不直接摊开某一种的字段', async () => {
+    vi.mocked(authApi.status).mockResolvedValue(twoProviders as any)
+    await useAuthStore().refreshStatus()
+    const w = await mountLogin(pinia)
+    const buttons = w.findAll('[data-provider]')
+    expect(buttons.map((b) => b.attributes('data-provider'))).toEqual(['teleport', 'credentials'])
+    // 还没选：两个输入框都不该出现（没有把某一种的字段硬塞给所有人）。
+    expect(w.text()).not.toContain('MFA 一次性码')
+    expect(w.text()).not.toContain('kubeconfig')
+  })
+
+  it('选了方式之后显示那一种的字段，提交时带上方式 id', async () => {
+    vi.mocked(authApi.status).mockResolvedValue(twoProviders as any)
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: [], message: 'ok', clusters_error: null, username: 'alice',
     })
+    await useAuthStore().refreshStatus()
+    const w = await mountLogin(pinia)
+    await w.find('[data-provider="teleport"]').trigger('click')
+    await flushPromises()
+    expect(w.find('#login-password').exists()).toBe(true)
+    expect(w.find('#login-kubeconfig').exists()).toBe(false)
+
+    await w.find('#login-user').setValue('alice')
+    await w.find('#login-password').setValue('secret')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(authApi.login).toHaveBeenCalledWith(
+      'alice', expect.objectContaining({ password: 'secret' }), 'teleport',
+    )
+  })
+
+  it('可以退回第一步换一种方式', async () => {
+    vi.mocked(authApi.status).mockResolvedValue(twoProviders as any)
+    await useAuthStore().refreshStatus()
+    const w = await mountLogin(pinia)
+    await w.find('[data-provider="credentials"]').trigger('click')
+    await flushPromises()
+    expect(w.find('#login-kubeconfig').exists()).toBe(true)
+    await w.find('[data-back-to-methods]').trigger('click')
+    await flushPromises()
+    expect(w.findAll('[data-provider]').length).toBe(2)
   })
 })
