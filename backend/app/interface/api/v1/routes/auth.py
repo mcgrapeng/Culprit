@@ -31,7 +31,7 @@ from app.application.dto import (
     StatusOut,
 )
 from app.infrastructure.auth import session as session_store
-from app.infrastructure.auth.plugins import active_plugin
+from app.infrastructure.auth.plugins import available_plugins, plugin_for
 from app.infrastructure.auth.plugins.base import AuthError, Identity
 from app.infrastructure.cache.ttl_cache import invalidate_scope
 from app.infrastructure.config.settings import get_settings
@@ -154,31 +154,36 @@ def _resolve_session(request: Request):
     return session_store.get_session(cookie_token)
 
 
+def _provider_info(plugin) -> ProviderInfoOut:
+    return ProviderInfoOut(
+        id=plugin.id,
+        label=plugin.label,
+        fields=[
+            ProviderFieldOut(
+                name=f.name, label=f.label, type=f.type, required=f.required,
+                hint=f.hint,
+            )
+            for f in plugin.form_fields()
+        ],
+    )
+
+
 # ── GET /auth/status ──────────────────────────────────────────────────────
 @router.get("/auth/status", response_model=StatusOut)
 async def status(request: Request) -> StatusOut:
     s = get_settings()
-    plugin = active_plugin()
-    provider: ProviderInfoOut | None = None
-    if plugin is not None:
-        provider = ProviderInfoOut(
-            id=plugin.id,
-            label=plugin.label,
-            fields=[
-                ProviderFieldOut(
-                    name=f.name, label=f.label, type=f.type, required=f.required,
-                    hint=f.hint,
-                )
-                for f in plugin.form_fields()
-            ],
-        )
+    plugins = available_plugins()
+    providers = [_provider_info(p) for p in plugins]
     sess = _resolve_session(request)
     # Culprit 是自托管单用户：没有“这个人能做什么”的权限清单可报。
     # 他能从集群读到什么，由集群自己的 RBAC / Teleport 角色决定。
     return StatusOut(
-        configured=plugin is not None,
-        provider=provider,
-        auth_required=bool(plugin is not None or s.api_token),
+        configured=bool(providers),
+        # 单一方式时它仍是 `provider` —— 老前端 / 测试不必知道 `providers`
+        # 这个新字段；多种方式时登录页先按 `providers` 选一种。
+        provider=providers[0] if len(providers) == 1 else None,
+        providers=providers,
+        auth_required=bool(providers or s.api_token),
         client_session=sess is not None,
         session=SessionInfoOut(username=sess.identity.username) if sess is not None else None,
     )
@@ -192,7 +197,10 @@ async def post_login(payload: LoginIn, request: Request, response: Response) -> 
     if _too_many_failures(ip):
         raise HTTPException(status_code=429, detail="尝试过于频繁，请稍后再试")
 
-    plugin = active_plugin()
+    try:
+        plugin = plugin_for(payload.provider)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="未知的登录方式") from None
     if plugin is None:
         raise HTTPException(status_code=503, detail="认证服务未配置")
 
@@ -277,7 +285,10 @@ async def post_cluster(payload: ClusterSelectIn, request: Request) -> dict:
     if sess is None:
         # Dependency should have rejected; defensive.
         raise HTTPException(status_code=401, detail="未认证，请先登录")
-    plugin = active_plugin()
+    try:
+        plugin = plugin_for(sess.provider_id)
+    except ValueError:
+        plugin = None
     if plugin is None:
         raise HTTPException(status_code=503, detail="认证服务未配置")
 
@@ -322,7 +333,10 @@ async def post_cluster(payload: ClusterSelectIn, request: Request) -> dict:
 async def get_kube_clusters(request: Request) -> list[str]:
     sess = _resolve_session(request)
     assert sess is not None  # _require_cookie_session guarantees this
-    plugin = active_plugin()
+    try:
+        plugin = plugin_for(sess.provider_id)
+    except ValueError:
+        plugin = None
     if plugin is None:
         raise HTTPException(status_code=503, detail="认证服务未配置")
     try:
@@ -340,7 +354,10 @@ async def post_logout(request: Request, response: Response) -> dict:
     # by all of them. Tearing it down would close the ApiClient out from under
     # every other in-flight request, and it holds no real credentials anyway.
     if sess is not None and sess.token != session_store.DEV_TOKEN:
-        plugin = active_plugin()
+        try:
+            plugin = plugin_for(sess.provider_id)
+        except ValueError:
+            plugin = None
         if plugin is not None:
             # ponytail: best-effort. Plugin logout (e.g. `tsh logout`) can
             # fail without affecting our local session cleanup.
