@@ -180,7 +180,9 @@ the 40-Pod cap and therefore never read). Concurrency is capped at 8 Pods at
 a time, because a 200-replica Deployment is not a reason to hold 200 apiserver
 connections open.
 
-Permission is `pods.logs`: aggregated logs are still logs.
+Permission is the cluster's: aggregated logs are still logs, so the same
+kubeconfig credentials or Teleport role that lets you read a Pod's logs lets
+you read its workload's. A refusal from the cluster is reported as such.
 
 ## Timeline — what changed
 
@@ -212,11 +214,11 @@ objects that carry no timestamp and therefore could not be placed on the axis.
 keep: identity comes from the cookie or Bearer, kubeconfig from the session
 object, both resolvable per request).
 
-Each tool wraps a use case that already exists, with the **same permission
-code as its HTTP route** — `list_pods` ↔ `pods.read`, `run_checks` ↔
-`checks.read`, `read_pod_logs` ↔ `pods.logs`. So "who may see it in the UI"
-and "who may let an agent read it" are one definition. There is **no write
-tool**; a test scans the tool names for write verbs.
+Each tool wraps a use case that already exists and resolves the session the
+same way its HTTP route does — there is no Culprit-side permission code. What
+a tool may read is what the cluster lets that session read. So "who may see it
+in the UI" and "who may let an agent read it" are one definition. There is
+**no write tool**; a test scans the tool names for write verbs.
 
 `read_pod_logs` masks suspected credentials **server-side** before the lines
 leave the backend — same rule as `POST /ai/analyze`, because a client can
@@ -268,10 +270,10 @@ that says which of those went to a model and which did not.
   text is also masked: it may quote a log line verbatim.
 - **Escaped at every interpolation.** Log lines and model answers are
   untrusted text, and this is a file someone will open.
-- **Two permission codes.** `evidence.export` gates the export;
-  `pods.logs` decides whether the log section is in it. Holding the first
-  without the second is not a way around the second — the section then says
-  "not included: the caller has no pods.logs permission", not "no logs".
+- **No Culprit-side permission code.** The export runs the same use case as
+the evidence view; the log section is always attempted by the backend reading
+the cluster, and if the cluster refuses it, the section says the read was
+refused rather than "no logs".
 - **The AI answer is a POST body, not a query string.** It is the one piece of
   free text; in a URL it would be written to the access log before the masker
   ever saw it.
