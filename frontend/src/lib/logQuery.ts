@@ -8,11 +8,15 @@
  * 条件语法：
  *   level:err       级别下限（err = 3 及以上）；level:unknown 只看未识别
  *   container:app   容器名精确匹配（忽略大小写）
+ *   pod:web-1       副本名精确匹配（忽略大小写；聚合页的行才有 pod 字段）
  *   trace:<uuid>    精确 trace
  *   key=value       JSON 字段的值精确匹配（字段名与值都不区分大小写）
  *   -word           排除（含 -level:… / -container:… / "短语"）
  *   "exact phrase"  短语（含空格）
  *   其余 / 未识别的 key:value 当普通子串（JSON 字段筛选用 `"key":` 短语）
+ *
+ * 字段条件的 payload 支持成对双引号：`container:"app"` / `pod:"web 1"` /
+ * `trace:"<uuid>"` —— 剥掉外层引号后再归一（container/pod 小写、trace 过校验）。
  *
  * **`key=value` 与 `key:value` 是两件事。** 前者是「这个字段的值等于它」
  * —— 结构化日志里真正要筛的东西（`result=success` / `status=200`）；后者
@@ -33,6 +37,8 @@ export const SEVERITY_RANK: Record<string, number> = {
 export type LogTerm =
   | { exclude: boolean; field: 'level'; rank: number; unknownOnly: boolean }
   | { exclude: boolean; field: 'container'; value: string }
+  /** 副本名（聚合页的行带 `pod` 字段；单 Pod 页回落文本匹配）。 */
+  | { exclude: boolean; field: 'pod'; value: string }
   | { exclude: boolean; field: 'trace'; value: string }
   /** JSON 字段的**值**条件。`key` 保留原样（不归一大小写）—— 只有语义层知道这个 key 是不是真字段。 */
   | { exclude: boolean; field: 'json'; key: string; value: string }
@@ -88,6 +94,18 @@ export function hasInvalidRegex(query: string, opts: MatchOptions): boolean {
 }
 
 const TRACE_PAYLOAD_RE = /^[0-9a-f-]{8,}$/
+
+/**
+ * 字段条件 payload 外层成对双引号的剥离：`container:"app"` / `pod:"web 1"` /
+ * `trace:"<uuid>"`。剥完为空不算字段条件（`container:""` 回落子串）—— 返回 null。
+ */
+function stripPayloadQuotes(payload: string): string | null {
+  if (payload.length >= 2 && payload.startsWith('"') && payload.endsWith('"')) {
+    const inner = payload.slice(1, -1)
+    return inner ? inner : null
+  }
+  return payload
+}
 
 /**
  * JSON 字段名的合法形态。
@@ -166,11 +184,24 @@ export function parseLogQuery(input: string): ParsedQuery {
         continue
       }
     } else if (key === 'container' && payload) {
-      terms.push({ exclude, field: 'container', value: payload })
-      continue
-    } else if (key === 'trace' && TRACE_PAYLOAD_RE.test(payload)) {
-      terms.push({ exclude, field: 'trace', value: payload })
-      continue
+      const v = stripPayloadQuotes(payload)
+      if (v) {
+        terms.push({ exclude, field: 'container', value: v })
+        continue
+      }
+    } else if (key === 'pod' && payload) {
+      const v = stripPayloadQuotes(payload)
+      if (v) {
+        terms.push({ exclude, field: 'pod', value: v })
+        continue
+      }
+    } else if (key === 'trace' && payload) {
+      // 剥引号后才过校验：`trace:"<uuid>"` 也是 trace 条件。
+      const v = stripPayloadQuotes(payload)
+      if (v && TRACE_PAYLOAD_RE.test(v)) {
+        terms.push({ exclude, field: 'trace', value: v })
+        continue
+      }
     }
     // text 条件保留**原始大小写**：区分大小写开关要拿它比。
     //

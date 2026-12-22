@@ -177,3 +177,9 @@ describe('buildJsonSummary', () => {
     expect(summary.hidden).toBe(1)
   })
 })
+
+describe('parseJsonLine — 带 ANSI 颜色前缀的 JSON', () => {
+  it('ANSI 包裹的 JSON 仍识别为结构化对象，不被当成纯文本', () => {
+    expect(parseJsonLine('\x1b[31m{"level":"ERROR","message":"boom"}\x1b[0m')).toEqual({ level: 'ERROR', message: 'boom' })
+  })
+})

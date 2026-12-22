@@ -156,3 +156,64 @@ export function ansiToHtml(input: string): AnsiParts {
 
   return { html, plain }
 }
+
+export interface AnsiSegment {
+  text: string
+  /** 来自 FG 固定表 + `font-bold`，渲染时作为普通 class 绑定交给 Vue 转义文本。 */
+  cls: string | null
+}
+
+const ansiSegmentCache = new WeakMap<LineWithContent, readonly AnsiSegment[]>()
+
+/**
+ * ANSI → 纯数据片段（不含 HTML 字符串）。
+ *
+ * 聚合日志等数据表面用 `<span :class="seg.cls">{{ seg.text }}</span>` 渲染：
+ * 颜色与 `ansiToHtml` 走同一张 FG 表、同一套 SGR 规则，但完全不产生 HTML，
+ * 因此不需要 `v-html`（`designBans.spec.ts` 禁止在 LogViewer 之外用 `v-html`）。
+ */
+export function getAnsiSegmentsFor(line: LineWithContent): readonly AnsiSegment[] {
+  const cached = ansiSegmentCache.get(line)
+  if (cached !== undefined) return cached
+
+  const out: AnsiSegment[] = []
+  let bold = false
+  let fg: string | null = null
+
+  const emit = (raw: string) => {
+    const text = raw.replace(/\x1b/g, '')
+    if (!text) return
+    const parts: string[] = []
+    if (bold) parts.push('font-bold')
+    if (fg) parts.push(fg)
+    const cls = parts.length ? parts.join(' ') : null
+    const prev = out[out.length - 1]
+    if (prev && prev.cls === cls) {
+      out[out.length - 1] = { text: prev.text + text, cls }
+    } else {
+      out.push({ text, cls })
+    }
+  }
+
+  let last = 0
+  ANSI_RE.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = ANSI_RE.exec(line.content)) !== null) {
+    emit(line.content.slice(last, m.index))
+    if (m[2] === 'm') {
+      const params = m[1] === '' ? '0' : m[1]
+      for (const raw of params.split(';')) {
+        const code = Number(raw)
+        if (code === 0) { bold = false; fg = null }
+        else if (code === 1) bold = true
+        else if (code === 22) bold = false
+        else if (code === 39) fg = null
+        else if (FG[code]) fg = FG[code]
+      }
+    }
+    last = m.index + m[0].length
+  }
+  emit(line.content.slice(last))
+  ansiSegmentCache.set(line, out)
+  return out
+}

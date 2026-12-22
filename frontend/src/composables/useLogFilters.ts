@@ -2,7 +2,7 @@ import { computed, type Ref } from 'vue'
 import type { LogLineOut } from '@/api/types'
 import { isUnknownSeverity } from '@/composables/useLogSeverityCounts'
 import { parseLogQuery, SEVERITY_RANK, compileText, type LogTerm, type MatchOptions } from '@/lib/logQuery'
-import { jsonFieldMatches, collectJsonFieldNames } from '@/lib/logJson'
+import { jsonFieldMatches, parseJsonLine } from '@/lib/logJson'
 export { SEVERITY_RANK }
 
 const TRACE_ID_RE = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i
@@ -29,6 +29,43 @@ export function parseTraceQuery(q: string): string | null {
   return rest
 }
 
+// ponytail: WeakMap keyed by the line object — a line's top-level JSON keys
+// are stable for that exact object, and the entry is GC'd when the line drops
+// out of the buffer. Avoids re-parsing every line's JSON on every search edit.
+const jsonKeysCache = new WeakMap<LogLineOut, string[]>()
+
+/**
+ * 单行的顶层 JSON 字段名（小写）。
+ *
+ * 非 JSON 行返回**空列表** —— 与 `collectJsonFieldNames` 跳过非 JSON 行的
+ * 语义逐字一致（两者都以 `parseJsonLine` 返回 null 为判准），所以缓存后的
+ * 并集与全量收集完全相等（单测钉住了这一点）。
+ *
+ * 以**行对象引用**为缓存键：`lines` 换成含新字段的新对象时，新对象不在缓存
+ * 里 → 重新解析 → 新字段照样认得出。
+ */
+export function lineJsonFieldNames(line: LogLineOut): string[] {
+  let keys = jsonKeysCache.get(line)
+  if (keys === undefined) {
+    const fields = parseJsonLine(line.content)
+    keys = fields ? Object.keys(fields).map((k) => k.toLowerCase()) : []
+    jsonKeysCache.set(line, keys)
+  }
+  return keys
+}
+
+/** 裸词/短语的命中判定：content / container / severity 任一包含即命中，
+ *  正则/大小写开关只作用在这里（老语义）。 */
+function matchesText(value: string, l: LogLineOut, o: MatchOptions): boolean {
+  if (o.regex) {
+    const re = compileText(value, o)
+    return re.test(l.content) || re.test(l.container) || re.test(l.severity ?? '')
+  }
+  const needle = o.caseSensitive ? value : value.toLowerCase()
+  const hit = (s: string) => (o.caseSensitive ? s : s.toLowerCase()).includes(needle)
+  return hit(l.content) || hit(l.container) || hit(l.severity ?? '')
+}
+
 /** 一行对一个条件的命中判定。 */
 function termMatches<T extends LogLineOut>(
   t: LogTerm,
@@ -43,6 +80,15 @@ function termMatches<T extends LogLineOut>(
         : (SEVERITY_RANK[l.severity.toLowerCase()] ?? 0) >= t.rank
     case 'container':
       return l.container.toLowerCase() === t.value
+    case 'pod': {
+      const p = (l as { pod?: unknown }).pod
+      if (typeof p === 'string') return p.toLowerCase() === t.value
+      // 单 Pod 页的行没有 pod 字段：回落成文本匹配 —— 按老 token 的形态
+      // `pod:<value>` 子串命中（旧行为不丢，不是悄悄扩大成搜 <value>），
+      // 正则/大小写选项与 text 条件同口径。value 已小写归一，区分大小写
+      // 模式下大小写与原输入的差异是可接受的边界。
+      return matchesText(`pod:${t.value}`, l, o)
+    }
     case 'trace':
       return (traceIdOf ? traceIdOf(l) : cachedTraceId(l)) === t.value
     case 'json':
@@ -51,18 +97,10 @@ function termMatches<T extends LogLineOut>(
       // 不区分大小写，且比的是解析后的值而不是原始文本：搜索 `result=success`
       // 不会命中 `"result":"successful"`。
       return jsonFieldMatches(l.content, t.key, t.value)
-    case 'text': {
+    case 'text':
       // 老语义：content / container / severity 任一包含即命中 ——
       // 所以打 "error" 能找到 error 行（级别是搜索能命中的维度）。
-      // 正则/大小写开关只作用于这一类条件（裸词/短语）。
-      if (o.regex) {
-        const re = compileText(t.value, o)
-        return re.test(l.content) || re.test(l.container) || re.test(l.severity ?? '')
-      }
-      const needle = o.caseSensitive ? t.value : t.value.toLowerCase()
-      const hit = (s: string) => (o.caseSensitive ? s : s.toLowerCase()).includes(needle)
-      return hit(l.content) || hit(l.container) || hit(l.severity ?? '')
-    }
+      return matchesText(t.value, l, o)
   }
 }
 
@@ -107,9 +145,13 @@ export function useLogFilters<T extends LogLineOut = LogLineOut>(opts: UseLogFil
    * 知道这批日志有哪些字段。`a` 不在里面，`a=b` 就不是字段条件 —— 回落
    * 成子串匹配（旧语义，一个字都不变）。
    */
-  const jsonFieldNames = computed(() =>
-    collectJsonFieldNames(opts.lines.value.map((l) => l.content)),
-  )
+  const jsonFieldNames = computed(() => {
+    const names = new Set<string>()
+    for (const l of opts.lines.value) {
+      for (const k of lineJsonFieldNames(l)) names.add(k)
+    }
+    return names
+  })
 
   // The lines the SEARCH kept, before the level filter is applied.
   //

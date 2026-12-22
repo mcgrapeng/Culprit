@@ -47,28 +47,29 @@ interface ExcerptLine {
  * **已发送的那份片段**是同一套坐标（AIPanel 用 `sentExcerpt` 快照锁定它：
  * 答案展示期间改摘录档位不会让角标漂）。
  */
+import { ansiToHtml } from '@/utils/ansiToHtml'
+
+/** 去掉 ANSI 控制序列后的文本（模型逐字引用时不会输出不可见 ESC 码）。 */
+export function citationPlainText(s: string): string {
+  return ansiToHtml(s).plain.trim()
+}
+
 export function indexExcerpt(excerpt: string): Map<string, ExcerptLine> {
   const map = new Map<string, ExcerptLine>()
   const lines = excerpt.split('\n')
   for (let i = 0; i < lines.length; i++) {
-    const text = lines[i].trim()
-    // 同一行内容出现多次时保留**第一次**：读者点进去看到的是最早的那条，
-    // 而「最早」在排查时是更有用的那个（那是事情开始的地方）。
-    if (text && !map.has(text)) map.set(text, { line: i + 1, text })
+    const raw = lines[i].trim()
+    const key = citationPlainText(raw)
+    // key 用去 ANSI 的文本（模型引用不带 ESC），value.text 保留原始行（含 ANSI），
+    // 供点击角标跳回日志面板时按原文精确定位。
+    if (key && !map.has(key)) map.set(key, { line: i + 1, text: raw })
   }
   return map
 }
 
-/**
- * 找出一个被引用的片段对应发出去的第几行。
- *
- * `index` 传 `null` 表示这次没有可对照的片段（ask 模式：上下文是集群快照，
- * 不是日志行，没有行号可给）。
- */
 export function findCitation(quoted: string, index: Map<string, ExcerptLine> | null): Citation | null {
   if (!index || index.size === 0) return null
-  const needle = quoted.trim()
-  // 太短的不值得当引用：一个 `}` 或 `ok` 在几百行里到处都是，指向它等于噪音。
+  const needle = citationPlainText(quoted)
   if (needle.length < 8) return null
   const hit = index.get(needle)
   return hit ? { line: hit.line, text: hit.text } : null

@@ -43,16 +43,16 @@ import { resolve } from 'node:path'
 /**
  * 数据表面的容器 —— 这些是承载密集数据的板。
  *
- * 表格一律不透明：Checks / Access / Workloads / Timeline / AggregatedLogs
- * 的发现清单，Services / Events / PodList 的行列表，以及日志面板本身。
+ * 表格一律不透明：Checks / Access / Workloads / Timeline 的发现清单，
+ * Services / Events / PodList 的行列表，以及单 Pod 日志面板与聚合日志舞台本身。
  */
 const DATA_SURFACE_FILES = [
   'src/components/log/LogViewer.vue',
+  'src/components/log/AggregatedLogStage.vue',
   'src/views/ChecksView.vue',
   'src/views/AccessView.vue',
   'src/views/WorkloadsView.vue',
   'src/views/TimelineView.vue',
-  'src/views/AggregatedLogsView.vue',
   'src/views/ServicesView.vue',
   'src/views/EventsView.vue',
   'src/views/PodListView.vue',
@@ -280,11 +280,11 @@ describe('玻璃与数据的边界', () => {
     // **两种写法都算实心**：行内写 `bg-card` / `bg-background`，或者用
     // `<Card>`（基座默认给 `bg-card`）。PodListView 用的是后者。
     const tables = [
+      'src/components/log/AggregatedLogStage.vue',
       'src/views/ChecksView.vue',
       'src/views/AccessView.vue',
       'src/views/WorkloadsView.vue',
       'src/views/TimelineView.vue',
-      'src/views/AggregatedLogsView.vue',
       'src/views/ServicesView.vue',
       'src/views/EventsView.vue',
       'src/views/PodListView.vue',
