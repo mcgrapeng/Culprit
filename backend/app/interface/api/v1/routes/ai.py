@@ -93,10 +93,10 @@ def _bucket_limited(
 ) -> bool:
     """Whether `bucket` is over its budget. Shared by both limiters.
 
-    The key is the SESSION TOKEN, not the username: the username is chosen
-    by whoever logs in (the shared-token plugin accepts any name), so a
-    budget keyed on it can be minted afresh by logging in again. The token
-    is issued by the server and is not guessable.
+    The key is the SESSION TOKEN, not the username: the username is typed
+    in by whoever logs in (any provider accepts any name), so a budget
+    keyed on it can be minted afresh by logging in again. The token is
+    issued by the server and is not guessable.
     """
     now = time.monotonic()
     with lock:

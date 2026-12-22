@@ -165,7 +165,7 @@ def k8s_repo(s: Session = Depends(current_session)) -> KubernetesAdapter:
         # 后端仍然去读那份过期的 Teleport 凭据，于是 namespaces/pods/nodes/
         # events 全部 403，只剩直接读磁盘的 /clusters 还是 200。
         #
-        # 口径和 token 插件（plugins/token.py::_host_kubeconfig）保持一致：
+        # 口径和开放模式一致：
         # KUBECONFIG_PATH → $KUBECONFIG → ~/.kube/config。
         host = get_settings().kubeconfig_path
         if not host:

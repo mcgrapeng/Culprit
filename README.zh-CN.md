@@ -244,16 +244,38 @@ Kubernetes Dashboard 已于 2026 年 1 月归档，Kubernetes 项目发布了迁
 
 ## 鉴权
 
+登录只支持三种方式：
+
 | 方式 | 设置 | 含义 |
 |---|---|---|
-| 开放 | 什么都不设 | 读服务端的 kubeconfig（`KUBECONFIG_PATH`、`$KUBECONFIG` 或 `~/.kube/config`）。不需要登录，启动时有警告。适合笔记本或单个小团队。 |
-| 共享令牌 | `API_TOKEN` | 调用方带 `Authorization: Bearer <token>`，或登录一次拿到会话 Cookie。它决定谁能进来，不决定谁能看到什么。 |
+| 集群原生凭据 | `AUTH_PROVIDER=credentials` | 用集群自己认的凭据登录：粘贴 kubeconfig（证书 / Token / exec 凭据插件 / 账号密码都行），或填 API Server + Bearer Token、API Server + 账号密码。按会话隔离，不写日志，也不会回落到运维自己的 kubeconfig。 |
 | Teleport | `TELEPORT_PROXY`、`TELEPORT_AUTH`、`AUTH_PROVIDER=teleport` | 每个浏览器会话自己跑一次 `tsh login`，拿到自己的 kubeconfig。真正的按用户 RBAC。 |
-| 自带凭据 | `AUTH_PROVIDER=credentials` | 用户粘贴自己的 kubeconfig，或者填 API Server 加令牌、账号密码。按会话隔离，不写日志，也不会回落到运维自己的 kubeconfig。 |
-| 堡垒机 | `AUTH_PROVIDER=ssh_tunnel` | 用户通过 SSH 登录跳板机，API Server 为这个会话转发到一个本地端口。除非用户显式选择跳过，否则校验主机密钥。 |
-| 自己的插件 | `AUTH_PROVIDER=<插件 id>` | 一个实现 `AuthPlugin` 的文件，或者一个声明了 `culprit.auth` 入口点的 pip 包。示例见 [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)。 |
+| JumpServer | `AUTH_PROVIDER=jumpserver` | 插件包 [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver)：账号密码（+ 一次性码）登录 JumpServer，用**连接令牌**经 KoKo 进入该 k8s 资产的会话，ServiceAccount token 不出 JumpServer。只读，桥只放行 GET。 |
 
-开放模式和共享令牌共用同一个 Kubernetes 身份：服务端的 kubeconfig。需要按用户区分 RBAC 时，用 Teleport 或自带凭据插件。
+两种部署形态不算登录方式：**开放模式**（`AUTH_PROVIDER` 与 `API_TOKEN` 都留空，不登录，读服务端 kubeconfig）与 **`API_TOKEN`**（脚本用的 `Authorization: Bearer` 访问闸，它决定谁能进来，不决定谁能看到什么）。开放模式和服务端 kubeconfig 是同一个 Kubernetes 身份；需要按用户区分 RBAC 时，用上面三种之一。
+
+要接自己的认证方式，写一个实现 `AuthPlugin` 的文件，或声明 `culprit.auth` 入口点的 pip 包：示例见 [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)。
+
+### JumpServer 插件（`AUTH_PROVIDER=jumpserver`）
+
+它是一个独立的 pip 包，走 `culprit.auth` 入口点，不进主仓的插件注册表：
+
+```bash
+cd backend && source .venv/bin/activate
+pip install ../plugins/culprit-auth-jumpserver     # 或在插件目录里 pip install .
+# 然后 .env：AUTH_PROVIDER=jumpserver
+```
+
+登录时填 JumpServer 地址、账号密码（开了 MFA 再填一次性码），选集群时插件会：
+
+1. 用 `GET /api/v1/perms/users/my/assets/?protocols=k8s` 列出你有权限的 Kubernetes 资产；
+2. 在该资产上挑一个有 `connect` 权限、带凭据的账号，创建 **k8s 协议的连接令牌**（`connect_method=web_cli`），并按 JumpServer 的要求逐步走完连接 ACL（理由 / MFA / 登录复核）；
+3. 用连接令牌（SSH 用户名 `JMS-<令牌 id>`、密码 `<令牌 value>`）登录 KoKo，进入这个 k8s 资产的会话；
+4. 把这个会话里的 `kubectl` 代理接成一个**只通本机**的 HTTP 桥，kubeconfig 指向 `http://127.0.0.1:<随机端口>`。
+
+因此 ServiceAccount token 从头到尾留在 JumpServer / KoKo 手里：Culprit 不读取它、不写盘、不经它发请求。桥只转发 `GET`，其它方法在本机就是 405。KoKo 主机密钥默认校验（填 `known_hosts` 行或显式勾选跳过）。
+
+**已知边界**：连接 ACL 里的「人脸 / 在线人脸 / 自动创建账号」步骤不支持，会如实报错；JumpServer 的登录复核与连接复核要在 JumpServer 网页上批准（登录请求最多等 45 秒，前端整条请求预算是 90 秒）。
 
 **Culprit 没有自己的权限系统。** 它是纯自托管单用户：登录进来的人就是这台机器的主人，能读到集群里的什么由集群自己决定（kubeconfig 凭证、Teleport 角色的 `kubernetes_resources`、bearer token 背后的 ServiceAccount）。集群拒绝就是唯一的拒绝 —— 它如实报出来，不会把权限问题说成「集群里没有节点」。
 

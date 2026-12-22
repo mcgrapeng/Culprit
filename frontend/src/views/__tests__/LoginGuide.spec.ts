@@ -16,8 +16,8 @@
  *
  * ## i18n 里早就写好了这套文案
  *
- * `guideOpen` / `guideToken` / `guideCredentials` / `guideTeleport` /
- * `guideSsh` / `guideCustom` 与 `providerHint` 一直躺在 locale 文件里，
+ * `guideOpen` / `guideCredentials` / `guideTeleport` / `guideJumpserver` /
+ * `guideCustom` 与 `providerHint` 一直躺在 locale 文件里，
  * **模板里一个都没用**。所以这不是「要新写文案」，是「要接上已有的文案」。
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest'
@@ -167,10 +167,9 @@ describe('LoginGuide', () => {
     const text = document.body.textContent ?? ''
     // 六种方式都在。
     for (const marker of [
-      'AUTH_PROVIDER=token',
       'AUTH_PROVIDER=credentials',
       'AUTH_PROVIDER=teleport',
-      'AUTH_PROVIDER=ssh_tunnel',
+      'AUTH_PROVIDER=jumpserver',
     ]) {
       expect(text, `展开后少了「${marker}」这一段`).toContain(marker)
     }

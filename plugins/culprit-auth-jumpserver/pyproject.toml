@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "culprit-auth-jumpserver"
+version = "0.1.0"
+description = "JumpServer connection-token auth plugin for Culprit (culprit.auth entry point)"
+requires-python = ">=3.11"
+dependencies = [
+  # 与 Culprit 后端同一条口径：httpx 走 REST，asyncssh 2.x 走 SSH（见
+  # backend/requirements.txt 的 asyncssh 上界说明）。
+  "httpx>=0.28.0",
+  "asyncssh>=2.17,<3",
+]
+
+[project.optional-dependencies]
+# Culprit 自己的 `app` 包提供 AuthPlugin 契约（AuthError / FormField / …）。
+# 正常用法是把它装进 Culprit 的 venv，那里已经有 app；这里只说明这一点。
+culprit = []
+
+[project.entry-points."culprit.auth"]
+jumpserver = "culprit_auth_jumpserver:JumpServerAuthPlugin"
+
+[tool.setuptools.packages.find]
+include = ["culprit_auth_jumpserver*"]
