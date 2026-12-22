@@ -62,6 +62,8 @@ export default {
     // 「鉴权」也换成了「需要登录」：前者是术语，后者是读者要回答的那个
     // 问题，而徽标上只有这两个字 —— 它得自己站得住。
     modeAuth: '需要登录',
+    chooseMethod: '选择登录方式',
+    otherMethod: '换一种登录方式',
     providerHint: {
       credentials: '自带凭据模式：API Server 必须能从运行 Culprit 的服务器访问；凭据至少需要集群的 view 权限。',
       teleport: 'Teleport 接入：Teleport 本身也是堡垒机，这里走它的 tsh 协议，用 Teleport 账号登录，由代理下发每会话的集群凭证与集群列表。',
