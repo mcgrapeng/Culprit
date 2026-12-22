@@ -120,6 +120,9 @@ _PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
 
 def _mask_kv(m: re.Match[str]) -> str:
     value = m.group("value")
+    # 注意：session_id / sessionId 一律按凭据处理，即使值长得像 UUID ——
+    # 不少系统用 UUID 作会话令牌，外发给模型就是凭据泄漏。做 trace 请用
+    # trace_id / traceId（不在凭据键名单里，值不会被抹）。
     if value.lower() in _NOT_SECRET_VALUES or set(value) == {"*"}:
         return m.group(0)
     return (

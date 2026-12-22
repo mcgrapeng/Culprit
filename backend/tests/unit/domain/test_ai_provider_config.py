@@ -142,3 +142,15 @@ def test_the_extra_guard_would_catch_a_real_violation():
     # 名单恢复后 → 又开始拦。
     with pytest.raises(ValueError):
         _cfg(extra={"custom_llm_provider": "bedrock"}).validate()
+
+
+def test_custom_litellm_provider_name_allowed_but_route_injection_rejected():
+    import pytest
+    base = dict(id=None, name="corp", model="my-model", api_key="sk-test-key-12345678")  # gitleaks:allow
+    # 合法的 LiteLLM provider 名允许
+    for p in ("openai", "openrouter", "groq", "moonshot", "mistral", "vertex_ai"):
+        AIProviderConfig(provider=p, **base).validate()
+    # 带斜杠/空格/控制字符的 provider 不能拼进 litellm model 路由
+    for bad in ("openai/gpt-4o", "openai:mock", "my provider", "../evil"):
+        with pytest.raises(ValueError):
+            AIProviderConfig(provider=bad, **base).validate()

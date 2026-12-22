@@ -22,6 +22,13 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 # enough that a typo cannot ask for a 1M-token bill.
 MAX_TOKENS_CEILING = 8192
 
+# LiteLLM 路由前缀名（openai / anthropic / ollama / openrouter / groq …），
+# 只允许字母、数字、下划线、连字符且以字母开头：拼进 `f"{provider}/{model}"` 时
+# 不能带斜杠、冒号或空格改写目的地。
+import re as _re
+
+_PROVIDER_NAME_RE = _re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,39}$")
+
 
 @dataclass(frozen=True, slots=True)
 class Favorite:
@@ -66,6 +73,11 @@ class AIProviderConfig:
             raise ValueError("name required")
         if not self.provider:
             raise ValueError("provider required")
+        if not _PROVIDER_NAME_RE.match(self.provider):
+            raise ValueError(
+                "provider must be a LiteLLM provider name (letters, digits, '_' or '-', "
+                "e.g. openai, anthropic, ollama, openrouter)"
+            )
         if not self.model:
             raise ValueError("model required")
         if self.provider != "ollama" and not self.api_key:
