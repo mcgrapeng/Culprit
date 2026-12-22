@@ -375,3 +375,45 @@ def test_a_workload_request_reaches_the_prompt_as_a_workload():
     assert "MULTIPLE Pods" not in user
     assert "[pod/container]" in user
     assert "may begin with" in user
+
+
+def test_combined_log_and_context_prompt_has_single_scope_and_no_question_split_leak():
+    from app.domain.entities.ai import AIAnalysisRequest
+    from app.infrastructure.ai.providers.litellm_provider import LiteLLMAIRepository
+
+    req = AIAnalysisRequest(
+        provider_id=1,
+        pod_ref=ResourceRef(cluster="c", namespace="ns", kind="Pod", name="p"),
+        log_lines=["boom line 1"],
+        question="第一段问题\n\n第二段追问：是不是 OOM？",
+        scope="level>=error",
+        context="- Warning OOMKilled count=3",
+        context_is_user_supplied=True,
+    )
+    msgs = LiteLLMAIRepository._build_messages(req)
+    user = msgs[1]["content"]
+    assert user.count("# Scope:") == 1, user
+    # build_user_prompt 把问题放在头信息之后、## Logs 之前（不加 # Question 头）。
+    assert user.count("第一段问题\n\n第二段追问：是不是 OOM？") == 1, user
+    q_part = user[:user.index("## Logs")]
+    assert "第二段追问" in q_part
+    ev_idx = user.index("## Supplemental evidence")
+    assert "第二段追问" not in user[ev_idx:]
+
+
+def test_openai_compatible_gateway_with_slashed_model_still_routes_to_openai_provider():
+    """自定义 OpenAI 网关的模型名含 '/'（如 org/model）时，必须带 openai/ 前缀，
+
+    否则 LiteLLM 会按 model 前缀（如 deepseek/...）把请求和 API key 发往官方公网，
+    绕过已披露的 api_base。
+    """
+    from app.domain.entities.ai import AIProviderConfig
+    from app.infrastructure.ai.providers.litellm_provider import LiteLLMAIRepository
+
+    cfg = AIProviderConfig(
+        id=1, name="内网网关", provider="openai", model="deepseek/deepseek-chat",
+        api_key="sk-gateway-secret", api_base="https://gw.internal.corp/v1",  # gitleaks:allow
+    )
+    kw = LiteLLMAIRepository._build_call_kwargs(cfg, [{"role": "user", "content": "hi"}])
+    assert kw["model"].startswith("openai/"), kw["model"]
+    assert kw["api_base"] == "https://gw.internal.corp/v1"
