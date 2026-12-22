@@ -57,16 +57,21 @@ export interface ChooseClusterResult {
 
 export const authApi = {
   status: () => http.get<AuthStatus>('/auth/status').then((r) => r.data),
-  // Login can take a while when the cluster enforces MFA — `tsh` negotiates
-  // certs, etc. — so override the 30s default with 60s so the user gets a
-  // real error rather than an axios timeout.
+  // Login can take a while when the cluster enforces MFA — `tsh` fails fast at
+  // 20s when no OTP is supplied and gets a 60s budget when one is, and after
+  // that the route still enumerates the user's clusters (`tsh kube ls`, 15s).
+  // 90s covers both so a slow-but-successful sign-in does not look like an
+  // axios timeout to the reader.
   login: (username: string, fields: Record<string, string>) =>
     http.post<LoginResult>(
-      '/auth/login', { username, fields }, { timeout: 60_000 },
+      '/auth/login', { username, fields }, { timeout: 90_000 },
     ).then((r) => r.data),
+  // `POST /auth/cluster` runs `tsh kube login <name>` with a 30s backend
+  // timeout (or plugin acquire work of similar size), so it gets the same
+  // headroom as login rather than the 30s client default.
   chooseCluster: (cluster: string) =>
     http.post<ChooseClusterResult>(
-      '/auth/cluster', { cluster }, { timeout: 60_000 },
+      '/auth/cluster', { cluster }, { timeout: 90_000 },
     ).then((r) => r.data),
   kubeClusters: () =>
     http.get<string[]>('/auth/kube-clusters', { timeout: 15_000 }).then((r) => r.data),

@@ -130,11 +130,9 @@ beforeEach(() => {
  */
 async function mountWithDeniedPods() {
   const { podsApi } = await import('@/api/endpoints')
+  // 后端现在直接给一句人话：没有 permission 码、没有角色表。
   ;(podsApi.list as any).mockRejectedValue({
-    response: {
-      status: 403,
-      data: { detail: { code: 'forbidden', permission: 'pods.read', message: '没有权限：pods.read' } },
-    },
+    response: { status: 403, data: { detail: '没有权限查询 Pod' } },
   })
   const wrapper = mount(PodListView, {
     global: { stubs: { RouterLink: RouterLinkStub }, plugins: [i18n] },
@@ -147,7 +145,8 @@ describe('PodListView — 权限不足', () => {
   it('says it is a permission problem', async () => {
     const wrapper = await mountWithDeniedPods()
     expect(wrapper.text()).toContain('没有权限查看 Pod 列表')
-    expect(wrapper.text()).toContain('pods.read')
+    // 拒绝来自集群，不是 Culprit 的某个权限码。
+    expect(wrapper.text()).toContain('集群')
   })
 
   it('does not claim the cluster has zero pods', async () => {
@@ -163,8 +162,8 @@ describe('PodListView — 权限不足', () => {
     expect(retry).toBeFalsy()
   })
 
-  it('does not print the raw permission payload', async () => {
-    // 后端的 detail 在权限拒绝时是一个对象 —— 直接塞进界面会渲染出 JSON。
+  it('does not print the raw detail payload', async () => {
+    // 后端的 detail 不再是一个对象 —— 直接塞进界面会渲染出 JSON。
     const wrapper = await mountWithDeniedPods()
     expect(wrapper.text()).not.toContain('forbidden')
     expect(wrapper.text()).not.toContain('[object Object]')

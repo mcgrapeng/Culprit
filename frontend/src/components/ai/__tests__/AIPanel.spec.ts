@@ -343,7 +343,7 @@ describe('AIPanel 日志片段', () => {
     await flushPromises()
 
     // 「最近 0 行」是关于这个 Pod 的一句假事实 —— 值班的人会据此去做别的检查。
-    expect(document.body.textContent).toContain('pods.logs')
+    expect(document.body.textContent).toContain('集群拒绝了这次读取')
     expect(document.body.textContent).not.toContain('最近 0 行')
     expect(analyzeButton().disabled).toBe(true)
   })
@@ -653,7 +653,8 @@ describe('AIPanel retry', () => {
       response: { status: 403, data: { detail: { code: 'forbidden', permission: 'ai.use', message: '没有权限' } } },
     })
     expect(retryButtons().length).toBe(0)
-    expect(document.body.textContent).toContain('ai.use')
+    // 拒绝来自集群，不是 Culprit 的某个权限码。
+    expect(document.body.textContent).toContain('集群拒绝')
   })
 
   it('网络层失败说「连不上后端」，不亮浏览器引擎原文', async () => {

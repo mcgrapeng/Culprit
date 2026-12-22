@@ -16,7 +16,7 @@ export default {
     // them they do not need to log in — so do they log in or not? Where
     // does the token come from? What goes in the username field?
     //
-    // The answers are in the repository's LOGIN.md and DEPLOY.md, and
+    // The answers are in the repository's DEPLOY.md, and
     // reading a repository is not something a reader can do at this
     // moment. The interface has to answer it.
     //
@@ -69,7 +69,7 @@ export default {
     guideSshBody: 'Server: set AUTH_PROVIDER=ssh_tunnel. This only performs a standard SSH login plus local port forwarding; it does not handle interactive menus or OTP prompts.\nCluster and network: the Culprit server must reach the jump host over SSH; the jump host must allow TCP forwarding and reach the target API Server. Prepare the jump-host host/port, SSH username, private key or password, a known_hosts line, the target API Server URL and its bearer token.\nJumpServer: there is no dedicated plugin — it goes through ssh_tunnel; configure a direct SSH asset/account that allows port forwarding. If it forces interactive asset selection, MFA/OTP, approval or disables forwarding, write a custom plugin.\nSign in: fill in the form; tick the host-key skip only when no known_hosts line is available.',
     guideCustomTitle: 'Custom plugin (AUTH_PROVIDER=<plugin id>)',
     guideCustomBody: 'Server: implement AuthPlugin and register it as an entry point or in the built-in directory (see backend/examples/auth_plugin_example.py).\nSign in: the login page renders the fields the plugin declares; fields without a built-in translation fall back to the plugin\'s own label.',
-    guideFooter: 'For a new-machine deployment checklist, verification commands and troubleshooting, see LOGIN.md in the repository.',
+    guideFooter: 'For a new-machine deployment checklist, verification commands and troubleshooting, see DEPLOY.md in the repository.',
     clustersUnavailable: 'Could not list the clusters available to you.',
     clustersUnavailableHint: 'Connecting now would show the server\'s own cluster, not yours, so Culprit stopped here. This is usually temporary — try again, or sign out and back in.',
     retryClusters: 'Try again',
@@ -335,7 +335,7 @@ export default {
     // permission problem for a fact about the cluster.
     permissionTitle: 'Not allowed to view nodes',
     permissionDescription:
-      'The cluster refused this read. This does not mean the cluster has no nodes — pods are running on nodes the access control has filtered out. The limit is on the cluster side (kubeconfig credentials or Teleport role); Culprit adds no gate of its own.',
+      'The cluster refused this read. This does not mean the cluster has no nodes — pods are running on nodes that the access control has filtered out. What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate of its own.',
     permissionHint: 'Node details are still available from the pod detail page',
   },
   // Message-sentence explanations for events. lib/eventExplain.ts lists which
@@ -781,8 +781,8 @@ export default {
     title: 'Not allowed to read this data',
     titleWith: 'Not allowed to view {subject}',
     description: 'Your current identity cannot read this \u2014 it is not empty, the access control filtered it out.',
-    hint: 'Ask an admin to add {permission} to your role. Retrying will not grant permission.',
-    hintGeneric: 'Ask an admin to add the matching permission to your role. Retrying will not grant permission.',
+    hint: 'The cluster refused this read — retrying will not change its answer.',
+    hintGeneric: 'The cluster refused this read — retrying will not change its answer.',
   },
   term: {
     // The explanation hangs off the term's own chip rather than a separate
@@ -1037,7 +1037,7 @@ export default {
     // model runs (self-hosted in-cluster or an external API), so these
     // three are chosen by the current configuration.
     subject: 'the AI model settings',
-    askAdmin: 'Ask an admin to add {permission} to your role.',
+    askAdmin: 'The cluster refused this read — the limit is on its side.',
     sendsLogsTo: 'This sends the pod\u2019s log excerpt to ',
     // Cluster-level asking is gone — there is no "cluster summary"
     // disclosure left. The two that remain: log excerpts and event
