@@ -73,6 +73,39 @@ async function installLoginRequiredMocks(page: Page) {
 test.describe('Login gate (Teleport tsh)', () => {
   test('blocks the dashboard until login succeeds', async ({ page }) => {
     await installLoginRequiredMocks(page)
+    let signedIn = false
+    await page.route('**/api/v1/auth/status', (route) =>
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          configured: true,
+          provider: {
+            id: 'teleport', label: 'Teleport',
+            fields: [
+              { name: 'password', label: '密码', type: 'password', required: true },
+              { name: 'otp', label: 'MFA 一次性码（6 位 TOTP）', type: 'otp', required: false },
+            ],
+          },
+          auth_required: true,
+          client_session: signedIn,
+          session: signedIn ? { username: 'alice' } : null,
+        }),
+      }),
+    )
+    await page.route('**/api/v1/clusters', (route) =>
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify([
+          { name: 'prod-cluster', cluster: 'prod', user: 'u1', namespace: 'default', is_current: true, server: '' },
+        ]),
+      }),
+    )
+    await page.route('**/api/v1/auth/cluster', (route) =>
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ ok: true, cluster: 'prod', context: 'prod-cluster' }),
+      }),
+    )
 
     // First render — POST /auth/login will fail (wrong password).
     // Backend maps invalid_credentials → 401 with {code, message}; the store
@@ -110,15 +143,16 @@ test.describe('Login gate (Teleport tsh)', () => {
     expect(page.url()).toContain('/login')
 
     // Swap the mock to success — the backend responds with the new contract:
-    // {ok, kube_clusters, message}. Empty kube_clusters → straight to /dashboard
-    // (token-like path, no /auth/cluster step needed).
+    // {ok, kube_clusters, message}. One cluster selects it and lands on the
+    // originally requested page; zero clusters is the explicit empty state.
     await page.unroute('**/api/v1/auth/login')
-    await page.route('**/api/v1/auth/login', (route) =>
-      route.fulfill({
+    await page.route('**/api/v1/auth/login', (route) => {
+      signedIn = true
+      return route.fulfill({
         status: 200, contentType: 'application/json',
-        body: JSON.stringify({ ok: true, kube_clusters: [], message: 'ok' }),
-      }),
-    )
+        body: JSON.stringify({ ok: true, kube_clusters: ['prod-cluster'], message: 'ok' }),
+      })
+    })
     // Re-fill and submit (since the previous attempt left error visible).
     await page.getByLabel('密码').fill('correct')
     await loginBtn.click()
