@@ -101,7 +101,6 @@ async function installOpenModeMocks(page: Page) {
       body: JSON.stringify({
         configured: false, provider: null,
         auth_required: false, client_session: false, session: null,
-        permissions: [],
       }),
     }),
   )
@@ -185,7 +184,6 @@ test.describe('登出之后再登录，集群信息还在', () => {
           auth_required: true,
           client_session: signedIn,
           session: signedIn ? { username: who } : null,
-          permissions: [],
         }),
       }),
     )
