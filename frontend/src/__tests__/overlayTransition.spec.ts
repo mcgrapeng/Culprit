@@ -122,9 +122,15 @@ describe('浮层动画走 transition，不走 keyframes', () => {
 
   it('遮罩只过渡 opacity，不过渡 transform', () => {
     // 全屏遮罩缩放 = 整页缩放。
-    expect(css).toMatch(
-      /\[data-state='open'\]\.overlay-scrim-enter,[\s\S]{0,200}?transition-property:\s*opacity;/,
+    // 遮罩的 transition-property 里不能有 transform。
+    const m = css.match(
+      /\.overlay-scrim-enter,[\s\S]{0,120}?\.overlay-scrim-exit\s*\{([^}]*)\}/,
     )
+    expect(m, '遮罩没有自己的 transition-property 声明').toBeTruthy()
+    expect(m![1], '遮罩应当只过渡 opacity（display 是离散的那一档）').toMatch(
+      /transition-property:\s*opacity,\s*display;/,
+    )
+    expect(m![1], '遮罩不过渡 transform').not.toMatch(/transform/)
   })
 
   it.each(OVERLAY_BASES)('%s 的 transition 在 main.css 里声明', (file) => {
@@ -165,15 +171,22 @@ describe('浮层动画走 transition，不走 keyframes', () => {
     expect(css).toMatch(/transition-behavior:\s*allow-discrete/)
   })
 
-  it('四个基座都保持挂载（unmountOnHide: false）', () => {
-    // `@starting-style` 只在元素**第一次渲染**时生效，所以浮层必须保持挂载。
-    // 少一个，那个基座就是硬切。
+  it('浮层保持默认的卸载语义（不设 unmountOnHide）', () => {
+    // 不设 `unmountOnHide` —— reka 的默认值是 `true`（关闭即卸载）。
+    //
+    // 设成 `false` 的代价实测过：关闭后的浮层**常驻 DOM**（`data-state=closed`），
+    // 于是「关掉之后它还不在」这类断言全部失效 —— AIPanelDock 的「别的浮层
+    // 照旧能点外面关掉」就是这么挂的。reka 的 Presence 在这种模式下走
+    // v-show，而 v-show 在 `force-mount: true` 下不切换 display。
+    //
+    // 元素每次打开都是**全新挂载** —— 而 `@starting-style` 恰恰在元素首次
+    // 渲染时触发，所以默认的卸载语义与进场起点正好是配套的。
     for (const file of [
       'src/components/ui/dialog/Dialog.vue',
       'src/components/ui/popover/Popover.vue',
       'src/components/ui/sheet/Sheet.vue',
     ]) {
-      expect(codeOnly(read(file)), `${file} 没有设 unmountOnHide: false`).toContain(
+      expect(codeOnly(read(file)), `${file} 不应设 unmountOnHide`).not.toContain(
         'unmountOnHide: false',
       )
     }

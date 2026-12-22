@@ -153,6 +153,7 @@ beforeEach(() => {
 afterEach(() => {
   mounted?.unmount()
   mounted = null
+
 })
 
 describe('AggregatedLogsView', () => {
