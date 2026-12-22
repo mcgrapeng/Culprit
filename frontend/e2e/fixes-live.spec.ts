@@ -265,7 +265,6 @@ test.describe('修复项回归（真实集群）', () => {
           auth_required: true,
           client_session: false,
           session: null,
-          permissions: [],
         }),
       }),
     )

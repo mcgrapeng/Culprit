@@ -14,7 +14,7 @@ export default {
     // 一个刚拿到 Culprit 的人看到的是：有个登录页，我被判为“不需要登录”，
     // 那我到底是该登录还是不该登录？令牌从哪来？用户名填什么？
     //
-    // 这些问题的答案**不在这一页**，而在仓库的 LOGIN.md 与 DEPLOY.md 里 ——
+    // 这些问题的答案**不在这一页**，而在仓库的 DEPLOY.md 里 ——
     // 而读代码仓库不是读者此刻能做的事。界面必须自己回答。
     //
     // 分两层：
@@ -83,7 +83,7 @@ export default {
     guideSshBody: '部署：设置 AUTH_PROVIDER=ssh_tunnel。只做标准 SSH 登录 + 本地端口转发，不处理交互式菜单或 OTP。\n集群与网络：Culprit 服务器能 SSH 到跳板机，跳板机允许 TCP 转发且能访问目标 API Server；准备跳板机地址/端口、SSH 用户名、私钥或密码、known_hosts 指纹、目标 API Server 地址与 Bearer Token。\nJumpServer：没有独立插件，归在这里；需配置可直连的 SSH 资产/账号并允许端口转发。若强制交互选资产、MFA/OTP、审批或禁用转发，需自定义插件。\n登录：按表单填写；拿不到 known_hosts 行时才勾选跳过主机密钥校验。',
     guideCustomTitle: '自定义插件（AUTH_PROVIDER=<插件 id>）',
     guideCustomBody: '部署：实现 AuthPlugin 并以 entry point 或内置目录注册（示例见 backend/examples/auth_plugin_example.py）。\n登录：登录页按插件声明的字段渲染，没有内置翻译的字段会回退到插件提供的 label。',
-    guideFooter: '新机器部署清单、验证命令与排查对照见仓库 LOGIN.md。',
+    guideFooter: '新机器部署清单、验证命令与排查对照见仓库 DEPLOY.md。',
     clustersUnavailable: '无法列出你可访问的集群。',
     clustersUnavailableHint: '此时继续会看到服务端自己的集群，而不是你的，所以 Culprit 停在了这一步。这通常是临时故障 —— 可以重试，或退出后重新登录。',
     retryClusters: '重试',
@@ -363,7 +363,7 @@ export default {
     // 否则读者会把权限问题当成事实。
     permissionTitle: '没有权限查看节点',
     permissionDescription:
-      '集群拒绝了这次读取。这不是「集群没有节点」—— 集群里的 Pod 正在某些节点上运行，但节点资源被访问控制裁掉了。这是集群侧（kubeconfig 凭证或 Teleport 角色）的限制，Culprit 这边没有额外门禁。',
+      '集群拒绝了这次读取。这不是「集群没有节点」—— 集群里的 Pod 正在某些节点上运行，但节点资源被访问控制裁掉了。能不能读由集群的 kubeconfig 凭证或 Teleport 角色决定，Culprit 这边不设门禁。',
     permissionHint: '节点信息仍可从 Pod 详情页查看',
   },
   // 事件正文的句式解释。lib/eventExplain.ts 只列收录了哪些句式，文案在
@@ -818,8 +818,8 @@ export default {
     title: '没有权限查看这份数据',
     titleWith: '没有权限查看 {subject}',
     description: '当前身份无权读取这份数据 —— 它不是空的，是访问控制把它裁掉了。',
-    hint: '请让管理员给你的角色加上 {permission} 权限。重试不会授予权限。',
-    hintGeneric: '请让管理员给你的角色补上对应的权限。重试不会授予权限。',
+    hint: '这次读取被集群拒绝了 —— 重试不会改变集群的决定。',
+    hintGeneric: '这次读取被集群拒绝了 —— 重试不会改变集群的决定。',
   },
   term: {
     // 术语解释的入口在「那个词的芯片」上，而不是另加一个图标：
@@ -1072,7 +1072,7 @@ export default {
     // 数据流向告知。模型部署位置没有硬约束（内网自托管或外部 SaaS 都可能），
     // 所以这三句必须按当前配置选，不能写死。
     subject: 'AI 模型配置',
-    askAdmin: '请让管理员给你的角色加上 {permission} 权限。',
+    askAdmin: '集群拒绝了这次读取 —— 这是集群侧的限制。',
     sendsLogsTo: '这会把 Pod 的日志片段发给',
     // 集群级提问已下线 —— 不再有「集群概况」这一档披露。
     // 剩下的两档：日志片段 / 事件原文（外加节点事实，第 3 片）。

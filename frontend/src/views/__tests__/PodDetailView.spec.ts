@@ -228,7 +228,7 @@ describe('PodDetailView', () => {
     ).toBe(true)
   })
 
-  // 权限拒绝时后端的 detail 是一个对象（{code, permission, message}）。
+  // 拒绝时后端只发一句人话（detail 是纯字符串）。
   // 直接把它塞进 toast，读者看到的是原始 JSON —— 这个文件里其他所有错误
   // 路径都走 readApiError，只有收藏这一处漏了。
   it('says the backend sentence, not raw JSON, when a permission denial rejects the add', async () => {
@@ -237,7 +237,7 @@ describe('PodDetailView', () => {
       isAxiosError: true,
       response: {
         status: 403,
-        data: { detail: { code: 'forbidden', permission: 'pods.logs', message: '需要 pods.logs 权限' } },
+        data: { detail: '无权访问该 Pod' },
       },
     })
 
@@ -250,7 +250,7 @@ describe('PodDetailView', () => {
     await flushPromises()
 
     const message = (toast.error as any).mock.calls.at(-1)?.[0] as string
-    expect(message).toBe('需要 pods.logs 权限')
+    expect(message).toBe('无权访问该 Pod')
     expect(message).not.toContain('{')
   })
 
