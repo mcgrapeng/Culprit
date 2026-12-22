@@ -143,11 +143,20 @@ class SshTunnelPlugin:
             insecure_host_key=_checked(fields.get("insecure_host_key", "")),
             dest_host=dest.hostname or "", dest_port=dest.port or 443,
         )
-        _TUNNELS[str(session_dir)] = _Tunnel(
+        tunnel = _Tunnel(
             conn, forward, target=target, token=token,
             insecure_tls=_checked(fields.get("insecure_tls", "")),
         )
-        _register_hook()
+        try:
+            _register_hook()
+        except Exception:
+            # 钩子没挂上就不能把隧道存进表里——否则会话结束时没人关它。
+            tunnel.close()
+            raise
+        # 同一个 session_dir 若已有旧隧道（如直接调用插件层重登），先关旧的再覆盖，
+        # 避免旧 SSH 连接与本地端口变成无人认领的孤儿。
+        _close_tunnel(session_dir)
+        _TUNNELS[str(session_dir)] = tunnel
         return Identity(username=username, extra={"bastion": f"{user}@{host}", "target": target})
 
     async def list_clusters(self, identity: Identity, session_dir: Path) -> list[str]:

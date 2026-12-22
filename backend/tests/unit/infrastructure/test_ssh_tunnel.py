@@ -240,3 +240,33 @@ async def test_session_eviction_closes_the_tunnel(fake_ssh, tmp_path: Path):
     st._TUNNELS[str(s.dir)] = st._TUNNELS.pop(str(tmp_path))
     auth_session.revoke_session(s.token)
     assert conn.closed and conn.forward.closed
+
+
+async def test_relogin_on_same_session_dir_closes_previous_tunnel(fake_ssh, tmp_path: Path):
+    """同一 session_dir 重复 login 不得把旧隧道静默覆盖成孤儿。"""
+    plugin = st.SshTunnelPlugin()
+    await plugin.login("alice", GOOD, tmp_path)
+    first = fake_ssh.conns[0]
+
+    await plugin.login("alice", {**GOOD, "target_server": "https://10.0.0.6:6443"}, tmp_path)
+    second = fake_ssh.conns[1]
+
+    assert first.closed and first.forward.closed, "旧转发端口仍在监听"
+    assert not second.closed
+    kc = await plugin.acquire(st.Identity("alice"), "c", tmp_path)
+    assert f"127.0.0.1:{second.forward.get_port()}" in kc.yaml.decode()
+    assert "10.0.0.6" in kc.yaml.decode()
+
+
+async def test_hook_registered_before_tunnel_is_published(fake_ssh, tmp_path: Path, monkeypatch):
+    """若登记清理钩子失败，已打开的 SSH 连接必须立即关闭，不能泄漏。"""
+    monkeypatch.setattr(st, "_HOOK_REGISTERED", False)
+
+    def boom():
+        raise RuntimeError("session store unavailable")
+
+    monkeypatch.setattr(st, "_register_hook", boom)
+    with pytest.raises(RuntimeError):
+        await st.SshTunnelPlugin().login("alice", GOOD, tmp_path)
+    assert fake_ssh.conns[0].closed and fake_ssh.conns[0].forward.closed
+    assert str(tmp_path) not in st._TUNNELS

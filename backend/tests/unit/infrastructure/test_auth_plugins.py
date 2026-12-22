@@ -178,6 +178,35 @@ def test_entry_point_load_failure_is_only_a_warning(monkeypatch):
         pmod._reset_entry_point_cache()
 
 
+def test_all_entry_point_loads_failing_are_not_cached(monkeypatch):
+    """全部第三方包 load 失败 = 发现未成功，不缓存空结果，修好后可热恢复。"""
+    import importlib.metadata as md
+
+    from app.infrastructure.auth import plugins as pmod
+
+    state = {"ok": False}
+
+    class Recovered:
+        id = "recovered"
+        label = "recovered"
+
+    def load():
+        if not state["ok"]:
+            raise RuntimeError("still broken")
+        return Recovered
+
+    eps = [type("EP", (), {"name": "recovered", "load": staticmethod(load)})()]
+    monkeypatch.setattr(md, "entry_points", lambda *a, **k: eps)
+    pmod._reset_entry_point_cache()
+    try:
+        with pytest.raises(ValueError):
+            create_plugin("recovered")
+        state["ok"] = True
+        assert create_plugin("recovered").id == "recovered"
+    finally:
+        pmod._reset_entry_point_cache()
+
+
 def test_builtin_wins_over_same_named_third_party(monkeypatch):
     """内置是产品契约：同名第三方不能悄悄顶掉它。"""
     import types
