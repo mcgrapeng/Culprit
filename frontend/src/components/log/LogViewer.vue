@@ -464,10 +464,14 @@ interface DecoratedLine {
 }
 
 // ponytail: stable identity per LogLineOut object. Index-based group keys
-// broke under prepend (SSE flush shifts every index) — virtual-scroll +
-// v-memo then patched stale DOM refs and crashed with insertBefore(null).
-// Ids survive prepends; distinct-but-identical payloads (history + SSE
-// replay) also get distinct ids, so keys never collide.
+// broke under prepend (SSE flush shifts every index). Ids survive prepends;
+// distinct-but-identical payloads (history + SSE replay) also get distinct
+// ids, so keys never collide.
+//
+// Do NOT add `v-memo` back to the row elements: the virtual window unmounts
+// rows while their cached vnodes still hold detached DOM anchors, and the
+// next hit/error jump patches a comment node whose container is null
+// (`insertBefore(null)`). The virtual window already bounds rendered rows.
 const lineIdCache = new WeakMap<LogLineOut, string>()
 let lineIdSeq = 0
 function lineId(line: LogLineOut): string {
@@ -4177,7 +4181,6 @@ const helpRows = computed(() => [
                 focusing && group.key !== focusKey && 'opacity-50',
               )"
               @click="onRowClick($event, group)"
-              v-memo="[group.lines[0].raw.content, group.lines[0].raw.severity, jsonExpanded.has(`${group.key}`), group.lines[0].traceId, truncatedExpanded.has(group.lines[0].raw.content), wrapMode, locale, appliedSearch, caseSensitive, regexMode, arrivalFlashClass(group), livePulse, focusKey, focusing, citedKey, isSelected(group)]"
             >
               <!-- 「下一个」光标：常驻在当前视图第一个 ERROR 上。 -->
               <span v-if="group.key === focusKey" class="next-cursor" aria-hidden="true" />
@@ -4335,7 +4338,6 @@ const helpRows = computed(() => [
                 isSelected(group) && 'sel-row',
                 focusing && group.key !== focusKey && 'opacity-50',
               )"
-              v-memo="[group.lines.length, group.expanded, group.lines[0].raw.content, group.lines[0].traceId, wrapMode, locale, appliedSearch, caseSensitive, regexMode, arrivalFlashClass(group), livePulse, focusKey, focusing, citedKey, isSelected(group)]"
               role="button"
               tabindex="0"
               :aria-expanded="group.expanded"
@@ -4484,7 +4486,6 @@ const helpRows = computed(() => [
                 <template v-for="(line, li) in group.lines.slice(1)" :key="`${group.key}:${li}`">
                   <div
                     class="grid grid-cols-[5.5rem_1fr] sm:grid-cols-[5.5rem_4.5rem_1fr] gap-x-3 items-baseline pl-7 pr-3 leading-[1.375rem] min-h-[1.375rem] border-l-[3px] border-l-foreground/20 text-foreground relative severity-row"
-                    v-memo="[line.raw.content, line.raw.severity, line.traceId, truncatedExpanded.has(line.raw.content), wrapMode, locale, appliedSearch, caseSensitive, regexMode]"
                   >
                   <button
                     v-if="line.traceId"
