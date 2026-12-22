@@ -158,12 +158,16 @@ export const useAuthStore = defineStore('auth', () => {
   /** Step 1: plugin.login → create_session + cookie. Returns LoginResult so
    *  the caller can decide what to do next (auto-connect, show cluster
    *  dropdown, redirect). */
-  async function login(username: string, fields: Record<string, string>): Promise<LoginResult | null> {
+  async function login(
+    username: string, fields: Record<string, string>, provider?: string | null,
+  ): Promise<LoginResult | null> {
     busy.value = true
     error.value = null
     clustersError.value = null
     try {
-      const r = await authApi.login(username, fields)
+      const r = provider
+        ? await authApi.login(username, fields, provider)
+        : await authApi.login(username, fields)
       if (r.ok) {
         pendingClusters.value = r.kube_clusters ?? []
         clustersError.value = r.clusters_error ?? null

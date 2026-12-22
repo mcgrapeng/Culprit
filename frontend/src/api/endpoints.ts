@@ -32,6 +32,8 @@ export interface AuthSessionInfo {
 export interface AuthStatus {
   configured: boolean
   provider: ProviderInfo | null
+  /** 这台部署提供的全部登录方式：登录页先让读者选一种，再给表单。 */
+  providers?: ProviderInfo[]
   auth_required: boolean
   client_session: boolean
   session: AuthSessionInfo | null
@@ -62,9 +64,11 @@ export const authApi = {
   // that the route still enumerates the user's clusters (`tsh kube ls`, 15s).
   // 90s covers both so a slow-but-successful sign-in does not look like an
   // axios timeout to the reader.
-  login: (username: string, fields: Record<string, string>) =>
+  login: (username: string, fields: Record<string, string>, provider?: string | null) =>
     http.post<LoginResult>(
-      '/auth/login', { username, fields }, { timeout: 90_000 },
+      '/auth/login',
+      provider ? { username, fields, provider } : { username, fields },
+      { timeout: 90_000 },
     ).then((r) => r.data),
   // `POST /auth/cluster` runs `tsh kube login <name>` with a 30s backend
   // timeout (or plugin acquire work of similar size), so it gets the same
