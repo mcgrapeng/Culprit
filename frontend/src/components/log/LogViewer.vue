@@ -24,6 +24,7 @@ import { collectJsonFieldValues, fieldValueToString, buildJsonSummary, SUMMARY_S
 import { buildTraceIdMap } from '@/lib/logTrace'
 import { orderSelection, selectRange, toggleLines } from '@/lib/logSelection'
 import { summarizeTraces, traceIdColor } from '@/lib/traceList'
+import { TIME_RANGES, timeRangeLabelKey } from '@/lib/timeRanges'
 import TraceList from '@/components/log/TraceList.vue'
 import { useLogSeverityCounts, SEVERITY_FILTER_CHIPS, cumulativeSeverityCounts } from '@/composables/useLogSeverityCounts'
 import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
@@ -2049,18 +2050,12 @@ function jumpToHit(dir: 1 | -1): void {
 // 它决定屏幕上是哪一段证据 —— 换窗口就是重新回填（usePodLogs 盯 since
 // 重拉），不是把旧行再筛一遍。「三小时前那次 OOMKilled」不再只靠 5000 行
 // 窗口碰运气。
-const TIME_RANGES = [
-  { value: null, labelKey: 'log.timeRangeAll' },
-  { value: '5m', labelKey: 'log.timeRange5m' },
-  { value: '15m', labelKey: 'log.timeRange15m' },
-  { value: '1h', labelKey: 'log.timeRange1h' },
-  { value: '6h', labelKey: 'log.timeRange6h' },
-  { value: '24h', labelKey: 'log.timeRange24h' },
-] as const
+//
+// 档位清单在 `@/lib/timeRanges`（聚合日志页用同一份）。
 const timeOpen = ref(false)
 const timeRangeLabel = computed(() => {
-  const hit = TIME_RANGES.find((r) => r.value === (props.since ?? null))
-  return hit ? t(hit.labelKey) : props.since
+  const key = timeRangeLabelKey(props.since ?? null)
+  return key ? t(key) : props.since
 })
 function setTimeRange(v: string | null): void {
   timeOpen.value = false

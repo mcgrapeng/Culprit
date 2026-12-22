@@ -12,7 +12,7 @@ import { buildAggregatedScope, type AggregatedScopeInput } from '../aggregatedLo
 
 const clean: AggregatedScopeInput = {
   search: '', minSeverity: 0, unknownOnly: false, caseSensitive: false,
-  regexMode: false, pod: null, container: null,
+  regexMode: false, pod: null, container: null, since: null,
   shown: 10, total: 10, truncated: false,
   unreadable: 0, skipped: 0, podsRead: 2, podsTotal: 2,
 }
@@ -112,5 +112,22 @@ describe('buildAggregatedScope', () => {
     expect(s).toContain('filtered=1/9')
     expect(s).toContain('pod=web-1-with-a-long-name')
     expect(s).toContain('container=application-container')
+  })
+
+  it('时间窗写进范围，并且排在 pod= 之前（截尾先丢搜索词，不是窗口）', () => {
+    expect(buildAggregatedScope({ ...clean, since: '5m', pod: 'web-1' }))
+      .toBe('filtered=10/10 since=5m pod=web-1')
+    // 窗口就是「有多少日志回来了」（服务端每个 Pod 各自切的）—— 与缺读同一层。
+    const s = buildAggregatedScope({
+      ...clean, shown: 1, total: 9, truncated: true, since: '15m',
+      pod: 'web-1', container: 'app', search: '"'.repeat(300),
+    })
+    expect(s.length).toBeLessThanOrEqual(500)
+    expect(s).toContain('since=15m')
+    expect(s.indexOf('since=15m')).toBeLessThan(s.indexOf('pod='))
+  })
+
+  it('不限时间窗时不写 since=（没切窗口就不是一个范围事实）', () => {
+    expect(buildAggregatedScope(clean)).not.toContain('since=')
   })
 })
