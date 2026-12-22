@@ -128,6 +128,46 @@ function pressedInGroup(w: VueWrapper, groupLabel: string) {
   return w.find(`[aria-label="${groupLabel}"]`).findAll('button[aria-pressed="true"]')
 }
 
+/** 最后一次调 aggregate 的参数（断言发出去的那个 `since`）。 */
+function lastAggregateParams(): { since?: string | null } {
+  return aggregate.mock.calls.at(-1)![0] as { since?: string | null }
+}
+
+/** 时间窗触发器（筛选栏里那枚带时钟图标的按钮）。 */
+function windowTrigger(w: VueWrapper) {
+  const b = w.findAll('button').find((x) => x.attributes('aria-label') === '时间范围')
+  if (!b) throw new Error('没有时间窗按钮')
+  return b
+}
+
+/** 打开时间窗 Popover 并返回它的菜单（传送到 body，role=dialog）。 */
+async function openWindowMenu(w: VueWrapper) {
+  await windowTrigger(w).trigger('click')
+  await w.vm.$nextTick()
+  /*
+   * reka-ui 2.12 把 PopoverContent 的 Modal / NonModal 拆成了
+   * `defineAsyncComponent`，弹层内容要先解析完异步组件才会挂到 body 上。
+   * 这次 flushPromises 等的是**测试环境**的模块解析，不是产品的时序。
+   *
+   * 与 LogViewer.spec.ts / LogViewerMenuClose.spec.ts 里那两次 flush 同一原因。
+   */
+  await flushPromises()
+  await w.vm.$nextTick()
+  const dialog = Array.from(document.body.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)
+  if (!dialog) throw new Error('时间窗菜单没打开')
+  return dialog
+}
+
+/** 点一档窗口。 */
+async function pickWindow(w: VueWrapper, label: string) {
+  const dialog = await openWindowMenu(w)
+  const opt = Array.from(dialog.querySelectorAll('button'))
+    .find((b) => (b.textContent ?? '').trim() === label)
+  if (!opt) throw new Error(`时间窗菜单里没有「${label}」`)
+  opt.click()
+  await flushPromises()
+}
+
 async function mountView() {
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -153,7 +193,9 @@ beforeEach(() => {
 afterEach(() => {
   mounted?.unmount()
   mounted = null
-
+  // 时间窗 Popover 的内容被传送到 body —— 不清的话上一例的菜单按钮会留给
+  // 下一例。
+  document.body.innerHTML = ''
 })
 
 describe('AggregatedLogsView', () => {
@@ -246,6 +288,141 @@ describe('AggregatedLogsView', () => {
     const refresh = w.findAll('button').find(b => (b.attributes('aria-label') ?? '').includes('刷新'))
     expect(refresh, '找不到刷新按钮').toBeTruthy()
     expect(refresh!.attributes('aria-busy'), '按钮还停在加载态').toBeUndefined()
+  })
+})
+
+describe('AggregatedLogsView · 时间窗', () => {
+  it('默认不带 since（不限），选了窗口之后带上那个 token', async () => {
+    const w = await mountView()
+    expect(lastAggregateParams().since, '默认窗口不该限制服务端读多少').toBeUndefined()
+
+    await pickWindow(w, '最近 5 分钟')
+    expect(lastAggregateParams().since).toBe('5m')
+  })
+
+  it('窗口进缓存键 —— 两个窗口各自一份快照，不会互相水合', async () => {
+    const w = await mountView()
+    await pickWindow(w, '最近 5 分钟')
+    // 15 秒 TTL 内切回「不限」：两个窗口是两份证据，第二次不能算命中同一个槽。
+    await pickWindow(w, '不限')
+
+    expect(aggregate).toHaveBeenCalledTimes(3)
+    const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+    expect(keys).toContain('cached:agglogs:demo-cluster:default:Deployment:web:all')
+    expect(keys).toContain('cached:agglogs:demo-cluster:default:Deployment:web:5m')
+  })
+
+  it('换窗口时旧窗口的行不留在新窗口的副标题下', async () => {
+    let resolve5m: (v: unknown) => void = () => {}
+    aggregate.mockImplementation((params: { since?: string }) => {
+      if (params.since === '5m') return new Promise((r) => { resolve5m = r })
+      return Promise.resolve(payload([line({ content: 'all-time-line', pod: 'web-1' })]))
+    })
+    const w = await mountView()
+    expect(w.text()).toContain('all-time-line')
+
+    await pickWindow(w, '最近 5 分钟')
+    // 新窗口的请求还在飞：旧窗口的行不能顶着新窗口的副标题留在屏幕上。
+    expect(w.text()).not.toContain('all-time-line')
+    expect(w.text()).toContain('正在读取聚合日志')
+
+    resolve5m(payload([line({ content: 'five-min-line', pod: 'web-1' })]))
+    await flushPromises()
+    expect(w.text()).toContain('five-min-line')
+    expect(w.text()).toContain('时间窗 最近 5 分钟')
+  })
+
+  it('切了窗口且 0 行：说窗内没有，不说「这个工作负载没有日志」，并给看全部时间的出口', async () => {
+    aggregate.mockImplementation((params: { since?: string }) => {
+      if (params.since === '5m') return Promise.resolve(payload([]))
+      return Promise.resolve(payload([line({ content: 'older-line', pod: 'web-1' })]))
+    })
+    const w = await mountView()
+    await pickWindow(w, '最近 5 分钟')
+
+    expect(w.find('h2').text()).toBe('这段时间窗内没有读到日志')
+    // 「这个工作负载没有日志」是一句关于工作负载的断言 —— 窗外可能就有。
+    expect(w.text()).not.toContain('这个工作负载的 Pod 没有可读的日志行')
+    expect(w.text()).toContain('最近 5 分钟')
+
+    const seeAll = w.findAll('button').find((b) => b.text().includes('看全部时间'))
+    expect(seeAll, '需要一个回到全部时间的出口').toBeTruthy()
+    await seeAll!.trigger('click')
+    await flushPromises()
+
+    expect(lastAggregateParams().since).toBeUndefined()
+    expect(w.text()).toContain('older-line')
+  })
+
+  it('窗口下所有 Pod 都读不到：空态不说「窗内没有日志」—— 读不到不是没行', async () => {
+    aggregate.mockImplementation((params: { since?: string }) => {
+      if (params.since === '5m') {
+        return Promise.resolve(payload([], {
+          pods_total: 2, pods_read: 0, unreadable_pods: ['web-1', 'web-2'],
+        }))
+      }
+      return Promise.resolve(payload([line({ content: 'older-line', pod: 'web-1' })]))
+    })
+    const w = await mountView()
+    await pickWindow(w, '最近 5 分钟')
+
+    // 「窗内没有日志」是一个代码此刻不能保证的断言（这些 Pod 根本没读到）。
+    expect(w.find('h2').text()).toBe('这段时间窗内没有读到日志')
+    expect(w.find('h2').text()).not.toContain('没有日志')
+    // 上面那条「读不到」的名单照样在，让读者能据此行动。
+    expect(w.text()).toContain('2 个 Pod 的日志读不到')
+  })
+
+  it('窗口按钮显示当前档名；菜单里当前那一档是 aria-pressed', async () => {
+    const w = await mountView()
+    expect(windowTrigger(w).text()).toContain('不限')
+
+    const dialog = await openWindowMenu(w)
+    const pressed = dialog.querySelectorAll('button[aria-pressed="true"]')
+    expect(pressed).toHaveLength(1)
+    expect(pressed[0].textContent).toContain('不限')
+
+    const opt1h = Array.from(dialog.querySelectorAll('button'))
+      .find((b) => (b.textContent ?? '').trim() === '最近 1 小时')!
+    opt1h.click()
+    await flushPromises()
+    expect(windowTrigger(w).text()).toContain('最近 1 小时')
+  })
+
+  it('窗口进 AI 的范围声明，并且面板开着时换窗口会刷新证据', async () => {
+    aggregate.mockResolvedValue(payload([line({ content: 'fresh-line', pod: 'web-1' })]))
+    const w = await mountView()
+    const ai = useAiStore()
+    await aiButton(w).trigger('click')
+    expect(ai.pod?.scope).toBe('filtered=1/1')
+
+    await pickWindow(w, '最近 5 分钟')
+    // 面板开着时换窗口 = 换了一份证据：片段与范围都得跟着。
+    expect(ai.pod?.logContent).toContain('fresh-line')
+    expect(ai.pod?.scope).toContain('since=5m')
+  })
+
+  it('换窗口的请求在飞：面板保留上一份证据，不写出 filtered=0/0 这样的假话', async () => {
+    let resolve5m: (v: unknown) => void = () => {}
+    aggregate.mockImplementation((params: { since?: string }) => {
+      if (params.since === '5m') return new Promise((r) => { resolve5m = r })
+      return Promise.resolve(payload([line({ content: 'all-time-line', pod: 'web-1' })]))
+    })
+    const w = await mountView()
+    const ai = useAiStore()
+    await aiButton(w).trigger('click')
+    expect(ai.pod?.scope).toBe('filtered=1/1')
+
+    await pickWindow(w, '最近 5 分钟')
+    // 轴还没回来：这时说「filtered=0/0 · since=5m」是把「没读到」说成「没行」。
+    expect(ai.pod?.logContent).toContain('all-time-line')
+    expect(ai.pod?.scope).toBe('filtered=1/1')
+
+    resolve5m(payload([]))
+    await flushPromises()
+    // 窗口内真的没有：现在 0/0 才是实话（副标题也同时在说这段时间窗）。
+    expect(ai.pod?.logContent).toBe('')
+    expect(ai.pod?.scope).toBe('filtered=0/0 since=5m')
   })
 })
 
@@ -1081,7 +1258,6 @@ describe('AggregatedLogsView · AI 入口（第二轮）', () => {
     expect(JSON.parse(sessionStorage.getItem(key) ?? '{}').search,
       '引用跳转之后筛选的持久化停了').toBe('err-1')
   })
-
 
   it('高亮跟着那一行（内容），不跟着下标 —— 2.6 秒内改筛选不指错行', async () => {
     aggregate.mockResolvedValue(payload([

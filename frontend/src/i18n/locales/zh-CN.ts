@@ -534,6 +534,9 @@ export default {
     subtitleUnreadable: '{n} 个读不到',
     subtitleSkipped: '{n} 个被跳过',
     subtitleTruncated: '只显示最近 {shown} 行',
+    // 「不限」时不出现：没切窗口就不需说一句「时间窗：不限」（与副标题的
+    // 纪律一致：不占着说一件没发生的事）。
+    subtitleWindow: '时间窗 {window}',
     subtitleDenied: '日志不可读',
     back: '回工作负载',
     refresh: '刷新',
@@ -549,6 +552,11 @@ export default {
     aiAnalyzeEmpty: '当前筛选没有留下可分析的行',
     emptyTitle: '没有日志',
     emptyDescription: '这个工作负载的 Pod 没有可读的日志行。',
+    // 切了时间窗之后就不能说「这个工作负载没有日志」—— 窗外可能有。
+    // 这两条是一句关于**窗内**的断言，并给一个看全部时间的出口。
+    emptyWindowTitle: '这段时间窗内没有读到日志',
+    emptyWindowDescription: '这个工作负载的 Pod 在{window}没有读到日志行 —— 窗外可能有，不代表没有日志。',
+    emptyWindowAction: '看全部时间',
     // 筛选无匹配 ≠ 这个工作负载没有日志。后者是关于工作负载的一句断言，前者
     // 只关于读者刚敲的条件 —— 用词不能共用。
     noMatchTitle: '没有符合当前筛选的日志行',

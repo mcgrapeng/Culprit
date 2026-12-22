@@ -191,6 +191,10 @@ export const logsApi = {
    *
    * 权限与单 Pod 日志相同（pods.logs）。`tail_lines` 是**每个 Pod** 的，
    * 与 `kubectl logs --all-containers --tail=N` 一个口径。
+   *
+   * `since` 也是每个 Pod 一份（短格式 5m / 1h 或 ISO，后端 max_length 64），
+   * 与 `tail_lines` 叠加：先切窗口，再取窗内最后 N 行。解析不了的 `since`
+   * 是 400，而且发生在读任何 Pod 之前 —— 它不会变成 `unreadable_pods`。
    */
   aggregate: (params: {
     cluster?: string | null
@@ -198,6 +202,7 @@ export const logsApi = {
     name: string
     kind?: string
     container?: string | null
+    since?: string | null
     tailLines?: number
   }) =>
     http.get<AggregatedLogsOut>('/logs/aggregate', {
@@ -207,6 +212,7 @@ export const logsApi = {
         name: params.name,
         kind: params.kind || 'Deployment',
         container: params.container || undefined,
+        since: params.since || undefined,
         tail_lines: params.tailLines || undefined,
       },
     }).then((r) => r.data),
