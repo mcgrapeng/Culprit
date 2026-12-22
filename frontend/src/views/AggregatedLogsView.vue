@@ -20,6 +20,7 @@ import { useStaleNotice } from '@/composables/useStaleNotice'
 import { useAggregatedLogFilter } from '@/composables/useAggregatedLogFilter'
 import { useAiStore } from '@/stores/ai'
 import { buildAggregatedScope } from '@/lib/aggregatedLogScope'
+import { timeRangeLabelKey } from '@/lib/timeRanges'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { formatNumber } from '@/lib/utils'
 import dayjs from '@/utils/dayjs'
@@ -59,6 +60,16 @@ const kind = computed(() => String(route.query.kind || 'Deployment'))
 const name = computed(() => String(route.query.name || ''))
 const namespace = computed(() => String(route.query.namespace || cluster.activeNamespace || ''))
 
+/**
+ * 回填的时间窗（`null` = 不限）。
+ *
+ * **故意不进持久化的筛选状态**（同 PodDetailView 的 logSince）：它与筛选是
+ * 两回事 —— 窗口是**证据的边界**（服务端每个 Pod 各自切过的哪一段日志
+ * 回来了），而持久化的筛选是「这条轴上的哪些行要显示」。窗口跟着读者走，
+ * 下次进页不小心带着一个 5 分钟窗口去看「没有日志」，就是一句假事实。
+ */
+const since = ref<string | null>(null)
+
 const fetchHandle = useCachedFetch<AggregatedLogsOut | null>({
   key: '',
   fetcher: () => logsApi.aggregate({
@@ -66,6 +77,8 @@ const fetchHandle = useCachedFetch<AggregatedLogsOut | null>({
     namespace: namespace.value,
     name: name.value,
     kind: kind.value,
+    // null = 不限；发出去时不带这个参数（同 container）。
+    since: since.value ?? undefined,
   }),
   data,
   loading,
@@ -121,8 +134,11 @@ async function load() {
   // 也不该把它的「读到的时刻」抹掉 —— 那会让读者看不出屏幕上的数据有多旧。
   // 只有换了目标才需要把这两样清掉。
   const sameTarget = axisKey.value === targetKey
+  // 窗口也进缓存键：15 秒 TTL 的 localStorage 快照是「不限时间」那一次的
+  // 结果，把它水合到「5 分钟」窗口下就是一句假事实（同一条轴上，两个窗口是
+  // 两份不同的证据）。
   fetchHandle.rekey(
-    `agglogs:${cluster.activeCluster}:${namespace.value}:${kind.value}:${name.value}`,
+    `agglogs:${cluster.activeCluster}:${namespace.value}:${kind.value}:${name.value}:${since.value ?? 'all'}`,
   )
   if (!sameTarget) {
     // 换了目标（另一个集群 / 另一个工作负载）：上一个目标的轴**先丢掉**。
@@ -160,6 +176,31 @@ onMounted(load)
 watch(() => cluster.activeCluster, load)
 watch(() => [name.value, namespace.value, kind.value], () => { void load() }, { flush: 'post' })
 
+/**
+ * 换时间窗 = 换一份证据（不是把已经回来的行再筛一遍）。
+ *
+ * 屏幕上那几行属于**旧窗口**，不能留在新窗口的副标题下 —— 一句关于时间的
+ * 假事实。同目标切换（`load()` 里的 `sameTarget`）：先丢掉轴、再拉。
+ *
+ * `axisKey` 一起清掉：新轴还没回来时，手上那份旧窗口的轴不该拿来判读/回写
+ * 筛选（筛选的持久化键与目标都没变，但「这份轴属于本目标」还得等新轴落地）
+ * —— 这与换目标走的是同一条路。
+ */
+function setSince(v: string | null): void {
+  if (v === since.value) return
+  since.value = v
+  data.value = null
+  axisKey.value = null
+  stale.reset()
+  void load()
+}
+
+/** 当前窗口在界面上的叫法 —— 走共用的档位文案（不是一个裸 token `5m`）。 */
+const windowLabel = computed(() => {
+  const key = timeRangeLabelKey(since.value)
+  return key ? t(key) : (since.value ?? '')
+})
+
 const subtitle = computed(() => {
   if (permissionDenied.value) return t('aggregatedLogs.subtitleDenied')
   if (!name.value) return t('aggregatedLogs.needsTarget')
@@ -167,6 +208,11 @@ const subtitle = computed(() => {
   const parts: string[] = [t('aggregatedLogs.subtitlePods', {
     read: data.value.pods_read, total: data.value.pods_total,
   })]
+  // 切了窗口就得说出来 —— 不说的话「2/2 个 Pod 有日志 · 显示 12 / 12 行」
+  // 读起来像整条轴，而它只是最近 5 分钟那一段。
+  if (since.value) {
+    parts.push(t('aggregatedLogs.subtitleWindow', { window: windowLabel.value }))
+  }
   // 「筛后剩几行 / 轴上一共几行」与四个 Pod 计数并列 —— 一个筛选后的子集被读成
   // 整条轴，和「只读了 2 个副本」说的是同一类谎。
   //
@@ -235,6 +281,9 @@ function currentScope(): string {
     regexMode: filter.regexMode.value,
     pod: filter.selectedPod.value,
     container: filter.selectedContainer.value,
+    // 窗口与服务端回填的轴同属一份证据 —— 不说，模型会把窗内的 2 行当成
+    // 「这个工作负载就这么少日志」。
+    since: since.value,
     shown: visibleLines.value.length,
     total: data.value?.total ?? 0,
     truncated: data.value?.truncated ?? false,
@@ -332,8 +381,12 @@ const hasVisibleLines = computed(() => visibleLines.value.length > 0)
 //
 // 工作负载这一页只有同一个工作负载的刷新能改它（`refreshAnalyzeSource` 的
 // 第五个参数就是用来分辨「Deployment web」与「Pod web」的）。
+// 行回到「本目标 + 本窗口」再刷新面板：切窗在飞或失败时 `data` 为 null，
+// 此时 `currentScope()` 会算出 `filtered=0/0 · since=5m` —— 那是一句假话
+// （轴没读到，不是轴上没行），还会顶掉读者手上那份旧证据。面板保留上一份
+// 证据，页面这边已经明写加载中 / 失败，读者看得见。
 watch([visibleLines, data], () => {
-  if (!ai.open) return
+  if (!ai.open || !data.value) return
   ai.refreshAnalyzeSource(
     namespace.value,
     name.value,
@@ -446,7 +499,7 @@ onUnmounted(() => {
         连 placeholder / 正则开关 / 无效正则提示都是同一批文案）；Pod / 容器是
         这一页多出来的两个维度。
       -->
-      <AggregatedFilterBar :filter="filter" />
+      <AggregatedFilterBar :filter="filter" :since="since" @update:since="setSince" />
 
       <div v-if="visibleLines.length" class="rounded-md border border-border bg-card overflow-hidden">
         <div class="max-h-[70vh] overflow-auto">
@@ -497,6 +550,25 @@ onUnmounted(() => {
     </template>
 
     <LoadingState v-else-if="loading && !data" :message="t('aggregatedLogs.loading')" />
+
+    <!--
+      切了时间窗却 0 行 —— 这不是「这个工作负载没有日志」（那句断言说的是窗外
+      也不存在）。窗口内没行只说明这一段里没有，并且要给一条看全部时间的路。
+    -->
+    <EmptyState
+      v-else-if="since"
+      :title="t('aggregatedLogs.emptyWindowTitle')"
+      :description="t('aggregatedLogs.emptyWindowDescription', { window: windowLabel })"
+    >
+      <template #icon>
+        <ScrollText :size="32" :stroke-width="1.5" class="text-muted-foreground" />
+      </template>
+      <template #action>
+        <Button variant="outline" size="xs" class="text-xs" @click="setSince(null)">
+          {{ t('aggregatedLogs.emptyWindowAction') }}
+        </Button>
+      </template>
+    </EmptyState>
 
     <EmptyState
       v-else

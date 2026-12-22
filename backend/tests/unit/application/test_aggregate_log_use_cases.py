@@ -203,3 +203,57 @@ class TestTailPerPod:
         await _uc(repo).read_workload_logs(
             None, "default", "Deployment", "web", tail_lines=123)
         assert tails == [123, 123]
+
+
+class TestSinceWindow:
+    async def test_since_reaches_every_pods_read(self):
+        """since 按 Pod 透传 —— 每个 Pod 的日志都裁在同一个时间窗上。"""
+        seens: list[str | None] = []
+
+        class Recording(FakeRepo):
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False):
+                seens.append(since)
+                return [_entry()]
+
+        repo = Recording(workloads=[_workload()], pods=[_pod("web-1"), _pod("web-2")])
+        await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", since="5m")
+        # 并发读，顺序不定；两个 Pod 都拿到同一个窗口才是契约。
+        assert sorted(seens) == ["5m", "5m"]
+
+    async def test_since_is_absent_when_the_caller_gives_none(self):
+        seens: list[str | None] = []
+
+        class Recording(FakeRepo):
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False):
+                seens.append(since)
+                return []
+
+        repo = Recording(workloads=[_workload()], pods=[_pod("web-1")])
+        await _uc(repo).read_workload_logs(None, "default", "Deployment", "web")
+        assert seens == [None]
+
+    async def test_a_bad_since_raises_before_any_pod_is_read(self):
+        """坏 since 必须是 ValueError，**不能**变成「全部 Pod 读不到」。
+
+        `gather_pods` 把每个 Pod 的异常都记进 unreadable_pods，所以一旦让
+        坏 since 传到 adapter 去抛，读者看到的就是 200 + 0 行 + 全部 Pod
+        「读不到」—— 输入错误被说成了集群事实。
+        """
+        calls: list[str] = []
+
+        class Recording(FakeRepo):
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False):
+                calls.append(ref.name)
+                return [_entry()]
+
+        repo = Recording(workloads=[_workload()], pods=[_pod("web-1"), _pod("web-2")])
+        with pytest.raises(ValueError) as exc:
+            await _uc(repo).read_workload_logs(
+                None, "default", "Deployment", "web", since="not-a-time")
+        # 一次 Pod 日志读都没发生；错误信息点名参数是什么。
+        assert calls == []
+        assert "since" in str(exc.value)

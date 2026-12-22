@@ -8,8 +8,8 @@
  * 1. **筛选**：`filtered=120/4800` 是筛后剩的行 / 轴上的总行数。不写，模型会
  *    把「只有 error 行」当成「日志只有 error」。
  * 2. **轴上本来就不全**：后来截断（`axis-truncated`）、有些 Pod 读不到
- *    （`unreadable=N`）、超过上限被跳过（`skipped=N`）、没读全（`pods=2/4`）
- *    —— 这些都是「没读」而不是「没有」。
+ *    （`unreadable=N`）、超过上限被跳过（`skipped=N`）、没读全（`pods=2/4`）、
+ *    只回填了一段窗口（`since=5m`）—— 这些都是「没读」而不是「没有」。
  * 3. **只发尾部**：摘录档位（100/200/500）取的是最后 N 行。模型自己会拿到
  *    prompt 头里的 `# Log lines: N (most recent last)` —— 我们负责把筛选与
  *    缺读说清，不在这里重复计数。
@@ -29,6 +29,13 @@ export interface AggregatedScopeInput {
   /** 已生效的 Pod / 容器芯片选择。 */
   pod: string | null
   container: string | null
+  /**
+   * 回填的时间窗（发给接口的那个原样 token：5m / 1h / ISO）；`null` = 不限。
+   *
+   * 窗口决定的是**这一批行从哪里回来**（服务端每个 Pod 各自切过）—— 不说，
+   * 模型会把「最近 5 分钟只有 2 行」当成「工作负载一直只有 2 行」。
+   */
+  since: string | null
   /** 屏幕上筛后剩几行。 */
   shown: number
   /** 轴上总行数（截断**前**的 `data.total`）。 */
@@ -61,6 +68,9 @@ export function buildAggregatedScope(s: AggregatedScopeInput): string {
   if (s.truncated) tokens.push('axis-truncated')
   if (s.unreadable > 0) tokens.push(`unreadable=${s.unreadable}`)
   if (s.skipped > 0) tokens.push(`skipped=${s.skipped}`)
+  // 窗口紧跟着「有多完整」那组：它决定的是**有多少日志回来了**（服务端截的），
+  // 与缺读同一层，所以截尾时不能先丢它。
+  if (s.since) tokens.push(`since=${quote(s.since)}`)
 
   // Pod / 容器芯片排在搜索词之前：这两个筛选从行上读不出来（行的前缀只说是
   // 哪个副本，不说读者为什么只看这几行），而搜索词往往已经被 `filtered=`

@@ -47,6 +47,7 @@ from app.domain.services.aggregate_logs import (
     gather_pods,
     pods_for,
 )
+from app.domain.services.since import since_to_seconds
 from app.domain.value_objects.enums import WORKLOAD_KINDS
 from app.domain.value_objects.primitives import LabelSelector, ResourceRef
 
@@ -73,9 +74,25 @@ class AggregateLogUseCases:
         self, cluster: str | None, namespace: str, kind: str,
         name: str, tail_lines: int = DEFAULT_TAIL,
         container: str | None = None,
+        since: str | None = None,
     ) -> AggregatedLogsOut:
         if kind not in KINDS:
             raise ValueError(f"unknown workload kind: {kind}")
+
+        # 先校验 since，**在任何 Pod 读之前**。`gather_pods` 把每个 Pod 的异常
+        # 都记成「读不到」，所以坏 since 如果一路传到 adapter 去抛，端点会
+        # 回 200 + 0 行 + 全部 Pod 进 unreadable_pods —— 把「输入错了」说成
+        # 「我们读不到日志」。
+        # 空串与「没给」同义（同 adapter 的 `if since:`），不拿它当错误 ——
+        # 两条路对 `?since=` 的答案得一致。
+        if since and since.strip():
+            try:
+                since_to_seconds(since)
+            except ValueError as e:
+                raise ValueError(
+                    "since 无法解析，或用了一个不存在的窗口："
+                    "示例 5m / 2h / 24h / 2026-01-01T00:00:00Z"
+                ) from e
 
         # 找到这个工作负载（拿它的 selector）。读不到就往上抛。
         workloads = await self._repo.list_workloads(cluster, namespace, kind)
@@ -108,7 +125,7 @@ class AggregateLogUseCases:
                 kind="Pod", name=pod.name,
             )
             return await self._logs.read_history(
-                ref, container, tail_lines,
+                ref, container, tail_lines, since=since,
             )
 
         result = await gather_pods(
