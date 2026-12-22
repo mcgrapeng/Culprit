@@ -2,11 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { KeyRound, LogIn, Loader2, RefreshCw, Server } from '@lucide/vue'
+import { CircleAlert, KeyRound, LogIn, RefreshCw, Server } from '@lucide/vue'
 import { GlassActionButton, GlassBadge, GlassCard } from '@thegw/liquidglass-vue'
 import { useReducedMotion } from 'motion-v'
 import GlassAmbient from '@/components/common/GlassAmbient.vue'
-import { culpritGlassOptics } from '@/lib/glassOptics'
+import { loginGlassOptics } from '@/lib/glassOptics'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CardContent } from '@/components/ui/card'
@@ -84,6 +84,38 @@ const openDeployment = computed(
     && availableClusters.value.length === 0
     && fields.value.length === 0,
 )
+
+/**
+ * 右栏的三种形态：要登录但没有可用插件（bearer only）/ 有插件（表单）/
+ * 开放模式。与模板里那串 `v-else-if` 一一对应；集群列举失败与选集群是另外
+ * 两支，靠 `auth.clustersError` 与 `availableClusters.length` 判。
+ */
+const bearerOnly = computed(
+  () => !openDeployment.value
+    && auth.status !== null
+    && !auth.clustersError
+    && availableClusters.value.length === 0
+    && fields.value.length === 0,
+)
+const showForm = computed(
+  () => !openDeployment.value
+    && auth.status !== null
+    && !auth.clustersError
+    && availableClusters.value.length === 0
+    && fields.value.length > 0,
+)
+
+/**
+ * 左侧引导的入参。
+ *
+ * 引导说的是两件事：这台部署要不要登录、卡住了找谁 —— 它们在每个状态下都
+ * 成立，所以引导常驻左栏。变的只有两样：开放模式不需要登录（`authRequired`
+ * false），而它也没有 provider；其余状态都要登录，provider 有就带上。
+ */
+const guideProviderId = computed(() =>
+  openDeployment.value ? null : (auth.status?.provider?.id ?? null),
+)
+const guideAuthRequired = computed(() => !openDeployment.value)
 
 /**
  * The label of a provider field.
@@ -270,347 +302,355 @@ async function onRetryClusters() {
     <div class="login-backdrop pointer-events-none absolute inset-0" aria-hidden="true" />
     <GlassAmbient variant="login" />
     <InteractiveGridPattern class="z-0" :squares="[24, 16]" />
-    <div class="login-card-in relative z-10 w-full max-w-sm">
-    <component
-      :is="glassLive ? GlassCard : 'div'"
-      v-bind="glassLive ? { live: true, blur: 4, tint: 0.48, optics: culpritGlassOptics } : {}"
-      class="login-glass-card w-full rounded-[24px]"
-    >
-      <CardContent class="p-8">
-        <div class="text-center mb-6">
-          <div
-            class="inline-flex h-12 w-12 rounded-card items-center justify-center mb-3 text-foreground"
-            aria-hidden="true"
-          >
-            <LogoMark :size="36" />
-          </div>
+    <div class="login-card-in relative z-10 w-full max-w-[680px]">
+      <component
+        :is="glassLive ? GlassCard : 'div'"
+        v-bind="glassLive ? { live: true, blur: 14, tint: 0.82, optics: loginGlassOptics } : {}"
+        class="login-glass-card w-full rounded-[20px]"
+      >
+        <CardContent class="p-0">
           <!--
-            字标，和顶栏同一个字标：同一张脸（DM Serif Display）、同一个字距
-            （-0.008em）。副标题「集群驾驶舱」是界面文案，用正文字体 —— 它要
-            和下面的输入框、按钮读作同一层，不是品牌。
+            两栏：左边是品牌与引导（这台部署是什么、去哪看说明），右边是唯一的
+            动作区（表单、开放模式的入口、重试）。
+
+            原来是一栏 384px 的窄卡，品牌、引导、三个字段和按钮叠在一起，整张卡
+            707px 高 —— 比一屏的七成还高。两栏之后左栏的话不再把表单往下推。
+            窄屏（<md）退回单栏，顺序不变：品牌 → 引导 → 表单。
           -->
-          <h1 class="font-wordmark text-2xl tracking-[-0.008em]">Culprit</h1>
-          <p class="text-base text-muted-foreground mt-1">{{ t('nav.tagline') }}</p>
-          <p
-            v-if="auth.status?.session?.username"
-            class="mt-2 text-xs text-muted-foreground font-mono break-all"
-          >
-            {{ auth.status.session.username }}
-          </p>
-        </div>
-
-        <!-- Open deployment: nothing to log in with, and the app lets the
-             reader straight in. -->
-        <div v-if="openDeployment" class="space-y-3">
-          <!--
-            引导在**上面**：一个刚打开产品的人看到的第一样东西就该是答案，
-            而答案不是那个按钮 —— 按钮是「现在按哪个」，答案是「我到底该
-            做什么、为什么」。
-          -->
-          <LoginGuide :provider-id="null" :auth-required="false" />
-          <p class="text-base text-muted-foreground">{{ t('login.openHint') }}</p>
-          <GlassActionButton
-            size="lg"
-            class="w-full justify-center"
-            :label="t('login.openEnter')"
-            :action="prepareOpenMode"
-            :sweep="openModeSweep"
-          />
-        </div>
-
-        <!-- Auth status could not be read: fail closed with a retry instead
-             of rendering the bearer-only copy or entering the app shell. -->
-        <div
-          v-else-if="auth.status === null"
-          data-testid="login-status-unavailable"
-          class="space-y-3"
-        >
-          <p class="text-base text-muted-foreground">{{ t('login.statusUnavailable') }}</p>
-          <Button class="w-full" :loading="statusLoading" @click="retryStatus">
-            <template #icon>
-              <RefreshCw :size="14" :stroke-width="1.75" />
-            </template>
-            {{ t('login.retryStatus') }}
-          </Button>
-        </div>
-
-        <!-- Authenticated, but the account can reach zero Kubernetes clusters.
-             No session kubeconfig exists, so entering the app would leave every
-             page 409. Offer re-login instead of walking in. -->
-        <div
-          v-else-if="noClusters"
-          data-testid="login-no-clusters"
-          class="space-y-3"
-        >
-          <p class="text-base text-muted-foreground">{{ t('login.noClusters') }}</p>
-          <p class="text-xs text-muted-foreground">{{ t('login.noClustersHint') }}</p>
-          <button
-            type="button"
-            class="text-xs text-muted-foreground hover:text-foreground"
-            :disabled="auth.busy"
-            @click="relogin"
-          >
-            {{ t('login.relogin') }}
-          </button>
-        </div>
-
-        <!-- Step 1: plugin auth. Empty `fields` means the server accepts an
-             API_TOKEN but has no login plugin — nothing to type here. -->
-        <div v-else-if="availableClusters.length === 0 && fields.length === 0" class="space-y-3">
-          <!--
-            引导在这里也要出现：bearer-only 的读者同样是第一次来，而他们的
-            处境不同（不是「怎么填」，是「为什么没有表单」）—— 引导的第一段
-            说的正是「这台部署要求登录，但没有可用的登录插件」。
-          -->
-          <LoginGuide :provider-id="null" :auth-required="true" />
-          <!--
-            三段，各说一件事。
-
-            原来是一整句：「此部署设置了 API_TOKEN，但没有启用浏览器登录插件
-            （AUTH_PROVIDER 为空）：脚本或 CLI 请发送 Authorization: Bearer
-            <API_TOKEN>；要允许浏览器登录，请在服务端 .env 设置
-            AUTH_PROVIDER=token 并重启。」
-
-            一句话里挤了三件事（部署现状 / CLI 怎么调 / 怎么改配置），而读者
-            此刻只问一个：**我为什么在这儿登录不了？** 答案在第一句 —— 后面
-            两句是给两种不同的人看的（要调 API 的人 / 要改部署的人），混在
-            一句话里就把那一句淹了。
-
-            拆开之后：
-              - 第一句：为什么不能登录（处境）
-              - 第二句：怎么改（管理员要做的）
-              - 第三段 + 代码块：怎么调（脚本 / CLI 要做的）
-
-            与开放模式那句（`openDeployNote`）是同一个形状：先说是什么，
-            再说怎么改。
-          -->
-          <p class="text-base text-muted-foreground">{{ t('login.bearerOnly') }}</p>
-          <p class="text-sm text-muted-foreground">{{ t('login.bearerOnlyFix') }}</p>
-          <div>
-            <p class="text-sm text-muted-foreground mb-1.5">{{ t('login.bearerOnlyCli') }}</p>
-            <p class="text-xs text-muted-foreground font-mono break-all bg-muted/40 border border-border rounded-md px-3 py-2">
-              Authorization: Bearer &lt;API_TOKEN&gt;
-            </p>
-          </div>
-        </div>
-
-        <!-- Cluster enumeration failed. We do not know what this account can reach,
-             and proceeding would silently show the server's own kubeconfig,
-             so offer a retry instead of letting them walk in there.
-
-             This must come BEFORE the credential form: enumeration failure also
-             yields zero clusters, so a later branch would match first and the
-             login form would swallow it — the user would be invited to log in
-             again, which is exactly the loop that looks like a wrong password. -->
-        <div v-else-if="auth.clustersError" class="space-y-3">
-          <p class="text-base text-error" role="alert">{{ auth.clustersError }}</p>
-          <p class="text-xs text-muted-foreground">{{ t('login.clustersUnavailableHint') }}</p>
-          <Button
-            class="w-full"
-            :loading="auth.busy"
-            @click="onRetryClusters"
-          >
-            <template #icon>
-              <RefreshCw :size="14" :stroke-width="1.75" />
-            </template>
-            {{ t('login.retryClusters') }}
-          </Button>
-        </div>
-
-        <form
-          v-else-if="availableClusters.length === 0"
-          class="space-y-3"
-          @submit.prevent="submitAuth"
-        >
-          <!--
-            引导在**表单上面**：它回答的是「这两个框该填什么」，而那个答案
-            必须在读者看到那两个框**之前**就在那里 —— 填完再去读说明的人，
-            已经把一个空表单发了出去。
-          -->
-          <LoginGuide
-            :provider-id="auth.status?.provider?.id ?? null"
-            :auth-required="true"
-          />
-          <div>
-            <label class="text-base font-medium mb-1.5 block" for="login-user">
-              {{ t('login.username') }}
-            </label>
-            <Input
-              id="login-user"
-              v-model="username"
-              type="text"
-              autocomplete="username"
-              :placeholder="t('login.usernamePlaceholder')"
-              :disabled="auth.busy"
-              required
-            />
-          </div>
-
-          <!-- Dynamic fields driven by provider.fields — teleport shows
-               password + optional otp, the credentials plugin shows a
-               kubeconfig textarea plus the API-Server alternatives and a TLS
-               checkbox, the JumpServer plugin shows its own form. -->
-          <div v-for="f in fields" :key="f.name">
-            <!-- A checkbox carries its own label; a label above it would say
-                 the same thing twice. -->
-            <template v-if="f.type === 'checkbox'">
-              <label class="flex items-center gap-2 text-base" :for="`login-${f.name}`">
-                <input
-                  :id="`login-${f.name}`"
-                  v-model="fieldValues[f.name]"
-                  type="checkbox"
-                  true-value="true"
-                  false-value=""
-                  class="h-4 w-4 rounded-sm border-input accent-foreground"
-                  :disabled="auth.busy"
+          <div class="grid md:grid-cols-[300px_minmax(0,1fr)]">
+            <aside class="flex flex-col items-start gap-4 p-6">
+              <div class="flex items-center gap-3">
+                <span
+                  class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-card border border-foreground/10 bg-foreground/[0.05]"
+                  aria-hidden="true"
                 >
-                <span>{{ fieldLabel(f) }}</span>
-                <span
-                  v-if="!f.required"
-                  class="text-xs font-normal text-muted-foreground"
-                >{{ t('login.optional') }}</span>
-              </label>
-              <p v-if="fieldHint(f)" class="text-xs text-muted-foreground mt-1">
-                {{ fieldHint(f) }}
-              </p>
-            </template>
+                  <LogoMark :size="24" />
+                </span>
+                <div class="min-w-0">
+                  <!--
+                    字标，和顶栏同一个字标：同一张脸（DM Serif Display）、同一个
+                    字距（-0.008em）。副标题「集群驾驶舱」是界面文案，用正文字体
+                    —— 它要和下面的输入框、按钮读作同一层，不是品牌。
+                  -->
+                  <h1 class="font-wordmark text-2xl leading-none tracking-[-0.008em]">Culprit</h1>
+                  <p class="text-xs text-muted-foreground mt-1.5">{{ t('nav.tagline') }}</p>
+                </div>
+              </div>
 
-            <template v-else>
-              <label class="text-base font-medium mb-1.5 block" :for="`login-${f.name}`">
-                {{ fieldLabel(f) }}
-                <span
-                  v-if="!f.required"
-                  class="text-xs font-normal text-muted-foreground ml-1"
-                >{{ t('login.optional') }}</span>
-              </label>
-              <p v-if="fieldHint(f)" class="text-xs text-muted-foreground mb-1.5">
-                {{ fieldHint(f) }}
+              <p
+                v-if="auth.status?.session?.username"
+                class="text-xs text-muted-foreground font-mono break-all"
+              >
+                {{ auth.status.session.username }}
               </p>
 
-              <textarea
-                v-if="f.type === 'textarea'"
-                :id="`login-${f.name}`"
-                v-model="fieldValues[f.name]"
-                rows="7"
-                spellcheck="false"
-                class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
-                :disabled="auth.busy"
+              <!--
+                登录模式徽标：只在**需要鉴权**时出现。
+
+                它只说一件事 —— 这台部署要凭据。开放模式下不挂：卡片里左边的
+                引导已经说了「不需要登录」，徽标是同一个事实说两遍。措辞是
+                「需要登录」而不是「鉴权」：后者是术语，前者是读者要回答的那个
+                问题。
+              -->
+              <GlassBadge
+                v-if="!openDeployment"
+                :text="t('login.modeAuth')"
+                class="login-mode-badge login-mode-badge--auth"
+                dot-color="hsl(var(--info-foreground))"
               />
 
-              <div v-else :class="f.type === 'otp' ? 'relative' : ''">
-                <KeyRound
-                  v-if="f.type === 'otp'"
-                  :size="14"
-                  :stroke-width="1.75"
-                  class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
-                  aria-hidden="true"
-                />
-                <Input
-                  :id="`login-${f.name}`"
-                  v-model="fieldValues[f.name]"
-                  :type="inputTypeFor(f)"
-                  :inputmode="f.type === 'otp' ? 'numeric' : undefined"
-                  :autocomplete="autoCompleteFor(f)"
-                  :pattern="f.type === 'otp' ? '[0-9]*' : undefined"
-                  :maxlength="f.type === 'otp' ? 9 : undefined"
-                  :class="f.type === 'otp' ? 'pl-8' : ''"
-                  :disabled="auth.busy"
-                  :required="f.required"
-                  :placeholder="f.type === 'otp' ? t('login.otpPlaceholder') : ''"
+              <!--
+                引导在**动作之前**：它回答「这一框填什么 / 填不了找谁」，而那个
+                答案必须在读者看到表单**之前**就在那里。
+              -->
+              <!--
+                `mt-auto`：引导落在左栏底部。左栏通常比右栏的表单矮，顶对齐会在
+                左下角留出一块没有理由的空白；贴底之后，左栏的最后一笔（「看全部
+                登录方式」）与右栏的最后一笔（提交按钮）大致齐平。
+              -->
+              <div class="mt-auto pt-2">
+                <LoginGuide
+                  :provider-id="guideProviderId"
+                  :auth-required="guideAuthRequired"
                 />
               </div>
-            </template>
+            </aside>
+
+            <section class="login-action-pane flex flex-col justify-center p-6 border-t md:border-t-0 md:border-l border-foreground/10">
+              <!-- Auth status could not be read: fail closed with a retry instead
+                   of rendering the bearer-only copy or entering the app shell. -->
+              <div
+                v-if="auth.status === null"
+                data-testid="login-status-unavailable"
+                class="space-y-3"
+              >
+                <p class="text-base text-muted-foreground">{{ t('login.statusUnavailable') }}</p>
+                <Button class="w-full" :loading="statusLoading" @click="retryStatus">
+                  <template #icon>
+                    <RefreshCw :size="14" :stroke-width="1.75" />
+                  </template>
+                  {{ t('login.retryStatus') }}
+                </Button>
+              </div>
+
+              <!-- Open deployment: nothing to log in with, and the app lets the
+                   reader straight in. -->
+              <div v-else-if="openDeployment" class="space-y-4">
+                <p class="text-base text-muted-foreground">{{ t('login.openHint') }}</p>
+                <GlassActionButton
+                  size="lg"
+                  class="w-full justify-center"
+                  :label="t('login.openEnter')"
+                  :action="prepareOpenMode"
+                  :sweep="openModeSweep"
+                />
+              </div>
+
+              <!-- Step 1: plugin auth. Empty `fields` means the server accepts an
+                   API_TOKEN but has no login plugin — nothing to type here. -->
+              <div v-else-if="bearerOnly" class="space-y-3">
+                <!--
+                  三段，各说一件事。
+
+                  原来是一整句：「此部署设置了 API_TOKEN，但没有启用浏览器登录插件
+                  （AUTH_PROVIDER 为空）：脚本或 CLI 请发送 Authorization: Bearer
+                  <API_TOKEN>；要允许浏览器登录，请在服务端 .env 设置
+                  AUTH_PROVIDER=token 并重启。」
+
+                  一句话里挤了三件事（部署现状 / CLI 怎么调 / 怎么改配置），而读者
+                  此刻只问一个：**我为什么在这儿登录不了？** 答案在第一句 —— 后面
+                  两句是给两种不同的人看的（要调 API 的人 / 要改部署的人），混在
+                  一句话里就把那一句淹了。
+
+                  拆开之后：
+                    - 第一句：为什么不能登录（处境）
+                    - 第二句：怎么改（管理员要做的）
+                    - 第三段 + 代码块：怎么调（脚本 / CLI 要做的）
+
+                  与开放模式那句（`openDeployNote`）是同一个形状：先说是什么，
+                  再说怎么改。
+                -->
+                <p class="text-base text-muted-foreground">{{ t('login.bearerOnly') }}</p>
+                <p class="text-xs text-muted-foreground">{{ t('login.bearerOnlyFix') }}</p>
+                <div>
+                  <p class="text-xs text-muted-foreground mb-1.5">{{ t('login.bearerOnlyCli') }}</p>
+                  <p class="text-xs text-muted-foreground font-mono break-all bg-background/60 border border-border/70 rounded-md px-3 py-2">
+                    Authorization: Bearer &lt;API_TOKEN&gt;
+                  </p>
+                </div>
+              </div>
+
+              <!-- Cluster enumeration failed. We do not know what this account can reach,
+                   and proceeding would silently show the server's own kubeconfig,
+                   so offer a retry instead of letting them walk in there.
+
+                   This must come BEFORE the credential form: enumeration failure also
+                   yields zero clusters, so a later branch would match first and the
+                   login form would swallow it — the user would be invited to log in
+                   again, which is exactly the loop that looks like a wrong password. -->
+              <div v-else-if="auth.clustersError" class="space-y-3">
+                <p class="flex items-start gap-1.5 text-base text-error" role="alert">
+                  <CircleAlert :size="15" :stroke-width="1.75" class="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>{{ auth.clustersError }}</span>
+                </p>
+                <p class="text-xs text-muted-foreground">{{ t('login.clustersUnavailableHint') }}</p>
+                <Button
+                  class="w-full"
+                  :loading="auth.busy"
+                  @click="onRetryClusters"
+                >
+                  <template #icon>
+                    <RefreshCw :size="14" :stroke-width="1.75" />
+                  </template>
+                  {{ t('login.retryClusters') }}
+                </Button>
+              </div>
+
+              <!-- Authenticated, but the account can reach zero Kubernetes clusters.
+                   No session kubeconfig exists, so entering the app would leave every
+                   page 409. Offer re-login instead of walking in. -->
+              <div
+                v-else-if="noClusters"
+                data-testid="login-no-clusters"
+                class="space-y-3"
+              >
+                <p class="text-base text-muted-foreground">{{ t('login.noClusters') }}</p>
+                <p class="text-xs text-muted-foreground">{{ t('login.noClustersHint') }}</p>
+                <button
+                  type="button"
+                  class="inline-flex items-center min-h-6 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-sm touch-target-y"
+                  :disabled="auth.busy"
+                  @click="relogin"
+                >
+                  {{ t('login.relogin') }}
+                </button>
+              </div>
+
+              <form
+                v-else-if="showForm"
+                class="space-y-4"
+                @submit.prevent="submitAuth"
+              >
+                <div class="space-y-1.5">
+                  <label class="text-base font-medium block" for="login-user">
+                    {{ t('login.username') }}
+                  </label>
+                  <Input
+                    id="login-user"
+                    v-model="username"
+                    variant="glass"
+                    type="text"
+                    autocomplete="username"
+                    :placeholder="t('login.usernamePlaceholder')"
+                    :disabled="auth.busy"
+                    required
+                  />
+                </div>
+
+                <!-- Dynamic fields driven by provider.fields — teleport shows
+                     password + optional otp, the credentials plugin shows a
+                     kubeconfig textarea plus the API-Server alternatives and a TLS
+                     checkbox, the JumpServer plugin shows its own form. -->
+                <div v-for="f in fields" :key="f.name" class="space-y-1.5">
+                  <!-- A checkbox carries its own label; a label above it would say
+                       the same thing twice. -->
+                  <template v-if="f.type === 'checkbox'">
+                    <label class="flex items-center gap-2 text-base" :for="`login-${f.name}`">
+                      <input
+                        :id="`login-${f.name}`"
+                        v-model="fieldValues[f.name]"
+                        type="checkbox"
+                        true-value="true"
+                        false-value=""
+                        class="h-4 w-4 rounded-sm border-input accent-foreground"
+                        :disabled="auth.busy"
+                      >
+                      <span>{{ fieldLabel(f) }}</span>
+                      <span
+                        v-if="!f.required"
+                        class="text-xs font-normal text-muted-foreground"
+                      >{{ t('login.optional') }}</span>
+                    </label>
+                    <p v-if="fieldHint(f)" class="text-xs text-muted-foreground">
+                      {{ fieldHint(f) }}
+                    </p>
+                  </template>
+
+                  <template v-else>
+                    <label class="text-base font-medium block" :for="`login-${f.name}`">
+                      {{ fieldLabel(f) }}
+                      <span
+                        v-if="!f.required"
+                        class="text-xs font-normal text-muted-foreground ml-1"
+                      >{{ t('login.optional') }}</span>
+                    </label>
+                    <p v-if="fieldHint(f)" class="text-xs text-muted-foreground">
+                      {{ fieldHint(f) }}
+                    </p>
+
+                    <textarea
+                      v-if="f.type === 'textarea'"
+                      :id="`login-${f.name}`"
+                      v-model="fieldValues[f.name]"
+                      rows="7"
+                      spellcheck="false"
+                      class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
+                      :disabled="auth.busy"
+                    />
+
+                    <div v-else :class="f.type === 'otp' ? 'relative' : ''">
+                      <KeyRound
+                        v-if="f.type === 'otp'"
+                        :size="14"
+                        :stroke-width="1.75"
+                        class="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none"
+                        aria-hidden="true"
+                      />
+                      <Input
+                        :id="`login-${f.name}`"
+                        v-model="fieldValues[f.name]"
+                        variant="glass"
+                        :type="inputTypeFor(f)"
+                        :inputmode="f.type === 'otp' ? 'numeric' : undefined"
+                        :autocomplete="autoCompleteFor(f)"
+                        :pattern="f.type === 'otp' ? '[0-9]*' : undefined"
+                        :maxlength="f.type === 'otp' ? 9 : undefined"
+                        :class="f.type === 'otp' ? 'pl-8' : ''"
+                        :disabled="auth.busy"
+                        :required="f.required"
+                        :placeholder="f.type === 'otp' ? t('login.otpPlaceholder') : ''"
+                      />
+                    </div>
+                  </template>
+                </div>
+
+                <p v-if="auth.error" class="flex items-start gap-1.5 text-base text-error" role="alert">
+                  <CircleAlert :size="15" :stroke-width="1.75" class="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>{{ auth.error }}</span>
+                </p>
+                <Button type="submit" class="w-full" :loading="auth.busy">
+                  <template #icon>
+                    <LogIn :size="14" :stroke-width="1.75" />
+                  </template>
+                  {{ auth.busy ? t('login.submitting') : t('login.submit') }}
+                </Button>
+              </form>
+
+              <!-- Step 2: pick a kube cluster -->
+              <form
+                v-else
+                class="space-y-4"
+                @submit.prevent="submitPick"
+              >
+                <i18n-t
+                  keypath="login.verifiedAs"
+                  tag="div"
+                  class="rounded-md border border-border/70 bg-background/50 px-3 py-2 text-xs text-muted-foreground"
+                >
+                  <template #user>
+                    <span class="font-mono">{{ auth.status?.session?.username ?? auth.status?.provider?.id ?? 'plugin' }}</span>
+                  </template>
+                </i18n-t>
+                <div class="space-y-1.5">
+                  <label class="text-base font-medium block" for="login-cluster">
+                    {{ t('login.clusterLabel') }}
+                    <span class="text-xs font-normal text-muted-foreground ml-1">
+                      {{ t('login.clusterCount', { count: availableClusters.length }) }}
+                    </span>
+                  </label>
+                  <AppSelect
+                    id="login-cluster"
+                    v-model="cluster"
+                    :options="availableClusters.map((c) => ({ value: c, label: c }))"
+                    :disabled="auth.busy"
+                    :placeholder="t('login.clusterPlaceholder')"
+                    :leading-icon="Server"
+                    class="w-full"
+                  />
+                </div>
+                <p v-if="auth.error" class="flex items-start gap-1.5 text-base text-error" role="alert">
+                  <CircleAlert :size="15" :stroke-width="1.75" class="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>{{ auth.error }}</span>
+                </p>
+                <Button type="submit" class="w-full" :loading="auth.busy" :disabled="!cluster">
+                  <template #icon>
+                    <LogIn :size="14" :stroke-width="1.75" />
+                  </template>
+                  {{ auth.busy ? t('login.connecting') : t('login.connect') }}
+                </Button>
+                <button
+                  type="button"
+                  class="inline-flex items-center min-h-6 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-sm touch-target-y"
+                  :disabled="auth.busy"
+                  @click="relogin"
+                >
+                  {{ t('login.relogin') }}
+                </button>
+              </form>
+            </section>
           </div>
-
-          <p v-if="auth.error" class="text-base text-error" role="alert">
-            {{ auth.error }}
-          </p>
-          <Button type="submit" class="w-full" :loading="auth.busy">
-            <template #icon>
-              <LogIn :size="14" :stroke-width="1.75" />
-            </template>
-            {{ auth.busy ? t('login.submitting') : t('login.submit') }}
-          </Button>
-        </form>
-
-        <!-- Step 2: pick a kube cluster -->
-        <form
-          v-else-if="availableClusters.length > 0"
-          class="space-y-3"
-          @submit.prevent="submitPick"
-        >
-          <i18n-t
-            keypath="login.verifiedAs"
-            tag="div"
-            class="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
-          >
-            <template #user>
-              <span class="font-mono">{{ auth.status?.session?.username ?? auth.status?.provider?.id ?? 'plugin' }}</span>
-            </template>
-          </i18n-t>
-          <div>
-            <label class="text-base font-medium mb-1.5 block" for="login-cluster">
-              {{ t('login.clusterLabel') }}
-              <span class="text-xs font-normal text-muted-foreground ml-1">
-                {{ t('login.clusterCount', { count: availableClusters.length }) }}
-              </span>
-            </label>
-            <AppSelect
-              id="login-cluster"
-              v-model="cluster"
-              :options="availableClusters.map((c) => ({ value: c, label: c }))"
-              :disabled="auth.busy"
-              :placeholder="t('login.clusterPlaceholder')"
-              :leading-icon="Server"
-              class="w-full"
-            />
-          </div>
-          <p v-if="auth.error" class="text-base text-error" role="alert">
-            {{ auth.error }}
-          </p>
-          <Button type="submit" class="w-full" :loading="auth.busy" :disabled="!cluster">
-            <template #icon>
-              <LogIn :size="14" :stroke-width="1.75" />
-            </template>
-            {{ auth.busy ? t('login.connecting') : t('login.connect') }}
-          </Button>
-          <button
-            type="button"
-            class="text-xs text-muted-foreground hover:text-foreground"
-            :disabled="auth.busy"
-            @click="relogin"
-          >
-            {{ t('login.relogin') }}
-          </button>
-        </form>
-      </CardContent>
-    </component>
-    <!--
-      登录模式徽标。
-
-      ## 只在**需要鉴权**时出现
-
-      它原来两种模式都挂：开放模式挂「开放」，鉴权模式挂「鉴权」。两个问题：
-
-      1. **「开放」会被读成「对外开放端口」。** 在 K8s 与安全的语境里，
-         「开放」的第一联想是「对外暴露了」—— 而它真正说的是「本部署不要求
-         登录」。一个安全相关的误解，代价太大。
-      2. **开放模式下它是重复信息。** 卡片里已经写着「此部署未启用登录，无需
-         凭据即可进入」，而卡片正上方挂着一枚「开放」—— 同一个事实说了两
-         遍，而第一眼看到的是那个孤零零的词。
-
-      所以它只在**需要鉴权**时出现。那才是读者需要知道的状态（这台部署要
-      凭据），而且措辞要能自己站住：「需要登录」而不是「鉴权」—— 后者是
-      术语，前者是读者要回答的那个问题。
-
-      位置不变（卡片右上角），它于是只承担一件事：**这台部署需要凭据**。
-    -->
-    <GlassBadge
-      v-if="!openDeployment"
-      :text="t('login.modeAuth')"
-      class="login-mode-badge absolute -right-2 -top-2.5 z-20 login-mode-badge--auth"
-      dot-color="hsl(var(--info-foreground))"
-    />
+        </CardContent>
+      </component>
     </div>
 
     <!--
@@ -624,29 +664,9 @@ async function onRetryClusters() {
       放在卡片**下面**，不是卡片里：它们不属于登录这件事，也不该在一张窄卡里
       和凭据字段抢位置。
     -->
-    <div class="mt-6 flex items-center gap-2">
+    <div class="relative z-10 mt-5 flex items-center gap-2">
       <ThemeToggle />
       <LocaleSwitcher />
     </div>
   </div>
 </template>
-
-<style scoped>
-/*
- * The status badge is a label, not a ticker. GlassBadge animates its text as
- * a marquee inside a canvas; on English ("Sign-in required") that starts
- * off-screen and a screenshot catches it clipped as "gn-in required". Keep
- * the static fallback copy (single copy, no mask/marquee via main.css) and
- * drop the canvas draw; also keep the badge's own tint, which the library
- * clears once the canvas is "ready".
- */
-.login-mode-badge :deep(canvas) {
-  display: none !important;
-}
-.login-mode-badge[data-glass-ready] :deep([data-glass-fallback]) {
-  visibility: visible !important;
-}
-.login-mode-badge--auth[data-glass-ready] {
-  background-color: hsl(var(--info)) !important;
-}
-</style>
