@@ -28,7 +28,7 @@ export default {
     firstTimeTitle: 'First time here?',
     firstTimeOpenBody: 'This deployment needs no sign-in — press "Enter" and you are in. You will see the clusters of the machine that runs Culprit.',
     firstTimeOpenNext: 'If this deployment is supposed to require sign-in, ask an admin to set AUTH_PROVIDER in the server .env and restart.',
-    firstTimeAuthBody: 'This deployment requires sign-in. Every field below says what to put in it and where that comes from.',
+    firstTimeAuthBody: 'This deployment requires sign-in.',
     firstTimeAuthNext: 'No credentials to hand? Ask an admin to check AUTH_PROVIDER and its credentials in the server .env.',
     firstTimeUnknownBody: 'This deployment requires sign-in, but no login plugin is enabled — ask an admin to check AUTH_PROVIDER in the server .env.',
     firstTimeShowAll: 'See every sign-in mode',

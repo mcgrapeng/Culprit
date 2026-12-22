@@ -782,13 +782,57 @@
   color: hsl(var(--success-foreground));
 }
 .login-mode-badge--auth {
-  background-color: hsl(var(--info));
-  color: hsl(var(--info-foreground));
+  background-color: hsl(var(--info) / 0.16);
+  color: hsl(var(--info));
+}
+/*
+ * 库在 canvas 画好之后会把宿主刷成透明（`[data-glass-host][data-glass-ready]
+ * { background: none !important }`），底色该由 canvas 画。而 canvas 画的是
+ * marquee 的构图 —— 四份副本、按中间 64% 裁 —— 这个徽标只有一份文字，画出来
+ * 永远是截断的一句。所以徽标不走 canvas（见下面 `canvas { display: none }`），
+ * 底色仍要留在宿主上，用更高的优先级压回那条 `!important`。
+ */
+.login-mode-badge[data-glass-host][data-glass-ready] {
+  background: hsl(var(--info) / 0.16) !important;
+  color: hsl(var(--info));
 }
 
 .login-mode-badge[data-glass-host] {
   width: auto;
   min-width: 0;
+  height: 24px;
+}
+/*
+ * 徽标不带 canvas。
+ *
+ * canvas 的构图是给滚动长文字用的（四份副本），而「需要登录」几个字不滚动
+ * 也装不下那套构图 —— 实测 canvas 只画出「· 需要」这一截。fallback 里是
+ * 同一句话的一份副本，下面几条规则已经把它裁切、重复、位移都去掉了（那是
+ * 之前为 canvas 未就绪那一刻写的），所以这里把 canvas 藏掉，让那份干净的
+ * fallback 一直显示。
+ */
+.login-mode-badge canvas {
+  display: none;
+}
+.login-mode-badge[data-glass-ready] [data-glass-fallback] {
+  visibility: visible;
+}
+/*
+ * 圆点在文字前面，两侧留出药丸的内边距。
+ *
+ * 库的 fallback 标记是「文字 + 圆点」且没有 padding —— 圆点贴着字尾悬在
+ * 药丸边上。视觉上把它挪到前面（状态点总在状态词前面），并给整组留白。
+ * 圆点默认是个方块（只有 `size-1`），补上圆角；它的底色跟着文字色走，
+ * 两个主题下才都读得出来。
+ */
+.login-mode-badge [data-glass-marquee] > span {
+  flex-direction: row-reverse;
+  gap: 5px;
+  padding: 0 9px 0 7px;
+}
+.login-mode-badge [data-glass-marquee] > span > .size-1 {
+  border-radius: 9999px;
+  background-color: currentColor !important;
 }
 /*
  * 只留第一份副本。
@@ -1397,7 +1441,6 @@
     transform: translate3d(12%, 0, 0) rotate(-7deg);
   }
 }
-.login-glass-card,
 .dashboard-glass-card {
   overflow: hidden;
   border: 1px solid hsl(var(--foreground) / 0.16);
@@ -1405,6 +1448,21 @@
   color: hsl(var(--foreground));
   -webkit-backdrop-filter: blur(12px) saturate(1.5);
   backdrop-filter: blur(12px) saturate(1.5);
+}
+/*
+ * 登录卡：同样的玻璃，但底更实、更暗。
+ *
+ * 这张卡上全是字。底色原来只有 58%，背后彩带扫过卡片上缘时字落在被提亮的
+ * 底色上，最上面一截发白、读不清。86% 的底 + GlassCard 的 tint=0.82 让卡片
+ * 即使在最坏情况下（背景捕获成白页）也保持深色。
+ */
+.login-glass-card {
+  overflow: hidden;
+  border: 1px solid hsl(var(--foreground) / 0.14);
+  background: hsl(var(--background) / 0.86);
+  color: hsl(var(--foreground));
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  backdrop-filter: blur(18px) saturate(1.25);
 }
 
 .glass-panel {
