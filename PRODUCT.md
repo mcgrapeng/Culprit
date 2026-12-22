@@ -45,7 +45,7 @@ Culprit 是一个自托管的 Kubernetes 控制台。`kubectl` 告诉你**正在
 - **判定优先于字段**：`phase` 会撒谎，所以任何地方显示状态都要经过共享的判定函数（`lib/container.ts`、`lib/restart.ts`），不能直接读字段的当前取值。状态的**外观**由 `lib/chip.ts` 统一（那是样式系统，不是判定）。
 - **K8s 术语保留原文**：`CrashLoopBackOff`、`ImagePullBackOff`、`OOMKilled`、`Running` / `Pending` / `Failed` 按 kubectl 的拼写原样显示，因为读者要能复制这些串去搜、去敲 kubectl。界面自己的判断（"失败""就绪""需要人看一眼"）用中文。
 - **没有自己的权限系统**：没有角色表、没有权限码、没有用户分配。能读什么由集群自己决定（kubeconfig 凭证 / Teleport 角色 / ServiceAccount），集群拒绝是唯一的拒绝，并如实报成「读不到」而不是「集群里没有」。AI 接口（`/ai/analyze`、`/ai/nodes/{name}`）的证据由**后端自己去读集群**，读不到就如实说明缺了什么、不补 0 —— 所以客户端自己编一份 context 发过去，也不会凭空多读到集群没给的东西。
-- **鉴权可插拔**：`AUTH_PROVIDER` 支持四个内置 provider（`token` / `teleport` / `credentials` / `ssh_tunnel`，后者用于含 JumpServer 直连账号在内的 SSH 跳板机），也可通过声明 `culprit.auth` entry point 的第三方 pip 包或自定义插件文件扩展；Cookie 会话与 `API_TOKEN` Bearer 头是凭证传输方式，不是 provider。
+- **鉴权可插拔**：`AUTH_PROVIDER` 支持四个内置 provider（`token` / `teleport` / `credentials` / `ssh_tunnel`，后者用于含 JumpServer 直连账号在内的 SSH 跳板机），也可通过声明 `culprit.auth` entry point 的第三方 pip 包或自定义插件文件扩展（仓库自带 `plugins/culprit-auth-jumpserver`，`AUTH_PROVIDER=jumpserver` 走 JumpServer 的连接令牌）；Cookie 会话与 `API_TOKEN` Bearer 头是凭证传输方式，不是 provider。
 - **K8s 术语带解释**：界面上的 `CrashLoopBackOff`、`OOMKilled` 这类词可以点开看「是什么 + 怎么办」。主要用户是 SRE，他们不需要；但只读账号会分发给应用开发，他们需要。收录清单在 `lib/k8sTerms.ts`（41 个词），**文案在 i18n 文件里**——界面语言跟随浏览器，英文界面下的解释也必须是英文。
 - **数据流向被告知**：AI 面板在提问之前就说清内容发去了哪里，并按当前配置分三种说法（内网自托管 / 外部地址 / LiteLLM 默认路由）。模型部署位置没有硬约束，所以这句话不能写死。
 
