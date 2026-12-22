@@ -36,6 +36,13 @@ export interface AggregatedScopeInput {
    * 模型会把「最近 5 分钟只有 2 行」当成「工作负载一直只有 2 行」。
    */
   since: string | null
+  /**
+   * 时间窗的上界（发给接口的那个原样 token：ISO 或短格式）；`null` = 读到最新。
+   *
+   * `since` 只说了「从哪一刻起」，没有它，模型会把「到 10:00 为止的 12 行」
+   * 当成「工作负载到此刻就只有 12 行」。
+   */
+  until: string | null
   /** 屏幕上筛后剩几行。 */
   shown: number
   /** 轴上总行数（截断**前**的 `data.total`）。 */
@@ -71,6 +78,7 @@ export function buildAggregatedScope(s: AggregatedScopeInput): string {
   // 窗口紧跟着「有多完整」那组：它决定的是**有多少日志回来了**（服务端截的），
   // 与缺读同一层，所以截尾时不能先丢它。
   if (s.since) tokens.push(`since=${quote(s.since)}`)
+  if (s.until) tokens.push(`until=${quote(s.until)}`)
 
   // Pod / 容器芯片排在搜索词之前：这两个筛选从行上读不出来（行的前缀只说是
   // 哪个副本，不说读者为什么只看这几行），而搜索词往往已经被 `filtered=`

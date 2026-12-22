@@ -195,6 +195,10 @@ export const logsApi = {
    * `since` 也是每个 Pod 一份（短格式 5m / 1h 或 ISO，后端 max_length 64），
    * 与 `tail_lines` 叠加：先切窗口，再取窗内最后 N 行。解析不了的 `since`
    * 是 400，而且发生在读任何 Pod 之前 —— 它不会变成 `unreadable_pods`。
+   *
+   * `until` 是同一个窗口的上界（ISO 时间戳或短格式）。kubelet 只认 `sinceSeconds`，
+   * 所以后端在解析每一行的时间戳之后裁掉晚于 `until` 的行；解析不了或早于 `since`
+   * 同样是 400，而且同样在读任何 Pod 之前。
    */
   aggregate: (params: {
     cluster?: string | null
@@ -203,6 +207,7 @@ export const logsApi = {
     kind?: string
     container?: string | null
     since?: string | null
+    until?: string | null
     tailLines?: number
   }) =>
     http.get<AggregatedLogsOut>('/logs/aggregate', {
@@ -213,6 +218,7 @@ export const logsApi = {
         kind: params.kind || 'Deployment',
         container: params.container || undefined,
         since: params.since || undefined,
+        until: params.until || undefined,
         tail_lines: params.tailLines || undefined,
       },
     }).then((r) => r.data),

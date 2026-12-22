@@ -91,6 +91,19 @@ def normalize_timestamp(ts: str) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
+def line_timestamp(raw: str) -> str | None:
+    """The timestamp the line itself carried, or None when it carried none.
+
+    Unlike `parse_log_line`, this never invents `now`: callers that cut a
+    window on the line's time (the `until` upper bound) must not decide an
+    unstamped line is newer than the cutoff just because it arrived later.
+    """
+    if not raw:
+        return None
+    m = _TS_RE.match(raw)
+    return normalize_timestamp(m.group("ts")) if m else None
+
+
 def parse_log_line(raw: str, container: str, *, now: datetime | None = None) -> tuple[str, str]:
     """Return (timestamp_iso, content). If no timestamp in line, use `now`."""
     if not raw:

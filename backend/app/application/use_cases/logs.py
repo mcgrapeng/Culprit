@@ -20,8 +20,14 @@ class LogUseCases:
         self, ref: ResourceRef, container: str | None, tail: int,
         since: str | None = None,
         previous: bool = False,
+        until: str | None = None,
     ) -> list[LogStreamParams]:
-        entries = await self._repo.read_logs(ref, container, tail, since=since, previous=previous)
+        kw = {}
+        if until and until.strip():
+            kw["until"] = until
+        entries = await self._repo.read_logs(
+            ref, container, tail, since=since, previous=previous, **kw,
+        )
         return [self._enrich(e) for e in entries]
 
     def stream(

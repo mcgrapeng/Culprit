@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { TooltipProvider } from 'reka-ui'
 import { Clock, Search, X } from '@lucide/vue'
@@ -31,9 +31,17 @@ const props = defineProps<{
    * 同一个状态里，就会出现一个持久化的窗口 —— 下次进页就看不见全部日志。
    */
   since: string | null
+  /**
+   * 时间窗的**上界**（ISO 时间戳；`null` = 读到最新）。
+   *
+   * 与 `since` 同一层证据边界，同样不进持久化筛选。kubelet 只认 `sinceSeconds`，
+   * 上界由后端按行的时间戳裁掉 —— 这里只负责把读者选的那个时刻发出去。
+   */
+  until: string | null
 }>()
 const emit = defineEmits<{
   'update:since': [value: string | null]
+  'update:until': [value: string | null]
 }>()
 const { t } = useI18n()
 
@@ -47,6 +55,54 @@ const timeOpen = ref(false)
 function setTimeRange(v: string | null): void {
   timeOpen.value = false
   emit('update:since', v)
+}
+
+/**
+ * 上界用本地时间输入框（`datetime-local`）：读者看的是自己所在时区的钟点，
+ * 发给后端的是 UTC ISO（一个无歧义的瞬间）。展示用同一个本地格式，避免按钮上
+ * 写 Z 而输入框是本地钟点这两种口径。
+ *
+ * 只有 ISO 能被这里重新读回输入框；短格式（5m）是「从现在往前」的相对上界，
+ * 没法还原成一个本地钟点，于是输入框留空、按钮原样显示那个 token（不编一个
+ * 看似精确的时刻）。
+ */
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function toLocalInput(iso: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+function formatLocal(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+const untilLabel = computed(() => (props.until ? formatLocal(props.until) : ''))
+const untilOpen = ref(false)
+const untilDraft = ref('')
+const untilInvalid = computed(() => untilDraft.value !== '' && Number.isNaN(new Date(untilDraft.value).getTime()))
+
+// 每次打开按当前值重填：上次没点「应用」的草稿不该留到下一次。
+watch(untilOpen, (open) => { if (open) untilDraft.value = toLocalInput(props.until) })
+
+function applyUntil(): void {
+  if (!untilDraft.value) return
+  const d = new Date(untilDraft.value)
+  if (Number.isNaN(d.getTime())) return
+  untilOpen.value = false
+  emit('update:until', d.toISOString())
+}
+
+function clearUntil(): void {
+  untilOpen.value = false
+  untilDraft.value = ''
+  emit('update:until', null)
 }
 
 const CHIP_ACTIVE = 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
@@ -238,6 +294,44 @@ const showUnknownChip = computed(() => {
           >
             <span class="flex-1">{{ t(r.labelKey) }}</span>
           </button>
+        </PopoverContent>
+      </Popover>
+      <!--
+        时间窗的上界（「读到哪个时刻为止」）。与下方的窗口是两件事：`since`
+        切的是起点，`until` 切的是终点，两者一起构成一个明确的时间段。
+        按钮上没设时写「至今」—— 与「不限」区分：下限不限、上限到此为止。
+      -->
+      <Popover v-model:open="untilOpen">
+        <PopoverTrigger as-child>
+          <Button
+            variant="ghost"
+            size="xs"
+            class="shrink-0 gap-1 touch-target-x"
+            :aria-label="t('aggregatedLogs.untilLabel')"
+            :title="until ? `${t('aggregatedLogs.untilLabel')} · ${until}` : t('aggregatedLogs.untilTitle')"
+          >
+            <Clock :size="12" :stroke-width="1.75" />
+            <span class="text-xs">{{ until ? untilLabel : t('aggregatedLogs.untilLatest') }}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent class="w-[240px] p-2 space-y-2" align="end">
+          <p class="text-xs text-muted-foreground">{{ t('aggregatedLogs.untilTitle') }}</p>
+          <input
+            v-model="untilDraft"
+            type="datetime-local"
+            class="w-full rounded-sm border border-input bg-background px-2 py-1 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :aria-label="t('aggregatedLogs.untilInputLabel')"
+            :aria-invalid="untilInvalid ? 'true' : undefined"
+          >
+          <p v-if="untilInvalid" class="text-xs text-warning" role="status">{{ t('aggregatedLogs.untilInvalid') }}</p>
+          <div class="flex items-center gap-1">
+            <Button variant="outline" size="xs" class="flex-1 text-xs" @click="clearUntil">
+              {{ t('aggregatedLogs.untilLatest') }}
+            </Button>
+            <Button size="xs" class="flex-1 text-xs" :disabled="!untilDraft || untilInvalid" @click="applyUntil">
+              {{ t('aggregatedLogs.untilApply') }}
+            </Button>
+          </div>
         </PopoverContent>
       </Popover>
     </div>

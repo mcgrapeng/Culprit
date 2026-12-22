@@ -537,6 +537,14 @@ export default {
     // 「不限」时不出现：没切窗口就不需说一句「时间窗：不限」（与副标题的
     // 纪律一致：不占着说一件没发生的事）。
     subtitleWindow: '时间窗 {window}',
+    windowUntil: '截至 {until}',
+    windowBetween: '{from} 至 {to}',
+    untilLabel: '截止时间',
+    untilTitle: '只读到这个时间为止',
+    untilInputLabel: '截止时间（本地时间）',
+    untilLatest: '至今',
+    untilApply: '应用',
+    untilInvalid: '选一个有效的本地时间',
     subtitleDenied: '日志不可读',
     back: '回工作负载',
     refresh: '刷新',
