@@ -32,6 +32,7 @@ class FakeRepo:
         #: pod name → list[LogEntry]
         self._logs = logs or {}
         self._fail_logs = set(fail_logs)
+        self.until_calls: list[str | None] = []
 
     async def list_workloads(self, cluster, namespace, kind):
         return [w for w in self._workloads if w.kind == kind]
@@ -39,7 +40,9 @@ class FakeRepo:
     async def list_pods(self, cluster, namespace, label_selector, search, status):
         return self._pods
 
-    async def read_logs(self, ref, container, tail_lines, since, previous=False):
+    async def read_logs(self, ref, container, tail_lines, since, previous=False,
+                        until=None):
+        self.until_calls.append(until)
         if ref.name in self._fail_logs:
             raise RuntimeError("forbidden")
         return list(self._logs.get(ref.name, []))
@@ -234,6 +237,51 @@ class TestSinceWindow:
         repo = Recording(workloads=[_workload()], pods=[_pod("web-1")])
         await _uc(repo).read_workload_logs(None, "default", "Deployment", "web")
         assert seens == [None]
+
+    async def test_until_reaches_every_pods_read(self):
+        repo = FakeRepo(workloads=[_workload()], pods=[_pod("web-1"), _pod("web-2")])
+        await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", until="2026-01-01T00:00:00Z")
+        assert sorted(x for x in repo.until_calls if x) == [
+            "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"]
+
+    async def test_until_short_form_is_normalized_before_the_adapter(self):
+        repo = FakeRepo(workloads=[_workload()], pods=[_pod("web-1")])
+        await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", until="5m")
+        assert repo.until_calls and repo.until_calls[0].endswith("Z")
+
+    async def test_a_bad_until_raises_before_any_pod_is_read(self):
+        calls: list[str] = []
+
+        class Recording(FakeRepo):
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False, until=None):
+                calls.append(ref.name)
+                return [_entry()]
+
+        repo = Recording(workloads=[_workload()], pods=[_pod("web-1"), _pod("web-2")])
+        with pytest.raises(ValueError) as exc:
+            await _uc(repo).read_workload_logs(
+                None, "default", "Deployment", "web", until="not-a-time")
+        assert calls == []
+        assert "until" in str(exc.value)
+
+    async def test_until_not_after_since_raises_before_any_pod_is_read(self):
+        calls: list[str] = []
+
+        class Recording(FakeRepo):
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False, until=None):
+                calls.append(ref.name)
+                return [_entry()]
+
+        repo = Recording(workloads=[_workload()], pods=[_pod("web-1")])
+        with pytest.raises(ValueError) as exc:
+            await _uc(repo).read_workload_logs(
+                None, "default", "Deployment", "web", since="1h", until="2h")
+        assert calls == []
+        assert "until" in str(exc.value)
 
     async def test_a_bad_since_raises_before_any_pod_is_read(self):
         """坏 since 必须是 ValueError，**不能**变成「全部 Pod 读不到」。

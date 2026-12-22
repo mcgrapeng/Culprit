@@ -54,6 +54,7 @@ class K8sRepositoryPort(Protocol):
         self, ref: ResourceRef, container: str | None,
         tail_lines: int, since: str | None,
         previous: bool = False,
+        until: str | None = None,
     ) -> list[LogEntry]: ...
     def stream_logs(
         self, ref: ResourceRef, container: str | None, tail_lines: int,

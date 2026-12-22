@@ -58,6 +58,14 @@ const namespace = computed(() => String(route.query.namespace || cluster.activeN
  */
 const since = ref<string | null>(null)
 
+/**
+ * 时间窗的上界（ISO 时间戳；`null` = 读到最新）。
+ *
+ * 与 `since` 同一层：证据的边界，不是筛选，不进持久化。两个上/下界一起决定
+ * 「服务端回填了哪一段日志」。
+ */
+const until = ref<string | null>(null)
+
 const fetchHandle = useCachedFetch<AggregatedLogsOut | null>({
   key: '',
   fetcher: () => logsApi.aggregate({
@@ -67,6 +75,7 @@ const fetchHandle = useCachedFetch<AggregatedLogsOut | null>({
     kind: kind.value,
     // null = 不限；发出去时不带这个参数（同 container）。
     since: since.value ?? undefined,
+    until: until.value ?? undefined,
   }),
   data,
   loading,
@@ -150,9 +159,12 @@ async function load() {
   const targetKey = filterKey.value
   // 同一目标刷新失败保留旧轴归属；只有换目标才清旧轴与时刻，防止串集群显示。
   const sameTarget = axisKey.value === targetKey
-  // 时间窗进缓存键：「5m」的快照不能水合给「不限时间」。
+  // 时间窗（起点与上界）进缓存键：「5m」的快照不能水合给「不限时间」，
+  // 「读到 10:00」的快照也不能水合给「读到最新」。没设上界时键保持原样。
+  const sinceKey = since.value ?? 'all'
+  const windowKey = until.value ? `${sinceKey}:u=${until.value}` : sinceKey
   fetchHandle.rekey(
-    `agglogs:${cluster.activeCluster}:${namespace.value}:${kind.value}:${name.value}:${since.value ?? 'all'}`,
+    `agglogs:${cluster.activeCluster}:${namespace.value}:${kind.value}:${name.value}:${windowKey}`,
   )
   if (!sameTarget) {
     // 换目标先丢旧轴，避免新标题下挂着上一个集群/工作负载的行。
@@ -203,10 +215,35 @@ function setSince(v: string | null): void {
   void load()
 }
 
+/** 换时间窗上界 = 换一份证据（同 `setSince`）：旧窗口的行不能留在新窗口的副标题下。 */
+function setUntil(v: string | null): void {
+  if (v === until.value) return
+  until.value = v
+  data.value = null
+  axisKey.value = null
+  stale.reset()
+  void load()
+}
+
+/** 把一段本地可读的时刻写出来；解析不了就原样显示（不编一个看似精确的时间）。 */
+function formatUntil(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
 /** 当前窗口在界面上的叫法 —— 走共用的档位文案（不是一个裸 token `5m`）。 */
 const windowLabel = computed(() => {
-  const key = timeRangeLabelKey(since.value)
-  return key ? t(key) : (since.value ?? '')
+  const sinceKey = timeRangeLabelKey(since.value)
+  // 「不限」是没设下界时的档位名 —— 它不是下界，不能拼进「X 至 Y」。
+  const sinceLabel = since.value ? (sinceKey ? t(sinceKey) : since.value) : ''
+  const untilLabel = until.value ? formatUntil(until.value) : ''
+  if (sinceLabel && untilLabel) {
+    return t('aggregatedLogs.windowBetween', { from: sinceLabel, to: untilLabel })
+  }
+  if (untilLabel) return t('aggregatedLogs.windowUntil', { until: untilLabel })
+  return sinceLabel
 })
 
 const subtitle = computed(() => {
@@ -218,7 +255,7 @@ const subtitle = computed(() => {
   })]
   // 切了窗口就得说出来 —— 不说的话「2/2 个 Pod 有日志 · 显示 12 / 12 行」
   // 读起来像整条轴，而它只是最近 5 分钟那一段。
-  if (since.value) {
+  if (since.value || until.value) {
     parts.push(t('aggregatedLogs.subtitleWindow', { window: windowLabel.value }))
   }
   // 「筛后剩几行 / 轴上一共几行」与四个 Pod 计数并列 —— 一个筛选后的子集被读成
@@ -281,6 +318,7 @@ function currentScope(): string {
     // 窗口与服务端回填的轴同属一份证据 —— 不说，模型会把窗内的 2 行当成
     // 「这个工作负载就这么少日志」。
     since: since.value,
+    until: until.value,
     shown: visibleLines.value.length,
     total: data.value?.total ?? 0,
     truncated: data.value?.truncated ?? false,
@@ -425,7 +463,13 @@ watch([namespace, name, kind], () => {
         连 placeholder / 正则开关 / 无效正则提示都是同一批文案）；Pod / 容器是
         这一页多出来的两个维度。
       -->
-      <AggregatedFilterBar :filter="filter" :since="since" @update:since="setSince" />
+      <AggregatedFilterBar
+        :filter="filter"
+        :since="since"
+        :until="until"
+        @update:since="setSince"
+        @update:until="setUntil"
+      />
 
       <AggregatedLogStage
         v-if="visibleLines.length"
@@ -469,7 +513,7 @@ watch([namespace, name, kind], () => {
       也不存在）。窗口内没行只说明这一段里没有，并且要给一条看全部时间的路。
     -->
     <EmptyState
-      v-else-if="since"
+      v-else-if="since || until"
       :title="t('aggregatedLogs.emptyWindowTitle')"
       :description="t('aggregatedLogs.emptyWindowDescription', { window: windowLabel })"
     >
@@ -477,7 +521,10 @@ watch([namespace, name, kind], () => {
         <ScrollText :size="32" :stroke-width="1.5" class="text-muted-foreground" />
       </template>
       <template #action>
-        <Button variant="outline" size="xs" class="text-xs" @click="setSince(null)">
+        <Button
+          variant="outline" size="xs" class="text-xs"
+          @click="setSince(null); setUntil(null)"
+        >
           {{ t('aggregatedLogs.emptyWindowAction') }}
         </Button>
       </template>

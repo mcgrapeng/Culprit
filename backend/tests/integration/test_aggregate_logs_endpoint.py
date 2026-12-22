@@ -37,6 +37,8 @@ class FakeK8s:
         self._fail_logs = set(fail_logs)
         #: 每次 read_logs 收到的 since —— 用来证明 since 真的传到了每个 Pod。
         self.since_calls: list[str | None] = []
+        #: 每次 read_logs 收到的 until —— 证明 upper bound 也按 Pod 透传。
+        self.until_calls: list[str | None] = []
 
     async def list_workloads(self, cluster, namespace, kind):
         return [w for w in self._workloads if w.kind == kind]
@@ -44,8 +46,10 @@ class FakeK8s:
     async def list_pods(self, *a, **kw):
         return self._pods
 
-    async def read_logs(self, ref, container, tail_lines, since, previous=False):
+    async def read_logs(self, ref, container, tail_lines, since, previous=False,
+                        until=None):
         self.since_calls.append(since)
+        self.until_calls.append(until)
         if ref.name in self._fail_logs:
             raise RuntimeError("forbidden")
         return list(self._logs.get(ref.name, []))
@@ -222,6 +226,54 @@ def test_a_bad_since_on_a_missing_workload_is_a_400_not_a_404():
     r = c.get("/api/v1/logs/aggregate?namespace=default&name=nope&since=not-a-time")
     assert r.status_code == 400, r.text
     assert k8s.since_calls == []
+
+
+def test_until_is_passed_to_every_pods_log_read():
+    c, k8s = _client_and_k8s(
+        workloads=[_workload()],
+        pods=[_pod("web-1"), _pod("web-2")],
+        logs={"web-1": [_entry()], "web-2": [_entry()]},
+    )
+    r = c.get(URL + "&until=2026-01-01T00:00:00Z")
+    assert r.status_code == 200, r.text
+    # 归一后的 UTC ISO 才是穿到每个 Pod 的值
+    assert sorted(k8s.until_calls) == [
+        "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"]
+
+
+def test_an_unparseable_until_is_a_400_not_unreadable_pods():
+    c, k8s = _client_and_k8s(
+        workloads=[_workload()],
+        pods=[_pod("web-1"), _pod("web-2")],
+        logs={"web-1": [_entry()], "web-2": [_entry()]},
+    )
+    r = c.get(URL + "&until=not-a-time")
+    assert r.status_code == 400, r.text
+    assert "until" in r.json()["detail"]
+    assert k8s.until_calls == []
+
+
+def test_an_until_before_since_is_a_400_not_unreadable_pods():
+    c, k8s = _client_and_k8s(
+        workloads=[_workload()],
+        pods=[_pod("web-1")],
+        logs={"web-1": [_entry()]},
+    )
+    r = c.get(URL + "&since=1h&until=2h")
+    assert r.status_code == 400, r.text
+    assert "until" in r.json()["detail"]
+    assert k8s.until_calls == []
+
+
+def test_an_over_long_until_is_rejected_by_the_schema(client):
+    assert client.get(URL + "&until=" + "5" * 65).status_code == 422
+
+
+def test_a_bad_until_on_a_missing_workload_is_a_400_not_a_404():
+    c, k8s = _client_and_k8s(workloads=[], pods=[])
+    r = c.get("/api/v1/logs/aggregate?namespace=default&name=nope&until=not-a-time")
+    assert r.status_code == 400, r.text
+    assert k8s.until_calls == []
 
 
 def test_a_since_too_large_for_since_seconds_is_a_400_not_unreadable_pods():

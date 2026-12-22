@@ -12,7 +12,7 @@ import { buildAggregatedScope, type AggregatedScopeInput } from '../aggregatedLo
 
 const clean: AggregatedScopeInput = {
   search: '', minSeverity: 0, unknownOnly: false, caseSensitive: false,
-  regexMode: false, pod: null, container: null, since: null,
+  regexMode: false, pod: null, container: null, since: null, until: null,
   shown: 10, total: 10, truncated: false,
   unreadable: 0, skipped: 0, podsRead: 2, podsTotal: 2,
 }
@@ -129,5 +129,35 @@ describe('buildAggregatedScope', () => {
 
   it('不限时间窗时不写 since=（没切窗口就不是一个范围事实）', () => {
     expect(buildAggregatedScope(clean)).not.toContain('since=')
+  })
+
+  it('上界写进范围，紧跟在 since 之后、pod= 之前', () => {
+    expect(buildAggregatedScope({ ...clean, until: '2026-01-01T00:00:00Z', pod: 'web-1' }))
+      .toBe('filtered=10/10 until=2026-01-01T00:00:00Z pod=web-1')
+    const s = buildAggregatedScope({
+      ...clean, since: '5m', until: '2026-01-01T00:00:00Z', pod: 'web-1',
+    })
+    expect(s).toBe('filtered=10/10 since=5m until=2026-01-01T00:00:00Z pod=web-1')
+    expect(s.indexOf('until=')).toBeLessThan(s.indexOf('pod='))
+  })
+
+  it('只设上界不写 since（没设起点就不声称一个起点）', () => {
+    const s = buildAggregatedScope({ ...clean, until: '2026-01-01T00:00:00Z' })
+    expect(s).toContain('until=2026-01-01T00:00:00Z')
+    expect(s).not.toContain('since=')
+  })
+
+  it('上限不含上界时不写 until=', () => {
+    expect(buildAggregatedScope(clean)).not.toContain('until=')
+  })
+
+  it('窗口吃预算时先丢搜索词而不是 until=', () => {
+    const s = buildAggregatedScope({
+      ...clean, shown: 1, total: 9, truncated: true, since: '5m',
+      until: '2026-01-01T00:00:00Z', pod: 'web-1', search: '"'.repeat(300),
+    })
+    expect(s.length).toBeLessThanOrEqual(500)
+    expect(s).toContain('since=5m')
+    expect(s).toContain('until=2026-01-01T00:00:00Z')
   })
 })

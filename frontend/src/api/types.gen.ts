@@ -496,9 +496,10 @@ export interface paths {
          *     `infrastructure/k8s/adapter.py`). Together they answer "the newest N
          *     lines of the last hour" without the caller sorting anything.
          *
-         *     An unparseable `since` (or an unknown short form) is a 400 — it is
-         *     rejected before any Pod's log is read, so it can never show up as
-         *     "unreadable pods".
+         *     An unparseable `since` / `until` (or an unknown short form) is a 400 —
+         *     it is rejected before any Pod's log is read, so it can never show up as
+         *     "unreadable pods". `until` must be later than `since`; the adapter trims
+         *     lines newer than the upper bound per container.
          *
          *     Four Pod counts are returned together: `pods_total`, `pods_read`,
          *     `unreadable_pods` (read failed — that is not "no logs"), `skipped_pods`
@@ -2957,6 +2958,8 @@ export interface operations {
                 tail_lines?: number;
                 /** @description ISO timestamp or short form like 5m / 1h / 7d — the window each Pod's log is cut to */
                 since?: string | null;
+                /** @description ISO timestamp or short form like 5m / 1h / 7d — the upper bound of each Pod's log window */
+                until?: string | null;
             };
             header?: never;
             path?: never;

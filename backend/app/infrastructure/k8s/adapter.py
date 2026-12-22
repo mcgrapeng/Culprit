@@ -17,10 +17,12 @@ from typing import Deque, Iterator, Optional
 from fastapi.concurrency import run_in_threadpool
 from kubernetes.client.exceptions import ApiException
 
+from app.domain.services.log_parser import line_timestamp, parse_log_line, parse_timestamp
 from app.domain.services.no_previous_instance import NoPreviousInstanceError
-# `since` 的解析住在 domain（用例层要在并发读 Pod 之前校验它）。这里保留
-# 私有名 `_since_to_seconds`：单测与集成测试都按这个名字导入。
+# `since` / `until` 的解析住在 domain（用例层要在并发读 Pod 之前校验它们）。
+# 这里保留私有名：单测与集成测试都按这个名字导入。
 from app.domain.services.since import since_to_seconds as _since_to_seconds
+from app.domain.services.since import until_to_datetime as _until_to_datetime
 
 # Follow-stream tuning. See KubernetesRepository.stream_logs for why each of
 # these exists — the numbers are measured against a real apiserver, not guessed.
@@ -187,7 +189,6 @@ from app.domain.entities.resources import (
     Cluster, K8sEvent, LogEntry, Namespace, Node, Pod, Service, Workload,
 )
 from app.domain.value_objects.primitives import LabelSelector, ResourceRef
-from app.domain.services.log_parser import parse_log_line
 from app.infrastructure.config.settings import get_settings
 from app.infrastructure.k8s.client.pool import get_pool
 from app.infrastructure.k8s.mapper.mappers import (
@@ -600,6 +601,7 @@ class KubernetesAdapter(K8sRepositoryPort):
         self, ref: ResourceRef, container: Optional[str],
         tail_lines: int, since: Optional[str],
         previous: bool = False,
+        until: Optional[str] = None,
     ) -> list[LogEntry]:
         api, _ = self._pool.get(self._session_token, self._kubeconfig_path, ref.cluster or None)
         # ponytail: 没有指定容器时，读这个 Pod 的全部容器。
@@ -621,7 +623,9 @@ class KubernetesAdapter(K8sRepositoryPort):
         entries: list[LogEntry] = []
         for name in targets:
             entries.extend(
-                await self._read_logs_from(api, ref, name, tail_lines, since, previous)
+                await self._read_logs_from(
+                    api, ref, name, tail_lines, since, previous, until,
+                )
             )
         # 合并之后按时间排序。tail_lines 是**每个容器**的尾行数，和
         # `kubectl logs --all-containers --tail=N` 一个口径 —— 按整个 Pod
@@ -634,7 +638,15 @@ class KubernetesAdapter(K8sRepositoryPort):
         self, api, ref: ResourceRef, container: str,
         tail_lines: int, since: Optional[str],
         previous: bool = False,
+        until: Optional[str] = None,
     ) -> list[LogEntry]:
+        # Resolve the upper bound BEFORE calling the apiserver: a bad `until`
+        # must be an input error, not a "this Pod is unreadable".
+        cutoff = (
+            _until_to_datetime(until)
+            if until and until.strip()
+            else None
+        )
         kw = {
             "name": ref.name, "namespace": ref.namespace,
             "container": container, "tail_lines": tail_lines,
@@ -694,6 +706,15 @@ class KubernetesAdapter(K8sRepositoryPort):
             if not line:
                 continue
             ts, rest = parse_log_line(line, container or "")
+            if cutoff is not None:
+                # kubelet has no `untilSeconds`; the upper bound is a
+                # client-side cut on the timestamp the node stamped.
+                # Unstamped lines are kept: `parse_log_line` falls back to
+                # `now`, which would silently drop them from every past window.
+                line_ts = line_timestamp(line)
+                moment = parse_timestamp(line_ts) if line_ts else None
+                if moment is not None and moment > cutoff:
+                    continue
             entries.append(
                 LogEntry(timestamp=ts, content=rest, container=container or "")
             )

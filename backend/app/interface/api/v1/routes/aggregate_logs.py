@@ -35,6 +35,10 @@ async def aggregate_logs(
         default=None, max_length=64,
         description="ISO timestamp or short form like 5m / 1h / 7d — the window each Pod's log is cut to",
     ),
+    until: str | None = Query(
+        default=None, max_length=64,
+        description="ISO timestamp or short form like 5m / 1h / 7d — the upper bound of each Pod's log window",
+    ),
     uc: AggregateLogUseCases = Depends(aggregate_log_uc),
 ):
     """One workload's logs, merged into a single time-ordered axis.
@@ -54,9 +58,10 @@ async def aggregate_logs(
     `infrastructure/k8s/adapter.py`). Together they answer "the newest N
     lines of the last hour" without the caller sorting anything.
 
-    An unparseable `since` (or an unknown short form) is a 400 — it is
-    rejected before any Pod's log is read, so it can never show up as
-    "unreadable pods".
+    An unparseable `since` / `until` (or an unknown short form) is a 400 —
+    it is rejected before any Pod's log is read, so it can never show up as
+    "unreadable pods". `until` must be later than `since`; the adapter trims
+    lines newer than the upper bound per container.
 
     Four Pod counts are returned together: `pods_total`, `pods_read`,
     `unreadable_pods` (read failed — that is not "no logs"), `skipped_pods`
@@ -68,7 +73,7 @@ async def aggregate_logs(
         return await k8s_call(
             uc.read_workload_logs(
                 context, namespace, kind, name, tail_lines, container,
-                since=since,
+                since=since, until=until,
             ),
             what="读取聚合日志",
         )

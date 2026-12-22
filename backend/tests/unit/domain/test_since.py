@@ -71,3 +71,56 @@ def test_a_window_too_large_for_since_seconds_raises(since):
 def test_a_window_at_the_int64_boundary_is_still_accepted():
     """上界本身是合法值：不是「太大就拒」，是「超出 int64 才拒」。"""
     assert since_to_seconds("106751991167300d") > 0
+
+
+# ── `until` 上界 ────────────────────────────────────────────────
+
+
+from app.domain.services.since import (  # noqa: E402
+    normalize_until,
+    since_cutoff,
+    until_to_datetime,
+)
+
+
+def test_until_short_form_means_n_back_from_now():
+    base = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    assert until_to_datetime("5m", now=base) == base - timedelta(minutes=5)
+    assert until_to_datetime(" 2h ", now=base) == base - timedelta(hours=2)
+
+
+def test_until_iso_is_that_instant_in_utc():
+    assert until_to_datetime("2026-01-01T00:00:00Z") == datetime(
+        2026, 1, 1, tzinfo=timezone.utc)
+    # 带偏移的 ISO 归一成同一个绝对时刻
+    assert until_to_datetime("2026-01-01T08:00:00+08:00") == datetime(
+        2026, 1, 1, tzinfo=timezone.utc)
+
+
+def test_until_naive_iso_is_read_as_utc():
+    assert until_to_datetime("2026-01-01T00:00:00") == datetime(
+        2026, 1, 1, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("until", ["0s", "0m", "0h", "0d"])
+def test_a_zero_until_raises(until):
+    with pytest.raises(ValueError, match="until"):
+        until_to_datetime(until)
+
+
+@pytest.mark.parametrize(
+    "until",
+    ["not a time", "", "   ", "-5m", "5", "5w", "99999999999999999999d"],
+)
+def test_a_bad_or_out_of_range_until_raises(until):
+    with pytest.raises(ValueError):
+        until_to_datetime(until)
+
+
+def test_normalize_until_is_utc_with_z():
+    assert normalize_until("2026-01-01T08:00:00+08:00") == "2026-01-01T00:00:00Z"
+
+
+def test_since_cutoff_uses_the_same_short_form_rule():
+    base = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+    assert since_cutoff("5m", now=base) == base - timedelta(minutes=5)

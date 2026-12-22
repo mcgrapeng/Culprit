@@ -47,7 +47,12 @@ from app.domain.services.aggregate_logs import (
     gather_pods,
     pods_for,
 )
-from app.domain.services.since import since_to_seconds
+from app.domain.services.since import (
+    normalize_until,
+    since_cutoff,
+    since_to_seconds,
+    until_to_datetime,
+)
 from app.domain.value_objects.enums import WORKLOAD_KINDS
 from app.domain.value_objects.primitives import LabelSelector, ResourceRef
 
@@ -75,6 +80,7 @@ class AggregateLogUseCases:
         name: str, tail_lines: int = DEFAULT_TAIL,
         container: str | None = None,
         since: str | None = None,
+        until: str | None = None,
     ) -> AggregatedLogsOut:
         if kind not in KINDS:
             raise ValueError(f"unknown workload kind: {kind}")
@@ -93,6 +99,19 @@ class AggregateLogUseCases:
                     "since 无法解析，或用了一个不存在的窗口："
                     "示例 5m / 2h / 24h / 2026-01-01T00:00:00Z"
                 ) from e
+
+        until_norm: str | None = None
+        if until and until.strip():
+            try:
+                until_dt = until_to_datetime(until)
+            except ValueError as e:
+                raise ValueError(
+                    "until 无法解析，或用了一个不存在的窗口："
+                    "示例 5m / 2h / 24h / 2026-01-01T00:00:00Z"
+                ) from e
+            if since and since.strip() and until_dt <= since_cutoff(since):
+                raise ValueError("until 必须晚于 since —— 时间窗的结束早于起点")
+            until_norm = normalize_until(until)
 
         # 找到这个工作负载（拿它的 selector）。读不到就往上抛。
         workloads = await self._repo.list_workloads(cluster, namespace, kind)
@@ -125,7 +144,7 @@ class AggregateLogUseCases:
                 kind="Pod", name=pod.name,
             )
             return await self._logs.read_history(
-                ref, container, tail_lines, since=since,
+                ref, container, tail_lines, since=since, until=until_norm,
             )
 
         result = await gather_pods(
