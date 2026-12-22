@@ -1,7 +1,7 @@
 import { http } from './client'
 import { readSSE, TruncatedStreamError } from './sse'
 import type {
-  AIAnalyzeOut, AIContextOut, AINodeContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
+  AIAnalyzeOut, AIContextOut, AINodeContextOut, AIResourceContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
   EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
   NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
   IngressListOut, PVCListOut, HPAListOut,
@@ -538,6 +538,25 @@ export const aiApi = {
       { provider_id: providerId, question },
       { params: { context: cluster || undefined }, timeout: 90_000, signal },
     ).then((r) => r.data),
+  /** 服务端实时组装单个资源的事实清单（Service / Ingress / 工作负载 / PVC / HPA）。 */
+  resourceContext: (
+    cluster: string | null, kind: string, namespace: string, name: string,
+  ) => http.get<AIResourceContextOut>(
+    `/ai/resources/${encodeURIComponent(kind)}/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/context`,
+    { params: { context: cluster || undefined }, timeout: 30_000 },
+  ).then((r) => r.data),
+  /**
+   * 就一个资源提问 —— 后端重新实时读取集群组装证据，不传前端拼的 context。
+   */
+  analyzeResource: (
+    cluster: string | null, kind: string, namespace: string, name: string,
+    providerId: number, question: string, scope: string,
+    signal?: AbortSignal,
+  ) => http.post<AIAnalyzeOut>(
+    `/ai/resources/${encodeURIComponent(kind)}/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
+    { provider_id: providerId, question, scope },
+    { params: { context: cluster || undefined }, timeout: 90_000, signal },
+  ).then((r) => r.data),
   analyzeStream: async (
     cluster: string | null, namespace: string, name: string,
     providerId: number, logLines: string[], question: string, scope: string,
