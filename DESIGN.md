@@ -435,22 +435,20 @@ components:
 
 **The No-List-Choreography Rule.** 列表行与表格行不做逐项入场编排；页面切换和登录页卡片各保留一次轻量入场（页面 220–280ms 淡入位移，登录卡片一次 520ms 淡入上浮），让读者知道「换了一个页面 / 进入了登录页」，而不是让屏幕硬切。数据变化用状态反馈（数字脉冲、阶段条扫光、新事件到达）表达，不重新进场。日志面板的折叠行展开**没有动画**，而这是实测的结果：那里原来有一套 `.fade-fast-*`（opacity + max-height + transform），而它包的那个元素是 `class="contents"`，而 `display: contents` 不生成盒子 —— 三个声明全部无效（`max-height: 0` 下包装器高度不变、`transform` 解析成 `none`、`opacity: 0` 下子行照旧画出）。它从来没生效过，所以连同 `<Transition>` 一起删了，而不是留一套不生效的声明。
 
-**浮层动画走 `transition` + `@starting-style`（2026-12-21 改）。** 早先浮层用 `tailwindcss-animate` 的 `animate-in` / `animate-out`（keyframes）。keyframes 的 `enter` 只有 `from`、`exit` 只有 `to`，另一端取 underlying 值 —— 所以浮层在**进场的头一帧**就已经是最终态（opacity 1、scale 1），动画只是从 from 播到那个终态。
+**浮层动画：`transition` 进场 + keyframes 退场（2026-12-22 最终修正）。** 早先浮层用 `tailwindcss-animate` 的 `animate-in` / `animate-out`（keyframes）。keyframes 的 `enter` 只有 `from`、`exit` 只有 `to`，另一端取 underlying 值 —— 所以浮层在**进场的头一帧**就已经是最终态（opacity 1、scale 1），动画只是从 from 播到那个终态。
 
 后果是「打断会跳」：打开中按 Esc（200ms 窗口内），Presence 立刻卸载元素，而 exit 的 `to` 之外没有 `from`，浏览器取当前计算样式 —— 元素先跳到完全态再走退场。
 
-现在浮层走 `transition` + `@starting-style`（Chrome 117 / Firefox 129 / Safari 17.5 / iOS 17.5，实测 MDN BCD —— 无 polyfill 缺口）。两件事同时到位才走得通：
+**进场**走 `transition` + `@starting-style`（Chrome 117 / Firefox 129 / Safari 17.5 / iOS 17.5，实测 MDN BCD）：`@starting-style` 让全新挂载的元素从透明度 0、缩放 0.95 过渡到常态值。两条规则都已在 `main.css` 修正：
 
-- **`@starting-style`** 让全新挂载的元素也能有 transition —— 浏览器在元素第一次渲染时用 `@starting-style` 里的值当作「上一个计算样式」，于是 transition 从那里开始跑。
-- **reka-ui 2.12.0 的 `unmountOnHide`** —— `unmountOnHide: false` 时浮层内容**保持挂载**，关闭靠 `display: none`。这是前提：`@starting-style` 只在元素首次渲染时生效。
+- 整个浮层动画段放在 `@layer utilities` **外面** —— 在同层里 Tailwind 自己的工具类按顺序覆盖透明度与过渡属性，动画实际不会跑。
+- `@starting-style` **不限定 `[data-state='open']`** —— reka-ui 2.12 把 PopoverContent 拆成异步组件，首次挂载时状态可能还是 `closed`；加这个限定等于让首次渲染拿不到起点。
 
-**transition 的两端都存在，所以打断是连续的**：打开中按 Esc，元素从当前位置继续退场，不跳到完全态。上面那个代价消失了。
+**退场走 keyframes，`from` 保持隐式。** reka 的 Presence 在关闭时读 `animationName`，`none` 就立即卸载，因此纯 transition 退场根本没机会跑。隐式 `from` 取打断时的当前计算样式，所以从进场中退出不会先跳到完全打开。
 
-**`transition-behavior: allow-discrete` 是必需的**：`display` 是离散属性，默认不在 transition 的插值范围内 —— 少了它，退场时 `display: none` 会在动画开始前就生效，浮层硬切（比 keyframes 更糟：完全没有动画）。
+**浮层 Root 保持默认卸载语义，不设 `unmountOnHide: false`。** 曾经为了 `@starting-style` 让关闭内容常驻 DOM，实测导致 Popover 关闭后仍留着 `data-state=closed` 的元素，AIPanelDock 的外点关闭回归测试因此失败。默认卸载与首次挂载使用 `@starting-style` 才是配套的。
 
-**遮罩与浮层内容用不同的类**（`overlay-scrim-enter/exit` vs `overlay-enter/exit`）：遮罩是全屏的，它带缩放就是整页缩放。两者早先共用 `overlay-enter` 靠 `:not(.overlay-scrim)` 区分，结果是遮罩的 transform 没被取消、而内容的 `@starting-style` 起点也没拿到。
-
-**浮层基座保持挂载的代价**：内容常驻 DOM。浮层内容都很小（一个菜单、一个对话框），关着时是 `display: none`，不参与布局也不渲染。AI 面板（Sheet）的内容较大，但同理。
+**遮罩与浮层内容用不同的类**（`overlay-scrim-enter/exit` vs `overlay-enter/exit`）：遮罩只淡入淡出；它是全屏的，一旦带 transform 就是整页缩放。
 
 **The Reduced-Motion Rule.** `prefers-reduced-motion: reduce` 下做**三件事**（`main.css` 的实现）：① 过渡白名单只保留颜色与透明度（位移 / 缩放 / 变形一律去掉）；② 浮层的 `enter` / `exit` 与 `value-in` 在这个媒体查询里重定义为 opacity-only（状态反馈不消失，只去掉动的部分）；页面切换、数字脉冲、新事件到达和阶段条扫光同样有 opacity/color-only 的替代；③ `animation-iteration-count` 压到 1 —— 只压时长不压迭代次数的话，无限动画会变成一圈的空转：画面不动，CPU 照转。**曾经的方案是全局压到 0.01ms**，它把新 ERROR 行的到达闪光这类状态反馈一起砍没了（回归过一次）；「更少、更温和、不是零」才是这条规则要的。JS 侧也有对应判断：日志滚动与 ERROR 行闪烁在 reduced motion 下改走瞬时 / 静态底色。
 
