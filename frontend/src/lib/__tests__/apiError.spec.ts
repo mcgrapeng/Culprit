@@ -15,14 +15,15 @@ describe('readApiError', () => {
     expect(e.permission).toBeNull()
   })
 
-  it('reads the permission denial shape', () => {
-    // 权限拒绝是一个对象。直接把它塞进界面会渲染出原始 JSON。
+  // 拒绝时后端的 detail 是一个对象（{code, permission, message}）—— 这是
+  // API 客户端仍要防御性解析的形状；直接把它塞进界面会渲染出原始 JSON。
+  it('reads the object detail shape defensively instead of leaking raw JSON', () => {
     const e = readApiError(
-      err(403, { code: 'forbidden', permission: 'pods.logs', message: '没有权限：pods.logs' }),
+      err(403, { code: 'forbidden', permission: 'legacy.code', message: '没有权限' }),
     )
     expect(e.status).toBe(403)
-    expect(e.message).toBe('没有权限：pods.logs')
-    expect(e.permission).toBe('pods.logs')
+    expect(e.message).toBe('没有权限')
+    expect(e.permission).toBe('legacy.code')
   })
 
   it('reads FastAPI validation errors', () => {

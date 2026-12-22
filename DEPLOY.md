@@ -181,7 +181,7 @@ TRUSTED_PROXY_IPS=10.0.0.0/8,192.168.0.0/16
 │                    └────────────────┘                      │
 │                                                            │
 │  /app/kubeconfig      ← 只读挂载（客户凭证）               │
-│  /app/backend/app/data ← volume（SQLite：用户/角色/收藏夹） │
+│  /app/backend/app/data ← volume（SQLite：收藏夹、AI 配置） │
 └────────────────────────────────────────────────────────────┘
 ```
 

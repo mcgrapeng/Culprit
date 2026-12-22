@@ -45,8 +45,8 @@ _settings = get_settings()
 # 「认证配好了」，实际跑的是裸奔的 API —— 任何人都能列 Pod、读日志、连自己
 # 指定的模型端点。告警必须跟着真正的开关走。
 #
-# 顺带一句：开放模式的 dev 身份解析成 `user` 角色（有 ai.manage / pods.logs，
-# 没有 roles.manage / users.manage），不是 admin —— 见 dependencies.py。
+# 顺带一句：开放模式的身份是一个共享的 dev 会话；能读到什么由服务端
+# kubeconfig 背后的集群决定（Culprit 自己没有权限层）。
 def open_mode_warning_needed() -> bool:
     """Whether the "the API is unauthenticated" warning must be emitted.
 
@@ -69,6 +69,29 @@ if is_open_mode():
         hint="API is unauthenticated: set AUTH_PROVIDER or API_TOKEN to require login",
     )
 
+
+def _check_auth_provider() -> None:
+    """Verify `AUTH_PROVIDER` names a plugin that exists, at startup.
+
+    A typo in `AUTH_PROVIDER` used to fail silently: `is_open_mode()` sees a
+    non-empty provider (so it does not warn "unauthenticated") while every
+    `/auth/login` answers 503 because `active_plugin()` raises. The operator
+    got no startup signal at all. This logs the error and keeps going — a
+    misconfigured provider must not stop the console from booting, and a bare
+    empty provider (open mode) is a valid configuration with nothing to check.
+    """
+    try:
+        from app.infrastructure.auth.plugins import active_plugin
+        active_plugin()
+    except Exception as e:  # noqa: BLE001 — a bad provider must not stop startup
+        log.error(
+            "auth.provider.unknown",
+            error=str(e),
+            hint="AUTH_PROVIDER 指向了不存在的认证插件 id，登录会一直返回 503；"
+                 "请改成已注册的插件 id，或留空使用开放模式",
+        )
+
+
 # How often expired login sessions are reaped. Each one holds a private
 # directory with a real kubeconfig on disk, so an un-swept process leaks
 # credentials until someone restarts it.
@@ -82,9 +105,10 @@ def _release_session_resources(session_dir: Path) -> None:
     a K8s client pool entry (an `ApiClient` holding live credentials for that
     kubeconfig), and a set of cached reads keyed `<session-token>|…`.
 
-    The session's own death path (`_drop_locked`) deletes the directory and
-    runs the plugin hooks — but the pool entry and the cached reads are keyed
-    by the session token, and nothing there knows a session died. So every
+    The session's own death path (`_drop_locked` → `_finalize`) deletes the
+    directory and runs the plugin hooks — but the pool entry and the cached
+    reads are keyed by the session token, and nothing there knows a session
+    died. So every
     session that expired by TTL, or was pushed out by `MAX_SESSIONS`, left an
     open `ApiClient` behind (a connection pool plus a bearer token for a
     kubeconfig that no longer exists) and its cached answers in memory until
@@ -146,6 +170,7 @@ async def lifespan(_: FastAPI):
             hint="inherited Teleport identity vars are ignored; each session "
                  "logs in on its own",
         )
+    _check_auth_provider()
     # Sessions are memory-only, so every directory left over from a previous run
     # (or a crash) is an orphan holding a live kubeconfig. Reap before serving.
     reaped = session_store.purge_orphans()

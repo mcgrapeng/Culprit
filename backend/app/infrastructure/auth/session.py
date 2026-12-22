@@ -49,16 +49,39 @@ class Session:
 # 不同进程会被当成「未登录」。真要多 worker 时挪进 SQLite（数据已经在那儿）。
 _sessions: dict[str, Session] = {}
 
-# 会话被丢弃时的收尾钩子（过期 / 吊销 / 淘汰 / 停机清孤儿，全部走
-# _drop_locked）。登录插件在这里登记**长驻资源**的清理：SSH 隧道活在会话的
-# 生命周期里，而 session.py 不知道插件的存在 —— 插件知道 session，方向只
-# 有一边，所以登记动作由插件发起。
+# 会话被丢弃时的收尾钩子（过期 / 吊销 / 淘汰，全部走 _drop）。登录插件在这里登记
+# **长驻资源**的清理：SSH 隧道活在会话的生命周期里，而 session.py 不知道插件的
+# 存在 —— 插件知道 session，方向只有一边，所以登记动作由插件发起。
+#
+# 停机清孤儿（`purge_orphans`）**不走** _drop：那时目录早就没有内存里的会话对应，
+# 它只把磁盘上的目录 rmtree 掉，不跑钩子（进程要退出了，没有东西需要关）。
 _EVICT_HOOKS: list = []  # list[Callable[[Path], None]]
 
 
 def on_evict(fn) -> None:
-    """Register a callable run with the session dir whenever a session dies."""
+    """Register a sync callable run with the session dir when a session dies.
+
+    Runs AFTER the session lock is released — a hook may call back into this
+    module (or into anything that does) without deadlocking.
+    """
     _EVICT_HOOKS.append(fn)
+
+
+def _finalize(session_dir: Path | None) -> None:
+    """Clean up after a session's in-memory entry is gone. Caller holds no lock.
+
+    Hooks run first (a plugin releases a long-lived resource, e.g. the SSH
+    tunnel), then the directory is removed. A hook that raises must not stop
+    the directory from being deleted.
+    """
+    if session_dir is None:
+        return
+    for fn in _EVICT_HOOKS:
+        try:
+            fn(session_dir)
+        except Exception:  # noqa: BLE001 — 清理钩子不许把删除本身炸掉
+            pass
+    shutil.rmtree(session_dir, ignore_errors=True)
 
 
 def create_session(provider_id: str, identity: Identity, ttl_seconds: int) -> Session:
@@ -68,11 +91,16 @@ def create_session(provider_id: str, identity: Identity, ttl_seconds: int) -> Se
     dir_.mkdir(mode=0o700)
     s = Session(token=token, provider_id=provider_id, identity=identity,
                 dir=dir_, expires_at=time.monotonic() + ttl_seconds)
+    evicted: list[Path] = []
     with _lock:
         while len(_sessions) >= MAX_SESSIONS:
             oldest = min(_sessions, key=lambda t: _sessions[t].expires_at)
-            _drop_locked(oldest, delete_dir=True)
+            dropped = _drop_locked(oldest)
+            if dropped is not None:
+                evicted.append(dropped.dir)
         _sessions[token] = s
+    for d in evicted:
+        _finalize(d)
     return s
 
 
@@ -88,30 +116,40 @@ def get_session(token: str | None) -> Session | None:
     """
     if not token or token == DEV_TOKEN:
         return None
+    expired_dir: Path | None = None
     with _lock:
         s = _sessions.get(token)
         if s is None:
             return None
         if s.expires_at < time.monotonic():
-            _drop_locked(token, delete_dir=True)
-            return None
-        return s
+            dropped = _drop_locked(token)
+            expired_dir = dropped.dir if dropped is not None else None
+        else:
+            return s
+    _finalize(expired_dir)
+    return None
 
 
 def revoke_session(token: str | None) -> None:
     if not token:
         return
     with _lock:
-        _drop_locked(token, delete_dir=True)
+        dropped = _drop_locked(token)
+    _finalize(dropped.dir if dropped is not None else None)
 
 
 def sweep_expired() -> int:
     now = time.monotonic()
+    dead_dirs: list[Path] = []
     with _lock:
         dead = [t for t, s in _sessions.items() if s.expires_at < now]
         for t in dead:
-            _drop_locked(t, delete_dir=True)
-    return len(dead)
+            dropped = _drop_locked(t)
+            if dropped is not None:
+                dead_dirs.append(dropped.dir)
+    for d in dead_dirs:
+        _finalize(d)
+    return len(dead_dirs)
 
 
 def purge_orphans() -> int:
@@ -159,12 +197,11 @@ def dev_session() -> Session:
         return s
 
 
-def _drop_locked(token: str, *, delete_dir: bool) -> None:
-    s = _sessions.pop(token, None)
-    if s is not None and delete_dir:
-        for fn in _EVICT_HOOKS:
-            try:
-                fn(s.dir)
-            except Exception:  # noqa: BLE001 — 清理钩子不许把删除本身炸掉
-                pass
-        shutil.rmtree(s.dir, ignore_errors=True)
+def _drop_locked(token: str) -> Session | None:
+    """Pop one session from the in-memory table. Caller holds `_lock`.
+
+    Only forgets the entry; the cleanup (hooks + rmtree) is `_finalize`, which
+    every caller runs AFTER releasing the lock — hooks may call back into this
+    module and re-entering a non-reentrant lock would deadlock the thread.
+    """
+    return _sessions.pop(token, None)

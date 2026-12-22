@@ -155,7 +155,7 @@ Kubernetes' own fields can be wrong for the question you are asking. `status.pha
 
 Culprit computes a verdict from the container states, their reasons and the restart count, and shows that verdict everywhere: in the list, on the detail page, on the node page, and in the facts sent to the model. One function decides, so a row cannot say two things at once. A pod that restarted 21,320 times is still `Running`; Culprit marks it "needs a look" rather than "broken", because it has not failed.
 
-The second rule is that a refusal is not an empty list. "Nothing here", "you may not read this" and "the read failed" are three different facts, and only the first is about the cluster. Every page that permissions can filter says which one it is showing.
+The second rule is that a refusal is not an empty list. "Nothing here", "you may not read this" and "the read failed" are three different facts, and only the first is about the cluster. Every page whose read the cluster's access control can filter says which one it is showing.
 
 The third rule is that the console is read-only. It never writes to your cluster; the only thing it writes is its own favourites and settings.
 
@@ -180,8 +180,8 @@ The third rule is that the console is read-only. It never writes to your cluster
 | Aggregated logs | One workload's pods on one axis, every line attributed to its pod and container. |
 | Evidence pack | One incident as a single HTML file that opens offline. |
 | AI | Any model through LiteLLM, with line citations, a disclosure before sending, and server-side masking and denoising. |
-| MCP | 13 read-only tools at `POST /mcp`, with the same permission codes as the HTTP routes. |
-| Access | Five ways to authenticate, three built-in roles and 20 permission codes. |
+| MCP | 13 read-only tools at `POST /mcp`; what you can read is decided by the cluster. |
+| Access | No permission system of its own: what you can read comes from the cluster's kubeconfig or Teleport role. Five ways to authenticate. |
 | Languages | English and Chinese interfaces, chosen by the browser and switchable from the sidebar. 41 Kubernetes terms explained inline, in both. |
 | Accessibility | axe-core scans 7 pages in light and dark, on desktop and mobile; any `critical` or `serious` violation fails the build. |
 
@@ -259,7 +259,7 @@ The Kubernetes Dashboard was archived in January 2026, and the Kubernetes projec
 
 Open mode and the shared token share one Kubernetes identity: the server's kubeconfig. For per-user RBAC, use Teleport or the credentials plugin.
 
-Three roles are built in: `admin` (everything), `user` (everything but the admin surface) and `viewer` (read-only, and deliberately without `pods.logs`, because log content is the sensitive half of a cluster read). Roles are sets of 20 permission codes, and a custom role can combine them any way you like. Log analysis requires both `ai.use` and `pods.logs`: it sends log content to a model, so anyone who may use it could already read the logs.
+**Culprit has no permission system of its own.** It is self-hosted and single-user: whoever signs in owns the machine, and what they can read from the cluster is decided by the cluster itself (kubeconfig credentials, a Teleport role's `kubernetes_resources`, the ServiceAccount behind a bearer token). A refusal from the cluster is the only refusal there is — reported as such, never passed off as "this cluster has none".
 
 Cloud kubeconfigs with exec credential plugins (EKS, GKE, AKS, Teleport) work through the credentials plugin. The plugin binaries must be on the machine that runs Culprit, and only an allowlist of plugin names is accepted; a shell is never run as a credential plugin.
 
@@ -324,7 +324,7 @@ flowchart TB
     UC["commands · queries"]
     PK["port: Kubernetes"]
     PL["port: AI providers"]
-    PS["port: favourites · roles"]
+    PS["port: favourites"]
   end
 
   subgraph Dom["Domain · pure"]

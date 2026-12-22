@@ -2,7 +2,7 @@
  * 「导出证据包」入口的行为。
  *
  * 这一层要验的是：按钮在、点了会请求服务端生成的那一份、拿到的是文件、
- * 失败时说出来、没有 evidence.export 时说清缺哪一项权限。
+ * 失败时说出来（说后端给的那句人话，不是原始 JSON）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -108,9 +108,10 @@ describe('PodDetailView evidence export', () => {
     expect(toastMock.success).toHaveBeenCalled()
   })
 
-  it('a permission denial names the missing permission instead of a raw object', async () => {
+  it('a cluster refusal says the backend sentence instead of a raw object', async () => {
+    // 后端不再发权限码：403 的 detail 是一句纯字符串。
     exportPod.mockRejectedValue({
-      response: { status: 403, data: { detail: { code: 'forbidden', permission: 'evidence.export', message: '没有权限' } } },
+      response: { status: 403, data: { detail: '没有权限导出证据包' } },
     })
     const w = mountView()
     await flushPromises()
@@ -118,6 +119,7 @@ describe('PodDetailView evidence export', () => {
     await flushPromises()
     expect(toastMock.error).toHaveBeenCalled()
     const msg = toastMock.error.mock.calls[0][0] as string
-    expect(msg).toContain('evidence.export')
+    expect(msg).toContain('没有权限导出证据包')
+    expect(msg).not.toContain('{')
   })
 })

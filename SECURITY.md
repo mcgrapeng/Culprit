@@ -31,10 +31,11 @@ maintainer — but a report that reaches the right channel will be read.
 Of most interest, because it crosses a trust boundary the product promises to
 hold:
 
-- **Reading or writing outside the reader's own permissions.** Culprit
-  enforces its own permission codes (`pods.logs`, `ai.use`, …) and says a refusal
-  is a refusal — a path that returns data the caller's role excludes, or that
-  reports a permission denial as "this cluster has none", is a bug of this kind.
+- **Reading or writing outside the reader's own permissions.** Culprit has no
+  permission system of its own — the cluster is the only gate (kubeconfig
+  credentials, a Teleport role, the ServiceAccount behind a bearer token). A
+  path that returns data the cluster refused, or that reports a permission
+  denial as "this cluster has none", is a bug of this kind.
 - **Reaching a cluster the reader was not given.** Per-session credentials live
   in a `0700` directory and must never fall back to the server's own kubeconfig.
   Anything that lets one session read another's cluster, or makes the operator's
