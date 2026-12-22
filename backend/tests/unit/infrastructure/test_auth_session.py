@@ -64,3 +64,57 @@ def test_the_dev_session_is_not_reachable_through_a_cookie(tmp_path, monkeypatch
     monkeypatch.setattr(sess, "SESSIONS_ROOT", tmp_path / "sessions")
     dev = sess.dev_session()
     assert sess.get_session(dev.token) is None
+
+
+def test_evict_hooks_run_outside_the_session_lock(tmp_path, monkeypatch):
+    """收尾钩子不能在持有会话锁时跑 —— 钩子会反调 session 自己的函数。
+
+    钩子若在锁内跑，一个反调（`get_session` / `revoke_session` / `create_session`）
+    就会在非重入锁上自锁。用另一个线程加超时跑，死锁就 fail 而不是挂住。
+    """
+    import threading
+
+    from app.infrastructure.auth import session as s
+
+    monkeypatch.setattr(s, "SESSIONS_ROOT", tmp_path / "sessions")
+    seen: list[bool] = []
+
+    def hook(_dir) -> None:
+        # 钩子在锁外 ⇒ 这里再拿锁不会自锁。
+        acquired = s._lock.acquire(timeout=1.0)
+        if acquired:
+            s._lock.release()
+        seen.append(acquired)
+
+    monkeypatch.setattr(s, "_EVICT_HOOKS", [hook])
+    session = s.create_session("token", _ident(), ttl_seconds=60)
+
+    done = threading.Event()
+
+    def _revoke() -> None:
+        s.revoke_session(session.token)
+        done.set()
+
+    t = threading.Thread(target=_revoke, daemon=True)
+    t.start()
+    assert done.wait(timeout=3.0), "revoke_session deadlocked inside the evict hook"
+    assert seen == [True]
+    assert not session.dir.exists()
+
+
+def test_evict_hooks_run_before_the_dir_is_removed(tmp_path, monkeypatch):
+    """钩子仍然在 rmtree 之前跑，而且抛异常不会阻止目录删除。"""
+    from app.infrastructure.auth import session as s
+
+    monkeypatch.setattr(s, "SESSIONS_ROOT", tmp_path / "sessions")
+    dir_seen: list[bool] = []
+
+    def hook(d) -> None:
+        dir_seen.append(d.is_dir())
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(s, "_EVICT_HOOKS", [hook])
+    session = s.create_session("token", _ident(), ttl_seconds=60)
+    s.revoke_session(session.token)
+    assert dir_seen == [True]
+    assert not session.dir.exists()

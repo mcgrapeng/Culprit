@@ -287,8 +287,13 @@ async def test_rejects_unreachable_or_unsafe_addresses(plugin, probed, session_d
 
 
 async def test_plain_http_needs_an_operator_opt_in(plugin, probed, session_dir, monkeypatch):
-    with pytest.raises(AuthError):
+    # 开发机可能设了这个环境变量；明确清掉，断言的是默认值下的行为。
+    monkeypatch.delenv("CREDENTIALS_ALLOW_HTTP", raising=False)
+    get_settings.cache_clear()
+    with pytest.raises(AuthError) as e:
         await plugin.login("alice", _fields(server="http://k8s.example.com", bearer_token="t"), session_dir)
+    assert e.value.code == "invalid_credentials"
+    assert "明文 http" in e.value.message
 
     monkeypatch.setenv("CREDENTIALS_ALLOW_HTTP", "true")
     get_settings.cache_clear()
@@ -297,6 +302,109 @@ async def test_plain_http_needs_an_operator_opt_in(plugin, probed, session_dir, 
     finally:
         get_settings.cache_clear()
     assert "http://k8s.example.com" in (session_dir / "kubeconfig.yaml").read_text()
+
+
+async def test_plain_http_in_a_pasted_kubeconfig_needs_the_same_opt_in(
+    plugin, probed, session_dir, monkeypatch,
+):
+    """粘贴路由曾经绕过了明文 http 闸：表单那条路查，粘贴那条不查。"""
+    monkeypatch.delenv("CREDENTIALS_ALLOW_HTTP", raising=False)
+    get_settings.cache_clear()
+    kubeconfig = KUBECONFIG.replace("https://k8s.example.com:6443", "http://k8s.example.com:6443")
+    with pytest.raises(AuthError) as e:
+        await plugin.login("alice", _fields(kubeconfig=kubeconfig), session_dir)
+    assert e.value.code == "invalid_credentials"
+    assert "明文 http" in e.value.message
+
+    monkeypatch.setenv("CREDENTIALS_ALLOW_HTTP", "true")
+    get_settings.cache_clear()
+    try:
+        await plugin.login("alice", _fields(kubeconfig=kubeconfig), session_dir)
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("issuer", [
+    # 全部是 https：默认 CREDENTIALS_ALLOW_HTTP=false 时明文 http 会被 http 闸
+    # 先拦下，那样这些样本就从来没走到地址闸 —— 删掉 issuer 的地址闸也不会红。
+    "https://169.254.169.254/latest",
+    "https://metadata.google.internal",
+    "https://[fe80::1]",
+    "https://[::ffff:169.254.169.254]",
+])
+async def test_a_pasted_kubeconfig_oidc_issuer_is_gated_too(
+    plugin, probed, session_dir, issuer,
+):
+    """OIDC auth-provider 是服务端会去请求的第二个用户指定地址。
+
+    id-token 过期时 SDK GET `{idp-issuer-url}/.well-known/openid-configuration`，
+    没有 idp CA 时 verify_ssl=False —— 所以它同样要过地址闸。
+    """
+    kubeconfig = KUBECONFIG.replace(
+        "    token: abc",
+        "    auth-provider:\n"
+        "      name: oidc\n"
+        "      config:\n"
+        f"        idp-issuer-url: {issuer!r}\n"
+        "        client-id: c\n"
+        "        id-token: expired\n"
+        "        refresh-token: r\n",
+    )
+    with pytest.raises(AuthError) as e:
+        await plugin.login("alice", _fields(kubeconfig=kubeconfig), session_dir)
+    assert e.value.code == "invalid_credentials"
+    # 拒的是地址闸（metadata / link-local），不是明文 http 闸。
+    assert "明文 http" not in e.value.message
+    assert probed == {}
+
+
+async def test_a_pasted_kubeconfig_oidc_issuer_on_a_normal_holder_is_allowed(
+    plugin, probed, session_dir,
+):
+    kubeconfig = KUBECONFIG.replace(
+        "    token: abc",
+        "    auth-provider:\n"
+        "      name: oidc\n"
+        "      config:\n"
+        "        idp-issuer-url: https://dex.example.com\n"
+        "        client-id: c\n"
+        "        id-token: expired\n"
+        "        refresh-token: r\n",
+    )
+    identity = await plugin.login("alice", _fields(kubeconfig=kubeconfig), session_dir)
+    assert identity.username == "alice"
+
+
+# ── proxy-url：kubeconfig 里第三个服务端会去连的地址 ────────────────────
+async def test_a_pasted_kubeconfig_proxy_url_is_gated_too(plugin, probed, session_dir):
+    """Kubernetes SDK 会用 cluster.proxy-url：REST 客户端把它当 HTTP 代理。
+
+    所以它和服务端地址、OIDC issuer 是同一类「用户指定、服务端去连」的地址 ——
+    一条粘贴的 kubeconfig 不能靠它把请求导向 metadata。
+    """
+    kubeconfig = KUBECONFIG.replace(
+        "    server: https://k8s.example.com:6443",
+        "    server: https://k8s.example.com:6443\n"
+        "    proxy-url: https://169.254.169.254:80",
+    )
+    with pytest.raises(AuthError) as e:
+        await plugin.login("alice", _fields(kubeconfig=kubeconfig), session_dir)
+    assert e.value.code == "invalid_credentials"
+    assert "明文 http" not in e.value.message
+    assert probed == {}
+
+
+async def test_a_pasted_kubeconfig_proxy_url_on_a_normal_holder_is_allowed(
+    plugin, probed, session_dir,
+):
+    """内网代理是默认放行的（CREDENTIALS_ALLOW_PRIVATE_NETWORK 默认为 true）。"""
+    kubeconfig = KUBECONFIG.replace(
+        "    server: https://k8s.example.com:6443",
+        "    server: https://k8s.example.com:6443\n"
+        "    proxy-url: https://10.0.0.9:3128",
+    )
+    identity = await plugin.login("alice", _fields(kubeconfig=kubeconfig), session_dir)
+    assert identity.username == "alice"
 
 
 # ── probe failures ─────────────────────────────────────────────────────────

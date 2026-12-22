@@ -86,9 +86,20 @@ async def _run(cmd: list[str], *, stdin: bytes | None = None,
 
 
 def _is_mfa_prompt(text: str) -> bool:
-    """True when tsh stopped to ask for an MFA/TOTP code."""
+    """True when tsh stopped to ask for a second factor.
+
+    Includes the security-key wording: a WebAuthn-only account gets "Tap your
+    security key" rather than an OTP prompt, and without these keywords that
+    login was reported as a wrong username/password instead of "MFA required".
+    """
     low = text.lower()
-    return any(k in low for k in ("otp", "mfa", "two-factor", "2fa", "totp"))
+    return any(
+        k in low
+        for k in (
+            "otp", "mfa", "two-factor", "2fa", "totp",
+            "webauthn", "security key", "security-key",
+        )
+    )
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -401,14 +412,33 @@ class TeleportPlugin:
             raise AuthError("unavailable", f"'{s.tsh_binary}' 不在 PATH")
         password = fields.get("password", "")
         otp = fields.get("otp", "")
+        # Culprit drives `tsh login --auth=<TELEPORT_AUTH>` with a password (and
+        # an optional TOTP code) over a PTY. Any other flow (oidc, saml, github,
+        # webauthn-only, …) starts a browser/device ceremony that a pipe of two
+        # lines cannot answer — so refusing it here says why, instead of
+        # letting tsh stall until the timeout and reporting a wrong password.
+        auth_mode = s.teleport_auth.strip().lower()
+        if auth_mode not in ("local", "password"):
+            raise AuthError(
+                "unavailable",
+                "Culprit 的 Teleport 登录只支持 local/password（密码 + 可选 TOTP）；"
+                f"当前 TELEPORT_AUTH={s.teleport_auth!r} 需要浏览器交互，"
+                "请把 TELEPORT_AUTH 改为 local（或 password），或改用其他认证插件。",
+            )
         if not password:
             raise AuthError("invalid_credentials", "用户名或密码错误")
+        if otp and not (otp.isdigit() and otp.isascii()):
+            # `otp.encode("ascii")` below used to raise UnicodeEncodeError on a
+            # non-ASCII code (full-width digits included — `isdigit()` is true
+            # for them), which escaped as a 500 from an unauthenticated
+            # endpoint. The one-time code is ASCII digits by definition.
+            raise AuthError("invalid_credentials", "一次性码只能是数字")
         # `tsh login <cluster>` wants the Teleport cluster name. Only fall back to
         # the proxy hostname when the operator did not name one explicitly —
         # on multi-cluster proxies the hostname is often not the cluster.
         cluster = s.teleport_cluster.strip() or _proxy_to_cluster(s.teleport_proxy)
         cmd = [s.tsh_binary, "login", f"--proxy={s.teleport_proxy}",
-               f"--auth={s.teleport_auth}", f"--user={username}"]
+               f"--auth={auth_mode}", f"--user={username}"]
         if otp:
             # preferred_local_mfa=webauthn proxies otherwise start a security-key
             # ceremony and the piped TOTP code is never consumed (surfaces as bad_otp).

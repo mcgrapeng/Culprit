@@ -15,7 +15,9 @@ Error mapping (see `routes/auth.py`):
 """
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+import unicodedata
+
+from pydantic import BaseModel, Field, field_validator
 
 
 class LoginIn(BaseModel):
@@ -53,20 +55,28 @@ class ClusterSelectIn(BaseModel):
     The name is whatever the active plugin lists. Teleport reports Kubernetes
     cluster names; the token plugin reports kubeconfig **context** names — and
     kubectl's default context name is `user@cluster`, EKS contexts are ARNs
-    (`arn:aws:eks:…:cluster/name`). A whitelist of `A-Za-z0-9._-` rejected every
-    one of those, so direct mode could log in and then never select a cluster:
-    422 here, and every data route answering 409 「尚未选择集群」.
+    (`arn:aws:eks:…:cluster/name`), and JumpServer asset names are often
+    Chinese. A whitelist of `A-Za-z0-9._-` rejected every one of those, so
+    direct mode could log in and then never select a cluster: 422 here, and
+    every data route answering 409 「尚未选择集群」.
 
     What must still stay out: whitespace and control characters (the name is
     logged and handed to a subprocess as an argument), and a leading `-`,
     which `tsh kube login <name>` would read as an option.
     """
 
-    cluster: str = Field(
-        min_length=1,
-        max_length=253,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9._@:/-]*$",
-    )
+    cluster: str = Field(min_length=1, max_length=253)
+
+    @field_validator("cluster")
+    @classmethod
+    def _no_whitespace_control_or_leading_dash(cls, v: str) -> str:
+        if v.startswith("-"):
+            raise ValueError("cluster name must not start with '-'")
+        # `C` 类盖住控制字符（Cc：C0 / DEL / C1）以及格式与代理项（Cf 如 RLO\u202e、
+        # 零宽空格；Cs 孤立代理项）—— 它们会被写进日志并当作 argv 传给子进程。
+        if any(ch.isspace() or unicodedata.category(ch)[0] == "C" for ch in v):
+            raise ValueError("cluster name must not contain whitespace or control characters")
+        return v
 
 
 class ProviderFieldOut(BaseModel):

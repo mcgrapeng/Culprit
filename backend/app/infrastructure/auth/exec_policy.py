@@ -69,6 +69,7 @@ KNOWN_EXEC: dict[str, str] = {
     "gke-gcloud-auth-plugin": "gke-gcloud-auth-plugin（GKE）",
     "gcloud": "gcloud CLI（GKE）",
     "kubelogin": "kubelogin（AKS）",
+    "oidc-login": "oidc-login（K8s OIDC）",
     "tsh": "Teleport tsh",
 }
 
@@ -79,6 +80,7 @@ INSTALL_URL: dict[str, str] = {
     "gke-gcloud-auth-plugin": "https://cloud.google.com/kubernetes-engine/docs/how-to/cluster-access-for-kubectl#install_plugin",
     "gcloud": "https://cloud.google.com/sdk/docs/install",
     "kubelogin": "https://azure.github.io/kubelogin/",
+    "oidc-login": "https://github.com/int128/kubelogin",
     "tsh": "https://goteleport.com/docs/installation/",
 }
 
@@ -305,4 +307,11 @@ def check_exec_prereqs(kubeconfig_text: str) -> None:
             raise AuthError(
                 "invalid_credentials",
                 f"exec 插件路径不存在：{cmd}",
+            )
+        # exists-but-not-executable is a different fact from missing, and the
+        # SDK would fail with a bare PermissionError naming the path.
+        if not os.access(cmd, os.X_OK):
+            raise AuthError(
+                "invalid_credentials",
+                f"exec 插件不可执行（缺少执行权限）：{cmd}",
             )

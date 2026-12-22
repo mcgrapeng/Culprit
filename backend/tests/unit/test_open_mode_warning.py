@@ -92,3 +92,63 @@ def test_the_warning_is_not_about_teleport_anymore(monkeypatch):
     settings = get_settings()
     assert settings.teleport_configured is True   # Teleport IS configured
     assert open_mode_warning_needed() is True      # and the API is still open
+
+
+def test_an_unknown_auth_provider_logs_an_error_but_does_not_crash(monkeypatch):
+    """AUTH_PROVIDER 写错：启动时 log.error（登录会 503），但应用必须能起。"""
+    import app.main as main_mod
+
+    calls: list[tuple[str, dict]] = []
+
+    class _Log:
+        def error(self, event: str, **kw) -> None:
+            calls.append((event, kw))
+
+        def __getattr__(self, _name):
+            return lambda *a, **k: None
+
+    monkeypatch.setattr(main_mod, "log", _Log())
+    _configure(monkeypatch, provider="no-such-plugin", token="")
+    main_mod._check_auth_provider()   # 不抛
+    assert len(calls) == 1
+    event, kw = calls[0]
+    assert event == "auth.provider.unknown"
+    assert "no-such-plugin" in kw.get("error", "")
+    assert "AUTH_PROVIDER" in kw.get("hint", "")
+
+
+def test_an_empty_auth_provider_is_not_an_error(monkeypatch):
+    """开放模式（AUTH_PROVIDER 空）不是错误，启动检查不得报错。"""
+    import app.main as main_mod
+
+    logged: list[str] = []
+
+    class _Log:
+        def error(self, event: str, **kw) -> None:
+            logged.append(event)
+
+        def __getattr__(self, _name):
+            return lambda *a, **k: None
+
+    monkeypatch.setattr(main_mod, "log", _Log())
+    _configure(monkeypatch, provider="", token="")
+    main_mod._check_auth_provider()
+    assert logged == []
+
+
+def test_a_known_auth_provider_passes_the_startup_check(monkeypatch):
+    import app.main as main_mod
+
+    logged: list[str] = []
+
+    class _Log:
+        def error(self, event: str, **kw) -> None:
+            logged.append(event)
+
+        def __getattr__(self, _name):
+            return lambda *a, **k: None
+
+    monkeypatch.setattr(main_mod, "log", _Log())
+    _configure(monkeypatch, provider="credentials", token="")
+    main_mod._check_auth_provider()
+    assert logged == []
