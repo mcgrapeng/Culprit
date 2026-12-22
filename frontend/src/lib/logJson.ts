@@ -21,14 +21,16 @@ export type JsonFields = Record<string, unknown>
 /**
  * 解析一行 JSON。返回 null = 这一行不是 JSON。
  *
- * 只有以 `{` 或 `[` 开头的行才试解析 —— 对每个非 JSON 行抛一次
- * SyntaxError 的代价实测占过整个面板 2.1s profile 里的 1.4s。
+ * 只有剥离首尾 ANSI 控制序列后以 `{` 开头的行才试解析 —— 被日志库着色的
+ * JSON 行（`\x1b[31m{"level":"ERROR",...}\x1b[0m`）恰恰是最该读的 JSON 行。
  */
+const ANSI_SGR_RE = /\x1b\[[0-9;]*m/g
+
 export function parseJsonLine(content: string): JsonFields | null {
-  const first = content.trimStart()[0]
-  if (first !== '{' && first !== '[') return null
+  const clean = content.replace(ANSI_SGR_RE, '').trim()
+  if (!clean.startsWith('{')) return null
   try {
-    const parsed: unknown = JSON.parse(content)
+    const parsed: unknown = JSON.parse(clean)
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
     return parsed as JsonFields
   } catch {

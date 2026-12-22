@@ -956,6 +956,15 @@
     background-color: var(--sel-row-bg);
   }
 
+  :root:not(.dark) .agg-stage .lamp-row,
+  :root:not(.dark) .agg-stage .cite-row,
+  :root:not(.dark) .agg-stage .sel-row {
+    /* 亮色行底叠了 12% 琥珀/蓝后，信号 token（#D32222 = 4.45:1）跌破 4.5:1。
+       只在亮色高亮行内部把信号变量加深一档，暗色与舞台之外的其它页面不受影响。 */
+    --error: 4 82% 38%;
+    --info: 217 91% 40%;
+  }
+
   /*
    * 引用跳转落到的那一行（AI 答案里的角标点下来）。
    *

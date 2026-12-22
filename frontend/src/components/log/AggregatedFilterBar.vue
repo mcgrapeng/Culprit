@@ -201,6 +201,7 @@ const showUnknownChip = computed(() => {
         type="button"
         :class="cn(CHIP_BASE, CHIP_ACTIVE, 'shrink-0')"
         :title="t('log.traceFilterTitle')"
+        :aria-label="`${t('log.traceFilterActive')} · ${t('log.traceFilterTitle')}`"
         @click="filter.clearSearch()"
       >
         <span>{{ t('log.traceFilterActive') }}</span>
