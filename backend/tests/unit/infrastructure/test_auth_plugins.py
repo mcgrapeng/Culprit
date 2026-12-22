@@ -91,6 +91,93 @@ def test_entry_point_plugin_is_discovered(monkeypatch):
     assert create_plugin("corp_sso").id == "corp_sso"
 
 
+def test_entry_point_discovery_runs_only_once(monkeypatch):
+    """entry point 扫描只做一次，不因未知 provider 的 create_plugin 重复扫。"""
+    import importlib.metadata as md
+
+    from app.infrastructure.auth import plugins as pmod
+
+    calls = 0
+
+    def fake_entry_points(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return []
+
+    monkeypatch.setattr(md, "entry_points", fake_entry_points)
+    pmod._reset_entry_point_cache()
+    try:
+        with pytest.raises(ValueError):
+            create_plugin("nope")
+        with pytest.raises(ValueError):
+            create_plugin("also-nope")
+        assert calls == 1
+        # 返回的是拷贝：改它不会污染缓存。
+        d = pmod._discover_entry_points()
+        d["injected"] = object  # type: ignore[assignment]
+        assert "injected" not in pmod._discover_entry_points()
+        assert calls == 1
+    finally:
+        pmod._reset_entry_point_cache()
+
+
+def test_entry_point_discovery_failure_is_only_a_warning(monkeypatch):
+    """发现层抛异常时只记 warning，而且**不缓存**那个空结果。
+
+    缓存住空结果的话，一个坏掉的元数据环境会让第三方插件在这个进程里
+    永远消失 —— 即使那个包已经修好了。
+    """
+    import importlib.metadata as md
+
+    from app.infrastructure.auth import plugins as pmod
+
+    calls = 0
+
+    def broken_entry_points(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        raise RuntimeError("broken metadata")
+
+    monkeypatch.setattr(md, "entry_points", broken_entry_points)
+    pmod._reset_entry_point_cache()
+    try:
+        with pytest.raises(ValueError):
+            create_plugin("nope")
+        with pytest.raises(ValueError):
+            create_plugin("also-nope")
+        # 没缓存，所以每次未命中都真的重试了。
+        assert calls == 2
+    finally:
+        pmod._reset_entry_point_cache()
+
+
+def test_entry_point_load_failure_is_only_a_warning(monkeypatch):
+    """某个包坏了不能拖垓登录：load 失败只记 warning，继续现其他插件。"""
+    import importlib.metadata as md
+
+    from app.infrastructure.auth import plugins as pmod
+
+    class Good:
+        id = "good"
+        label = "good"
+
+    def boom():
+        raise RuntimeError("broken plugin")
+
+    eps = [
+        type("EP", (), {"name": "broken", "load": staticmethod(boom)})(),
+        type("EP", (), {"name": "good", "load": staticmethod(lambda: Good)})(),
+    ]
+    monkeypatch.setattr(md, "entry_points", lambda *a, **k: eps)
+    pmod._reset_entry_point_cache()
+    try:
+        assert create_plugin("good").id == "good"
+        with pytest.raises(ValueError):
+            create_plugin("broken")
+    finally:
+        pmod._reset_entry_point_cache()
+
+
 def test_builtin_wins_over_same_named_third_party(monkeypatch):
     """内置是产品契约：同名第三方不能悄悄顶掉它。"""
     import types

@@ -161,6 +161,35 @@ def test_absolute_path_outside_the_allowed_dir_is_refused(tmp_path: Path, monkey
     assert "允许的目录" in e.value.message
 
 
+def test_an_absolute_path_that_is_not_executable_is_refused(tmp_path: Path, monkeypatch):
+    """存在但不可执行（chmod 0o644）：SDK 会报一个带路径的 PermissionError。
+
+    这是与「路径不存在」不同的事实，得单独说。
+    """
+    exe = tmp_path / "aws"
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o644)
+    monkeypatch.setenv("CREDENTIALS_EXEC_BIN_DIRS", str(tmp_path))
+    get_settings.cache_clear()
+    with pytest.raises(AuthError) as e:
+        check_exec_prereqs(_kc(str(exe)))
+    assert "不可执行" in e.value.message
+
+
+def test_oidc_login_is_a_known_exec_plugin(monkeypatch):
+    """K8s OIDC 用的 oidc-login（kubelogin 仓库里的名字）在允许列表里。"""
+    from app.infrastructure.auth.exec_policy import INSTALL_URL, KNOWN_EXEC
+
+    assert "oidc-login" in KNOWN_EXEC
+    assert INSTALL_URL["oidc-login"] == "https://github.com/int128/kubelogin"
+    monkeypatch.setattr("shutil.which", lambda _c: None)
+    with pytest.raises(AuthError) as e:
+        check_exec_prereqs(_kc("oidc-login"))
+    # 已知名字：消息给安装指引，不是「不在允许列表」。
+    assert "不在允许列表" not in e.value.message
+    assert "https://github.com/int128/kubelogin" in e.value.message
+
+
 def test_a_symlink_out_of_the_allowed_dir_is_refused(tmp_path: Path, monkeypatch):
     """软链接指向目录外：按解析后的真实路径判，否则 `/allowed/aws -> /tmp/evil` 就能走。
 
