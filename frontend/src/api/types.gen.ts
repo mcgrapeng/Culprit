@@ -799,6 +799,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/resources/{kind}/{namespace}/{name}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The cross-resource facts an AI question is grounded in
+         * @description 组装给模型的**单个资源事实**（Service / Ingress / 工作负载 / PVC / HPA）。
+         *
+         *     与节点上下文同一条纪律：判定与页面同源，**读不到就说读不到** ——
+         *     每个维度要么是事实，要么是 `unreadable`，没有第三种。「0 个端点」
+         *     与「没读到端点」不能互相冒充。
+         *
+         *     **顶层读取失败不吞**：列表读不到（权限 / 集群）由 `k8s_call` 映射成
+         *     403/404/502；而「列表读到了但没有这个东西」是 200 + `found:false` ——
+         *     那是关于集群的事实，不是错误。关联证据（Pod / 事件 / 后端 Service）
+         *     读不到只降级那一段，不拖垮整个响应。
+         */
+        get: operations["ai_resource_context_api_v1_ai_resources__kind___namespace___name__context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/resources/{kind}/{namespace}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a question about a resource, grounded in server-read facts
+         * @description 就**一个资源**提问。证据由**后端**读集群组装 —— 与 GET 同一份。
+         *
+         *     **`payload.log_lines` / `payload.context` / `payload.target_kind` 在这条
+         *     路上不用**：证据只来自服务端组装的事实清单，客户端传来的伪造文本
+         *     一个字节都不能进提示词 —— 否则「读不到就说读不到」全部作废，读者
+         *     写一句「集群昨天 OOM 了」，模型就会把它当成事实往下编。
+         *
+         *     对象不存在 → 404（GET 是 200 + `found:false`：读到列表但没有这个东西，
+         *     对「看一眼」是事实，对「提问」是没证据可问）。顶层读不到 → 403/404/502，
+         *     与 GET 同一个 `k8s_call` 口径。
+         */
+        post: operations["analyze_resource_api_v1_ai_resources__kind___namespace___name__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/analyze/{namespace}/{name}": {
         parameters: {
             query?: never;
@@ -1073,6 +1131,40 @@ export interface components {
             };
             /** Api Key Masked */
             api_key_masked: string;
+        };
+        /**
+         * AIResourceContextOut
+         * @description 资源上下文 —— 问一个资源时，模型看到的那份事实清单。
+         *
+         *     与 `AINodeContextOut` 同一条纪律：**读不到就说读不到**。
+         *     `verdict_tone` / `verdict_issue` 与页面同源（`domain/services/*_verdict.py`），
+         *     `prompt` 是原样进提示词的那段文本。
+         *
+         *     `found=False` 表示「列表读到了，但命名空间里没有这个东西」—— 它与
+         *     「读不到列表」（403/502，由 k8s_call 映射）是两件事，不能互相冒充。
+         */
+        AIResourceContextOut: {
+            /** Kind */
+            kind: string;
+            /** Namespace */
+            namespace: string;
+            /** Name */
+            name: string;
+            /** Cluster */
+            cluster: string;
+            /** Found */
+            found: boolean;
+            /**
+             * Verdict Tone
+             * @default
+             */
+            verdict_tone: string;
+            /** Verdict Issue */
+            verdict_issue?: string | null;
+            /** Unavailable */
+            unavailable?: string[];
+            /** Prompt */
+            prompt: string;
         };
         /**
          * AggregatedLineOut
@@ -3376,6 +3468,82 @@ export interface operations {
             };
             header?: never;
             path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIAnalyzeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIAnalyzeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ai_resource_context_api_v1_ai_resources__kind___namespace___name__context_get: {
+        parameters: {
+            query?: {
+                /** @description 集群（kubeconfig context）名 */
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                kind: string;
+                namespace: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIResourceContextOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_resource_api_v1_ai_resources__kind___namespace___name__post: {
+        parameters: {
+            query?: {
+                /** @description 集群（kubeconfig context）名 */
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                kind: string;
+                namespace: string;
                 name: string;
             };
             cookie?: never;

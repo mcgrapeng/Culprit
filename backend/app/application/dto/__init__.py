@@ -52,6 +52,7 @@ from app.application.dto.ai import (
     AINodeContextOut,
     AIProviderIn,
     AIProviderOut,
+    AIResourceContextOut,
 )
 from app.application.dto.timeline import TimelineFactOut, TimelineOut
 from app.application.dto.aggregate_logs import AggregatedLineOut, AggregatedLogsOut
@@ -75,6 +76,7 @@ __all__ = [
     "AIAnalyzeOut",
     "AIContextOut",
     "AINodeContextOut",
+    "AIResourceContextOut",
     "AIProviderIn",
     "AIProviderOut",
     "ClusterSelectIn",
