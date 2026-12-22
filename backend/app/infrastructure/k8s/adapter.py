@@ -17,7 +17,7 @@ from typing import Deque, Iterator, Optional
 from fastapi.concurrency import run_in_threadpool
 from kubernetes.client.exceptions import ApiException
 
-from app.domain.services.log_parser import line_timestamp, parse_log_line, parse_timestamp
+from app.domain.services.log_parser import parse_log_line, parse_timestamped_line
 from app.domain.services.no_previous_instance import NoPreviousInstanceError
 # `since` / `until` 的解析住在 domain（用例层要在并发读 Pod 之前校验它们）。
 # 这里保留私有名：单测与集成测试都按这个名字导入。
@@ -109,16 +109,13 @@ def _container_names(api, ref: ResourceRef, timeout: float) -> list[str]:
     Init containers are included — they have logs too, and a crashed init
     container is exactly where a CrashLoopBackOff story starts.
 
-    An unreadable pod (deleted mid-request, RBAC on pods/get) yields no
-    containers rather than raising: the caller then has nothing to read,
-    which the API can report as an empty log set instead of a 500.
+    A deleted pod (404) or an RBAC denial (403) must propagate so the route
+    maps it to 404/403: returning [] here would report "could not read" as
+    "this pod has no logs".
     """
-    try:
-        pod = api.read_namespaced_pod(
-            name=ref.name, namespace=ref.namespace, _request_timeout=timeout,
-        )
-    except ApiException:
-        return []
+    pod = api.read_namespaced_pod(
+        name=ref.name, namespace=ref.namespace, _request_timeout=timeout,
+    )
     spec = getattr(pod, "spec", None)
     if spec is None:
         return []
@@ -705,16 +702,14 @@ class KubernetesAdapter(K8sRepositoryPort):
         for line in (content or "").splitlines():
             if not line:
                 continue
-            ts, rest = parse_log_line(line, container or "")
-            if cutoff is not None:
+            ts, rest, moment = parse_timestamped_line(line)
+            if cutoff is not None and moment is not None and moment > cutoff:
                 # kubelet has no `untilSeconds`; the upper bound is a
-                # client-side cut on the timestamp the node stamped.
-                # Unstamped lines are kept: `parse_log_line` falls back to
-                # `now`, which would silently drop them from every past window.
-                line_ts = line_timestamp(line)
-                moment = parse_timestamp(line_ts) if line_ts else None
-                if moment is not None and moment > cutoff:
-                    continue
+                # client-side cut on the timestamp the node stamped. Unstamped
+                # lines have `moment=None` here and are kept: the display
+                # fallback (`now`) must not silently drop them from every
+                # past window.
+                continue
             entries.append(
                 LogEntry(timestamp=ts, content=rest, container=container or "")
             )

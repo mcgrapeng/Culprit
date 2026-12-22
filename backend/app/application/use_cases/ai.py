@@ -15,8 +15,18 @@ from typing import AsyncIterator, Callable
 from app.application.dto import AIAnalyzeOut
 from app.application.ports.outbound import AIRepositoryPort
 from app.domain.entities.ai import AIAnalysisRequest, AIProviderConfig
-from app.domain.services.log_redact import PreparedEvidence, prepare_evidence
+from app.domain.services.log_redact import (
+    PreparedEvidence,
+    prepare_evidence,
+    redact_text,
+)
 from app.domain.value_objects.primitives import ResourceRef
+
+
+HISTORY_MAX_TURNS = 6
+HISTORY_MAX_QUESTION_CHARS = 2000
+HISTORY_MAX_ANSWER_CHARS = 4000
+HISTORY_MAX_TOTAL_CHARS = 12000
 
 
 class SingleActiveProviderError(ValueError):
@@ -158,6 +168,8 @@ class AIUseCases:
         self, provider_id: int, ref: ResourceRef,
         log_lines: list[str], question: str, scope: str = "",
         context: str = "", context_is_user_supplied: bool = False,
+        evidence_window: str = "",
+        history: list[tuple[str, str]] | None = None,
     ) -> AIAnalyzeOut:
         cfg = await self._repo.get_provider(provider_id)
         if cfg is None:
@@ -170,12 +182,16 @@ class AIUseCases:
         # picking 500 silently sent 200, contradicting the product promise
         # that the reader decides what leaves their machine. Keep the largest
         # preset; the DTO's 2000-line ceiling still guards the transport.
+        scope = self._with_window_scope(log_lines, scope)
         evidence = self.prepare_evidence(self._bounded(log_lines), context)
         req = AIAnalysisRequest(
             provider_id=provider_id, pod_ref=ref, log_lines=evidence.log_lines,
             question=question, scope=scope,
             context=evidence.context,
             context_is_user_supplied=context_is_user_supplied,
+            evidence_window=evidence_window,
+            denoised_count=evidence.denoised_count,
+            history=self._prepare_history(history),
         )
         result = await self._repo.analyze(cfg, req)
         return AIAnalyzeOut(
@@ -188,9 +204,61 @@ class AIUseCases:
             denoised_count=evidence.denoised_count,
         )
 
+    async def test_provider(self, provider_id: int) -> AIAnalyzeOut:
+        """Send one tiny probe through a saved provider, enabled or not.
+
+        A wrong key / model name / base URL should be discovered at configuration
+        time — not in the middle of an incident. Disabled providers stay testable
+        so a reader can verify a model before switching the active one to it.
+        """
+        cfg = await self._repo.get_provider(provider_id)
+        if cfg is None:
+            raise LookupError(f"ai provider {provider_id} not found")
+        evidence = self.prepare_evidence(["INFO connection probe"], "")
+        req = AIAnalysisRequest(
+            provider_id=provider_id,
+            pod_ref=ResourceRef(
+                cluster="", namespace="default", kind="Pod", name="connection-probe",
+            ),
+            log_lines=evidence.log_lines,
+            question="Connectivity check: reply with OK.",
+            scope="probe",
+        )
+        result = await self._repo.analyze(cfg, req)
+        return AIAnalyzeOut(
+            answer=(result.answer or "").strip()[:200],
+            model=result.model,
+            latency_ms=result.latency_ms or 0,
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            redacted_count=evidence.redacted_count,
+            denoised_count=evidence.denoised_count,
+        )
+
     @staticmethod
     def _bounded(log_lines: list[str]) -> list[str]:
         return log_lines[-500:]
+
+    @staticmethod
+    def _with_window_scope(log_lines: list[str], scope: str) -> str:
+        """Declare server-side tail truncation even when the caller had no UI.
+
+        The panel normally adds `window=last:N/M` itself, but an API caller (or
+        any future client) may post more than the 500-line server bound with a
+        plain scope. Silently sending only the tail makes the model mistake a
+        truncated excerpt for the complete evidence — so add the disclosure
+        token here, once, at the single choke point.
+        """
+        if len(log_lines) <= 500 or "window=last:" in scope:
+            return scope
+        token = f"window=last:500/{len(log_lines)}"
+        if not scope:
+            return token
+        budget = 500 - len(token) - 1
+        if budget <= 0:
+            return token
+        trimmed = scope[:budget].rstrip()
+        return f"{trimmed} {token}" if trimmed else token
 
     def prepare_evidence(
         self, log_lines: list[str], context: str = "",
@@ -223,6 +291,8 @@ class AIUseCases:
         self, provider_id: int, ref: ResourceRef,
         log_lines: list[str], question: str, scope: str = "",
         context: str = "", context_is_user_supplied: bool = False,
+        evidence_window: str = "",
+        history: list[tuple[str, str]] | None = None,
     ) -> AsyncIterator[str]:
         """The same analysis as `analyze_logs`, yielding text as it arrives.
 
@@ -238,12 +308,16 @@ class AIUseCases:
         cluster, not a line the app printed).
         """
         cfg = await self._require_enabled_provider(provider_id)
+        scope = self._with_window_scope(log_lines, scope)
         evidence = self.prepare_evidence(self._bounded(log_lines), context)
         req = AIAnalysisRequest(
             provider_id=provider_id, pod_ref=ref, log_lines=evidence.log_lines,
             question=question, scope=scope,
             context=evidence.context,
             context_is_user_supplied=context_is_user_supplied,
+            evidence_window=evidence_window,
+            denoised_count=evidence.denoised_count,
+            history=self._prepare_history(history),
         )
         async for text in self._repo.stream_analyze(cfg, req):
             yield text
@@ -265,3 +339,25 @@ class AIUseCases:
                 continue
             return False
         return True
+
+    @staticmethod
+    def _prepare_history(
+        history: list[tuple[str, str]] | None,
+    ) -> tuple[tuple[str, str], ...]:
+        """Redact, bound and keep the newest turns that fit the budget."""
+        if not history:
+            return ()
+        kept: list[tuple[str, str]] = []
+        total = 0
+        for raw_q, raw_a in reversed(history[-HISTORY_MAX_TURNS:]):
+            q = redact_text(str(raw_q)).text.strip()[:HISTORY_MAX_QUESTION_CHARS]
+            a = redact_text(str(raw_a)).text.strip()[:HISTORY_MAX_ANSWER_CHARS]
+            if not q or not a:
+                continue
+            cost = len(q) + len(a)
+            if total + cost > HISTORY_MAX_TOTAL_CHARS:
+                break
+            kept.append((q, a))
+            total += cost
+        kept.reverse()
+        return tuple(kept)

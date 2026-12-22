@@ -12,6 +12,7 @@ Compiled once at import time; bounded regex count for predictable perf.
 """
 from __future__ import annotations
 
+import json
 import re
 from functools import lru_cache
 
@@ -44,14 +45,90 @@ _LEADING_LEVEL: dict[str, LogSeverity] = {
 }
 
 # Structured level key-value — logfmt (`level=info`, Go logrus/containerd/
-# grafana-agent style) and zap JSON (`{"level":"error"}`). `err` is logfmt
-# shorthand and is not in the leading-word map.
-_LEVEL_KV_RE = re.compile(
-    r"(?:\b(?:level|lvl|loglevel|severity)\s*[=:]\s*|['\"]level['\"]\s*:\s*)"
-    r"['\"]?(TRACE|DEBUG|INFO|INFORMATION|NOTICE|WARN|WARNING|ERROR|ERRO|ERR|CRITICAL|FATAL|PANIC)\b",
+# grafana-agent style) and zap/pino JSON (`{"level":"error"}` / `{"level":30}`).
+# `err` is logfmt shorthand and is not in the leading-word map.
+_KV_LEVEL: dict[str, LogSeverity] = {**_LEADING_LEVEL, "err": LogSeverity.ERROR}
+# pino/bunyan numeric levels (10..60).
+_PINO_LEVEL: dict[int, LogSeverity] = {
+    10: LogSeverity.TRACE,
+    20: LogSeverity.DEBUG,
+    30: LogSeverity.INFO,
+    40: LogSeverity.WARN,
+    50: LogSeverity.ERROR,
+    60: LogSeverity.FATAL,
+}
+_LOGFMT_KV = re.compile(
+    r'\s*(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)='
+    r'(?:"(?P<dq>(?:[^"\\]|\\.)*)"|\'(?P<sq>[^\']*)\'|(?P<bare>[^\s]+))'
+)
+_ANCHORED_COLON_LEVEL = re.compile(
+    r"^\s*(?:level|lvl|loglevel|severity)\s*:\s*['\"]?"
+    r"(TRACE|DEBUG|INFO|INFORMATION|NOTICE|WARN|WARNING|ERROR|ERRO|ERR|CRITICAL|FATAL|PANIC|\d{1,3})"
+    r"\b",
     re.IGNORECASE,
 )
-_KV_LEVEL: dict[str, LogSeverity] = {**_LEADING_LEVEL, "err": LogSeverity.ERROR}
+
+
+def _level_from_raw(raw: object) -> LogSeverity | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return _PINO_LEVEL.get(raw)
+    if isinstance(raw, str):
+        value = raw.strip().strip("'\"")
+        if not value:
+            return None
+        if value.isdigit():
+            return _PINO_LEVEL.get(int(value))
+        return _KV_LEVEL.get(value.lower())
+    return None
+
+
+def _structured_level(line: str) -> LogSeverity | None:
+    """Parse an app-authored level from a JSON or leading-logfmt prefix.
+
+    Only top-level JSON `level`/`lvl`/`loglevel`/`severity`, leading logfmt
+    key=value pairs (before `msg`/`message`) and an anchored `severity: x`
+    prefix count. A body phrase like `wrote config with level=error` is not
+    an app level marker.
+    """
+    stripped = line.lstrip()
+    if stripped.startswith("{"):
+        try:
+            parsed = json.loads(stripped)
+        except (ValueError, TypeError):
+            parsed = None
+        if isinstance(parsed, dict):
+            for key in ("level", "lvl", "loglevel", "severity"):
+                if key in parsed:
+                    sev = _level_from_raw(parsed[key])
+                    if sev is not None:
+                        return sev
+            # Valid JSON without a recognized top-level level: do not treat
+            # `level=error` inside its message text as a structured marker.
+            return None
+    pos = 0
+    while pos < len(line):
+        m = _LOGFMT_KV.match(line, pos)
+        if not m:
+            break
+        key = m.group("key").lower()
+        raw = m.group("dq")
+        if raw is None:
+            raw = m.group("sq")
+        if raw is None:
+            raw = m.group("bare")
+        if key in ("level", "lvl", "loglevel", "severity"):
+            sev = _level_from_raw(raw)
+            if sev is not None:
+                return sev
+        if key in ("msg", "message"):
+            break
+        pos = m.end()
+    m = _ANCHORED_COLON_LEVEL.match(line)
+    if m:
+        return _level_from_raw(m.group(1))
+    return None
 
 
 # Emoji level markers (MCP / agent logs write "…07:43:31.102Z ℹ️ message"):
@@ -75,24 +152,24 @@ _EMOJI_RE = re.compile("|".join(map(re.escape, _EMOJI_LEVEL)))
 # token boundary OR standard timestamped form.
 _RULES: tuple[tuple[LogSeverity, re.Pattern[str]], ...] = (
     # CRITICAL/FATAL first — most urgent
-    (LogSeverity.CRITICAL, re.compile(r"\b(?:CRITICAL|FATAL)\b|\bSEGV\b", re.IGNORECASE)),
-    (LogSeverity.CRITICAL, re.compile(r"\bpanic\s|segfault|Traceback \(most recent call last\)", re.IGNORECASE)),
+    (LogSeverity.CRITICAL, re.compile(r"(?<![=:])\b(?:CRITICAL|FATAL)\b|\bSEGV\b", re.IGNORECASE)),
+    (LogSeverity.CRITICAL, re.compile(r"\bpanic(?:ked)?\b|segfault|Traceback \(most recent call last\)", re.IGNORECASE)),
     # Stack-trace markers (Python/Rust/Node) => ERROR
     # ERROR — keyword case-insensitive ("error"/"Error"/"ERROR"); exception
     # class names stay case-sensitive (CamelCase only).
-    (LogSeverity.ERROR, re.compile(r"\b(?:ERROR|ERRO)\b", re.IGNORECASE)),
+    (LogSeverity.ERROR, re.compile(r"(?<![=:])\b(?:ERROR|ERRO)\b", re.IGNORECASE)),
     (LogSeverity.ERROR, re.compile(r"Exception:|TypeError|ValueError|KeyError|AttributeError|IOError|RuntimeError|NullPointerException|IllegalStateException")),
     (LogSeverity.ERROR, re.compile(r"\b(?:failed|failure|errno=|exit code [1-9])", re.IGNORECASE)),
     # WARN
-    (LogSeverity.WARN, re.compile(r"\b(?:WARN|WARNING)\b|\bdeprecat(?:ed|ion)\b", re.IGNORECASE)),
+    (LogSeverity.WARN, re.compile(r"(?<![=:])\b(?:WARN|WARNING)\b|\bdeprecat(?:ed|ion)\b", re.IGNORECASE)),
     # NOTICE
-    (LogSeverity.NOTICE, re.compile(r"\bNOTICE\b", re.IGNORECASE)),
+    (LogSeverity.NOTICE, re.compile(r"(?<![=:])\bNOTICE\b", re.IGNORECASE)),
     # INFO — word-bounded, not preceded by alpha (avoid "info_button")
     (LogSeverity.INFO, re.compile(r"(?:^|\s|\[)(?:INFO|INFORMATION)\b", re.IGNORECASE)),
     # DEBUG
-    (LogSeverity.DEBUG, re.compile(r"\bDEBUG\b|\bdbg\b", re.IGNORECASE)),
+    (LogSeverity.DEBUG, re.compile(r"(?<![=:])\bDEBUG\b|\bdbg\b", re.IGNORECASE)),
     # TRACE
-    (LogSeverity.TRACE, re.compile(r"\bTRACE\b", re.IGNORECASE)),
+    (LogSeverity.TRACE, re.compile(r"(?<![=:])\bTRACE\b", re.IGNORECASE)),
 )
 
 
@@ -113,14 +190,10 @@ class LogSeverityClassifier:
         # Structured level (logfmt / JSON) carries the same authority as a
         # leading word: it is the app's own marker, not message text. So it
         # also beats in-content keywords — `level=info msg="FATAL: x"` is an
-        # info line whose message mentions FATAL, not a fatal line. Placed
-        # with the leading check, before the keyword rules.
-        kv = _LEVEL_KV_RE.search(line)
-        if kv:
-            return _KV_LEVEL[kv.group(1).lower()]
-        # First pass: short-circuit on the most urgent levels to keep hot-path cheap
-        if "FATAL" in line or "panic" in line.lower():
-            return LogSeverity.FATAL if "FATAL" in line else LogSeverity.CRITICAL
+        # info line whose message mentions FATAL, not a fatal line.
+        structured = _structured_level(line)
+        if structured is not None:
+            return structured
         # Emoji marker before the keyword rules — see _EMOJI_LEVEL.
         # shortcut: searched anywhere in the line, not anchored after the
         # timestamp; an emoji quoted mid-message outranks the message's own

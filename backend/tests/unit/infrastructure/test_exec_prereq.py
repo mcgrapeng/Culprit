@@ -118,7 +118,7 @@ def test_an_unknown_program_is_refused_by_name():
 def test_a_whitelisted_plugin_name_is_allowed_when_installed(monkeypatch):
     """允许列表里的插件名 + 服务端装得上 = 放行。"""
     monkeypatch.setattr("shutil.which", lambda _c: "/usr/bin/aws")
-    check_exec_prereqs(_kc("aws"))  # 不抛
+    check_exec_prereqs(KCFG_AWS)  # 不抛
 
 
 # ── 位置：绝对路径必须在运维开的目录里 ────────────────────────────────────
@@ -143,7 +143,7 @@ def test_absolute_path_inside_an_allowed_dir_passes(tmp_path: Path, monkeypatch)
     exe.chmod(0o755)
     monkeypatch.setenv("CREDENTIALS_EXEC_BIN_DIRS", str(tmp_path))
     get_settings.cache_clear()
-    check_exec_prereqs(_kc(str(exe)))  # 不抛
+    check_exec_prereqs(_kc(str(exe), '["eks", "get-token"]'))  # 不抛
 
 
 def test_absolute_path_outside_the_allowed_dir_is_refused(tmp_path: Path, monkeypatch):
@@ -188,6 +188,98 @@ def test_oidc_login_is_a_known_exec_plugin(monkeypatch):
     # 已知名字：消息给安装指引，不是「不在允许列表」。
     assert "不在允许列表" not in e.value.message
     assert "https://github.com/int128/kubelogin" in e.value.message
+
+
+# ── argv / env：只校验程序名挡不住云 CLI 的任意子命令 ─────────────────────
+@pytest.mark.parametrize("kc", [
+    _kc("aws", '["s3", "cp", "/etc/passwd", "s3://x"]'),
+    _kc("aws", '["eks", "get-token", "--endpoint-url=https://evil.example"]'),
+    _kc("aws", '["sts", "assume-role", "--role-arn", "x"]'),
+    _kc("gcloud", '["storage", "cp", "/etc/passwd", "gs://x"]'),
+    _kc("gcloud", '["config", "config-helper", "--format=json", "--access-token-file", "/tmp/x"]'),
+    _kc("tsh", '["status"]'),
+    _kc("kubectl", '["exec", "-it", "pod", "-c", "x", "--", "sh"]'),
+    _kc("kubectl", '["delete", "pod", "x"]'),
+])
+def test_dangerous_subcommands_and_flags_are_refused(kc: str, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda _c: "/usr/bin/aws")
+    with pytest.raises(AuthError) as e:
+        check_exec_prereqs(kc)
+    assert e.value.code == "invalid_credentials"
+    assert "参数" in e.value.message
+
+
+@pytest.mark.parametrize("command,args", [
+    ("aws", '["eks", "get-token", "--cluster-name", "prod", "--region", "us-east-1"]'),
+    ("gcloud", '["config", "config-helper", "--format=json", "--force-auth-refresh"]'),
+    ("gke-gcloud-auth-plugin", '["--use_application_default_credentials"]'),
+    ("kubectl", '["oidc-login", "get-token", "--oidc-issuer-url=https://idp.example"]'),
+    ("kubectl-oidc_login", '["get-token", "--oidc-client-id=abc"]'),
+    ("kubelogin", '["get-token", "--login", "azurecli", "--server-id", "s"]'),
+    ("tsh", '["kube", "credentials", "-j", "prod"]'),
+    ("aws-iam-authenticator", '["token", "-i", "prod"]'),
+])
+def test_legitimate_credential_commands_are_allowed(command: str, args: str, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda _c: f"/usr/bin/{command}")
+    check_exec_prereqs(_kc(command, args))
+
+
+def test_dangerous_exec_env_is_refused(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda _c: "/usr/bin/aws")
+    for name in ("AWS_ENDPOINT_URL", "LD_PRELOAD", "HTTPS_PROXY", "HOME", "PATH"):
+        kc = (
+            "users:\n- name: u\n  user:\n    exec:\n      command: aws\n"
+            '      args: ["eks", "get-token"]\n'
+            "      env:\n"
+            f"      - name: {name}\n        value: https://evil.example\n"
+        )
+        with pytest.raises(AuthError) as e:
+            check_exec_prereqs(kc)
+        assert "环境变量" in e.value.message
+
+
+def test_credential_exec_env_is_allowed(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda _c: "/usr/bin/aws")
+    kc = (
+        "users:\n- name: u\n  user:\n    exec:\n      command: aws\n"
+        '      args: ["eks", "get-token"]\n'
+        "      env:\n"
+        "      - name: AWS_REGION\n        value: us-east-1\n"
+    )
+    check_exec_prereqs(kc)
+
+
+def test_malformed_exec_args_are_refused(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda _c: "/usr/bin/aws")
+    kc = (
+        "users:\n- name: u\n  user:\n    exec:\n      command: aws\n"
+        "      args: \"eks get-token\"\n"
+    )
+    with pytest.raises(AuthError) as e:
+        check_exec_prereqs(kc)
+    assert "格式无效" in e.value.message
+
+
+def test_deprecated_cmd_path_args_are_validated(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda _c: "/usr/bin/gcloud")
+    good = (
+        "users:\n- name: u\n  user:\n    auth-provider:\n"
+        "      name: gcp\n      config:\n"
+        "        cmd-path: gcloud\n"
+        "        cmd-args: config config-helper --format=json\n"
+    )
+    check_exec_prereqs(good)
+    bad = good.replace("config config-helper --format=json", "storage cp /etc/passwd gs://x")
+    with pytest.raises(AuthError) as e:
+        check_exec_prereqs(bad)
+    assert "参数" in e.value.message
+
+
+def test_kubectl_oidc_login_is_a_known_plugin():
+    from app.infrastructure.auth.exec_policy import INSTALL_URL, KNOWN_EXEC
+
+    assert "kubectl-oidc_login" in KNOWN_EXEC
+    assert INSTALL_URL["kubectl-oidc_login"] == "https://github.com/int128/kubelogin"
 
 
 def test_a_symlink_out_of_the_allowed_dir_is_refused(tmp_path: Path, monkeypatch):

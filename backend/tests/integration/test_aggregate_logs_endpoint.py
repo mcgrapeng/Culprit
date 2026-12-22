@@ -286,3 +286,45 @@ def test_a_since_too_large_for_since_seconds_is_a_400_not_unreadable_pods():
     r = c.get(URL + "&since=99999999999999999999d")
     assert r.status_code == 400, r.text
     assert k8s.since_calls == []
+
+
+def _filter_client() -> tuple[TestClient, FakeK8s]:
+    return _client_and_k8s(
+        workloads=[_workload()],
+        pods=[_pod("web-1")],
+        logs={"web-1": [
+            _entry("INFO starting", "2026-01-01T00:00:01Z"),
+            _entry("ERROR request failed", "2026-01-01T00:00:02Z"),
+            _entry("plain line", "2026-01-01T00:00:03Z"),
+        ]},
+    )
+
+
+def test_level_filters_lines_server_side_and_keeps_the_response_contract():
+    c, _ = _filter_client()
+    body = c.get(URL + "&level=error").json()
+    assert [i["content"] for i in body["items"]] == ["request failed"]
+    # Response shape unchanged.
+    for key in ("total", "truncated", "redacted_count", "selector_readable",
+                "pods_total", "pods_read", "unreadable_pods", "skipped_pods",
+                "items"):
+        assert key in body
+    assert body["pods_read"] == 1
+
+
+def test_query_filters_lines_case_insensitively_server_side():
+    c, _ = _filter_client()
+    body = c.get(URL + "&query=REQUEST").json()
+    assert [i["content"] for i in body["items"]] == ["request failed"]
+
+
+def test_an_unknown_level_is_a_400_before_any_pod_is_read():
+    c, k8s = _filter_client()
+    r = c.get(URL + "&level=bogus")
+    assert r.status_code == 400, r.text
+    assert "level" in r.json()["detail"]
+    assert k8s.since_calls == []
+
+
+def test_an_over_long_query_is_rejected_by_the_schema(client):
+    assert client.get(URL + "&query=" + "x" * 201).status_code == 422

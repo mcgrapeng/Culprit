@@ -187,4 +187,16 @@ describe('标志的悬停手势', () => {
       expect(style).toMatch(/--ring-dim-ms:\s*\d+ms/)
     })
   })
+
+  it('标志不进入键盘 Tab 序（aria-hidden 内的 rect 也不能成为焦点停靠）', async () => {
+    await withEnvironment(() => {
+      const wrapper = mount(LogoMark)
+      const svg = wrapper.find('svg')
+      expect(svg.attributes('aria-hidden')).toBe('true')
+      expect(svg.attributes('focusable')).toBe('false')
+      const rect = wrapper.find('rect')
+      expect(rect.attributes('tabindex')).toBe('-1')
+      expect(rect.attributes('focusable')).toBe('false')
+    })
+  })
 })

@@ -64,6 +64,10 @@ MAX_CONCURRENT_PODS = 8
 MAX_PODS = 40
 #: 这条轴本身的长度上限（截断前的 total 会给出来）。
 MAX_LINES = 5000
+#: 每个 Pod 的读取超时（秒）。一个卡住的 Pod 不能让整条轴等到 SDK
+#: 自己的超时（15s）甚至更久 —— 超时的 Pod 按「读不到」进
+#: `unreadable_pods`，其它 Pod 的行照常上轴。
+DEFAULT_POD_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,12 +165,14 @@ async def gather_pods(
     max_pods: int = MAX_PODS,
     concurrency: int = MAX_CONCURRENT_PODS,
     max_lines: int = MAX_LINES,
+    per_pod_timeout: float | None = DEFAULT_POD_TIMEOUT,
 ) -> AggregatedLogs:
     """并发读多个 Pod 的日志，合成一条轴。
 
     `read_one(pod) -> list[LogEntry]` 由调用方给（它知道怎么构造 ref）。
     一个 Pod 读失败（抛异常）**不让整批失败** —— 它进 `unreadable_pods`，
-    其它 Pod 的行仍然在轴上。
+    其它 Pod 的行仍然在轴上。读超时同理：超过 `per_pod_timeout` 秒的 Pod
+    进 `unreadable_pods`，而不是把整批拖到 SDK 超时。
 
     并发用 `asyncio.Semaphore` 而不是一次 gather 起 N 个 task：一个 200 副本
     的 Deployment 会同时占 200 个 apiserver 连接（见模块文档）。
@@ -184,13 +190,21 @@ async def gather_pods(
     async def _one(pod):
         async with sem:
             try:
-                entries = await read_one(pod)
+                if per_pod_timeout and per_pod_timeout > 0:
+                    entries = await asyncio.wait_for(
+                        read_one(pod), timeout=per_pod_timeout,
+                    )
+                else:
+                    entries = await read_one(pod)
             except Exception:
-                # 读失败是事实 —— 但不该让整批失败。
+                # 读失败/超时是事实 —— 但不该让整批失败。
                 return pod.name, None, 0
             # 遮蔽在一份连续的文本上做（按 Pod 分组）：私钥块是跨行的，
-            # 逐行蔽会漏掉 BEGIN 之后那些行。
-            masked, count = redact_lines([e.content for e in entries])
+            # 逐行蔽会漏掉 BEGIN 之后那些行。脱敏是纯 CPU 工作，放到
+            # 线程里，别把事件循环钉住（其它 Pod/请求/SSE 还在等）。
+            masked, count = await asyncio.to_thread(
+                redact_lines, [e.content for e in entries],
+            )
             out = [
                 AggregatedLine(
                     timestamp=e.timestamp, content=content,

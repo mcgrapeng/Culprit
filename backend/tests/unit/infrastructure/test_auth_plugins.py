@@ -219,3 +219,58 @@ def test_builtin_wins_over_same_named_third_party(monkeypatch):
         lambda: {"token": Impostor},
     )
     assert create_plugin("token").label == "访问令牌"
+
+
+def test_active_plugin_reuses_one_stateful_instance_per_provider(monkeypatch):
+    """login → list_clusters → acquire → logout are separate requests.
+
+    A stateful plugin (JumpServer session cookie, OAuth device flow, …) keeps
+    state on ``self``; if ``active_plugin()`` built a fresh instance each
+    time, that state would vanish between requests.
+    """
+    from app.infrastructure.auth import plugins as pmod
+    from app.infrastructure.config.settings import get_settings
+
+    class Stateful:
+        id = "stateful_test"
+        label = "stateful"
+
+        def __init__(self) -> None:
+            self.logins: list[str] = []
+
+        def form_fields(self):
+            return []
+
+        async def login(self, username, fields, session_dir):
+            self.logins.append(username)
+            return Identity(username=username)
+
+        async def list_clusters(self, identity, session_dir):
+            return []
+
+        async def acquire(self, identity, cluster, session_dir):
+            raise AuthError("unavailable", "unused")
+
+        async def logout(self, identity, session_dir):
+            self.logins.clear()
+
+    monkeypatch.setitem(pmod.REGISTRY, "stateful_test", Stateful)
+    monkeypatch.setenv("AUTH_PROVIDER", "stateful_test")
+    get_settings.cache_clear()
+    pmod._reset_plugin_cache()
+    try:
+        first = active_plugin()
+        assert first is not None
+        assert active_plugin() is first
+        # State written through one request survives into the next.
+        import asyncio
+        asyncio.run(first.login("alice", {}, None))
+        assert active_plugin().logins == ["alice"]
+        # A different provider gets its own instance.
+        monkeypatch.setenv("AUTH_PROVIDER", "token")
+        get_settings.cache_clear()
+        other = active_plugin()
+        assert other is not first and other.id == "token"
+    finally:
+        pmod._reset_plugin_cache()
+        get_settings.cache_clear()

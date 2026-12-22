@@ -72,4 +72,18 @@ describe('Dialog 焦点回归', () => {
     w.unmount()
     document.body.innerHTML = ''
   })
+
+  it('关闭按钮文案可本地化（默认 Close 保持兼容）', async () => {
+    const w = mount(Dialog, {
+      props: { open: true },
+      slots: { default: '<DialogContent close-label="关闭" />' },
+      global: { components: { DialogContent }, plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await settleFocus()
+    const close = document.querySelector('[role="dialog"] button .sr-only')
+    expect(close?.textContent?.trim()).toBe('关闭')
+    w.unmount()
+    document.body.innerHTML = ''
+  })
 })

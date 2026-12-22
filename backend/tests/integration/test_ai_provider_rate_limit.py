@@ -149,3 +149,18 @@ def test_an_idle_provider_bucket_is_dropped():
     kept = ai_routes._provider_calls["session-x"]
     assert len(kept) == 1
     assert kept[0] > time.monotonic() - 60
+
+
+def test_stale_buckets_are_swept_when_many_sessions_accumulate():
+    """One-shot session tokens must not fill the in-process bucket dict."""
+    ai_routes._provider_calls.clear()
+    now = time.monotonic()
+    for i in range(100):
+        ai_routes._provider_calls[f"stale-{i}"] = [now - 3600]
+    ai_routes._provider_calls["live"] = [now]
+
+    assert ai_routes._provider_rate_limited("fresh") is False
+
+    assert not any(k.startswith("stale-") for k in ai_routes._provider_calls)
+    assert "live" in ai_routes._provider_calls
+    assert "fresh" in ai_routes._provider_calls

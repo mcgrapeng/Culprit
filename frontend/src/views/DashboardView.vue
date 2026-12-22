@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RefreshCw, AlertCircle, Activity, AlertTriangle, ChevronRight, Inbox, Bot, Box } from '@lucide/vue'
+import { RefreshCw, Activity, AlertTriangle, ChevronRight, Inbox, Box } from '@lucide/vue'
 import { podsApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
-import { useAiStore } from '@/stores/ai'
 import { useCachedFetch } from '@/composables/useCachedFetch'
 import { usePodList } from '@/composables/usePodList'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
@@ -16,8 +15,7 @@ import PodStatusPill from '@/components/pod/PodStatusPill.vue'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import NumberFlow from '@number-flow/vue'
-import { motion, useReducedMotion } from 'motion-v'
-import { GlassCard } from '@thegw/liquidglass-vue'
+import { motion } from 'motion-v'
 import { useLiftMotion } from '@/composables/useLiftMotion'
 import { useChangePulse } from '@/composables/useChangePulse'
 import { cn, formatNumber } from '@/lib/utils'
@@ -28,22 +26,17 @@ import PhaseBar, { type PhaseSlice } from '@/components/common/PhaseBar.vue'
 import RestartList from '@/components/common/RestartList.vue'
 import type { DashboardOut } from '@/api/types'
 import LoadingState from '@/components/common/LoadingState.vue'
-import GlassAmbient from '@/components/common/GlassAmbient.vue'
-import { culpritGlassOptics } from '@/lib/glassOptics'
 import ErrorState from '@/components/common/ErrorState.vue'
 import dayjs from '@/utils/dayjs'
 import { useI18n } from 'vue-i18n'
 
 const { t, locale } = useI18n()
-const reduceMotion = useReducedMotion()
-const glassLive = computed(() => !reduceMotion.value)
 
 // ponytail: 相对时间格式化之前在这个文件里另写了一份（和 Events / PodDetail
 // 重复三遍）。现在统一走 useRelativeTime。
 const { formatRel } = useRelativeTime()
 
 const cluster = useClusterStore()
-const ai = useAiStore()
 const stats = ref<DashboardOut | null>(null)
 // The cluster/namespace the snapshot on screen belongs to.
 const statsTarget = ref<string>('')
@@ -650,6 +643,10 @@ const recentActivity = computed(() => {
       一大片），一张行动项卡。分诊板把它们合成一块板 —— 下一个动作在最上面，
       唯一的光标 + 被灯照亮的那一行；其余行动项按严重度排在下面；阶段分布
       收成板底的一条。密度上去了，焦点更准。
+
+      分诊板是数据表面，按 Glass Boundary Rule 用不透明 `bg-card` 承载：
+      玻璃/环境光只做控件层与状态板，不垫在「先看谁」的数字下面；也避免
+      live 玻璃的 WebGL 首屏长时间阻塞（实测无 GPU 下 3–4s 长任务）。
     -->
     <motion.section
       :while-hover="liftHover"
@@ -657,30 +654,7 @@ const recentActivity = computed(() => {
       class="relative mb-4 rounded-card overflow-hidden"
       :class="staleScope && 'stale-dim'"
     >
-      <GlassAmbient variant="dashboard" />
-      <GlassCard
-        :live="glassLive"
-        :blur="4"
-        :tint="0.5"
-        :optics="culpritGlassOptics"
-        class="dashboard-glass-card relative z-10 rounded-card"
-      >
-      <!--
-        ponytail: 「问 AI」入口。
-
-        产品定位是「会替你想事情的驾驶舱」，但 AI 面板只能被**叫出来** ——
-        ⌘J、⌘K、侧栏按钮、Pod 详情的按钮，全都要读者先想到「我要问 AI」。
-        而分诊板恰恰是他看着一行数字、最想知道「为什么」的时刻。
-
-        所以入口放在这一行旁边，而且带着一个已经写好的问题（预填进提问框，
-        读者可以改）。这不是 AI 自己跳出来 —— 主动性是「入口出现在该出现的
-        地方」，不是弹窗。
-
-        合法嵌套：行动行本身是一个 router-link，按钮不能嵌在里面（<a> 里放
-        <button> 是非法交互）。所以这里用和事件页同一套「拉长链接」：容器是
-        relative，链接用 ::after 铺满整行，按钮 z-10 浮在它上面。DOM 里仍然
-        只有一个链接、一个按钮。
-      -->
+      <div class="relative z-10 rounded-card border border-border bg-card text-card-foreground">
       <div v-if="heroAction" class="relative flex items-stretch border-b border-border lamp-row">
         <router-link
           :to="heroAction.link"
@@ -780,7 +754,7 @@ const recentActivity = computed(() => {
           </div>
         </div>
       </div>
-      </GlassCard>
+      </div>
     </motion.section>
 
     <!--
@@ -872,7 +846,7 @@ const recentActivity = computed(() => {
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6 items-start">
       <!-- Recent activity -->
       <motion.div :while-hover="liftHover" :transition="liftTransition" class="rounded-card">
-        <Card variant="glass" class="p-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
+        <Card class="p-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
         <CardContent class="p-4">
           <h2 class="text-base font-semibold mb-3 flex items-center gap-2">
             <Activity :size="16" :stroke-width="1.75" />
@@ -960,7 +934,7 @@ const recentActivity = computed(() => {
 
       <!-- Top noisy (1/3 width on lg) -->
       <motion.div :while-hover="liftHover" :transition="liftTransition" class="rounded-card">
-        <Card variant="glass" class="p-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
+        <Card class="p-0 transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md">
         <CardContent class="p-4">
           <h2 class="text-base font-semibold mb-3 flex items-center gap-2">
             <AlertTriangle :size="16" :stroke-width="1.75" />

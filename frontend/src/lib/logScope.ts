@@ -5,8 +5,11 @@
  * 行」误当成「整个日志只有 error」，根因判断建立在错的前提上（同
  * buildContext 修过的 kube-system 事故）。
  *
- * 这句声明给两处用：面板预览（读者看）和 prompt 头（模型看）。语法就是
- * 日志搜索的查询语法 —— 一份语义，两种读者。
+ * 这句声明给两处用：面板预览（读者看）和 prompt 头（模型看）。结构化字段
+ * token 与日志搜索的查询语法共用同一份语义：`level>=…` / `level=unknown` /
+ * `container=…` / `pod=…` / `trace=…` 粘回搜索框也能被 `parseLogQuery` 还原
+ * 成同样的条件；`search=` 里包的是原始查询子串，`since=` / `until=` 是时间
+ * 窗事实声明（不是行过滤条件）。
  *
  * 一条**组合查询**（`trace:<uuid> timeout -healthz`）压出来的声明是结构化的：
  * 能表达成 `level>=…` / `level=unknown` / `container=…` / `pod=…` / `trace=…`

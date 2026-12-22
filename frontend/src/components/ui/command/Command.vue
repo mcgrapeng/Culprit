@@ -5,6 +5,7 @@ import { reactiveOmit } from "@vueuse/core"
 import { ListboxRoot, useFilter, useForwardPropsEmits } from "reka-ui"
 import { nextTick, reactive, ref, watch } from "vue"
 import { cn } from '@/lib/utils'
+import { fuzzyScore } from '@/lib/fuzzy'
 import { provideCommandContext } from "."
 
 const props = withDefaults(defineProps<ListboxRootProps & { class?: HTMLAttributes["class"] }>(), {
@@ -62,9 +63,9 @@ function filterItems() {
 
   // Check which items should be included
   for (const [id, value] of allItems.value) {
-    const score = contains(value, filterState.search)
-    filterState.filtered.items.set(id, score ? 1 : 0)
-    if (score)
+    const score = contains(value, filterState.search) ? 1 : fuzzyScore(value, filterState.search)
+    filterState.filtered.items.set(id, score)
+    if (score > 0)
       itemCount++
   }
 

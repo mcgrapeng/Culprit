@@ -53,3 +53,10 @@ async def test_acquire_returns_host_kubeconfig(plugin, tmp_path):
     assert b"server: https://k8s.example" in kc.yaml
     assert kc.context == "ctx-a"
     assert await plugin.list_clusters(ident, tmp_path) == ["ctx-a"]
+
+
+async def test_acquire_rejects_a_context_not_in_the_host_kubeconfig(plugin, tmp_path):
+    ident = Identity(username="alice")
+    with pytest.raises(AuthError) as ei:
+        await plugin.acquire(ident, "ctx-does-not-exist", tmp_path)
+    assert ei.value.code == "invalid_credentials"

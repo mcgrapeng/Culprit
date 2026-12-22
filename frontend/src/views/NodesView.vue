@@ -336,10 +336,10 @@ async function askAiAboutNode(n: NodeOut): Promise<void> {
   nodeAiError.value = null
   nodeAiLoading.value = true
   try {
-    const ctx = await aiApi.nodeContext(cluster.activeCluster)
+    const ctx = await aiApi.nodeContext(cluster.activeCluster, n.name)
     const unreadable = ctx.unavailable_summary ?? []
-    if (!ctx.prompt) {
-      // 读不到节点列表 —— 后端给的是一份说清楚读不到的上下文。
+    if (ctx.total_nodes === null || ctx.focus_missing) {
+      // 读不到节点列表（或聚焦节点不在列表里）—— 不开面板。
       nodeAiError.value = unreadable.length
         ? unreadable.join('; ')
         : t('nodes.aiUnavailable')
@@ -362,7 +362,7 @@ async function askAiAboutNode(n: NodeOut): Promise<void> {
         ready: ctx.ready_nodes ?? '—',
         notReady: ctx.not_ready_nodes ?? '—',
       }),
-      scope: `nodes=${ctx.total_nodes ?? 'unreadable'}`,
+      scope: `nodes=${ctx.total_nodes ?? 'unreadable'} focus=${n.name}`,
     })
   } catch (e: any) {
     nodeAiError.value = e?.response?.data?.detail?.message

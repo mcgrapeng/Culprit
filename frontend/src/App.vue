@@ -18,7 +18,7 @@
  * 的事）、`setTimeout` 回调。这些仍然会让面板自己坏掉，但不会连累外壳。
  */
 import { computed, onErrorCaptured, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { AlertTriangle, RotateCcw } from '@lucide/vue'
@@ -37,6 +37,7 @@ const cluster = useClusterStore()
 const ai = useAiStore()
 const auth = useAuthStore()
 const route = useRoute()
+const router = useRouter()
 const { t } = useI18n()
 const { resolved: theme } = useTheme()
 
@@ -106,9 +107,18 @@ onErrorCaptured((err, _instance, info) => {
  */
 const shellError = computed(() => fatal.value !== null && !isBareRoute.value)
 
+const retryNonce = ref(0)
+
+watch(() => route.fullPath, () => {
+  if (fatal.value) fatal.value = null
+})
+
+function retryCurrentRoute() {
+  retryNonce.value++
+  fatal.value = null
+}
+
 function reload() {
-  // 不清 `fatal`：清了会重新渲染那个还会抛的组件，然后立刻又回到错误态，
-  // 读者看到的是一次闪屏。真正的出路是整页重载。
   window.location.reload()
 }
 
@@ -230,14 +240,26 @@ onUnmounted(() => {
         v-if="fatal?.message"
         class="max-w-lg rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs text-muted-foreground break-words"
       >{{ fatal.message }}</p>
-      <Button variant="outline" size="sm" @click="reload">
-        <RotateCcw :size="14" :stroke-width="1.75" class="mr-1.5" aria-hidden="true" />
-        {{ t('fatal.reload') }}
-      </Button>
+      <div class="flex flex-wrap items-center justify-center gap-2">
+        <Button variant="default" size="sm" @click="retryCurrentRoute">
+          {{ t('state.retry') }}
+        </Button>
+        <Button variant="outline" size="sm" @click="router.push({ name: 'dashboard' })">
+          {{ t('notFound.backHome') }}
+        </Button>
+        <Button variant="outline" size="sm" @click="reload">
+          <RotateCcw :size="14" :stroke-width="1.75" class="mr-1.5" aria-hidden="true" />
+          {{ t('fatal.reload') }}
+        </Button>
+      </div>
       <p class="text-xs text-muted-foreground">{{ t('fatal.navStillWorks') }}</p>
     </div>
     <router-view v-else v-slot="{ Component }">
-      <component :is="Component" />
+      <Transition name="page" mode="out-in">
+        <div :key="`${route.path}:${retryNonce}`" class="page-stage">
+          <component :is="Component" />
+        </div>
+      </Transition>
     </router-view>
   </AppLayout>
 

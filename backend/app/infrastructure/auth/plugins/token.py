@@ -37,6 +37,13 @@ class TokenPlugin:
 
     async def acquire(self, identity: Identity, cluster: str, session_dir: Path) -> Kubeconfig:
         path = self._host_kubeconfig()
+        from app.infrastructure.k8s.client import kubeconfig_reader as kr
+        try:
+            names = kr.list_context_names(path)
+        except Exception:
+            raise AuthError("unavailable", "服务端 kubeconfig 无法解析") from None
+        if cluster not in names:
+            raise AuthError("invalid_credentials", "宿主 kubeconfig 里没有这个 context")
         return Kubeconfig(yaml=path.read_bytes(), context=cluster)
 
     @staticmethod

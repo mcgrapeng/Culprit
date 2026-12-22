@@ -169,6 +169,39 @@ describe('cluster store', () => {
     expect(store.namespaces[0].name).toBe('ns-a')
   })
 
+  it('setCluster keeps the restored namespace when re-selecting the same cluster', async () => {
+    // Login flow: loadScope() restores the owner's saved {cluster, namespace},
+    // then chooseCluster() calls setCluster(context). If it is the same
+    // cluster, the namespace must survive (was being reset to _all every login).
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      alice: { cluster: 'prod', namespace: 'payments' },
+    }))
+    vi.mocked(clustersApi.list).mockResolvedValueOnce([clusterRow('prod', true)] as never)
+    vi.mocked(namespacesApi.list).mockResolvedValueOnce([
+      { name: 'payments', status: 'Active', labels: {}, age: null },
+    ] as never)
+    const store = useClusterStore()
+    await store.loadScope('alice', true)
+    expect(store.activeCluster).toBe('prod')
+    expect(store.activeNamespace).toBe('payments')
+
+    await store.setCluster('prod')
+    expect(store.activeNamespace).toBe('payments')
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual({
+      alice: { cluster: 'prod', namespace: 'payments' },
+    })
+  })
+
+  it('savedClusterFor reads a selection without claiming the owner', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      bob: { cluster: 'prod-east', namespace: 'payments' },
+    }))
+    const store = useClusterStore()
+    expect(store.savedClusterFor('bob')).toBe('prod-east')
+    expect(store.savedClusterFor('alice')).toBeNull()
+    expect(store.owner).toBeNull()
+  })
+
   it('restore() loads from localStorage when present', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       alice: { cluster: 'restored', namespace: 'ns' },

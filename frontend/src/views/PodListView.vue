@@ -497,7 +497,9 @@ const attentionCount = computed(() => data.value.facets.attention)
 function rowClass(p: PodOut) {
   const tone = podVerdictTone(p)
   if (tone === 'error') return 'bg-error/10 hover:bg-error/15'
-  if (tone === 'warning') return 'bg-warning/10 hover:bg-warning/15'
+  // pod-row--watch：亮色下把行内 --warning 加深一档（见 main.css），
+  // 让 text-warning 重启数在 bg-warning/10 行底上过 AA 4.5:1。
+  if (tone === 'warning') return 'pod-row--watch bg-warning/10 hover:bg-warning/15'
   return 'hover:bg-state-hover'
 }
 
