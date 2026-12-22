@@ -133,6 +133,33 @@ class AINodeContextOut(BaseModel):
     prompt: str
 
 
+class AIResourceContextOut(BaseModel):
+    """资源上下文 —— 问一个资源时，模型看到的那份事实清单。
+
+    与 `AINodeContextOut` 同一条纪律：**读不到就说读不到**。
+    `verdict_tone` / `verdict_issue` 与页面同源（`domain/services/*_verdict.py`），
+    `prompt` 是原样进提示词的那段文本。
+
+    `found=False` 表示「列表读到了，但命名空间里没有这个东西」—— 它与
+    「读不到列表」（403/502，由 k8s_call 映射）是两件事，不能互相冒充。
+    """
+
+    kind: str
+    namespace: str
+    name: str
+    cluster: str
+    #: 目标是否找到。False = 读到了列表但没有这个东西。
+    found: bool
+    #: 判定档位（success / warning / error）。找不到时为空串。
+    verdict_tone: str = ""
+    #: 判定的具体问题（no_endpoints…）。没话可说 / 找不到时为 None。
+    verdict_issue: Optional[str] = None
+    #: 读不到的维度与缺失事实。「读不到」不是「没有问题」。
+    unavailable: list[str] = Field(default_factory=list)
+    #: 原样进提示词的那段文本。
+    prompt: str
+
+
 class AIAnalyzeOut(BaseModel):
     answer: str
     model: str

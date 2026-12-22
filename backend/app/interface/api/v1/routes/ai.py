@@ -16,11 +16,16 @@ from app.application.dto import (
     AINodeContextOut,
     AIProviderIn,
     AIProviderOut,
+    AIResourceContextOut,
 )
 from app.application.services.ai_context import ClusterContextBuilder
 from app.application.services.node_context import (
     build_node_context_for_ai,
     render_node_context,
+)
+from app.application.services.resource_context import (
+    RESOURCE_KINDS,
+    build_resource_context,
 )
 from app.application.use_cases.ai import AIUseCases, SingleActiveProviderError
 from app.domain.entities.ai import AIProviderConfig
@@ -34,6 +39,7 @@ from app.interface.api.v1.dependencies import (
     current_session,
     k8s_repo,
 )
+from app.interface.api.v1.k8s_errors import k8s_call
 from app.infrastructure.k8s.adapter import KubernetesAdapter
 
 router = APIRouter(tags=["ai"])
@@ -158,6 +164,39 @@ def _target_kind(raw: str) -> str:
             detail="target_kind 只接受 " + " / ".join(_ACCEPTED_TARGET_KINDS),
         )
     return raw
+
+
+#: 资源级提问的 kind 白名单（精确大小写）—— 与 `resource_context.RESOURCE_KINDS`
+#: 同一份，这里不重列，否则两处会漂。
+
+
+def _resource_kind_or_400(raw: str) -> str:
+    """把路径里的 `kind` 收成白名单值。非白名单 → 400。
+
+    不在白名单的 kind（Pod / Node / ConfigMap…）在这里就被拒掉：它们的
+    组装路径不存在，放进服务层只会得到一个认不出的 ValueError。
+    """
+    if raw not in RESOURCE_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail="kind 只接受 " + " / ".join(RESOURCE_KINDS),
+        )
+    return raw
+
+
+def _resource_namespace_or_400(ns: str) -> str:
+    """单个资源的命名空间必须是确切的名字，不接受 `_all` 或纯空白。
+
+    传 `_all` 会让 repo 拉全命名空间列表，`_find_target` 只按 name 匹配时
+    就会抓到另一个命名空间的同名 Service 冒充目标 —— 一句关于集群的假事实。
+    """
+    clean = ns.strip()
+    if not clean or clean == "_all":
+        raise HTTPException(
+            status_code=400,
+            detail="分析单个资源需要确切的命名空间，不能为 _all 或空白",
+        )
+    return clean
 
 
 def _mask_key(k: str) -> str:
@@ -455,6 +494,101 @@ async def analyze_node(
     return AIAnalyzeOut(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+    )
+
+
+@router.get(
+    "/ai/resources/{kind}/{namespace}/{name}/context",
+    response_model=AIResourceContextOut,
+    summary="The cross-resource facts an AI question is grounded in",
+)
+async def ai_resource_context(
+    kind: str,
+    namespace: str,
+    name: str,
+    context: str | None = Query(default=None, description="集群（kubeconfig context）名"),
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+) -> AIResourceContextOut:
+    """组装给模型的**单个资源事实**（Service / Ingress / 工作负载 / PVC / HPA）。
+
+    与节点上下文同一条纪律：判定与页面同源，**读不到就说读不到** ——
+    每个维度要么是事实，要么是 `unreadable`，没有第三种。「0 个端点」
+    与「没读到端点」不能互相冒充。
+
+    **顶层读取失败不吞**：列表读不到（权限 / 集群）由 `k8s_call` 映射成
+    403/404/502；而「列表读到了但没有这个东西」是 200 + `found:false` ——
+    那是关于集群的事实，不是错误。关联证据（Pod / 事件 / 后端 Service）
+    读不到只降级那一段，不拖垮整个响应。
+    """
+    _resource_kind_or_400(kind)
+    namespace = _resource_namespace_or_400(namespace)
+    ctx = await k8s_call(
+        build_resource_context(k8s, kind, namespace, name, cluster=context or ""),
+        what=f"查询 {kind}",
+    )
+    return AIResourceContextOut(
+        kind=ctx.kind, namespace=ctx.namespace, name=ctx.name, cluster=ctx.cluster,
+        found=ctx.found, verdict_tone=ctx.verdict_tone, verdict_issue=ctx.verdict_issue,
+        unavailable=list(ctx.unavailable), prompt=ctx.prompt,
+    )
+
+
+@router.post(
+    "/ai/resources/{kind}/{namespace}/{name}",
+    response_model=AIAnalyzeOut,
+    summary="Answer a question about a resource, grounded in server-read facts",
+    dependencies=[
+        Depends(_limit_model_calls),
+    ],
+)
+async def analyze_resource(
+    kind: str,
+    namespace: str,
+    name: str,
+    payload: AIAnalyzeIn,
+    context: str | None = Query(default=None, description="集群（kubeconfig context）名"),
+    uc: AIUseCases = Depends(ai_uc),
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+) -> AIAnalyzeOut:
+    """就**一个资源**提问。证据由**后端**读集群组装 —— 与 GET 同一份。
+
+    **`payload.log_lines` / `payload.context` / `payload.target_kind` 在这条
+    路上不用**：证据只来自服务端组装的事实清单，客户端传来的伪造文本
+    一个字节都不能进提示词 —— 否则「读不到就说读不到」全部作废，读者
+    写一句「集群昨天 OOM 了」，模型就会把它当成事实往下编。
+
+    对象不存在 → 404（GET 是 200 + `found:false`：读到列表但没有这个东西，
+    对「看一眼」是事实，对「提问」是没证据可问）。顶层读不到 → 403/404/502，
+    与 GET 同一个 `k8s_call` 口径。
+    """
+    _resource_kind_or_400(kind)
+    namespace = _resource_namespace_or_400(namespace)
+    ctx = await k8s_call(
+        build_resource_context(k8s, kind, namespace, name, cluster=context or ""),
+        what=f"查询 {kind}",
+    )
+    if not ctx.found:
+        raise HTTPException(
+            status_code=404,
+            detail=f"{kind} {name} 不在命名空间 {namespace} —— 不能对不存在的对象提问",
+        )
+    try:
+        result = await uc.analyze_logs(
+            payload.provider_id,
+            ResourceRef(cluster=context or "", namespace=namespace,
+                        kind=kind, name=name),
+            [], payload.question, payload.scope,
+            ctx.prompt, False,
+        )
+    except LLMTimeoutError as e:
+        raise HTTPException(status_code=504, detail="模型响应超时，请稍后再试") from e
+    except (ValueError, LookupError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return AIAnalyzeOut(
+        answer=result.answer, model=result.model, latency_ms=result.latency_ms,
+        input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+        redacted_count=result.redacted_count,
+        denoised_count=result.denoised_count,
     )
 
 
