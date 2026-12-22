@@ -14,7 +14,8 @@ defineProps<{
 
 <template>
   <header class="border-b border-border pb-4">
-    <div class="flex items-start justify-between gap-4">
+    <!-- 窄屏上下分行（标题整行 + 动作按钮下一行），防止 3 个按钮把标题挤成一字一行；sm+ 左右并排。 -->
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 sm:gap-4">
       <div class="min-w-0 flex-1">
         <!--
           break-words：Pod 名可能很长。它得能折行，而不是把标题块顶到
@@ -26,7 +27,7 @@ defineProps<{
         <h1 :class="cn('text-2xl font-bold tracking-tight break-words text-balance', titleClass)">{{ title }}</h1>
         <p v-if="subtitle" class="mt-1 text-base text-muted-foreground break-words">{{ subtitle }}</p>
       </div>
-      <div v-if="$slots.actions" class="flex items-center gap-2 shrink-0">
+      <div v-if="$slots.actions" class="flex flex-wrap items-center gap-2 shrink-0">
         <slot name="actions" />
       </div>
     </div>
