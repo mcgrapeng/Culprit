@@ -79,15 +79,19 @@ class FakeTokenPlugin:
 def fake_plugin(monkeypatch):
     """Install a FakeTokenPlugin as the active plugin for this test.
 
-    We monkeypatch the `active_plugin` symbol where the routes import it,
+    We monkeypatch the `plugin_for` symbol where the routes import it,
     not REGISTRY (REGISTRY only holds classes; `create_plugin()` would
     instantiate them fresh each call, dropping any per-instance test
     state like `raise_on_login`).
     """
     plugin = FakeTokenPlugin()
     monkeypatch.setattr(
-        "app.interface.api.v1.routes.auth.active_plugin",
-        lambda: plugin,
+        "app.interface.api.v1.routes.auth.plugin_for",
+        lambda provider_id=None: plugin,
+    )
+    monkeypatch.setattr(
+        "app.interface.api.v1.routes.auth.available_plugins",
+        lambda: [plugin],
     )
     yield plugin
 
@@ -99,8 +103,12 @@ def fake_plugin_failing_acquire(monkeypatch):
         raise_on_acquire=AuthError("unavailable", "not authorized to access cluster"),
     )
     monkeypatch.setattr(
-        "app.interface.api.v1.routes.auth.active_plugin",
-        lambda: plugin,
+        "app.interface.api.v1.routes.auth.plugin_for",
+        lambda provider_id=None: plugin,
+    )
+    monkeypatch.setattr(
+        "app.interface.api.v1.routes.auth.available_plugins",
+        lambda: [plugin],
     )
     yield plugin
 

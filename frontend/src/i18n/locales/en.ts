@@ -48,6 +48,8 @@ export default {
     // the question the reader actually has, and the badge has only these two
     // words to answer it with.
     modeAuth: 'Sign-in required',
+    chooseMethod: 'How do you sign in?',
+    otherMethod: 'Choose another sign-in method',
     providerHint: {
       credentials: 'Bring-your-own-credentials mode: the API Server must be reachable from the server running Culprit; credentials need at least view access to the cluster.',
       teleport: 'Teleport access: Teleport is itself a bastion, but Culprit uses its tsh protocol — sign in with your Teleport account and the proxy issues per-session cluster credentials and the cluster list.',

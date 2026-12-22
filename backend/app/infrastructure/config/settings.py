@@ -56,6 +56,8 @@ class Settings(BaseSettings):
 
     # 活跃认证插件 id（见 infrastructure/auth/plugins/REGISTRY）。空 = 开发开放模式。
     auth_provider: str = ""
+    #: 登录页提供哪几种登录方式（逗号分隔，按顺序）。留空时退回单个 AUTH_PROVIDER。
+    auth_providers: str = ""
 
     # `credentials` 插件：用户自己填 API Server 地址。默认只收 https ——
     # 明文 http 会把 Bearer Token / 账号密码裸奔在链路上，只在隔离的实验环境
@@ -196,4 +198,8 @@ def is_open_mode() -> bool:
     a matching Bearer header — handled in `require_auth`).
     """
     s = get_settings()
-    return not ((s.auth_provider or "").strip() or (s.api_token or "").strip())
+    return not (
+        (s.auth_provider or "").strip()
+        or (s.auth_providers or "").strip()
+        or (s.api_token or "").strip()
+    )

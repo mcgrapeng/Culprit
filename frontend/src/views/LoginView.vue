@@ -72,7 +72,55 @@ const noClusters = ref(false)
 const statusLoading = ref(false)
 
 const availableClusters = computed(() => auth.pendingClusters)
-const fields = computed<ProviderField[]>(() => auth.status?.provider?.fields ?? [])
+
+/**
+ * 这台部署提供的登录方式。
+ *
+ * 多种并存时，登录页第一步先让读者选一种（Teleport / JumpServer / 集群原生
+ * 凭据），再给那一种的表单 —— 而不是把某一种的字段硬塞给所有人。
+ */
+const providers = computed(() => {
+  const list = auth.status?.providers ?? []
+  if (list.length) return list
+  return auth.status?.provider ? [auth.status.provider] : []
+})
+
+/** 读者在第一步选中的方式 id（未选时为 null）。 */
+const chosenProvider = ref<string | null>(null)
+
+/** 当前要显示表单的那一种：选过就是它；只有一种时不必选。 */
+const activeProvider = computed(() => {
+  if (chosenProvider.value) {
+    return providers.value.find((p) => p.id === chosenProvider.value) ?? null
+  }
+  return providers.value.length === 1 ? providers.value[0] : null
+})
+
+/** 多种方式并存且还没选 —— 该显示选择那一步。 */
+const needsProviderChoice = computed(
+  () => providers.value.length > 1 && activeProvider.value === null,
+)
+
+const fields = computed<ProviderField[]>(() => activeProvider.value?.fields ?? [])
+
+/** 某种登录方式的一句话说明（`login.providerHint.<id>`，没有就空）。 */
+function providerHint(id: string): string {
+  const key = `login.providerHint.${id}`
+  return te(key) ? t(key) : ''
+}
+
+function chooseProvider(id: string) {
+  chosenProvider.value = id
+  for (const f of providers.value.find((p) => p.id === id)?.fields ?? []) {
+    fieldValues[f.name] = ''
+  }
+}
+
+/** 回到第一步重新选方式。 */
+function backToMethods() {
+  chosenProvider.value = null
+  for (const key of Object.keys(fieldValues)) fieldValues[key] = ''
+}
 
 /**
  * Open deployment (no auth plugin, nothing required): anyone may enter.
@@ -93,6 +141,7 @@ const openDeployment = computed(
 const bearerOnly = computed(
   () => !openDeployment.value
     && auth.status !== null
+    && !needsProviderChoice.value
     && !auth.clustersError
     && availableClusters.value.length === 0
     && fields.value.length === 0,
@@ -113,7 +162,7 @@ const showForm = computed(
  * false），而它也没有 provider；其余状态都要登录，provider 有就带上。
  */
 const guideProviderId = computed(() =>
-  openDeployment.value ? null : (auth.status?.provider?.id ?? null),
+  openDeployment.value ? null : (activeProvider.value?.id ?? null),
 )
 const guideAuthRequired = computed(() => !openDeployment.value)
 
@@ -239,7 +288,7 @@ async function submitAuth() {
     payload[f.name] = f.type === 'textarea' ? raw : raw.trim()
   }
   noClusters.value = false
-  const r = await auth.login(username.value.trim(), payload)
+  const r = await auth.login(username.value.trim(), payload, activeProvider.value?.id ?? null)
   if (!r) return
   if (r.clusters_error) {
     // We do not know what this account can reach. Continuing would land the
@@ -406,6 +455,26 @@ async function onRetryClusters() {
                 />
               </div>
 
+              <!-- 第一步：选登录方式（多种并存时）。 -->
+              <div v-else-if="availableClusters.length === 0 && needsProviderChoice" class="space-y-3">
+                <p class="text-base font-medium">{{ t('login.chooseMethod') }}</p>
+                <div class="space-y-2">
+                  <button
+                    v-for="p in providers"
+                    :key="p.id"
+                    type="button"
+                    class="w-full text-left rounded-md border border-border px-3 py-2.5 hover:border-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    :data-provider="p.id"
+                    @click="chooseProvider(p.id)"
+                  >
+                    <span class="block text-base font-medium">{{ p.label }}</span>
+                    <span v-if="providerHint(p.id)" class="block text-xs text-muted-foreground mt-0.5">
+                      {{ providerHint(p.id) }}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
               <!-- Step 1: plugin auth. Empty `fields` means the server accepts an
                    API_TOKEN but has no login plugin — nothing to type here. -->
               <div v-else-if="bearerOnly" class="space-y-3">
@@ -491,6 +560,9 @@ async function onRetryClusters() {
                 class="space-y-4"
                 @submit.prevent="submitAuth"
               >
+                <p v-if="providers.length > 1" class="text-base font-medium">
+                  {{ activeProvider?.label }}
+                </p>
                 <div class="space-y-1.5">
                   <label class="text-base font-medium block" for="login-user">
                     {{ t('login.username') }}
@@ -594,6 +666,16 @@ async function onRetryClusters() {
                   </template>
                   {{ auth.busy ? t('login.submitting') : t('login.submit') }}
                 </Button>
+                <button
+                  v-if="providers.length > 1"
+                  type="button"
+                  data-back-to-methods
+                  class="text-xs text-muted-foreground hover:text-foreground"
+                  :disabled="auth.busy"
+                  @click="backToMethods"
+                >
+                  {{ t('login.otherMethod') }}
+                </button>
               </form>
 
               <!-- Step 2: pick a kube cluster -->

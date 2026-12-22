@@ -117,3 +117,48 @@ def active_plugin() -> AuthPlugin | None:
     from app.infrastructure.config.settings import get_settings
     pid = (get_settings().auth_provider or "").strip()
     return get_plugin(pid) if pid else None
+
+
+def configured_provider_ids() -> list[str]:
+    """登录页要提供的登录方式 id，按配置顺序。
+
+    `AUTH_PROVIDERS`（逗号分隔）优先；没设就退回单个 `AUTH_PROVIDER` —— 老配置
+    一种方式照样工作。
+    """
+    from app.infrastructure.config.settings import get_settings
+    s = get_settings()
+    raw = (s.auth_providers or "").strip()
+    ids = [p.strip() for p in raw.split(",") if p.strip()] if raw else []
+    if ids:
+        return ids
+    one = (s.auth_provider or "").strip()
+    return [one] if one else []
+
+
+def available_plugins() -> list[AuthPlugin]:
+    """配置了的那几种登录方式；认不出的 id 跳过并记一条 warning。
+
+    认不出的跳过而不是抛：一个没装好的插件不该让整张登录页变成 500
+    （启动时会由 `main._check_auth_provider` 单独报一次）。
+    """
+    out: list[AuthPlugin] = []
+    for pid in configured_provider_ids():
+        try:
+            out.append(get_plugin(pid))
+        except ValueError:
+            from app.infrastructure.logging import get_logger
+            get_logger("auth.plugins").warning("auth.plugin.unknown", provider=pid)
+    return out
+
+
+def plugin_for(provider_id: str | None) -> AuthPlugin | None:
+    """按 id 取插件；没给 id 时只有「配置了唯一一种」才认。
+
+    登录页第一步选的是方式，第二步的表单提交要带上这个 id —— 不带时退回
+    单一方式（老前端 / 测试仍可用），多种方式并存时返回 None 让调用方报错。
+    """
+    pid = (provider_id or "").strip()
+    if not pid:
+        avail = available_plugins()
+        return avail[0] if len(avail) == 1 else None
+    return get_plugin(pid)
