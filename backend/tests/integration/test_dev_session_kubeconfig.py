@@ -1,7 +1,7 @@
 """The dev session must read the kubeconfig the operator configured.
 
 `KUBECONFIG_PATH` is documented in `.env.example` as "Path to the
-kubeconfig the backend reads", and the token plugin honours it
+kubeconfig the backend reads", and the open-mode path must honour it
 (`plugins/token.py::_host_kubeconfig`). The open-mode path did not: it
 passed `None`, so the SDK fell back to `$KUBECONFIG` / `~/.kube/config`
 on its own and silently ignored the setting.
