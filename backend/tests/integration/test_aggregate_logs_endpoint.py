@@ -35,6 +35,8 @@ class FakeK8s:
         self._pods = list(pods)
         self._logs = logs or {}
         self._fail_logs = set(fail_logs)
+        #: 每次 read_logs 收到的 since —— 用来证明 since 真的传到了每个 Pod。
+        self.since_calls: list[str | None] = []
 
     async def list_workloads(self, cluster, namespace, kind):
         return [w for w in self._workloads if w.kind == kind]
@@ -43,6 +45,7 @@ class FakeK8s:
         return self._pods
 
     async def read_logs(self, ref, container, tail_lines, since, previous=False):
+        self.since_calls.append(since)
         if ref.name in self._fail_logs:
             raise RuntimeError("forbidden")
         return list(self._logs.get(ref.name, []))
@@ -67,6 +70,16 @@ def _client(**kw) -> TestClient:
     app = create_app()
     app.dependency_overrides[k8s_repo] = lambda: FakeK8s(**kw)
     return TestClient(app)
+
+
+def _client_and_k8s(**kw) -> tuple[TestClient, FakeK8s]:
+    """同时拿回 client 与它背后的 FakeK8s —— 断言「读了几次」要用。"""
+    from app.interface.api.v1.dependencies import k8s_repo
+
+    k8s = FakeK8s(**kw)
+    app = create_app()
+    app.dependency_overrides[k8s_repo] = lambda: k8s
+    return TestClient(app), k8s
 
 
 def _entry(content="x", ts="2026-01-01T00:00:01Z", container="app"):
@@ -162,3 +175,62 @@ def test_tail_lines_is_bounded(client):
 
 def test_the_route_refuses_the_legacy_cluster_param(client):
     assert client.get(URL + "&cluster=dev").status_code == 400
+
+
+def test_since_is_passed_to_every_pods_log_read():
+    """`since` 按 Pod 透传 —— 同一个时间窗裁在每个副本的日志上。"""
+    c, k8s = _client_and_k8s(
+        workloads=[_workload()],
+        pods=[_pod("web-1"), _pod("web-2")],
+        logs={"web-1": [_entry()], "web-2": [_entry()]},
+    )
+    r = c.get(URL + "&since=5m")
+    assert r.status_code == 200, r.text
+    # 并发读，顺序不定；内容才是契约。
+    assert sorted(k8s.since_calls) == ["5m", "5m"]
+
+
+def test_an_unparseable_since_is_a_400_not_unreadable_pods():
+    """坏 since 必须在读任何 Pod 之前被拒。
+
+    否则 `gather_pods` 会把它记成「每个 Pod 都读不到」，端点回 200 + 0 行
+    + 全部 Pod 进 unreadable_pods ——「你输入错了」被渲染成「我们读不到
+    日志」。
+    """
+    c, k8s = _client_and_k8s(
+        workloads=[_workload()],
+        pods=[_pod("web-1"), _pod("web-2")],
+        logs={"web-1": [_entry()], "web-2": [_entry()]},
+    )
+    r = c.get(URL + "&since=not-a-time")
+    assert r.status_code == 400, r.text
+    assert "since" in r.json()["detail"]
+    assert k8s.since_calls == []
+
+
+def test_an_over_long_since_is_rejected_by_the_schema(client):
+    assert client.get(URL + "&since=" + "5" * 65).status_code == 422
+
+
+def test_a_bad_since_on_a_missing_workload_is_a_400_not_a_404():
+    """校验顺序：坏 since 在任何读取之前被拒 —— 包括「这个工作负载不存在」。
+
+    如果顺序反过来，读者会拿到 404 去查一个其实存在的名字，而真正的问题
+    （参数写错了）被藏起来。
+    """
+    c, k8s = _client_and_k8s(workloads=[], pods=[])
+    r = c.get("/api/v1/logs/aggregate?namespace=default&name=nope&since=not-a-time")
+    assert r.status_code == 400, r.text
+    assert k8s.since_calls == []
+
+
+def test_a_since_too_large_for_since_seconds_is_a_400_not_unreadable_pods():
+    """一个超出 int64 的短格式同样在读任何 Pod 之前被拒。"""
+    c, k8s = _client_and_k8s(
+        workloads=[_workload()],
+        pods=[_pod("web-1")],
+        logs={"web-1": [_entry()]},
+    )
+    r = c.get(URL + "&since=99999999999999999999d")
+    assert r.status_code == 400, r.text
+    assert k8s.since_calls == []

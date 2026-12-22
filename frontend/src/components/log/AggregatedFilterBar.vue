@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { TooltipProvider } from 'reka-ui'
-import { Search, X } from '@lucide/vue'
+import { Clock, Search, X } from '@lucide/vue'
 import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { Tooltip } from '@/components/ui/tooltip'
 import { SEVERITY_FILTER_CHIPS } from '@/composables/useLogSeverityCounts'
 import type { AggregatedFilter } from '@/composables/useAggregatedLogFilter'
+import { TIME_RANGES, timeRangeLabelKey } from '@/lib/timeRanges'
 import { cn, formatNumber } from '@/lib/utils'
 
 /**
@@ -18,8 +21,33 @@ import { cn, formatNumber } from '@/lib/utils'
  * 芯片与日志面板同一副样子（筛选器用药丸）：同一类控件在同一页里不该长得像
  * 两个东西。
  */
-const props = defineProps<{ filter: AggregatedFilter }>()
+const props = defineProps<{
+  filter: AggregatedFilter
+  /**
+   * 时间窗（`null` = 不限）。
+   *
+   * 它**不**在 `useAggregatedLogFilter` 里：那份 composable 管的是「轴上
+   * 这些行里显示哪几行」，而窗口管的是「服务器回来的是哪条轴」。两件事放进
+   * 同一个状态里，就会出现一个持久化的窗口 —— 下次进页就看不见全部日志。
+   */
+  since: string | null
+}>()
+const emit = defineEmits<{
+  'update:since': [value: string | null]
+}>()
 const { t } = useI18n()
+
+/** 当前窗口在按钮上的名字（同日志面板）。未知值原样显示，不编一个档位名。 */
+const timeRangeLabel = computed(() => {
+  const key = timeRangeLabelKey(props.since)
+  return key ? t(key) : props.since
+})
+
+const timeOpen = ref(false)
+function setTimeRange(v: string | null): void {
+  timeOpen.value = false
+  emit('update:since', v)
+}
 
 const CHIP_ACTIVE = 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
 const CHIP_IDLE = 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -178,6 +206,39 @@ const showUnknownChip = computed(() => {
         <span>{{ t('log.traceFilterActive') }}</span>
         <X :size="12" :stroke-width="2" aria-hidden="true" />
       </button>
+      <!--
+        时间窗口：决定服务端回填的是哪一段证据（不是把已经回来的行再筛一遍）。
+
+        放在搜索这一行的右端（`ml-auto`）：窄屏上搜索框已经占满一行，窗口会
+        换到下一行并靠右 —— 不会把 `.*` / `Aa` 那组挤成半个控件。文案与日志
+        面板同一套 `log.timeRange*`（一份清单，@/lib/timeRanges）。
+      -->
+      <Popover v-model:open="timeOpen">
+        <PopoverTrigger as-child>
+          <Button
+            variant="ghost"
+            size="xs"
+            class="shrink-0 gap-1 touch-target-x ml-auto"
+            :aria-label="t('log.timeRangeLabel')"
+            :title="t('log.timeRangeLabel')"
+          >
+            <Clock :size="12" :stroke-width="1.75" />
+            <span class="text-xs">{{ timeRangeLabel }}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent class="w-[180px] p-1" align="end">
+          <button
+            v-for="r in TIME_RANGES"
+            :key="r.value ?? 'all'"
+            type="button"
+            class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs rounded-sm hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :aria-pressed="since === r.value"
+            @click="setTimeRange(r.value)"
+          >
+            <span class="flex-1">{{ t(r.labelKey) }}</span>
+          </button>
+        </PopoverContent>
+      </Popover>
     </div>
 
     <!-- 级别芯片：数字是「点了之后会看到几行」（≥ 某档的累积数）。 -->
