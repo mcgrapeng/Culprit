@@ -9,17 +9,18 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import re
 import threading
 import time
 from collections import deque
-from datetime import datetime, timezone
 from typing import Deque, Iterator, Optional
 
 from fastapi.concurrency import run_in_threadpool
 from kubernetes.client.exceptions import ApiException
 
 from app.domain.services.no_previous_instance import NoPreviousInstanceError
+# `since` 的解析住在 domain（用例层要在并发读 Pod 之前校验它）。这里保留
+# 私有名 `_since_to_seconds`：单测与集成测试都按这个名字导入。
+from app.domain.services.since import since_to_seconds as _since_to_seconds
 
 # Follow-stream tuning. See KubernetesRepository.stream_logs for why each of
 # these exists — the numbers are measured against a real apiserver, not guessed.
@@ -887,24 +888,3 @@ class KubernetesAdapter(K8sRepositoryPort):
                     return
             else:
                 time.sleep(interval)
-
-
-def _since_to_seconds(since: str) -> int:
-    """Coarse 'since' parser. Accepts ISO8601 timestamp or short form ('5m' / '2h' / '1d').
-
-    Raises ValueError on unparseable input — silently treating bad input as
-    "since 0" would quietly return the wrong log window.
-    """
-    m = re.match(r"^(\d+)([smhd])$", since.strip())
-    if m:
-        n = int(m.group(1))
-        unit = m.group(2)
-        return {"s": n, "m": n * 60, "h": n * 3600, "d": n * 86400}[unit]
-    try:
-        # stdlib since 3.11 handles the "Z" suffix and offsets natively.
-        dt = datetime.fromisoformat(since.strip().replace("Z", "+00:00"))
-    except ValueError as e:
-        raise ValueError(f"unparseable since: {since!r}") from e
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return max(1, int((datetime.now(timezone.utc) - dt).total_seconds()))

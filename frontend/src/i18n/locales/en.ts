@@ -493,6 +493,8 @@ export default {
     subtitleUnreadable: '{n} unreadable',
     subtitleSkipped: '{n} skipped',
     subtitleTruncated: 'showing the latest {shown} lines',
+    // Only shown when a window is set: no window means nothing to say about one.
+    subtitleWindow: 'window {window}',
     subtitleDenied: 'logs unreadable',
     back: 'Back to workloads',
     refresh: 'Refresh',
@@ -509,6 +511,12 @@ export default {
     aiAnalyzeEmpty: 'The current filter leaves no line to analyze',
     emptyTitle: 'No logs',
     emptyDescription: 'None of this workload\'s Pods has any readable log lines.',
+    // With a window set, saying "this workload has no logs" is a lie — it may
+    // have logs outside the window. This is a claim about the window only, and
+    // the action gives a way back to all time.
+    emptyWindowTitle: 'No logs could be read in this time window',
+    emptyWindowDescription: 'None of this workload\'s Pods returned a line in the {window} — there may be logs outside it; this is not "no logs".',
+    emptyWindowAction: 'See all time',
     // A filtered-out axis is not "this workload has no logs": the first is a
     // fact about the query just typed, the second about the workload.
     noMatchTitle: 'No line matches the current filter',

@@ -490,6 +490,16 @@ export interface paths {
          *     instead would let a chatty replica evict a quiet one, and the quiet
          *     container's lines would silently disappear.
          *
+         *     `since` is per Pod too, and it **stacks with** `tail_lines` in the same
+         *     window: the node cuts the window first and then returns the last
+         *     `tail_lines` lines of it (see the invariant at the top of
+         *     `infrastructure/k8s/adapter.py`). Together they answer "the newest N
+         *     lines of the last hour" without the caller sorting anything.
+         *
+         *     An unparseable `since` (or an unknown short form) is a 400 — it is
+         *     rejected before any Pod's log is read, so it can never show up as
+         *     "unreadable pods".
+         *
          *     Four Pod counts are returned together: `pods_total`, `pods_read`,
          *     `unreadable_pods` (read failed — that is not "no logs"), `skipped_pods`
          *     (over the cap and therefore never read).
@@ -2853,6 +2863,8 @@ export interface operations {
                 /** @description only this container name (across all matched Pods) */
                 container?: string | null;
                 tail_lines?: number;
+                /** @description ISO timestamp or short form like 5m / 1h / 7d — the window each Pod's log is cut to */
+                since?: string | null;
             };
             header?: never;
             path?: never;

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { logsApi } from '@/api/endpoints'
+import { http } from '@/api/client'
 
 describe('logsApi.streamUrl', () => {
   it('builds SSE URL with cluster + container + tail', () => {
@@ -20,5 +21,22 @@ describe('logsApi.streamUrl', () => {
     const url = logsApi.streamUrl(null, 'my ns/x', 'pod#1')
     expect(url).toContain(encodeURIComponent('my ns/x'))
     expect(url).toContain(encodeURIComponent('pod#1'))
+  })
+})
+
+describe('logsApi.aggregate', () => {
+  const base = { namespace: 'default', name: 'web' }
+
+  it('since 进查询参数；不限（null）时不带这个参数', async () => {
+    const get = vi.spyOn(http, 'get').mockResolvedValue({ data: {} } as never)
+    try {
+      await logsApi.aggregate({ ...base, since: '5m' })
+      expect(get.mock.calls[0][1]!.params).toMatchObject({ since: '5m' })
+
+      await logsApi.aggregate({ ...base, since: null })
+      expect((get.mock.calls[1][1]!.params as { since?: string }).since).toBeUndefined()
+    } finally {
+      get.mockRestore()
+    }
   })
 })
