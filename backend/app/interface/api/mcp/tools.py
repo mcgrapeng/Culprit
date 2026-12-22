@@ -35,6 +35,7 @@ from app.application.use_cases.pods import MAX_LIMIT, PodUseCases
 from app.application.use_cases.services import ServiceUseCases
 from app.application.use_cases.workloads import WorkloadUseCases
 from app.domain.services.log_redact import prepare_evidence
+from app.domain.value_objects.enums import WORKLOAD_KINDS
 from app.domain.value_objects.primitives import ResourceRef
 
 #: 给工具用的参数模式片段 —— 它们在每个 list 工具里都一样。
@@ -321,7 +322,9 @@ TOOLS: tuple[Tool, ...] = (
             **_COMMON_PROPS, **_NS_STATUS,
             "kind": {
                 "type": "string",
-                "enum": ["Deployment", "StatefulSet", "DaemonSet", "ReplicaSet"],
+                # 词表在 domain 里那一份 —— 自己再写一遍就多了一个会漂的拷贝
+                # （见 tests/unit/interface/test_workload_kind_vocabulary.py）。
+                "enum": list(WORKLOAD_KINDS),
                 "description": "which workload kind",
             },
         }),

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 import types
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -351,3 +352,26 @@ def test_log_lines_only_is_unchanged():
     assert messages[0]["content"] == SYSTEM_PROMPT
     assert "boom" in messages[1]["content"]
     assert "Events" not in messages[1]["content"]
+
+
+def test_a_workload_request_reaches_the_prompt_as_a_workload():
+    """工作负载的行不能被当成一个 Pod 的行送进模型。
+
+    路由已经能把 `ResourceRef(kind="Deployment")` 造出来了；这里盯的是
+    它真的到了 prompt 头 —— 否则几行来自不同副本的聚合日志还是会被写成
+    `# Pod: ns/web`，模型会把两个进程的输出当成一件事。
+    """
+    req = replace(
+        _req(),
+        pod_ref=ResourceRef(cluster="c", namespace="ns", kind="Deployment", name="web"),
+        log_lines=["[web-0/app] boom", "[web-1/app] boom"],
+    )
+    messages = LiteLLMAIRepository._build_messages(req)
+    user = messages[1]["content"]
+    assert "# Workload: Deployment ns/web" in user
+    assert "# Pod:" not in user
+    # 条件是「可能」：行到底来自几个 Pod、带不带前缀，后端不知道。
+    assert "may come from several Pods" in user
+    assert "MULTIPLE Pods" not in user
+    assert "[pod/container]" in user
+    assert "may begin with" in user

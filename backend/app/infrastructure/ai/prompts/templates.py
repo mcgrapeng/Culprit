@@ -4,6 +4,12 @@ Centralized so any future provider can reuse the same contract.
 Inspired by Robusta's analyzer prompt pattern: short system rules + structured
 output for human + machine consumption.
 """
+from __future__ import annotations
+
+# 工作负载的四个类型。清单在 domain 里 —— 写在这里的东西只依赖 domain，
+# 不依赖 application（infrastructure -> domain 是允许的方向）。
+from app.domain.value_objects.enums import WORKLOAD_KINDS
+
 
 SYSTEM_PROMPT = """You are a senior SRE analyzing Kubernetes pod logs.
 You must:
@@ -81,12 +87,47 @@ def build_context_prompt(
 
 
 def build_user_prompt(question: str, pod_ref, log_lines: list[str], scope: str = "") -> str:
+    """The user prompt for a block of log lines.
+
+    **一个工作负载的行不是一个 Pod 的行。** Deployment 的几个副本是不同的
+    进程；把它们的行放在 `# Pod:` 头下面，就是在告诉模型「这些是同一个
+    Pod 的输出」—— 它会把两个副本的输出合并成一个根因。工作负载那一档
+    必须说清「行的归属不是单个进程」。
+
+    但**行来自几个 Pod、带不带归属前缀，后端都不知道**：`log_lines` 是
+    调用方传来的不透明字符串，后端既不补 `[pod/container]` 也不验它。一
+    个单副本的 Deployment、或被读者筛到只剩一个副本的聚合页，发上来的行
+    就只有一个 Pod 的。所以那两句话只能说成「可能」—— 断言「多个 Pod」
+    或「每行都带前缀」就是给模型一句关于集群的假话，而它读不到反证。
+
+    前缀是调用方的**约定**（聚合日志页这么送），不是一个我们保证成立的
+    契约。也不在这里加正则校验：客户端可以伪造任何 `[x]`，那种校验只带来
+    「已核实」的错觉。
+
+    单 Pod 那一档（`kind == "Pod"`）一个字节都不能变：它是产品里用得最
+    多的路径，现有断言盯着它。
+    """
     scope_line = f"# Scope: {scope}\n" if scope else ""
-    head = (
-        f"# Pod: {pod_ref.namespace}/{pod_ref.name}\n"
-        f"# Cluster: {pod_ref.cluster or 'default'}\n"
-        f"{scope_line}"
-        f"# Log lines: {len(log_lines)} (most recent last)\n\n"
-    )
+    count_line = f"# Log lines: {len(log_lines)} (most recent last)\n\n"
+    if pod_ref.kind in WORKLOAD_KINDS:
+        head = (
+            f"# Workload: {pod_ref.kind} {pod_ref.namespace}/{pod_ref.name}\n"
+            f"# Cluster: {pod_ref.cluster or 'default'}\n"
+            f"{scope_line}"
+            f"# These lines may come from several Pods of this {pod_ref.kind} —\n"
+            "# do not assume they are one process.\n"
+            "# A line may begin with a `[pod/container]` attribution prefix:\n"
+            "# use it when present, and name the Pod only when a prefix gives it.\n"
+            "# If a line has no prefix, say the pod attribution is unavailable —\n"
+            "# do not guess which replica it came from.\n"
+            f"{count_line}"
+        )
+    else:
+        head = (
+            f"# Pod: {pod_ref.namespace}/{pod_ref.name}\n"
+            f"# Cluster: {pod_ref.cluster or 'default'}\n"
+            f"{scope_line}"
+            f"{count_line}"
+        )
     body = "\n".join(f"- {line}" for line in log_lines)
     return f"{head}{question}\n\n## Logs\n{body}"

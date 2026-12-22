@@ -25,6 +25,7 @@ from app.application.services.node_context import (
 from app.application.use_cases.ai import AIUseCases, SingleActiveProviderError
 from app.domain.entities.ai import AIProviderConfig
 from app.domain.services.log_redact import prepare_evidence
+from app.domain.value_objects.enums import WORKLOAD_KINDS
 from app.domain.value_objects.primitives import ResourceRef
 from app.infrastructure.ai.providers.litellm_provider import LLMTimeoutError
 from app.infrastructure.logging import get_logger
@@ -131,6 +132,32 @@ def _to_entity(p: AIProviderIn, *, id: int | None = None) -> AIProviderConfig:
         temperature=p.temperature, max_tokens=p.max_tokens,
         is_default=p.is_default, enabled=p.enabled, extra=p.extra,
     )
+
+
+#: `/ai/analyze` 能收的 target_kind：Pod（单 Pod，默认）或四个工作负载
+#: 类型（聚合日志）。
+_ACCEPTED_TARGET_KINDS = ("Pod", *WORKLOAD_KINDS)
+
+
+def _target_kind(raw: str) -> str:
+    """把 `payload.target_kind` 收成一个 ResourceRef 的 kind。
+
+    空 = Pod（和以前的请求一样）。四个工作负载类型 = 聚合日志：这些行来自
+    该工作负载的 Pod（**可能**是多个副本，见 `build_user_prompt`），prompt
+    头必须说清这一点，不能把它们叫做一个 Pod —— 一个 Deployment 的副本是
+    不同进程，说成同一个 Pod 会让模型把两台机器的输出当成一件事。
+
+    其它任何值都是 400：一个认不出的 kind 会让 prompt 头说一句关于这个对象
+    的不存在的话。
+    """
+    if not raw:
+        return "Pod"
+    if raw not in _ACCEPTED_TARGET_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail="target_kind 只接受 " + " / ".join(_ACCEPTED_TARGET_KINDS),
+        )
+    return raw
 
 
 def _mask_key(k: str) -> str:
@@ -402,6 +429,10 @@ async def analyze_node(
 
     `payload.log_lines` 在这条路上**不用**：节点的事实是结构化的，不是日志。
     带日志进来会让模型把结构化事实按日志的读法去读。
+
+    `payload.target_kind` 同理**不用**：这条路的对象永远是节点，
+    下面的 `ResourceRef` 写死了 `kind="Node"`。与 `log_lines` 一样，它是
+    共享请求体上一个用不到的字段，不报错也不生效。
     """
     node_ctx = await build_node_context_for_ai(k8s, cluster=context or "", focus=name)
     if not node_ctx.has_data:
@@ -430,7 +461,7 @@ async def analyze_node(
 @router.post(
     "/ai/analyze/{namespace}/{name}",
     response_model=AIAnalyzeOut,
-    summary="Answer a question about a pod, grounded in evidence",
+    summary="Answer a question about a Pod or a workload's Pods, grounded in evidence",
     dependencies=[
         Depends(_limit_model_calls),
     ],
@@ -442,7 +473,7 @@ async def analyze_logs(
     context: str | None = None,
     uc: AIUseCases = Depends(ai_uc),
 ):
-    """带着证据问一个 Pod 的问题。
+    """带着证据问一个 Pod —— 或一个工作负载的几个 Pod —— 的问题。
 
     证据有两种形态：`log_lines`（日志行）与 `context`（事件原文等）。
     至少要有一份 —— 两份都空的话，模型只能凭问题里的字编答案，而那正是
@@ -453,7 +484,10 @@ async def analyze_logs(
             status_code=400,
             detail="没有证据可分析 —— 至少要有一段日志或一份事件原文",
         )
-    ref = ResourceRef(cluster=context or "", namespace=namespace, kind="Pod", name=name)
+    ref = ResourceRef(
+        cluster=context or "", namespace=namespace,
+        kind=_target_kind(payload.target_kind), name=name,
+    )
     try:
         result = await uc.analyze_logs(
             payload.provider_id, ref, payload.log_lines, payload.question,
@@ -473,7 +507,7 @@ async def analyze_logs(
 
 @router.post(
     "/ai/analyze/{namespace}/{name}/stream",
-    summary="Answer a question about a pod, streaming the answer",
+    summary="Answer a question about a Pod or a workload's Pods, streaming the answer",
     dependencies=[
         # 同 /ai/analyze：模型调用有预算。
         Depends(_limit_model_calls),
@@ -499,7 +533,10 @@ async def analyze_stream(
             status_code=400,
             detail="没有证据可分析 —— 至少要有一段日志或一份事件原文",
         )
-    ref = ResourceRef(cluster=context or "", namespace=namespace, kind="Pod", name=name)
+    ref = ResourceRef(
+        cluster=context or "", namespace=namespace,
+        kind=_target_kind(payload.target_kind), name=name,
+    )
     try:
         await uc.check_analyze(payload.provider_id)
     except ValueError as e:

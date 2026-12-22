@@ -476,7 +476,16 @@ export const aiApi = {
   analyze: (cluster: string | null, namespace: string, name: string,
              providerId: number, logLines: string[], question: string,
              scope: string, signal?: AbortSignal,
-             context?: string, contextIsUserSupplied = false) =>
+             context?: string, contextIsUserSupplied = false,
+             /**
+              * 这些行属于一个 Pod 还是一个工作负载的多个 Pod（聚合日志）。
+              *
+              * 空 = 一个 Pod（以前的请求）。四个工作负载类型
+              * （`Deployment` / `StatefulSet` / `DaemonSet` / `ReplicaSet`）=
+              * 该工作负载的聚合行：prompt 头会写成 `# Workload: …` 并说明
+              * 每行带 `[pod/container]` 归属。其它任何值后端 400。
+              */
+             targetKind?: string) =>
     http.post<AIAnalyzeOut>(
       `/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       {
@@ -485,6 +494,7 @@ export const aiApi = {
         scope: scope || undefined,
         context: context || undefined,
         context_is_user_supplied: contextIsUserSupplied,
+        target_kind: targetKind || undefined,
       },
       { params: { context: cluster || undefined }, timeout: 90_000, signal },
     ).then((r) => r.data),
@@ -539,6 +549,12 @@ export const aiApi = {
       denoisedCount: number
       collapsed: [number, number][]
     }) => void,
+    /**
+     * 证据的归属：空 = 一个 Pod，工作负载类型 = 该工作负载的多个 Pod 的行
+     * （聚合日志）。与 `analyze` 的最后一个参数同一含义 —— 不传的话后端
+     * prompt 头会写成 `# Pod:`。
+     */
+    targetKind?: string,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -553,6 +569,7 @@ export const aiApi = {
           scope: scope || undefined,
           context: context || undefined,
           context_is_user_supplied: contextIsUserSupplied,
+          target_kind: targetKind || undefined,
         }),
         signal,
       },

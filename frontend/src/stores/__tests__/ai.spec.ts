@@ -113,3 +113,67 @@ describe('AI store — 证据形态不被串台', () => {
     expect(ai.pod?.context).toBe('# Cluster: demo')
   })
 })
+
+describe('ai store — 工作负载目标与 Pod 目标不串台', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  it('Pod 的刷新不覆盖同名工作负载的片段', () => {
+    // 一个叫 `web` 的 Deployment 和一个叫 `web` 的 Pod 可以同时存在。
+    // 只比 ns+name 的话，Pod 页的一次筛选刷新会把多副本片段覆成
+    // 一个进程的行 —— 模型会以为这是同一个容器。
+    const ai = useAiStore()
+    ai.openAnalyze({
+      kind: 'workload', workloadKind: 'Deployment',
+      namespace: 'default', name: 'web',
+      logContent: '[web-1/app] old',
+    })
+    ai.refreshAnalyzeSource('default', 'web', 'pod line', 'level=error')
+    expect(ai.pod?.logContent).toBe('[web-1/app] old')
+  })
+
+  it('工作负载的刷新不覆盖同名 Pod 的片段', () => {
+    const ai = useAiStore()
+    ai.openAnalyze({
+      namespace: 'default', name: 'web', logContent: 'pod line',
+    })
+    ai.refreshAnalyzeSource('default', 'web', '[web-1/app] agg', '', 'Deployment')
+    expect(ai.pod?.logContent).toBe('pod line')
+  })
+
+  it('同一个工作负载的刷新照常更新（带 kind 也一样）', () => {
+    const ai = useAiStore()
+    ai.openAnalyze({
+      kind: 'workload', workloadKind: 'Deployment',
+      namespace: 'default', name: 'web',
+      logContent: '[web-1/app] old', scope: 'lines=1/1',
+    })
+    ai.refreshAnalyzeSource('default', 'web', '[web-1/app] new', 'lines=2/4', 'Deployment')
+    expect(ai.pod?.logContent).toBe('[web-1/app] new')
+    expect(ai.pod?.scope).toBe('lines=2/4')
+  })
+
+  it('另一种工作负载类型也不算同一个目标', () => {
+    // Deployment web 与 StatefulSet web 同名：一个是 ReplicaSet 的哈希名，
+    // 一个是 `web-0` 固定名 —— 两份不同的轴。
+    const ai = useAiStore()
+    ai.openAnalyze({
+      kind: 'workload', workloadKind: 'Deployment',
+      namespace: 'default', name: 'web',
+      logContent: '[web-1/app] old',
+    })
+    ai.refreshAnalyzeSource('default', 'web', '[web-0/app] sts', '', 'StatefulSet')
+    expect(ai.pod?.logContent).toBe('[web-1/app] old')
+  })
+
+  it('工作负载的 request 保留 workloadKind', () => {
+    const ai = useAiStore()
+    ai.openAnalyze({
+      kind: 'workload', workloadKind: 'StatefulSet',
+      namespace: 'default', name: 'db', logContent: 'x',
+    })
+    expect(ai.pod?.kind).toBe('workload')
+    expect(ai.pod?.workloadKind).toBe('StatefulSet')
+  })
+})

@@ -2,6 +2,13 @@ from __future__ import annotations
 
 from enum import Enum
 
+#: 四个工作负载类型。**唯一一份清单** —— 工作负载列表、聚合日志、AI 提示头
+#: 三处都从这里取。它们说的是同一件事「能展开成 Pod 的那四种对象」：那里
+#: 加一个 kind，另两处自动认得；拆成多份的话，三处就会各说各的。
+#:
+#: 顺序也是 kind 分面里出现的顺序。
+WORKLOAD_KINDS = ("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet")
+
 
 class PodPhase(str, Enum):
     """K8s Pod lifecycle phase. Strict — invalid values raise."""

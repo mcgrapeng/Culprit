@@ -128,6 +128,23 @@ export const STORAGE_KEYS = {
     `culprit:log-filter:${cluster}:${namespace}:${pod}`,
 
   /**
+   * 聚合日志页的筛选（搜索词 / 级别档位 / 未识别 / Pod / 容器 / 查询模式）。
+   *
+   * 与 `sessionLogFilter` 同一寿命（sessionStorage）、同一理由（「这一轮排错」
+   * 的上下文），但键的维度是**工作负载目标**：`default/web` 这样的名字在每个
+   * 集群里都存在，少一维就会两个集群的同一个 Deployment 互相覆盖读者的筛选
+   * （同 `sessionLogScroll` 的三个维度）。
+   *
+   * **搜索词在这里**，与 `sessionLogFilter` 的划法不同：那一页有
+   * `appLogSearchHistory` 管「最近搜过什么」，这一页没有，而这一页的搜索词就是
+   * 「哪些行还在屏幕上」的那个条件 —— 回到同一个工作负载，只剩半截筛选等于
+   * 把读者留的那句话悄悄改了。写的也是**已生效**的词（防抖之后），不是打到
+   * 一半的半个词。
+   */
+  sessionAggregatedLogFilter: (cluster: string, namespace: string, kind: string, name: string) =>
+    `culprit:aggregated-log-filter:${cluster}:${namespace}:${kind}:${name}`,
+
+  /**
    * 事件页的滚动位置。
    *
    * 原来在 EventsView 里裸拼（`culprit:events-scroll:…`），绕过了这个

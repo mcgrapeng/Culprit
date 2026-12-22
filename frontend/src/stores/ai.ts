@@ -22,16 +22,19 @@ import { ref } from 'vue'
 /**
  * 面板在分析的**对象**。
  *
- * `pod` 是 Pod（日志/事件），`node` 是节点（结构化事实）。
+ * `pod` 是 Pod（日志/事件），`node` 是节点（结构化事实），`workload` 是
+ * 一个工作负载的聚合日志（多个 Pod 的行）。
  *
- * 两者走**同一个面板**，但证据形态完全不同：Pod 的是**非结构化文本**
+ * 三者走**同一个面板**，但证据形态不同：Pod 与工作负载的是**非结构化文本**
  * （日志行、事件原文），节点的是**结构化事实**（状态、原因、余量）。
  * 把节点事实塞进 `logContent` 会让模型按日志的读法去读它；把日志塞进
  * 节点的事实清单里也一样会错。
  *
- * 所以这里是**两个字段**，不是一个加了标志位的字符串。
+ * 工作负载那一档的日志是**多个 Pod** 的行（每行带 `[pod/container]` 归属），
+ * 而 Pod 那一档是同一个进程的输出 —— 后端据此选提示头（`# Workload:` vs
+ * `# Pod:`），所以这里是三个取值，不是一个加布尔标志的 Pod。
  */
-export type AiTargetKind = 'pod' | 'node'
+export type AiTargetKind = 'pod' | 'node' | 'workload'
 
 export interface AiPodRequest {
   /**
@@ -40,6 +43,16 @@ export interface AiPodRequest {
    * 缺省是 `pod` —— 之前只有 Pod，而绝大多数调用点不需要改。
    */
   kind?: AiTargetKind
+  /**
+   * 工作负载的 K8s 类型（`Deployment` / `StatefulSet` / `DaemonSet` /
+   * `ReplicaSet`）—— 只在 `kind === 'workload'` 时有意义。
+   *
+   * 必须是**单独一个字段**：请求路径是 `/ai/analyze/{namespace}/{name}`，
+   * `name` 是工作负载名；没有这个 kind，后端造出来的 `ResourceRef` 会落在
+   * Pod 那一档，prompt 头写成 `# Pod: ns/web` —— 把一个 Deployment 的几
+   * 个副本说成同一个进程。
+   */
+  workloadKind?: string
   namespace: string
   name: string
   /**
@@ -211,10 +224,29 @@ export const useAiStore = defineStore('ai', () => {
    * 发的还是打开面板那一瞬间的旧快照，读者屏幕上明明是新的七行。片段与范围
    * 都更新，但只在「正在分析的就是这个 Pod」时 —— 别处的刷新不串台。
    */
-  function refreshAnalyzeSource(namespace: string, name: string, logContent: string, scope: string) {
+  function refreshAnalyzeSource(
+    namespace: string,
+    name: string,
+    logContent: string,
+    scope: string,
+    /**
+     * 调用方这次刷新的是哪个工作负载 —— Pod 日志页的刷新不传。
+     *
+     * 一个叫 `web` 的 Deployment 和一个叫 `web` 的 Pod 在同一个命名空间
+     * 里可以同时存在（kubectl 允许）。只比 namespace+name 的话，Pod 页的
+     * 一次筛选刷新就会把工作负载那份多副本片段覆成一个进程的行 —— 反过来
+     * 也一样。所以两档要各自认准自己的类型。
+     */
+    workloadKind?: string | null,
+  ) {
     const p = pod.value
     if (!open.value || !p) return
     if (p.namespace !== namespace || p.name !== name) return
+    // 工作负载那一档只由同一个工作负载的刷新覆盖；Pod 那一档不接受带着
+    // 工作负载 kind 的刷新。
+    if (p.kind === 'workload') {
+      if (!workloadKind || workloadKind !== p.workloadKind) return
+    } else if (workloadKind) return
     // **节点那条路不能被日志覆盖。** 节点的事实是后端组装的，证据形态
     // 与日志完全不同 —— 把日志塞进去会让模型按日志的读法去读结构化事实。
     if (p.kind === 'node') return

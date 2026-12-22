@@ -42,7 +42,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
           //
           // 玻璃：菜单浮在内容之上，背后一定有东西 —— 玻璃让读者看得出
           // 自己站在什么上面，而工具栏的菜单本来就该有这层空间关系。
-          'z-50 w-72 rounded-md border glass-overlay p-4 text-popover-foreground outline-none [transform-origin:var(--reka-popover-content-transform-origin)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+          'z-50 w-72 rounded-md border glass-overlay p-4 text-popover-foreground outline-none [transform-origin:var(--reka-popover-content-transform-origin)] popover-enter popover-exit',
           props.class,
         )
       "

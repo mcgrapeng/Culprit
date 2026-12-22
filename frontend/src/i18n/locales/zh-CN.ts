@@ -528,6 +528,9 @@ export default {
   aggregatedLogs: {
     title: '{name} · 聚合日志',
     subtitlePods: '{read}/{total} 个 Pod 有日志',
+    // 「筛后剩几行 / 轴上一共几行」。缺了它，一个筛选后的子集就会被读成整
+    // 条轴（同「只读了 2 个副本」那一类谎）。
+    subtitleLines: '显示 {shown} / {total} 行',
     subtitleUnreadable: '{n} 个读不到',
     subtitleSkipped: '{n} 个被跳过',
     subtitleTruncated: '只显示最近 {shown} 行',
@@ -539,8 +542,25 @@ export default {
     skippedTitle: '{n} 个 Pod 超过上限被跳过',
     selectorUnreadable: '没读到这个工作负载的 selector —— 无从得知它有哪些 Pod，不能说它没有 Pod。',
     redactedNotice: '已遮蔽 {count} 处疑似凭据',
+    // 顶部动作：把当前筛选后的这几行发给 AI 分析。与 Pod 详情页同一个叫法。
+    aiAnalyze: 'AI 分析',
+    // 没有可发的行时按钮禁用，理由写在 title 上 —— 一个点不动的按钮
+    // 不说为什么，读起来像坏了。
+    aiAnalyzeEmpty: '当前筛选没有留下可分析的行',
     emptyTitle: '没有日志',
     emptyDescription: '这个工作负载的 Pod 没有可读的日志行。',
+    // 筛选无匹配 ≠ 这个工作负载没有日志。后者是关于工作负载的一句断言，前者
+    // 只关于读者刚敲的条件 —— 用词不能共用。
+    noMatchTitle: '没有符合当前筛选的日志行',
+    // 分母是手上这批行（截断时是保留的那部分），不是整条轴：说「轴上 N 行」
+    // 在截断时会是一句关于轴假事实（真实的轴上总行数在副标题的「只显示最近」里）。
+    noMatchDescription: '当前 {total} 行里一行都没被当前筛选留住。',
+    // 筛选栏
+    filterSearchPlaceholder: '过滤（level:err、-排除、"短语"、trace:…）',
+    filterSearchLabel: '过滤聚合日志',
+    filterByPod: '按 Pod 筛选',
+    podAll: '所有 Pod',
+    podLabel: 'Pod',
     permissionTitle: '没有权限查看日志',
     permissionDescription: '集群拒绝了这次读取 —— 这是集群侧的限制。',
     permissionHint: '能不能读由集群的 kubeconfig 凭证或 Teleport 角色决定，Culprit 这边不设门禁。',
@@ -1074,6 +1094,14 @@ export default {
     subject: 'AI 模型配置',
     askAdmin: '集群拒绝了这次读取 —— 这是集群侧的限制。',
     sendsLogsTo: '这会把 Pod 的日志片段发给',
+    // 工作负载的聚合日志：不是一个 Pod 的输出，而是这个工作负载几个 Pod 的
+    // 行 —— 每行带 `[pod/container]` 归属。不改措辞的话，披露说的是「Pod 的
+    // 日志片段」，而实际发出去的是几个副本混在一起的行 —— 关于数据流向的假话。
+    //
+    // 说「可能」而不是「多个」：单副本的 Deployment、或被读者筛到只剩一个
+    // Pod 的轴，发出去的就只有一个 Pod 的行 —— 后端 prompt 里也是「may
+    // come from several Pods」，两处说的是同一件事。
+    sendsWorkloadLogsTo: '这会把该工作负载可能来自多个 Pod 的日志行（每行带 [pod/container] 归属）发给',
     // 集群级提问已下线 —— 不再有「集群概况」这一档披露。
     // 剩下的两档：日志片段 / 事件原文（外加节点事实，第 3 片）。
     sendsEventsTo: '这会把这条 Pod 的事件原文（reason、message、次数、时间）发给',
@@ -1164,10 +1192,16 @@ export default {
     // 配好之后能得到什么 —— 这两种问题的上下文来源不同（PRODUCT.md）：
     // 集群级的发集群快照，Pod 日志级的发日志片段。写在这里，让「去配置」
     // 这个动作值不值得做一眼可见。
-    noProviderHint: '配好之后，这里能带日志片段回答「它为什么起不来」，或带事件原文回答「这条 Pod 发生了什么」。',
+    // 不带主语：面板可能是为 Pod 开的，也可能是为工作负载或节点开的 ——
+    // 写死「这条 Pod」在另外两档就是一句不对的话。
+    noProviderHint: '配好之后，这里能带日志片段回答「它为什么起不来」，或带事件原文回答「发生了什么」。',
     askTimeout: '请求超时，模型没有在时限内返回',
     logAnalysisTitle: 'AI 日志分析',
     logAnalysisDescription: '把日志片段发给 AI 模型分析根因',
+    // 工作负载的聚合日志：标题不能说成「日志分析」，读者问的是一个工作负载
+    // 的多个副本（证据是多 Pod 的轴，不是一个进程的输出）。
+    workloadAnalysisTitle: 'AI 工作负载日志分析',
+    workloadAnalysisDescription: '把这个工作负载的聚合日志片段发给 AI 模型分析根因',
     // 事件入口的标题/说明 —— 证据形态不同，标题不能还说「日志分析」。
     eventsTitle: 'AI 事件分析',
     // 非日志的证据（事件原文、节点事实）在面板上单开一栏：它是「一条条
