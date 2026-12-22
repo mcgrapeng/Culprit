@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { toast } from 'vue-sonner'
 import { RefreshCw, ArrowLeft, ScrollText, Search, X, Bot } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
@@ -11,6 +10,8 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
 import { Button } from '@/components/ui/button'
 import AggregatedFilterBar from '@/components/log/AggregatedFilterBar.vue'
+import AggregatedLogStage from '@/components/log/AggregatedLogStage.vue'
+import WorkloadTargetPicker from '@/components/log/WorkloadTargetPicker.vue'
 import { logsApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useCachedFetch } from '@/composables/useCachedFetch'
@@ -18,30 +19,17 @@ import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { onOnline } from '@/composables/useOnline'
 import { useStaleNotice } from '@/composables/useStaleNotice'
 import { useAggregatedLogFilter } from '@/composables/useAggregatedLogFilter'
+import { useLogCitationReveal } from '@/composables/useLogCitationReveal'
 import { useAiStore } from '@/stores/ai'
 import { buildAggregatedScope } from '@/lib/aggregatedLogScope'
 import { timeRangeLabelKey } from '@/lib/timeRanges'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { formatNumber } from '@/lib/utils'
-import dayjs from '@/utils/dayjs'
-import type { AggregatedLogsOut } from '@/api/types'
+import type { AggregatedLineOut, AggregatedLogsOut } from '@/api/types'
 
 /**
- * 一个工作负载的聚合日志 —— 多副本合成一条轴，每行带归属。
- *
- * 这一页存在的理由：一个有 4 个副本的 Deployment 在报错时，被重启的那个
- * Pod 的日志里只有它自己那一小段，真正的原因常常在**另一个**副本里。
- *
- * 三个数字必须同时看得见，它们各自都能让这一页说假话：
- * - `pods_read` / `pods_total`：只读了 2 个副本的轴不是整个工作负载；
- * - `unreadable_pods`：读不到 ≠ 没有日志；
- * - `skipped_pods`：超过上限被跳过（没读，不是读不到）。
- * 第四个是筛选之后的：**筛后剩几行 / 轴上一共几行** —— 少了它，一个筛选后的
- * 子集会被当成整条轴。
- *
- * 筛选与日志面板共用同一套查询语法（`useLogFilters`）。Pod / 容器这两个维度
- * 不进语法：它们是这一页独有的轴（聚合的轴就是**多个** Pod），加进语法就会和
- * 芯片行变成同一个维度的两处控件。
+ * 工作负载聚合日志页：数据装载、筛选持久化、范围声明与 AI 入口。
+ * 渲染交给 AggregatedLogStage；pod_read/unreadable/skipped/筛后行数必须同时如实声明。
  */
 const cluster = useClusterStore()
 const { t } = useI18n()
@@ -116,11 +104,43 @@ const axisKey = ref<string | null>(null)
 const filter = useAggregatedLogFilter(items, filterKey, axisKey)
 const { visibleLines, clearAllFilters } = filter
 
+// ── 舞台交互状态 ─────────────────────────────────────────────────
+const selectedLines = ref<Set<AggregatedLineOut>>(new Set())
+
+function onFilterTrace(traceId: string): void {
+  filter.search.value = `trace:${traceId}`
+  filter.appliedSearch.value = `trace:${traceId}`
+}
+
+function onFilterAttribution(pod: string, container: string): void {
+  filter.selectedPod.value = pod
+  filter.selectedContainer.value = container
+}
+
+/**
+ * 「分析选中的这几行」—— 与 Pod 详情页的选中分析同一规则：
+ * 片段发选中的行（按时间正序），范围声明写 `selection=N`，并带上
+ * 完整的 Pod/缺读背景，不说成「这条链路/这个时间窗只有这些行」。
+ */
+function openSelectionAI(lines: readonly AggregatedLineOut[]): void {
+  if (!lines.length) return
+  const byTime = [...lines].sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0))
+  const scope = [
+    currentScope(),
+    t('aggregatedLogs.selectionScope', { n: lines.length }),
+  ].join(' ')
+  ai.openAnalyze({
+    kind: 'workload',
+    workloadKind: kind.value,
+    namespace: namespace.value,
+    name: name.value,
+    logContent: byTime.map(attributedLine).join('\n'),
+    scope: scope.slice(0, 500),
+  })
+}
+
 async function load() {
-  // 没有 name（直接敲 `/logs/aggregate`、旧书签、从命令面板进入）时
-  // **不是加载中，是没东西可加载**。之前这里直接 return，而 `loading` 的初值
-  // 是 true —— 页面永久停在「Reading aggregated logs…」，既不报错也不给
-  // 出路。这一页必须先说清「你要看哪个工作负载」，并给一个回列表的入口。
+  // 无目标不是加载中：复位 loading 并显示选择器。
   if (!cluster.activeCluster || !name.value) {
     loading.value = false
     axisKey.value = null
@@ -128,24 +148,14 @@ async function load() {
     return
   }
   const targetKey = filterKey.value
-  // 「手上这份轴属于谁」与「这一次请求成不成功」是两件事。对**同一个**目标
-  // 刷新时（还是那批行，只是又请求了一次）失败不该让一份已经属于本目标的轴
-  // 失去归属 —— 那会让筛选的持久化静默停摆（axisMatchesTarget 恒 false）；
-  // 也不该把它的「读到的时刻」抹掉 —— 那会让读者看不出屏幕上的数据有多旧。
-  // 只有换了目标才需要把这两样清掉。
+  // 同一目标刷新失败保留旧轴归属；只有换目标才清旧轴与时刻，防止串集群显示。
   const sameTarget = axisKey.value === targetKey
-  // 窗口也进缓存键：15 秒 TTL 的 localStorage 快照是「不限时间」那一次的
-  // 结果，把它水合到「5 分钟」窗口下就是一句假事实（同一条轴上，两个窗口是
-  // 两份不同的证据）。
+  // 时间窗进缓存键：「5m」的快照不能水合给「不限时间」。
   fetchHandle.rekey(
     `agglogs:${cluster.activeCluster}:${namespace.value}:${kind.value}:${name.value}:${since.value ?? 'all'}`,
   )
   if (!sameTarget) {
-    // 换了目标（另一个集群 / 另一个工作负载）：上一个目标的轴**先丢掉**。
-    // 留着它的话，新目标的请求在飞、或者新目标读不到时，屏幕上会顶着新目标的
-    // 标题显示另一个集群的行 —— 一句关于集群的假事实（PRODUCT.md 原则 2：
-    // 读不到要说读不到）。丢掉之后，请求在飞时走 `loading && !data` 的
-    // LoadingState，失败时走 `error && !items.length` 的 ErrorState（带重试）。
+    // 换目标先丢旧轴，避免新标题下挂着上一个集群/工作负载的行。
     data.value = null
     axisKey.value = null
     stale.reset()
@@ -161,9 +171,7 @@ async function load() {
     axisKey.value = targetKey
     stale.markLoaded()
   } else if (
-    // error 非空 = 失败的是最新一次请求（被取代的那次不改 error）。
-    // axisKey 仍等于 targetKey = 屏幕上还是本目标的轴，失败照实说；
-    // 换了目标的失败不能盖章在本目标的时间戳上（水合没命中时它就是 null）。
+    // 最新请求失败且屏幕仍是本目标轴：如实报失败（不盖到别的目标上）。
     !ok && error.value !== null && items.value.length > 0 && axisKey.value === targetKey
   ) {
     stale.markFailed(error.value)
@@ -238,17 +246,6 @@ const subtitle = computed(() => {
   return parts.join(' · ')
 })
 
-function relative(at: string): string {
-  const m = dayjs(at)
-  return m.isValid() ? m.format('HH:mm:ss') : at
-}
-
-function severityClass(sev: string): string {
-  if (sev === 'error' || sev === 'critical' || sev === 'fatal') return 'text-error'
-  if (sev === 'warn' || sev === 'warning') return 'text-warning'
-  return 'text-muted-foreground'
-}
-
 function back() {
   void router.push('/workloads')
 }
@@ -294,13 +291,7 @@ function currentScope(): string {
   })
 }
 
-/**
- * 把当前筛选后的这几行交给 AI 面板。
- *
- * **发的是屏幕上的那几行，不是整条轴** —— 读者刚刚筛了什么，模型就该看到什么；
- * 而且 `scope` 把它们是怎么选出来的都说清楚，不说的后果是模型把「只有 error
- * 行」当成「这个工作负载只有 error」。
- */
+/** 把当前筛选后的行交给 AI，并在 scope 里写明筛选范围。 */
 function openWorkloadAI(): void {
   if (!visibleLines.value.length) return
   ai.openAnalyze({
@@ -315,72 +306,14 @@ function openWorkloadAI(): void {
   })
 }
 
-/**
- * AI 答案里的引用角标 → 跳到屏幕上那一行。
- *
- * 引用只能对上**发出去的那份片段里的一行**（整行精确相等，见 aiCitations.ts），
- * 而这里发的是 `[pod/container] content`。
- *
- * 找不到时先照 LogViewer 的先例在**整条轴**里找一遭：那行可能只是被读者自己
- * 的筛选挡住了 —— 此时说「那一行已经不在当前的日志里了」是假话（它就在
- * 下面，只是被筛掉了）。真的不在轴上了，才 toast 说它不在了。
- */
-const citedKey = ref<string | null>(null)
-let citedTimer: ReturnType<typeof setTimeout> | null = null
-watch(() => ai.citeSeq, (n) => {
-  if (!n || !ai.citeLine) return
-  const needle = ai.citeLine.trim()
-  ai.clearCite()
-  // 新的一次引用先把上一次的高亮清掉 —— 没找到时留着旧行的高亮，
-  // 读者会以为新的引用指的是那一行。
-  citedKey.value = null
-  if (citedTimer) { clearTimeout(citedTimer); citedTimer = null }
+const { citedKey, citedSeq } = useLogCitationReveal({ items, visibleLines, clearAllFilters })
 
-  const findVisible = () => visibleLines.value.find((l) => attributedLine(l).trim() === needle)
-  let hit = findVisible()
-  if (!hit) {
-    // 被筛选挡住了：清掉筛选再找一次（同 LogViewer 的做法）。清之前先确认
-    // 整条轴里确实有它 —— 否则会把读者的筛选清掉却什么也没找到。
-    const inAxis = items.value.some((l) => attributedLine(l).trim() === needle)
-    if (inAxis) {
-      // 「不写入存储」的那一档：读者点角标是要看那一行，不是要丢掉自己留的
-      // 筛选。照常回写就把 sessionStorage 里的条件删了，他看完了回来发现
-      // 筛选没了。
-      clearAllFilters({ persist: false })
-      hit = findVisible()
-    }
-  }
-  if (!hit) {
-    toast.error(t('log.citeLineGone'))
-    return
-  }
-  // 高亮按**行内容**记，不按下标：2.6 秒内读者改了筛选，同一个下标会落到
-  // 另一行上 —— 高亮指错行比不高亮更槽。同一内容的多行共享同一个 key，
-  // 它们长得一模一样，高亮哪一行都对。
-  citedKey.value = attributedLine(hit)
-  citedTimer = setTimeout(() => { citedKey.value = null }, 2600)
-  void nextTick(() => {
-    // 用 `data-cite-key`（内容）找，不用下标：一个下标在重渲染后可能对应
-    // 另一行。逐个比属性字符串，避开 CSS 属性选择器的转义坑（日志行里什么
-    // 引号反斜杠都有）。
-    const el = Array.from(document.querySelectorAll('tr[data-cite-key]'))
-      .find((r) => r.getAttribute('data-cite-key') === citedKey.value) as HTMLElement | undefined
-    // 可选调用：测试环境（happy-dom）下不保证有 scrollIntoView，而一次
-    // 缺失的滚动不该让整次跳转挂掉 —— 高亮已经挂在那一行上了。
-    el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-  })
-})
+// 后台刷新替换整批行对象后，旧引用不再属于当前轴；清掉避免选择栏计数与实际高亮不符。
+watch(items, () => { if (selectedLines.value.size) selectedLines.value = new Set() })
 
 const hasVisibleLines = computed(() => visibleLines.value.length > 0)
 
-// 面板开着时筛选变了 —— 发出去的片段与范围声明跟着屏幕走（同 PodDetailView）。
-//
-// 筛到一行不剩时也刷（`logContent: ''`）：停下的话面板会继续预览、并允许提交
-// 屏幕上已经不存在的行 —— 页面副标题写「显示 0 / N 行」而面板说「2 行」。
-// 空片段下 AIPanel 的 canSubmit 自然为假。
-//
-// 工作负载这一页只有同一个工作负载的刷新能改它（`refreshAnalyzeSource` 的
-// 第五个参数就是用来分辨「Deployment web」与「Pod web」的）。
+// 筛选变化时同步刷新 AI 片段（筛到 0 行也要刷成空，不传旧行）。
 // 行回到「本目标 + 本窗口」再刷新面板：切窗在飞或失败时 `data` 为 null，
 // 此时 `currentScope()` 会算出 `filtered=0/0 · since=5m` —— 那是一句假话
 // （轴没读到，不是轴上没行），还会顶掉读者手上那份旧证据。面板保留上一份
@@ -396,18 +329,12 @@ watch([visibleLines, data], () => {
   )
 })
 
-// 页内切目标（同路由改 query）后，上一份工作负载的面板不能继续开着：
-// `/logs/aggregate` 只有一个路由记录，App.vue 只在 `route.name` 变时关面板，
-// 而 `refreshAnalyzeSource` 按名字不匹配拒绝了刷新 —— 面板会拿着上一个
-// 工作负载的证据顶着新目标的标题。关掉，让读者在新目标上重新点「分析」。
-// 切集群不管：AIPanel 自己用 `scopeStale` 拦提交。
+// 页内切目标（route.name 不变）时关掉上一个工作负载的 AI 面板。
 watch([namespace, name, kind], () => {
+  selectedLines.value = new Set()
   if (ai.open && ai.pod?.kind === 'workload') ai.close()
 })
 
-onUnmounted(() => {
-  if (citedTimer) clearTimeout(citedTimer)
-})
 </script>
 
 <template>
@@ -480,16 +407,15 @@ onUnmounted(() => {
       :hint="t('aggregatedLogs.permissionHint')"
     />
 
-    <!-- 没有目标工作负载（直接敲地址 / 旧书签）：先说清要什么，不是「空日志」。 -->
-    <EmptyState
-      v-else-if="!name"
-      :title="t('aggregatedLogs.needsTargetTitle')"
-      :description="t('aggregatedLogs.needsTarget')"
-    >
-      <template #icon>
-        <ScrollText :size="32" :stroke-width="1.5" class="text-muted-foreground" />
-      </template>
-    </EmptyState>
+    <!-- 没有目标工作负载：就地给出可搜索的工作负载选择器，不让读者退回去找。 -->
+    <div v-else-if="!name" class="space-y-3">
+      <p class="text-xs text-muted-foreground" role="status">{{ t('aggregatedLogs.needsTargetTitle') }} — {{ t('aggregatedLogs.needsTarget') }}</p>
+      <WorkloadTargetPicker
+        :cluster="cluster.activeCluster"
+        :namespace="namespace || null"
+        @select="(target) => router.push({ path: '/logs/aggregate', query: { kind: target.kind, namespace: target.namespace, name: target.name } })"
+      />
+    </div>
 
     <ErrorState v-else-if="error && !items.length" :message="error" @retry="load" />
 
@@ -501,30 +427,17 @@ onUnmounted(() => {
       -->
       <AggregatedFilterBar :filter="filter" :since="since" @update:since="setSince" />
 
-      <div v-if="visibleLines.length" class="rounded-md border border-border bg-card overflow-hidden">
-        <div class="max-h-[70vh] overflow-auto">
-          <table class="w-full text-xs font-mono">
-            <tbody>
-              <tr
-                v-for="(l, idx) in visibleLines"
-                :key="`${l.timestamp}:${l.pod}:${l.container}:${idx}`"
-                :data-cite-key="attributedLine(l)"
-                :class="[
-                  'border-t border-border first:border-t-0 align-top',
-                  citedKey === attributedLine(l) && 'cite-row',
-                ]"
-              >
-                <td class="px-2 py-1 text-muted-foreground whitespace-nowrap tabular-nums">{{ relative(l.timestamp) }}</td>
-                <td class="px-2 py-1 text-foreground whitespace-nowrap">
-                  <span class="text-info">{{ l.pod }}</span>
-                  <span class="text-muted-foreground">/{{ l.container }}</span>
-                </td>
-                <td class="px-2 py-1 whitespace-pre-wrap break-all" :class="severityClass(l.severity)">{{ l.content }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <AggregatedLogStage
+        v-if="visibleLines.length"
+        :lines="visibleLines"
+        :cited-key="citedKey"
+        :cited-seq="citedSeq"
+        :selected-lines="selectedLines"
+        @update:selected-lines="selectedLines = $event"
+        @filter-trace="onFilterTrace"
+        @filter-attribution="onFilterAttribution"
+        @analyze-selection="openSelectionAI"
+      />
 
       <!--
         轴上有行、筛选一行没留住 —— 这与「这个工作负载没有日志」是两个事实，用词

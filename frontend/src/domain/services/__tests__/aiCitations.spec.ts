@@ -71,3 +71,14 @@ describe('findCitation', () => {
     expect(findCitation('anything at all here', indexExcerpt(''))).toBeNull()
   })
 })
+
+describe('ANSI 日志的引用匹配', () => {
+  it('模型不带 ESC 控制码逐字引用时，仍能匹配带 ANSI 的原始日志行并返回原文供回跳', () => {
+    const raw = '\x1b[31mFATAL OutOfMemoryError: Java heap space\x1b[0m'
+    const idx = indexExcerpt(`info normal line\n${raw}\nlast line`)
+    const c = findCitation('FATAL OutOfMemoryError: Java heap space', idx)
+    expect(c?.line).toBe(2)
+    // 回跳用原始行（含 ANSI），与日志面板里的 l.content 逐字相等
+    expect(c?.text).toBe(raw)
+  })
+})

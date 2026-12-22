@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ansiToHtml, getAnsiFor } from '../ansiToHtml'
+import { ansiToHtml, getAnsiFor, getAnsiSegmentsFor } from '../ansiToHtml'
 
 describe('ansiToHtml', () => {
   it('returns empty parts for empty input', () => {
@@ -162,5 +162,36 @@ describe('ansiToHtml', () => {
       const withoutMarkup = html.replace(/<\/?span[^>]*>/g, '')
       expect(withoutMarkup).not.toMatch(/[<>]/)
     }
+  })
+})
+
+describe('getAnsiSegmentsFor — 无 HTML 的 ANSI 渲染片段', () => {
+  it('把纯文本与带色片段拆成原生 span 可渲染的结构', () => {
+    const segs = getAnsiSegmentsFor({ content: 'plain \x1b[31mred \x1b[1mbold\x1b[0m tail' })
+    expect(segs).toEqual([
+      { text: 'plain ', cls: null },
+      { text: 'red ', cls: 'text-ansi-red' },
+      { text: 'bold', cls: 'font-bold text-ansi-red' },
+      { text: ' tail', cls: null },
+    ])
+    expect(segs.map((s) => s.text).join('')).toBe('plain red bold tail')
+  })
+
+  it('特殊字符留在纯文本里由 Vue 转义，不拼任何 HTML 标签', () => {
+    const segs = getAnsiSegmentsFor({ content: '\x1b[32m<script>alert("x")</script>\x1b[0m' })
+    expect(segs).toEqual([{ text: '<script>alert("x")</script>', cls: 'text-ansi-green' }])
+  })
+
+  it('丢掉孤立 ESC、非 SGR 控制序列与背景色，不渲染 bg 色块', () => {
+    const segs = getAnsiSegmentsFor({ content: 'a\x1b[2Jb\x1b\x1b[37;44mc\x1b[0m' })
+    expect(segs.map((s) => s.text).join('')).toBe('abc')
+    expect(segs.every((s) => !s.cls?.includes('bg-'))).toBe(true)
+  })
+
+  it('相邻同样式片段合并，命中 WeakMap 缓存', () => {
+    const line = { content: '\x1b[31ma\x1b[31mb\x1b[0m' }
+    const a = getAnsiSegmentsFor(line)
+    expect(a).toEqual([{ text: 'ab', cls: 'text-ansi-red' }])
+    expect(getAnsiSegmentsFor(line)).toBe(a)
   })
 })

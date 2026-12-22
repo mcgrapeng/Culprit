@@ -13,6 +13,7 @@ import {
   useLogSeverityCounts,
 } from '@/composables/useLogSeverityCounts'
 import { hasInvalidRegex } from '@/lib/logQuery'
+import { buildTraceIdMap } from '@/lib/logTrace'
 import {
   DEFAULT_AGGREGATED_FILTER,
   chipCounts,
@@ -74,6 +75,15 @@ export function useAggregatedLogFilter(
   // 共享引擎：查询语法（level: / -排除 / "短语" / trace: / key=value）+ 级别档位。
   // **只喂整条轴** —— Pod / 容器在它之外套，否则这些维度会同时出现在输入框和
   // 芯片行两处，而两处会互相打架。
+  // 与 LogViewer 同一份「跨行共享 UUID」判据（lib/logTrace.ts）。
+  // 不传的话 `useLogFilters` 退回「行内第一个 UUID」，会把每请求唯一的
+  // httpRequestId 当 trace —— 读者在 Pod 详情页看到的共享 trace 在这里
+  // 用 `trace:<uuid>` 会筛不出同一组行（DESIGN.md Trace Id Rule）。
+  const traceIdMap = computed(() => buildTraceIdMap(lines.value.map((l) => l.content)))
+  function traceIdOf(l: { content: string }): string | null {
+    return traceIdMap.value.get(l.content)
+  }
+
   const { filtered, searchMatched, traceFilterActive } = useLogFilters({
     lines,
     search: appliedSearch,
@@ -81,6 +91,7 @@ export function useAggregatedLogFilter(
     unknownOnly,
     caseSensitive,
     regexMode,
+    traceIdOf,
   })
 
   // 引擎返回的是传进去的那批对象（同一个引用，`pod` 还在）—— 不需要拷贝或
