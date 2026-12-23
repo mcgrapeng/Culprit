@@ -386,7 +386,7 @@ components:
 | 登录页交互网格（Inspira UI `InteractiveGridPattern`，MIT，已本地化） | 登录页背景 + 卡片入场 | 指针跟随的径向光斑与所在格点亮；卡片一次 520ms 淡入上浮；无常驻循环动画，reduced-motion 下只保留静态网格与淡入 |
 | `animate-log-flash`（400ms） | 新到达的 ERROR 行 | SSE 推来的新错误和历史行长得一模一样，读者不知道自己错过了什么 |
 | `animate-pulse` | 日志「实时」圆点、行首「最新一行」的点、AI 流式光标 | **只有三处**，全部是「此刻有数据在流动」 |
-| **品牌层循环**（`glass-ambient-drift` 26s / `glass-ribbon-drift` 24s / `glass-panel-beam` 7s） | 登录页与外壳的背景彩带、环境光斑、面板顶边的那道光 | **登记在案的例外**（见下方「品牌层的循环」一节）——它们只出现在登录页与外壳这类「背后没有数据」的地方 |
+| **品牌层循环**（`glass-ambient-drift` 40s / `glass-ribbon-drift` 26s、34s / `glass-panel-beam` 7s） | 登录页与外壳的背景彩带、环境光斑、面板顶边的那道光 | **登记在案的例外**（见下方「品牌层的循环」一节）——它们只出现在登录页与外壳这类「背后没有数据」的地方 |
 | `animate-spin` | 刷新按钮、按钮 loading 态、LoadingState | 「正在等」 |
 | **灯点亮**（`igniteLamp`，200ms `scaleY` 0→1 + 淡入） | 「下一个」光标跳到新行（`g` / `G` / 点分布条 / 点「下一个」/ 引用跳转） | 那道光是全产品唯一的签名动作，而它跳过去的时候原本是两次硬切（旧行那根瞬间消失、新行那根瞬间出现）。点亮给了它一个落下的瞬间 |
 | 浮层 enter/exit | Dialog / Popover / Sheet 四个基座 | 面板出现与消失。命令面板、AI 侧滑、移动抽屉自己**没有**动画类，它们分别走 `CommandDialog` / `Sheet` / `Sheet`，动画来自基座 |
@@ -397,15 +397,15 @@ components:
 
 **标志的扫描不走 WAAPI。** `motion-v` 的 `opacity` 在 motion-dom 的 `acceleratedValues` 里，于是走 WAAPI 加速路径，而 happy-dom 21 的 WAAPI 垫片在动画结束时会抛（`onNativeFinish` 读一个已经清空的 `native.tracks`）。这不是 motion-v 的 bug，但会落到本仓库头上：顶栏与登录页都挂着 `LogoMark`，于是每个渲染它们的测试都会多一条 unhandled error。所以标志的**环变暗**走 CSS 过渡（一个 200ms 的颜色变化，不需要 WAAPI），而**扫描线**与**方块弹起**仍然走 motion——`pathLength` 与 `scale` 不在加速集里，而那里需要的是弧长归一化与关键帧数组，CSS 做不了。
 
-**品牌层的循环（登记在案的例外）。** 三处常驻循环：`glass-ambient-drift`（26s，环境光斑缓缓漂）、`glass-ribbon-drift`（24s / 31s，背景彩带流动）、`glass-panel-beam`（7s，面板顶边那道光扫过）。
+**品牌层的循环（登记在案的例外）。** 三处常驻循环：`glass-ambient-drift`（40s，环境光斑缓缓漂）、`glass-ribbon-drift`（26s / 34s，登录页的两条品牌色动线，品牌渐变、细线，与标志同一套颜料）、`glass-panel-beam`（7s，面板顶边那道光扫过）。
 
 它们与「不要常驻循环动效」那条禁令不矛盾，因为**它们只出现在背后没有数据的地方** —— 登录页背景、外壳背景、浮层面板的顶边。禁令的理由是「一屏几百行的时候，背后透上来一层会动的东西，等于给每行字加一层底噪」；而这三处的背后要么是登录页的渐变，要么是外壳的空底，要么是浮层自己。数据表面（表格 / 日志）背后**没有**这三样东西。
 
 三条约束：
 
 1. **只在品牌层出现。** 任何表格、日志行、Pod 列表的数据表面上不得有循环动效 —— 那正是禁令要防的事。
-2. **周期很长（7s 起）。** 短周期的循环读成「闪烁」，长周期的读成「环境」。7s 的扫光、24s 的彩带，慢到不会被注意到，但余光里能看出「这层是活的」。
-3. **reduced-motion 下全部关掉**（`animation: none`）—— 已在 `main.css` 的 reduced-motion 块里逐条写明（`.glass-ambient__blob` / `.glass-ribbon` / `.glass-panel::before`）。
+2. **周期很长（7s 起）。** 短周期的循环读成「闪烁」，长周期的读成「环境」。7s 的扫光、26s 的动线，慢到不会被注意到，但余光里能看出「这层是活的」。
+3. **reduced-motion 下全部关掉**（`animation: none`）—— 已在 `main.css` 的 reduced-motion 块里逐条写明（`.glass-ambient__glow` / `.glass-ribbon` / `.glass-panel::before`）。
 
 这条登记是 2026-12-21 补的：实现早于文档，而「文档与实现互相指控」的代价是下一个人按文档「修回归」，推翻的正是实测验证过的取舍。
 
