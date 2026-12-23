@@ -18,4 +18,19 @@ describe('SheetContent 无障碍', () => {
     expect(close?.querySelector('.sr-only')?.textContent?.trim().length).toBeGreaterThan(0)
     w.unmount()
   })
+
+  it('关闭按钮文案可本地化，不再把英文 Close 写死', async () => {
+    const w = mount(Sheet, {
+      props: { open: true },
+      slots: { default: `<SheetContent close-label="关闭"><SheetTitle>标题</SheetTitle><SheetDescription>说明</SheetDescription></SheetContent>` },
+      global: { plugins: [getI18n()], components: { SheetContent, SheetTitle, SheetDescription } },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const close = Array.from(document.querySelectorAll('[role="dialog"] button'))
+      .find((b) => b.querySelector('.sr-only'))
+    expect(close?.querySelector('.sr-only')?.textContent?.trim()).toBe('关闭')
+    w.unmount()
+    document.body.innerHTML = ''
+  })
 })

@@ -100,3 +100,15 @@ def test_a_line_without_a_timestamp_is_kept_under_until() -> None:
     entries = asyncio.run(_repo(api).read_logs(
         REF, "app", 100, None, until="2026-10-21T10:00:03Z"))
     assert [e.content for e in entries] == ["plain unstructured line"]
+
+
+def test_until_excludes_a_line_one_millisecond_after_the_upper_bound() -> None:
+    """上界包含等于 cutoff 的行，严格晚于它的行被丢掉。"""
+    api = _Api(logs=(
+        "2026-10-21T10:00:02.999Z before\n"
+        "2026-10-21T10:00:03.000Z boundary\n"
+        "2026-10-21T10:00:03.001Z just-after\n"
+    ))
+    entries = asyncio.run(_repo(api).read_logs(
+        REF, "app", 100, None, until="2026-10-21T10:00:03Z"))
+    assert [e.content for e in entries] == ["before", "boundary"]

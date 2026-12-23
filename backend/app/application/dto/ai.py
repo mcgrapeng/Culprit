@@ -1,17 +1,17 @@
 """AI provider + analyze DTOs."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import BaseModel, Field
 
 
 class AIProviderIn(BaseModel):
-    name: str
-    provider: str
-    model: str
-    api_key: str = ""
-    api_base: Optional[str] = None
+    name: str = Field(max_length=100)
+    provider: str = Field(max_length=40)
+    model: str = Field(max_length=200)
+    api_key: str = Field(default="", max_length=512)
+    api_base: Optional[str] = Field(default=None, max_length=2048)
     temperature: float = 0.2
     max_tokens: int = 1024
     is_default: bool = False
@@ -33,10 +33,20 @@ class AIProviderOut(BaseModel):
     api_key_masked: str  # never expose the secret back to UI
 
 
+class AIHistoryTurn(BaseModel):
+    """One completed question/answer turn sent back as conversation context."""
+
+    question: str = Field(default="", max_length=2000)
+    answer: str = Field(default="", max_length=8000)
+
+
 class AIAnalyzeIn(BaseModel):
-    provider_id: int
-    question: str = "请分析这些日志的根因、异常点和建议"
-    log_lines: list[str] = Field(default_factory=list, max_length=2000)
+    # int64 bound: FastAPI/Pydantic int handles arbitrary precision, but the
+    # SQL provider_id column is a 64-bit integer — reject absurd ids at the
+    # edge with a 422 instead of letting them reach the database.
+    provider_id: int = Field(ge=1, le=2**63 - 1)
+    question: str = Field(default="请分析这些日志的根因、异常点和建议", max_length=4000)
+    log_lines: list[Annotated[str, Field(max_length=8000)]] = Field(default_factory=list, max_length=2000)
     # 范围声明：这些行是怎么筛出来的（level>=error · trace=…）。它进 prompt
     # 头 —— 不说清范围，模型会把「只有 error 行」误当成「日志只有 error」。
     scope: str = Field(default="", max_length=500)
@@ -62,6 +72,13 @@ class AIAnalyzeIn(BaseModel):
     # 模型会当成事实顺着编。
     context: str = Field(default="", max_length=20000)
     context_is_user_supplied: bool = False
+    # 证据窗口声明（取的是最近 N 行 / 共 M 行），进 prompt 头，避免模型
+    # 把截取后的尾部当成完整日志。
+    evidence_window: str = Field(default="", max_length=300)
+    # Earlier turns of the same on-screen conversation (bounded server-side
+    # too). They are context, not evidence: the model must still ground its
+    # answer in the evidence of this request.
+    history: list[AIHistoryTurn] = Field(default_factory=list, max_length=8)
 
 
 class AIContextOut(BaseModel):
@@ -129,6 +146,8 @@ class AINodeContextOut(BaseModel):
     unavailable: dict[str, list[str]] = Field(default_factory=dict)
     #: 读不到的**整体**项。
     unavailable_summary: list[str] = Field(default_factory=list)
+    #: True when the focused node is not present in the read node list.
+    focus_missing: bool = False
     #: 原样进提示词的那段文本。
     prompt: str
 

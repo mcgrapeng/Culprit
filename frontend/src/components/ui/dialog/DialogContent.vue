@@ -12,7 +12,7 @@ import {
 } from "reka-ui"
 import { cn } from '@/lib/utils'
 
-const props = defineProps<DialogContentProps & {
+const props = withDefaults(defineProps<DialogContentProps & {
   class?: HTMLAttributes["class"]
   /**
    * 不播放进场 / 退场动画。
@@ -27,10 +27,15 @@ const props = defineProps<DialogContentProps & {
    * 而且 twMerge 不认为这两个类互斥（实测两个都保留）。
    */
   instant?: boolean
-}>()
+  /**
+   * 关闭按钮的读屏文案。默认英文保持兼容；调用方按当前语言传入
+   * （如 `:close-label="t('common.close')"`），别把 `Close` 写死在中文界面里。
+   */
+  closeLabel?: string
+}>(), { closeLabel: 'Close' })
 const emits = defineEmits<DialogContentEmits>()
 
-const delegatedProps = reactiveOmit(props, "class", "instant")
+const delegatedProps = reactiveOmit(props, "class", "instant", "closeLabel")
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits)
 </script>
@@ -76,7 +81,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
         class="absolute right-2 top-2 flex min-h-11 min-w-11 items-center justify-center rounded-sm opacity-70 ring-offset-background transition-opacity ease-app dur-fast hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground"
       >
         <X class="w-4 h-4" />
-        <span class="sr-only">Close</span>
+        <span class="sr-only">{{ closeLabel }}</span>
       </DialogClose>
     </DialogContent>
   </DialogPortal>

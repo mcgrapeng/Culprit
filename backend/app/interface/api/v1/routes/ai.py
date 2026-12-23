@@ -32,7 +32,7 @@ from app.domain.entities.ai import AIProviderConfig
 from app.domain.services.log_redact import prepare_evidence
 from app.domain.value_objects.enums import WORKLOAD_KINDS
 from app.domain.value_objects.primitives import ResourceRef
-from app.infrastructure.ai.providers.litellm_provider import LLMTimeoutError
+from app.infrastructure.ai.providers.litellm_provider import LLMProviderError, LLMTimeoutError
 from app.infrastructure.logging import get_logger
 from app.interface.api.v1.dependencies import (
     ai_uc,
@@ -44,6 +44,19 @@ from app.infrastructure.k8s.adapter import KubernetesAdapter
 
 router = APIRouter(tags=["ai"])
 log = get_logger("ai.routes")
+
+
+def _llm_failure(exc: Exception) -> HTTPException:
+    """One place that turns provider exceptions into user-safe HTTP errors."""
+    if isinstance(exc, LLMTimeoutError):
+        return HTTPException(status_code=504, detail="模型响应超时，请稍后再试")
+    if isinstance(exc, LLMProviderError):
+        status_code = 400 if exc.code == "context_length" else 502
+        return HTTPException(status_code=status_code, detail=exc.message)
+    return HTTPException(
+        status_code=502,
+        detail="模型调用失败，请检查 API Key、模型名与模型地址（详情见服务端日志）",
+    )
 
 # sqlite INTEGER is int64 — a path id beyond it overflows the driver and
 # turned into a 500 (found by API fuzzing). Out-of-range ids are a 422.
@@ -92,6 +105,15 @@ def _bucket_limited(
             # Drop the bucket once its window is empty, or every session that
             # ever called the model leaves an entry behind for good.
             buckets.pop(bucket, None)
+        # Sweep other idle buckets too (bounded dictionary size under many
+        # one-shot sessions). Only when the dict grows; hot path stays O(1).
+        if len(buckets) > 64:
+            stale = [
+                key for key, stamps in buckets.items()
+                if key != bucket and not any(now - t < window for t in stamps)
+            ]
+            for key in stale:
+                buckets.pop(key, None)
         if len(kept) >= limit:
             buckets[bucket] = kept
             return True
@@ -356,6 +378,41 @@ async def disable_provider(
         raise HTTPException(status_code=404, detail=str(e)) from e
 
 
+@router.post(
+    "/ai/providers/{provider_id}/test",
+    response_model=AIAnalyzeOut,
+    summary="Test a saved provider with a minimal model call",
+    dependencies=[Depends(_limit_model_calls)],
+    responses={
+        404: {"description": "Provider not found"},
+        502: {"description": "Model call failed"},
+        504: {"description": "Model call timed out"},
+    },
+)
+async def test_provider(
+    provider_id: int = Path(ge=1, le=_MAX_SQL_ID),
+    uc: AIUseCases = Depends(ai_uc),
+):
+    """Send a tiny probe through a saved provider (works while disabled too).
+
+    Provider SDK exceptions are collapsed into a generic 502: their message can
+    echo the request payload (including log lines) or the API key.
+    """
+    try:
+        return await uc.test_provider(provider_id)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except LLMTimeoutError as e:
+        raise _llm_failure(e) from e
+    except LLMProviderError as e:
+        raise _llm_failure(e) from e
+    except Exception as e:  # noqa: BLE001 — provider SDK errors must not leak details
+        log.warning("ai.provider.test.failed", provider_id=provider_id, error_type=type(e).__name__)
+        raise _llm_failure(e) from e
+
+
 @router.get(
     "/ai/context",
     response_model=AIContextOut,
@@ -417,6 +474,7 @@ async def ai_context(
 )
 async def ai_node_context(
     context: str | None = Query(default=None),
+    focus: str | None = Query(default=None, description="Node name to focus (matches submit)"),
     k8s: KubernetesAdapter = Depends(k8s_repo),
 ) -> AINodeContextOut:
     """组装给模型的**节点事实**。
@@ -429,7 +487,7 @@ async def ai_node_context(
     没有第三种 —— 「0 个节点」「没有资源压力」这类默认值是关于集群的
     假事实。
     """
-    ctx = await build_node_context_for_ai(k8s, cluster=context or "")
+    ctx = await build_node_context_for_ai(k8s, cluster=context or "", focus=focus)
     return AINodeContextOut(
         cluster=ctx.cluster,
         total_nodes=ctx.total,
@@ -438,6 +496,7 @@ async def ai_node_context(
         nodes=[n.name for n in ctx.nodes],
         unavailable={k: list(v) for k, v in ctx.unavailable.items()},
         unavailable_summary=list(ctx.unavailable_summary),
+        focus_missing=ctx.focus_missing,
         prompt=render_node_context(ctx),
     )
 
@@ -474,6 +533,11 @@ async def analyze_node(
     共享请求体上一个用不到的字段，不报错也不生效。
     """
     node_ctx = await build_node_context_for_ai(k8s, cluster=context or "", focus=name)
+    if node_ctx.focus_missing:
+        raise HTTPException(
+            status_code=404,
+            detail=f"节点 {name} 不在可读取的节点列表中",
+        )
     if not node_ctx.has_data:
         raise HTTPException(
             status_code=503,
@@ -486,11 +550,17 @@ async def analyze_node(
             ResourceRef(cluster=context or "", namespace="", kind="Node", name=name),
             [], payload.question, payload.scope,
             prompt, False,
+            history=[(t.question, t.answer) for t in payload.history],
         )
     except LLMTimeoutError as e:
-        raise HTTPException(status_code=504, detail="模型响应超时，请稍后再试") from e
+        raise _llm_failure(e) from e
+    except LLMProviderError as e:
+        raise _llm_failure(e) from e
     except (ValueError, LookupError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001 — SDK errors become a safe 502
+        log.error("ai.analyze.node.failed", error_type=type(e).__name__)
+        raise _llm_failure(e) from e
     return AIAnalyzeOut(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
@@ -579,11 +649,17 @@ async def analyze_resource(
                         kind=kind, name=name),
             [], payload.question, payload.scope,
             ctx.prompt, False,
+            history=[(t.question, t.answer) for t in payload.history],
         )
     except LLMTimeoutError as e:
-        raise HTTPException(status_code=504, detail="模型响应超时，请稍后再试") from e
+        raise _llm_failure(e) from e
+    except LLMProviderError as e:
+        raise _llm_failure(e) from e
     except (ValueError, LookupError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001 — SDK errors become a safe 502
+        log.error("ai.analyze.resource.failed", error_type=type(e).__name__)
+        raise _llm_failure(e) from e
     return AIAnalyzeOut(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
@@ -626,11 +702,18 @@ async def analyze_logs(
         result = await uc.analyze_logs(
             payload.provider_id, ref, payload.log_lines, payload.question,
             payload.scope, payload.context, payload.context_is_user_supplied,
+            payload.evidence_window,
+            [(t.question, t.answer) for t in payload.history],
         )
     except LLMTimeoutError as e:
-        raise HTTPException(status_code=504, detail="模型响应超时，请稍后再试") from e
+        raise _llm_failure(e) from e
+    except LLMProviderError as e:
+        raise _llm_failure(e) from e
     except (ValueError, LookupError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001 — SDK errors become a safe 502
+        log.error("ai.analyze.failed", error_type=type(e).__name__)
+        raise _llm_failure(e) from e
     return AIAnalyzeOut(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
@@ -721,25 +804,27 @@ async def analyze_stream(
                 payload.provider_id, ref, payload.log_lines,
                 payload.question, payload.scope,
                 payload.context, payload.context_is_user_supplied,
+                payload.evidence_window,
+                [(t.question, t.answer) for t in payload.history],
             ):
                 yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
-        except LLMTimeoutError:
+        except LLMTimeoutError as exc:
             log.error("ai.analyze.stream.timeout")
             yield {
                 "event": "error",
-                "data": json.dumps({"detail": "模型响应超时，请稍后再试"}, ensure_ascii=False),
+                "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
             }
         except Exception as exc:  # noqa: BLE001
-            # In-band and generic: a
-            # provider exception can carry the request payload (log lines!),
-            # and the detail belongs in the server log only.
-            log.error("ai.analyze.stream.failed", error=str(exc))
+            # In-band and safe: a provider exception can carry the request
+            # payload (log lines!) or a key; only the categorized detail leaves.
+            log.error(
+                "ai.analyze.stream.failed",
+                error_type=type(exc).__name__,
+                provider_code=getattr(exc, "code", ""),
+            )
             yield {
                 "event": "error",
-                "data": json.dumps(
-                    {"detail": "模型调用失败，请检查模型地址与网络后重试（详情见服务端日志）"},
-                    ensure_ascii=False,
-                ),
+                "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
             }
         yield {"event": "done", "data": "[DONE]"}
 

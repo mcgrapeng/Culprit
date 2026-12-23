@@ -164,7 +164,8 @@ export function filterByAttribution<T extends AttributedLine>(
   lines: readonly T[],
   pod: string | null,
   container: string | null,
-): T[] {
-  if (pod === null && container === null) return lines.slice()
+): readonly T[] {
+  // 没有归属筛选时返回原数组（只读引用），不做整表 slice 拷贝。
+  if (pod === null && container === null) return lines
   return lines.filter((l) => (pod === null || l.pod === pod) && (container === null || l.container === container))
 }

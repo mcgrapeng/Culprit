@@ -6,6 +6,12 @@
  * 用语义 token 画网格，指针经过时有一团跟随的光斑，并把指针所在的格子
  * 点亮一档。光斑走 SVG 径向渐变（不模糊、不 blur），只随指针更新一个
  * gradient/circle；格子本身仍是静态的，不引入任何常驻循环动画。
+ *
+ * **整层是 pointer-events-none。** 指针跟随监听在 window 上（下面
+ * useEventListener），不依赖 SVG 命中；而 SVG 铺满整个登录视口，若不关掉
+ * 指针事件，它会盖在语言切换、主题切换、输入框上，把点击全部吞掉
+ * （1440×900 实测：中文/EN 按钮被 <rect> 100% 遮挡，切不了语言）。
+ * 装饰层永远不允许拦截输入。
  */
 import { computed, ref, useId } from 'vue'
 import { useEventListener } from '@vueuse/core'
@@ -83,7 +89,7 @@ useEventListener(document.documentElement, 'pointerleave', clearPointer)
     ref="svgEl"
     :viewBox="`0 0 ${gridWidth} ${gridHeight}`"
     preserveAspectRatio="xMidYMid slice"
-    :class="cn('absolute inset-0 h-full w-full text-foreground stroke-border/70', props.class)"
+    :class="cn('pointer-events-none absolute inset-0 h-full w-full text-foreground stroke-border/70', props.class)"
     aria-hidden="true"
     focusable="false"
   >

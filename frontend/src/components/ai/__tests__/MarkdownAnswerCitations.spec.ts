@@ -203,3 +203,29 @@ describe('MarkdownAnswer — 代码块里的引用', () => {
     expect(badgeTexts(w)).toEqual(['L2'])
   })
 })
+
+/**
+ * 真实运行暴露的两处缺口：
+ * 1. 模型把 Pod 日志里的 ANSI 颜色码原样带回答案，界面显示出 `[31m... [0m`；
+ * 2. 提示词要求模型用 `- {line}` 列表逐字引用日志行，而列表项纯文本不挂角标
+ *    —— 引用行号只有代码块和行内 code 才有，最常见的列表引用反而点不到。
+ */
+describe('MarkdownAnswer — 列表引用与 ANSI 清洗', () => {
+  it('列表项里的整行逐字引用也标行号并可点击', () => {
+    const w = render('- 2026-01-01 00:00:02 ERROR OOMKilled container web', EXCERPT)
+    const badge = w.findAll('button').find((b) => b.text().trim() === 'L2')
+    expect(badge, '列表项里的逐字引用没有角标').toBeTruthy()
+    badge!.trigger('click')
+    expect(w.emitted('cite')).toEqual([['2026-01-01 00:00:02 ERROR OOMKilled container web']])
+  })
+
+  it('模型带回的 ANSI 转义被清掉，且引用仍能匹配', () => {
+    const ansiExcerpt = '\x1b[31m2026-01-01 00:00:02 ERROR OOMKilled container web\x1b[0m'
+    const w = render('- \x1b[31m2026-01-01 00:00:02 ERROR OOMKilled container web\x1b[0m', ansiExcerpt)
+    expect(w.text()).not.toContain('[31m')
+    expect(w.text()).not.toContain('[0m')
+    expect(w.text()).not.toContain('\x1b')
+    const badge = w.findAll('button').find((b) => b.text().trim() === 'L1')
+    expect(badge, '清掉 ANSI 后引用应匹配到 L1').toBeTruthy()
+  })
+})

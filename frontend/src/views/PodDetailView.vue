@@ -286,6 +286,8 @@ function openAIAnalyzer() {
   const selection = selectedLogsForAI.value
   const useSelection = selection.length > 0
   const source = useSelection ? selection : filteredLogsForAI.value
+  const loaded = logLines.value.length
+  const filteredCount = filteredLogsForAI.value.length
   // 预填「为什么」—— 判定已经知道了，别让读者自己起头。能问出「为什么」
   // 的只有 Pod 相关的判定（容器坏了说容器的 reason，重启多说「频繁重启」）；
   // 没判定可说时不预填，用面板自己的默认问题。
@@ -299,7 +301,8 @@ function openAIAnalyzer() {
     logContent: [...source].reverse().map((l) => l.content).join('\n'),
     logPermission: logErrorPermission.value,
     // 这些行是怎么筛出来的 —— 不说清，模型会把「只有 error 行」当成
-    // 「日志只有 error」。选中行本身就是范围。
+    // 「日志只有 error」。选中行本身就是范围。同时交代缓冲区与过滤后的
+    // 行数，避免把截取后的视图当成完整日志。
     //
     // **而且要说清是哪一轮。** 在「上一个实例」模式下，这些行是上一个
     // 实例（崩溃前那一轮）的输出 —— 不说，模型会把它们当成当前实例还在
@@ -308,6 +311,8 @@ function openAIAnalyzer() {
     scope: [
       logScope.value,
       useSelection ? `selection=${selection.length}` : '',
+      !useSelection && filteredCount !== loaded ? `filtered=${filteredCount}/${loaded}` : '',
+      loaded ? `buffer=${loaded}` : '',
       logPreviousInstance.value ? 'instance=previous' : '',
     ]
       .filter(Boolean)

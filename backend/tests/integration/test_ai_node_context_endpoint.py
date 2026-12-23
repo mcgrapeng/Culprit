@@ -170,7 +170,8 @@ def test_asking_about_a_node_passes_the_facts_to_the_model(fake, client, monkeyp
 
     async def fake_analyze_logs(
         self, provider_id, ref, log_lines, question, scope="",
-        context="", context_is_user_supplied=False,
+        context="", context_is_user_supplied=False, evidence_window="",
+        history=None,
     ):
         captured["context"] = context
         captured["log_lines"] = log_lines
@@ -198,34 +199,24 @@ def test_asking_about_a_node_passes_the_facts_to_the_model(fake, client, monkeyp
     assert captured["log_lines"] == []
 
 
-def test_asking_about_an_unknown_node_still_answers_with_the_cluster_facts(fake, client, monkeypatch):
-    """节点名打错 —— 提示里要说「它不在读到的列表里」。
-
-    不能装作它正常 —— 那是关于集群的假事实。
-    """
-    captured = {}
-
-    async def fake_analyze_logs(
-        self, provider_id, ref, log_lines, question, scope="",
-        context="", context_is_user_supplied=False,
-    ):
-        captured["context"] = context
-        from app.domain.entities.ai import AIAnalysisResult
-
-        return AIAnalysisResult(
-            answer="because", model="m", latency_ms=1,
-            input_tokens=1, output_tokens=1,
-        )
-
-    from app.application.use_cases.ai import AIUseCases
-
-    monkeypatch.setattr(AIUseCases, "analyze_logs", fake_analyze_logs)
-
+def test_asking_about_an_unknown_node_is_a_404(fake, client):
+    """节点名打错不能拿别的节点事实作答 —— 那是关于集群的假事实。"""
     fake._nodes = [_node("worker-1")]
     r = client.post("/api/v1/ai/nodes/ghost", json={
         "provider_id": 1,
         "question": "what happened to ghost?",
     })
+    assert r.status_code == 404
+    assert "ghost" in r.json()["detail"]
+
+
+def test_an_empty_node_list_is_zero_nodes_not_unreadable(fake, client):
+    fake._nodes = []
+    r = client.get("/api/v1/ai/nodes/context")
     assert r.status_code == 200
-    assert "ghost" in captured["context"]
-    assert "not in the list of nodes" in captured["context"]
+    body = r.json()
+    assert body["total_nodes"] == 0
+    assert body["ready_nodes"] == 0
+    assert body["not_ready_nodes"] == 0
+    assert "# Nodes: 0" in body["prompt"]
+    assert "unreadable" not in body["prompt"]

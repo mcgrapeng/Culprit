@@ -101,3 +101,44 @@ describe('LogViewer 命中计数与跳转', () => {
     w.unmount()
   })
 })
+
+describe('LogViewer — 搜索高亮不破坏 HTML 实体', () => {
+  function mountSpecial() {
+    return mount(LogViewer, {
+      props: {
+        lines: [
+          line('\x1b[31mfault <x> & amp\x1b[0m', 'error'),
+          line('a & b "q"'),
+        ],
+        unreadCount: 0,
+      },
+      global: { plugins: [i18n] },
+    })
+  }
+
+  it('搜 lt / amp 只在真实文本上高亮，不拆坏 &lt; / &amp; 实体', async () => {
+    const w = mountSpecial()
+    const input = w.find('input[aria-label="过滤日志"]')
+    await input.setValue('lt')
+    await flushSearch(w)
+    expect(w.findAll('mark').map((m) => m.text())).toEqual(['lt'])
+    expect(w.text()).toContain('fault <x> & amp')
+    expect(w.html()).not.toContain('&<mark')
+
+    await input.setValue('amp')
+    await flushSearch(w)
+    expect(w.findAll('mark').map((m) => m.text())).toEqual(['amp'])
+    expect(w.text()).toContain('fault <x> & amp')
+    w.unmount()
+  })
+
+  it('搜 < 仍高亮真实的尖括号字符', async () => {
+    const w = mountSpecial()
+    const input = w.find('input[aria-label="过滤日志"]')
+    await input.setValue('<')
+    await flushSearch(w)
+    expect(w.findAll('mark').map((m) => m.text())).toEqual(['<'])
+    expect(w.text()).toContain('fault <x> & amp')
+    w.unmount()
+  })
+})

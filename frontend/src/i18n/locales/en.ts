@@ -85,6 +85,11 @@ export default {
     relogin: 'Sign in again',
     failed: 'Sign-in failed',
     clusterFailed: 'Failed to select cluster',
+    statusUnavailable: 'Could not read the sign-in status from the server.',
+    retryStatus: 'Try again',
+    noClusters: 'Signed in, but no Kubernetes clusters are available.',
+    noClustersHint: 'Check the server kubeconfig or your account permissions, then sign out and back in.',
+    logoutFailed: 'Sign-out failed — the server session may still be active.',
     // The dynamic field labels belong to the frontend — see the zh-CN
     // note. The backend still sends a label (its own wording, and what a
     // third-party plugin would use); the frontend prefers its own
@@ -99,10 +104,30 @@ export default {
       cluster_user: 'Cluster username',
       cluster_password: 'Cluster password',
       insecure: 'Skip TLS certificate verification',
+      jumpserver_url: 'JumpServer URL',
+      jumpserver_org: 'Organization ID / name',
+      koko_host: 'KoKo SSH host',
+      koko_port: 'KoKo SSH port',
+      known_hosts: 'KoKo known_hosts line',
+      insecure_host_key: 'Skip host key verification (unsafe)',
+      reason: 'Connection reason',
+      k8s_token: 'Kubernetes token',
     },
     fieldHint: {
       kubeconfig: 'Pick one: paste a full kubeconfig; or API Server + token; or API Server + username and password',
       insecure: 'Only for clusters with self-signed certificates',
+      server: 'e.g. https://10.0.0.5:6443',
+      bearer_token: 'Token of the ServiceAccount',
+      cluster_user: 'Use with the cluster password',
+      cluster_password: 'Use with the cluster username',
+      jumpserver_url: 'e.g. https://jumpserver.example.com',
+      jumpserver_org: 'Optional organization ID or name',
+      koko_host: 'Optional KoKo SSH host; defaults to the JumpServer host',
+      koko_port: 'Optional KoKo SSH port; defaults to 2222',
+      known_hosts: 'Output of ssh-keyscan <koko-host>; required unless you tick the skip option below',
+      insecure_host_key: 'Tick only when no known_hosts line is available',
+      reason: 'Optional reason recorded by JumpServer',
+      k8s_token: 'Optional ServiceAccount token; leave empty to let JumpServer issue one',
     },
   },
   dashboard: {
@@ -122,14 +147,14 @@ export default {
     actionHint: 'Follow a link to investigate',
     // Verdict-bucket names, not phase names — the same words as
     // `pods.filterBroken` (Broken) and `pods.filterWatch` (Needs a look).
-    actionBrokenPods: '{count} pods broken',
+    actionBrokenPods: 'Broken pods: {count}',
     actionBrokenPodsDetail: 'The Pods page is already filtered to Broken',
-    actionWarningEvents: '{count} Warning events',
+    actionWarningEvents: 'Warning events: {count}',
     actionWarningEventsDetail: 'The Events page is already filtered to Warning',
     actionWarningEventsRepeated: 'the same alert has repeated {count} times',
-    actionNodesNotReady: '{count} nodes not ready',
+    actionNodesNotReady: 'Nodes not ready: {count}',
     actionNodesNotReadyDetail: 'Node Ready {ready}/{total}',
-    actionNeedsAttention: '{count} pods need a look',
+    actionNeedsAttention: 'Pods needing a look: {count}',
     // The sub-line names the one to look at.
     //
     // The action row says "how many", not "who": the big number is **one**
@@ -225,7 +250,7 @@ export default {
     filterWatch: 'Needs a look',
     filterOk: 'Healthy',
     attentionOnly: 'needs attention',
-    attentionOnlyCount: 'needs attention: {count} pods need a look',
+    attentionOnlyCount: 'needs attention: {count} pod(s) need a look',
     filtersLabel: 'Pod list filters',
     filterByStatus: 'Filter by status',
     searchPlaceholder: 'Search pod / container / node',
@@ -1098,6 +1123,11 @@ export default {
     formSetDefault: 'Set as the default provider',
     formEnabled: 'Enable this model',
     formEnableTakesOver: 'Enabling it disables the model currently in use (only one can be enabled).',
+    fieldTemperature: 'Temperature (0–2)',
+    fieldMaxTokens: 'Max tokens (1–8192)',
+    testConnection: 'Test',
+    testing: 'Testing…',
+    testPassed: 'Connected — {model} replied in {ms} ms',
     // Where the content goes. There is no hard constraint on where the
     // model runs (self-hosted in-cluster or an external API), so these
     // three are chosen by the current configuration.
@@ -1191,6 +1221,9 @@ export default {
     // context is re-fetched on reopen), and without saying so the reader
     // takes it as the answer to the question they are asking now.
     restoredAnswer: 'This is the answer to your previous question, kept when the panel reopened. The context may have changed.',
+    historyLabel: 'Earlier turns',
+    historyTurn: 'Turn {n}: {question}',
+    followUpSent: 'Follow-up questions send the earlier questions and answers to the model as well.',
     // The line under an answer: which run the cited line numbers belong to.
     // A pod that restarted keeps only its last run's output — without saying
     // so, the reader takes "the model says this line means X" as "this line
@@ -1604,7 +1637,7 @@ export default {
     },
     shortcuts: {
       openPalette: 'Open the command palette',
-      quickNav: 'Quick jump — press g, then d overview / p pods / n nodes / e events / f favorites',
+      quickNav: 'Quick jump — press g, then d overview / p pods / l aggregated logs / n nodes / e events / f favorites',
       showPanel: 'Show the shortcuts panel',
       searchNative: 'Search (browser default)',
       logPanelScope: 'Only inside the log panel',

@@ -417,3 +417,118 @@ def test_openai_compatible_gateway_with_slashed_model_still_routes_to_openai_pro
     kw = LiteLLMAIRepository._build_call_kwargs(cfg, [{"role": "user", "content": "hi"}])
     assert kw["model"].startswith("openai/"), kw["model"]
     assert kw["api_base"] == "https://gw.internal.corp/v1"
+
+def test_openai_compatible_gateway_does_not_double_prefix_model():
+    from app.domain.entities.ai import AIProviderConfig
+    from app.infrastructure.ai.providers.litellm_provider import LiteLLMAIRepository
+
+    cfg = AIProviderConfig(
+        id=1, name="gw", provider="openai", model="openai/gpt-4o",
+        api_key="sk-gw", api_base="https://gw.internal.corp/v1",  # gitleaks:allow
+    )
+    kw = LiteLLMAIRepository._build_call_kwargs(cfg, [{"role": "user", "content": "hi"}])
+    assert kw["model"] == "openai/gpt-4o"
+
+
+async def test_closing_the_stream_consumer_closes_the_upstream(monkeypatch):
+    """Client disconnect must stop the provider stream, not keep billing."""
+    closed = False
+
+    class FakeStream:
+        def __init__(self):
+            self._n = 0
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            self._n += 1
+            if self._n > 2:
+                raise StopAsyncIteration
+            return SimpleNamespace(
+                choices=[SimpleNamespace(delta=SimpleNamespace(content=f"part{self._n}"))]
+            )
+
+        async def aclose(self):
+            nonlocal closed
+            closed = True
+
+    async def acompletion(**kwargs):
+        return FakeStream()
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    gen = repo.stream_analyze(_cfg(), _req())
+    assert await gen.__anext__() == "part1"
+    await gen.aclose()
+    assert closed
+
+
+def test_every_provider_is_qualified_exactly_once():
+    def model_of(provider, model, api_base=None):
+        cfg = _cfg(provider=provider, model=model, api_base=api_base, api_key="sk-x")
+        return LiteLLMAIRepository._build_call_kwargs(cfg, [{"role": "user", "content": "hi"}])["model"]
+
+    # A slash in the model name must not reroute an openai provider to deepseek.
+    assert model_of("openai", "deepseek/deepseek-chat") == "openai/deepseek/deepseek-chat"
+    assert model_of("openai", "openai/gpt-4o", "https://gw.internal/v1") == "openai/gpt-4o"
+    assert model_of("ollama", "library/llama3") == "ollama/library/llama3"
+    assert model_of("anthropic", "anthropic/claude-3-5-sonnet") == "anthropic/claude-3-5-sonnet"
+    assert model_of("anthropic", "claude-3-5-sonnet") == "anthropic/claude-3-5-sonnet"
+
+
+async def test_provider_errors_are_classified_without_leaking_the_api_key(monkeypatch):
+    from app.infrastructure.ai.providers.litellm_provider import LLMProviderError
+
+    class AuthenticationError(Exception):
+        status_code = 401
+
+    class RateLimitError(Exception):
+        status_code = 429
+
+    class BadRequestError(Exception):
+        status_code = 400
+
+    cases = [
+        (AuthenticationError("invalid api key sk-super-secret"), "auth"),
+        (RateLimitError("quota exceeded"), "rate_limit"),
+        (BadRequestError("maximum context length exceeded"), "context_length"),
+    ]
+    for exc, code in cases:
+        async def acompletion(**kwargs):
+            raise exc
+
+        module = types.ModuleType("litellm")
+        module.acompletion = acompletion  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "litellm", module)
+        repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+        with pytest.raises(LLMProviderError) as info:
+            await repo.analyze(_cfg(api_key="sk-super-secret"), _req())
+        assert info.value.code == code
+        assert "sk-super-secret" not in str(info.value)
+
+
+def test_history_turns_are_sent_before_the_current_prompt():
+    req = AIAnalysisRequest(
+        provider_id=1,
+        pod_ref=ResourceRef(cluster="c", namespace="ns", kind="Pod", name="p"),
+        log_lines=["boom"], question="why now?",
+        history=(("first question", "first answer"),),
+        denoised_count=2,
+    )
+    msgs = LiteLLMAIRepository._build_messages(req)
+    assert [m["role"] for m in msgs] == ["system", "user", "assistant", "user"]
+    assert "first question" in msgs[1]["content"]
+    assert msgs[2]["content"] == "first answer"
+    assert "Earlier conversation turns" in msgs[0]["content"]
+    assert "# Denoised: 2" in msgs[3]["content"]
+
+    ctx_msgs = LiteLLMAIRepository._build_messages(_context_req(
+        question="why now?", history=(("first question", "first answer"),),
+    ))
+    assert [m["role"] for m in ctx_msgs] == ["system", "user", "assistant", "user"]
+    assert "Earlier conversation turns" in ctx_msgs[0]["content"]
+    assert ctx_msgs[2]["content"] == "first answer"

@@ -87,6 +87,19 @@ export const useClusterStore = defineStore('cluster', () => {
   }
 
   /**
+   * The cluster remembered for an identity, without claiming that owner yet.
+   *
+   * Used by the multi-cluster login picker to preselect the cluster the user
+   * last used (so re-login returns them to the same cluster and namespace
+   * rather than forcing a re-selection).
+   */
+  function savedClusterFor(ownerKey: string): string | null {
+    const all = readJson<SelectionBook>('local', SELECTION_KEY, {})
+    const mine = all[ownerKey]
+    return mine && typeof mine.cluster === 'string' ? mine.cluster : null
+  }
+
+  /**
    * 切换归属：换了身份，就把**那个人自己的**选择读回来。
    *
    * 返回 true 表示「归属变了」—— 这时缓存里的集群列表是别人的，不能用。
@@ -265,8 +278,13 @@ export const useClusterStore = defineStore('cluster', () => {
   }
 
   async function setCluster(name: string) {
+    const changed = activeCluster.value !== name
     activeCluster.value = name
-    activeNamespace.value = '_all'
+    // Switching to a DIFFERENT cluster resets the namespace (namespaces are
+    // cluster-scoped). Re-selecting the cluster already restored for this
+    // owner — the login flow calls setCluster after loadScope restored both
+    // cluster and namespace — must keep the saved namespace.
+    if (changed) activeNamespace.value = '_all'
     persist()
     // Force a fresh fetch — switching cluster always invalidates the
     // namespace cache (key changes anyway but explicit is clearer).
@@ -327,6 +345,6 @@ export const useClusterStore = defineStore('cluster', () => {
     owner, loadedOwner,
     loadScope, recoverFromUnknownContext,
     clearCachedSnapshots, loadNamespaces, setCluster, setNamespace,
-    restore, reset,
+    restore, savedClusterFor, reset,
   }
 })
