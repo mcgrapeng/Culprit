@@ -14,6 +14,7 @@ vi.mock('@/api/endpoints', () => ({
   authApi: {
     status: vi.fn(),
     preflight: vi.fn().mockResolvedValue({ provider: 'teleport', ready: true, checks: [] }),
+    preparePreflight: vi.fn().mockResolvedValue({ provider: 'teleport', ready: true, checks: [] }),
     login: vi.fn(),
     chooseCluster: vi.fn(),
     kubeClusters: vi.fn(),
@@ -110,6 +111,9 @@ beforeEach(() => {
   delete routeQuery.next
   vi.clearAllMocks()
   vi.mocked(authApi.logout).mockResolvedValue({ ok: true })
+  // clearAllMocks 只抹调用记录，不抹 mockResolvedValue —— 单测里改过
+  // preflight 的返回值后，下一个用例会吃到上一个用例的残留。
+  vi.mocked(authApi.preflight).mockResolvedValue({ provider: 'teleport', ready: true, checks: [] })
 })
 
 describe('LoginView 默认就一张简单表单', () => {
@@ -301,6 +305,60 @@ describe('LoginView 默认就一张简单表单', () => {
 
     await w.find('[data-provider="teleport"]').trigger('click')
     expect(w.find('#login-password').exists()).toBe(true)
+  })
+
+  it('JumpServer 还没做好：多方式并存时标签置灰 + 敬请期待，点不动也不被默认选中', async () => {
+    const w = await mountWith({
+      configured: true, provider: null,
+      providers: [
+        { ...teleportStatus.provider },
+        { ...credentialsStatus.provider, label: '集群凭证' },
+        jumpserverProvider,
+      ],
+      auth_required: true, client_session: false, session: null,
+    })
+    const tab = w.find('[data-provider="jumpserver"]')
+    expect(tab.attributes('disabled')).toBeDefined()
+    expect(tab.attributes('data-coming-soon')).toBe('true')
+    expect(tab.text()).toContain('敬请期待')
+    await tab.trigger('click')
+    expect(w.find('#login-jumpserver_url').exists()).toBe(false)
+    expect(w.find('[data-provider="teleport"]').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('第一种方式就是敬请期待时，默认选下一种可用的', async () => {
+    const w = await mountWith({
+      configured: true, provider: null,
+      providers: [jumpserverProvider, { ...teleportStatus.provider }],
+      auth_required: true, client_session: false, session: null,
+    })
+    expect(w.find('#login-jumpserver_url').exists()).toBe(false)
+    expect(w.find('#login-user').exists()).toBe(true)
+  })
+
+  it('集群凭据也有前置检查，并把它填的 API Server 地址带给检查', async () => {
+    vi.mocked(authApi.preflight).mockResolvedValue({ provider: 'credentials', ready: true, checks: [] } as any)
+    const w = await mountWith({
+      configured: true, provider: null,
+      providers: [
+        { ...teleportStatus.provider },
+        { ...credentialsStatus.provider, label: '集群凭证' },
+      ],
+      auth_required: true, client_session: false, session: null,
+    })
+    await w.find('[data-provider="credentials"]').trigger('click')
+    await flushPromises()
+    expect(authApi.preflight).toHaveBeenCalledWith('credentials', {})
+
+    vi.mocked(authApi.preflight).mockClear()
+    vi.useFakeTimers()
+    await w.find('[data-cred-mode="server"]').trigger('click')
+    await w.find('#login-server').setValue('https://10.0.0.5:6443')
+    await vi.advanceTimersByTimeAsync(600)
+    vi.useRealTimers()
+    expect(authApi.preflight).toHaveBeenCalledWith('credentials', {
+      server: 'https://10.0.0.5:6443',
+    })
   })
 
   it('只提交 provider 声明的字段，不夹带额外键', async () => {

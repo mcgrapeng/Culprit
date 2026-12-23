@@ -13,12 +13,23 @@ export default {
       credentials: '集群凭据',
       jumpserver: 'JumpServer',
     },
+    // 还没做好的登录方式：标签置灰 + 「敬请期待」（见 LoginView 的
+    // COMING_SOON_PROVIDER_IDS）。
+    providerComingSoon: '敬请期待',
+    providerComingSoonHint: 'JumpServer 登录还在开发中，先用其它方式登录',
     preflight: {
       ready: '登录前置检查通过',
-      blocked: '还不能登录：请先完成下面的前置准备',
+      blockedCount: '还有 {n} 项前置准备未完成',
       recheck: '重新检查',
       checking: '检查中…',
+      prepare: '一键完成前置准备',
+      preparing: '正在准备…',
+      prepareFailed: '准备失败，请稍后再试',
+      passedSummary: '已通过 {n} 项：{labels}',
+      proxyLabel: 'Teleport 代理地址',
+      proxyPlaceholder: 'proxy.example.com:443',
       accountNote: '还需要：你的 Teleport 账号密码；如果账号开了 MFA，再准备认证器里的 6 位验证码。',
+      credentialsNote: '还需要：一份能访问集群的 kubeconfig，或 API Server 地址加 Token / 账号密码。',
     },
 
     credMode: {

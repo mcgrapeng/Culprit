@@ -9,6 +9,7 @@ from app.application.dto.auth import (
     LoginIn,
     LoginOut,
     PreflightCheckOut,
+    PreflightIn,
     PreflightOut,
     ProviderFieldOut,
     ProviderInfoOut,
