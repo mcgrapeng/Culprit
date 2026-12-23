@@ -4,6 +4,78 @@
  */
 
 export interface paths {
+    "/api/v1/auth/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preflight
+         * @description 登录前的前置检查（登录页在表单上方展示）。
+         *
+         *     只有声明了 `preflight()` 的插件才有检查项（Teleport：tsh / 代理配置 /
+         *     认证模式 / 网络可达；集群凭据：服务端开关 + 可用 exec 插件）；其他方式
+         *     返回空 checks + ready。不泄露主机名与路径：检查项的 detail/fix 是对读者
+         *     有用的话。
+         */
+        get: operations["preflight_api_v1_auth_preflight_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/preflight/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preflight Check
+         * @description 带表单上下文的前置检查（不修改服务端状态）。
+         *
+         *     集群凭据靠它把「当前填的 API Server 地址 / 粘贴的 kubeconfig」带上来：
+         *     地址能不能到、明文 http 允不允许、kubeconfig 的 exec 插件在不在。
+         */
+        post: operations["preflight_check_api_v1_auth_preflight_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/preflight/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preflight Prepare
+         * @description 一键完成前置准备：插件把能自动补的项补上，再返回重新检查的结果。
+         *
+         *     只补缺、不覆盖：写进 .env 的键受 `config/env_file.py` 的白名单约束
+         *     （代理地址 / 认证方式 / tsh 路径 / 内网与明文 http 开关 / exec 白名单目录），
+         *     凭据类设置永远写不到。没实现 `prepare()` 的插件退化成重新检查。
+         */
+        post: operations["preflight_prepare_api_v1_auth_preflight_prepare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/status": {
         parameters: {
             query?: never;
@@ -1711,7 +1783,10 @@ export interface components {
          * @description Login payload: username + dynamic form fields from the active provider.
          */
         LoginIn: {
-            /** Username */
+            /**
+             * Username
+             * @default
+             */
             username: string;
             /** Fields */
             fields?: {
@@ -1939,6 +2014,63 @@ export interface components {
             verdict_kind?: string | null;
         };
         /**
+         * PreflightCheckOut
+         * @description One precondition check before a login form.
+         */
+        PreflightCheckOut: {
+            /** Key */
+            key: string;
+            /** Ok */
+            ok: boolean;
+            /** Label */
+            label: string;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /**
+             * Fix
+             * @default
+             */
+            fix: string;
+            /**
+             * Fixable
+             * @default false
+             */
+            fixable: boolean;
+        };
+        /**
+         * PreflightIn
+         * @description 登录前置检查 / 一键准备的请求体。
+         *
+         *     `params` 是表单上下文：集群凭据传 `server` / `kubeconfig`，Teleport 传
+         *     `proxy`（代理地址缺失时在面板里填的那个）。都是可选键。
+         */
+        PreflightIn: {
+            /** Provider */
+            provider?: string | null;
+            /**
+             * Params
+             * @default {}
+             */
+            params: {
+                [key: string]: string;
+            };
+        };
+        /** PreflightOut */
+        PreflightOut: {
+            /** Provider */
+            provider: string;
+            /** Ready */
+            ready: boolean;
+            /**
+             * Checks
+             * @default []
+             */
+            checks: components["schemas"]["PreflightCheckOut"][];
+        };
+        /**
          * ProviderFieldOut
          * @description One form field the frontend should render.
          */
@@ -1959,6 +2091,11 @@ export interface components {
              * @default
              */
             hint: string;
+            /**
+             * Advanced
+             * @default false
+             */
+            advanced: boolean;
         };
         /**
          * ProviderInfoOut
@@ -1969,6 +2106,11 @@ export interface components {
             id: string;
             /** Label */
             label: string;
+            /**
+             * Uses Username
+             * @default true
+             */
+            uses_username: boolean;
             /** Fields */
             fields: components["schemas"]["ProviderFieldOut"][];
         };
@@ -2274,6 +2416,103 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    preflight_api_v1_auth_preflight_get: {
+        parameters: {
+            query?: {
+                provider?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preflight_check_api_v1_auth_preflight_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreflightIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preflight_prepare_api_v1_auth_preflight_prepare_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreflightIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     status_api_v1_auth_status_get: {
         parameters: {
             query?: never;

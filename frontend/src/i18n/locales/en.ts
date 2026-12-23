@@ -13,12 +13,23 @@ export default {
       credentials: 'Cluster credentials',
       jumpserver: 'JumpServer',
     },
+    // Login methods that are not ready yet: greyed tab + "Coming soon"
+    // (see COMING_SOON_PROVIDER_IDS in LoginView).
+    providerComingSoon: 'Coming soon',
+    providerComingSoonHint: 'JumpServer sign-in is still being built — use another method for now',
     preflight: {
       ready: 'Preconditions look good',
-      blocked: 'Not ready to sign in yet — finish these first',
+      blockedCount: '{n} preparation item(s) left',
       recheck: 'Check again',
       checking: 'Checking…',
+      prepare: 'Finish preparation for me',
+      preparing: 'Preparing…',
+      prepareFailed: 'Preparation failed — try again',
+      passedSummary: '{n} passed: {labels}',
+      proxyLabel: 'Teleport proxy address',
+      proxyPlaceholder: 'proxy.example.com:443',
       accountNote: 'You also need your Teleport username and password (plus the 6-digit code if MFA is enabled).',
+      credentialsNote: 'You also need a kubeconfig that can reach the cluster, or the API Server URL plus a token / username and password.',
     },
 
     credMode: {

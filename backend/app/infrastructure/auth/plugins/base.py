@@ -47,6 +47,11 @@ class Check:
     `ok=False` means the reader cannot log in yet and `fix` says what to do.
     `detail` is a short honest state (no hostnames / paths); `fix` is the
     action sentence.
+
+    `fixable=True` means the plugin's `prepare()` can repair this item on the
+    server (fill in a missing setting, flip an allow switch, point at an
+    existing binary). The login page turns that into one「一键完成前置准备」
+    button. A failing check with `fixable=False` needs a human on the server.
     """
 
     key: str
@@ -54,6 +59,7 @@ class Check:
     label: str
     detail: str = ""
     fix: str = ""
+    fixable: bool = False
 
 
 class AuthPlugin(Protocol):
@@ -72,3 +78,15 @@ class AuthPlugin(Protocol):
     async def acquire(self, identity: Identity, cluster: str, session_dir: Path) -> Kubeconfig: ...
 
     async def logout(self, identity: Identity, session_dir: Path) -> None: ...
+
+    # 下面两个是可选的：插件实现了，登录页就多一块「前置检查」面板。
+    #
+    # async def preflight(self, params: Mapping[str, str] | None = None) -> list[Check]: ...
+    #   登录前检查。`params` 是登录页带上的表单上下文（集群凭据用它传
+    #   server / kubeconfig）。返回空列表时面板不显示。
+    #
+    # async def prepare(self, params: Mapping[str, str] | None = None) -> list[Check]: ...
+    #   「一键完成前置准备」：把能自动补齐的前置项做掉，返回做完之后重新检查
+    #   的结果。只补缺、不覆盖运维已经配好的值；它会写服务端 .env，所以可写
+    #   的键受 app.infrastructure.config.env_file.ALLOWED_KEYS 约束。
+    #   没实现时，登录页的按钮退化成重新检查。

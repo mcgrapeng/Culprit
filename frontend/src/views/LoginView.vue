@@ -87,12 +87,28 @@ const providers = computed(() => {
   return auth.status?.provider ? [auth.status.provider] : []
 })
 
+/**
+ * 还没做好的登录方式：标签置灰 + 「敬请期待」，选不中。
+ *
+ * 只在还有别的登录方式可用时才置灰 —— 如果这台部署只配了它，
+ * 把它锁死等于把人关在门外，那种情况退回正常表单。
+ */
+const COMING_SOON_PROVIDER_IDS = new Set(['jumpserver'])
+const comingSoonIds = computed(() => {
+  const list = providers.value
+  if (list.length <= 1) return new Set<string>()
+  return new Set(list.filter((p) => COMING_SOON_PROVIDER_IDS.has(p.id)).map((p) => p.id))
+})
+function isComingSoon(id: string) {
+  return comingSoonIds.value.has(id)
+}
+
 const activeProvider = computed(() => {
-  if (chosenProviderId.value) {
+  if (chosenProviderId.value && !isComingSoon(chosenProviderId.value)) {
     const found = providers.value.find((p) => p.id === chosenProviderId.value)
     if (found) return found
   }
-  return providers.value[0] ?? null
+  return providers.value.find((p) => !isComingSoon(p.id)) ?? providers.value[0] ?? null
 })
 const activeProviderId = computed(() => activeProvider.value?.id ?? '')
 
@@ -106,6 +122,29 @@ const usesUsername = computed(() => {
 
 const fields = computed<ProviderField[]>(() => activeProvider.value?.fields ?? [])
 const otpField = computed(() => fields.value.find(isOtpField) ?? null)
+
+/**
+ * 前置检查的面板与表单上下文。
+ *
+ * 集群凭据的前置检查要看读者当前填的东西：地址模式看 API Server 能不能到、
+ * 明文 http 允不允许；kubeconfig 模式看里面用到的 exec 插件在不在服务端。
+ * Teleport 的上下文在面板自己的代理地址输入框里。
+ */
+const preflightParams = computed<Record<string, string>>(() => {
+  const out: Record<string, string> = {}
+  if (activeProviderId.value !== 'credentials') return out
+  if (credMode.value === 'kubeconfig') {
+    out.kubeconfig = fieldValues.kubeconfig ?? ''
+  } else {
+    out.server = fieldValues.server ?? ''
+  }
+  return out
+})
+const preflightNote = computed(() => {
+  if (activeProviderId.value === 'teleport') return t('login.preflight.accountNote')
+  if (activeProviderId.value === 'credentials') return t('login.preflight.credentialsNote')
+  return ''
+})
 
 /** 非高级、非 MFA 的字段；credentials 只留 insecure（其它由 credMode 模板管）。 */
 const primaryFields = computed(() => {
@@ -136,6 +175,7 @@ const advancedWideFields = computed(() =>
 
 function chooseProvider(id: string) {
   if (chosenProviderId.value === id) return
+  if (isComingSoon(id)) return
   chosenProviderId.value = id
   username.value = ''
   for (const key of Object.keys(fieldValues)) fieldValues[key] = ''
@@ -423,23 +463,39 @@ async function onRetryClusters() {
                 :key="p.id"
                 type="button"
                 :data-provider="p.id"
-                :aria-pressed="activeProviderId === p.id"
+                :data-coming-soon="isComingSoon(p.id) ? 'true' : undefined"
+                :aria-pressed="isComingSoon(p.id) ? false : activeProviderId === p.id"
+                :disabled="isComingSoon(p.id)"
+                :title="isComingSoon(p.id) ? t('login.providerComingSoonHint') : undefined"
                 :class="[
-                  'min-h-9 px-2 rounded-sm text-xs font-medium transition-colors ease-app truncate',
+                  'min-h-9 px-2 rounded-sm text-xs font-medium transition-colors ease-app',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  activeProviderId === p.id
-                    ? 'bg-foreground text-background ring-1 ring-foreground/20 dark:bg-accent dark:text-accent-foreground dark:ring-foreground/35'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05]',
+                  isComingSoon(p.id)
+                    ? 'flex flex-col items-center justify-center gap-px py-1 text-muted-foreground cursor-not-allowed'
+                    : [
+                        'truncate',
+                        activeProviderId === p.id
+                          ? 'bg-foreground text-background ring-1 ring-foreground/20 dark:bg-accent dark:text-accent-foreground dark:ring-foreground/35'
+                          : 'text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05]',
+                      ],
                 ]"
                 @click="chooseProvider(p.id)"
               >
-                {{ providerTabLabel(p) }}
+                <span :class="['max-w-full truncate', isComingSoon(p.id) ? 'line-through decoration-1' : '']">
+                  {{ providerTabLabel(p) }}
+                </span>
+                <span v-if="isComingSoon(p.id)" class="max-w-full truncate">
+                  {{ t('login.providerComingSoon') }}
+                </span>
               </button>
             </div>
 
             <PreflightPanel
-              v-if="activeProviderId === 'teleport'"
+              v-if="activeProviderId"
+              :key="activeProviderId"
               :provider="activeProviderId"
+              :params="preflightParams"
+              :note="preflightNote"
               class="mb-4"
             />
 

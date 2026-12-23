@@ -72,7 +72,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.infrastructure.auth.plugins.base import AuthError
+from app.infrastructure.auth.plugins.base import AuthError, Check
 
 #: Credential plugins this console knows how to talk about. The value is the
 #: product-facing name shown in the error message.
@@ -399,12 +399,11 @@ def _bad_args(base: str) -> AuthError:
     )
 
 
-def _check_allowed_command(cmd: str, argv: tuple[str, ...] = ()) -> None:
-    """Raise unless `cmd` is an eligible credential plugin.
+def _check_allowed_name(cmd: str, argv: tuple[str, ...] = ()) -> None:
+    """Refuse a command that is not an eligible credential plugin, by name.
 
-    The checks run in the order that produces the most useful message:
-    an interpreter is refused as such (it can never be a credential plugin),
-    then the name is checked against the known plugins, then the location.
+    Only the program's identity (and kubectl's one subcommand) is judged here;
+    where it lives is `_check_allowed_command`'s job.
     """
     base = os.path.basename(cmd)
 
@@ -428,6 +427,17 @@ def _check_allowed_command(cmd: str, argv: tuple[str, ...] = ()) -> None:
             f"exec 插件 {base} 不在允许列表内。"
             "允许的是：" + "、".join(sorted(KNOWN_EXEC)) + "。",
         )
+
+
+def _check_allowed_command(cmd: str, argv: tuple[str, ...] = ()) -> None:
+    """Raise unless `cmd` is an eligible credential plugin.
+
+    The checks run in the order that produces the most useful message:
+    an interpreter is refused as such (it can never be a credential plugin),
+    then the name is checked against the known plugins, then the location.
+    """
+    base = os.path.basename(cmd)
+    _check_allowed_name(cmd, argv)
 
     if os.path.isabs(cmd):
         # An absolute path bypasses `PATH`, so it has to be inside a
@@ -568,32 +578,128 @@ def check_exec_prereqs(kubeconfig_text: str) -> None:
     provider): a relative path there points somewhere the request controls.
     """
     for inv in _exec_invocations(kubeconfig_text):
-        cmd = inv.command
-        # A relative path first: the SDK runs the plugin with the
-        # kubeconfig's own directory as its working directory, so a relative
-        # path resolves against a directory the request controls. That is
-        # refused whatever the plugin is called — and saying so is more
-        # useful than "that name is not on the allow-list" when the real
-        # problem is the path.
-        if not os.path.isabs(cmd):
-            _check_relative_command(cmd, inv.args)
-            _validate_invocation(inv)
-            continue
+        _check_invocation(inv)
 
-        # The allow-list: an ineligible program is refused whatever else is
-        # true of it.
-        _check_allowed_command(cmd, inv.args)
 
-        if not os.path.exists(cmd):
-            raise AuthError(
-                "invalid_credentials",
-                f"exec 插件路径不存在：{cmd}",
-            )
-        # exists-but-not-executable is a different fact from missing, and the
-        # SDK would fail with a bare PermissionError naming the path.
-        if not os.access(cmd, os.X_OK):
-            raise AuthError(
-                "invalid_credentials",
-                f"exec 插件不可执行（缺少执行权限）：{cmd}",
-            )
+def _check_invocation(inv: _ExecInvocation) -> None:
+    """The per-invocation gate list — shared by login and the preflight panel."""
+    cmd = inv.command
+    # A relative path first: the SDK runs the plugin with the
+    # kubeconfig's own directory as its working directory, so a relative
+    # path resolves against a directory the request controls. That is
+    # refused whatever the plugin is called — and saying so is more
+    # useful than "that name is not on the allow-list" when the real
+    # problem is the path.
+    if not os.path.isabs(cmd):
+        _check_relative_command(cmd, inv.args)
         _validate_invocation(inv)
+        return
+
+    # The allow-list: an ineligible program is refused whatever else is
+    # true of it.
+    _check_allowed_command(cmd, inv.args)
+
+    if not os.path.exists(cmd):
+        raise AuthError(
+            "invalid_credentials",
+            f"exec 插件路径不存在：{cmd}",
+        )
+    # exists-but-not-executable is a different fact from missing, and the
+    # SDK would fail with a bare PermissionError naming the path.
+    if not os.access(cmd, os.X_OK):
+        raise AuthError(
+            "invalid_credentials",
+            f"exec 插件不可执行（缺少执行权限）：{cmd}",
+        )
+    _validate_invocation(inv)
+
+
+def _needs_bin_dir_allowlist(inv: _ExecInvocation) -> bool:
+    """True when the ONLY problem is that the plugin's directory is not allowed.
+
+    That is the one exec failure the login page's one-click prepare can fix
+    (add the directory to CREDENTIALS_EXEC_BIN_DIRS) — and it only counts when
+    everything else about the invocation already passes: the file exists, is
+    executable, is an allow-listed plugin and its argv/env are fine.
+    """
+    cmd = inv.command
+    if not os.path.isabs(cmd):
+        return False
+    if not os.path.exists(cmd) or not os.access(cmd, os.X_OK):
+        return False
+    try:
+        _check_allowed_name(cmd, inv.args)
+        _validate_invocation(inv)
+    except AuthError:
+        return False
+    dirs = _allowed_bin_dirs()
+    if not dirs:
+        return True
+    path = Path(cmd)
+    return not any(_is_under(path, d) for d in dirs)
+
+
+def exec_dirs_to_allow(kubeconfig_text: str) -> list[str]:
+    """Directories whose allowlisting would make the kubeconfig's exec plugin usable.
+
+    The one-click prepare uses this: it only lists directories for invocations
+    whose ONLY failing gate is the bin-dir allowlist, so a command refused for
+    another reason never widens the allowlist.
+    """
+    out: list[str] = []
+    for inv in _exec_invocations(kubeconfig_text):
+        if not _needs_bin_dir_allowlist(inv):
+            continue
+        d = os.path.dirname(inv.command)
+        if d and d not in out:
+            out.append(d)
+    return out
+
+
+def _install_hint(base: str) -> str:
+    """Where to get a missing plugin — empty when the name is not one of ours."""
+    if base != "kubectl" and base not in KNOWN_EXEC:
+        return ""
+    name = KNOWN_EXEC.get(base, "kubectl oidc-login")
+    url = INSTALL_URL.get(base, "")
+    if url:
+        return f"在运行 Culprit 的服务器上安装 {name}：{url}"
+    return f"在运行 Culprit 的服务器上安装 {name}"
+
+
+def exec_prereq_checks(kubeconfig_text: str) -> list[Check]:
+    """One Check per exec invocation — the preflight counterpart of
+    `check_exec_prereqs`.
+
+    Login raises on the first problem because it must stop. The login page's
+    preflight panel wants every item listed, with an honest detail and — when
+    the server can repair it — `fixable=True`.
+    """
+    out: list[Check] = []
+    seen: dict[str, int] = {}
+    for inv in _exec_invocations(kubeconfig_text):
+        base = os.path.basename(inv.command.rstrip("/")) or inv.command
+        n = seen.get(base, 0) + 1
+        seen[base] = n
+        key = f"exec:{base}" if n == 1 else f"exec:{base}:{n}"
+        label = f"exec 凭据插件 {base}"
+        try:
+            _check_invocation(inv)
+        except AuthError as e:
+            fixable = _needs_bin_dir_allowlist(inv)
+            if fixable:
+                fix = (
+                    f"把 {os.path.dirname(inv.command)} 加入 "
+                    "CREDENTIALS_EXEC_BIN_DIRS"
+                )
+            else:
+                fix = _install_hint(base) or (
+                    "换成允许的凭据插件（aws / gcloud / kubelogin / kubectl oidc-login 等）"
+                )
+            out.append(Check(
+                key=key, ok=False, label=label, detail=e.message,
+                fix=fix, fixable=fixable,
+            ))
+        else:
+            out.append(Check(key=key, ok=True, label=label))
+    return out

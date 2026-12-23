@@ -28,6 +28,7 @@ vi.mock('@/api/endpoints', () => ({
   authApi: {
     status: vi.fn(),
     preflight: vi.fn().mockResolvedValue({ provider: 'teleport', ready: true, checks: [] }),
+    preparePreflight: vi.fn().mockResolvedValue({ provider: 'teleport', ready: true, checks: [] }),
     login: vi.fn(),
     chooseCluster: vi.fn(),
     kubeClusters: vi.fn(),

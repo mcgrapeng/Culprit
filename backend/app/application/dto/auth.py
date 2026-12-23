@@ -116,6 +116,19 @@ class PreflightCheckOut(BaseModel):
     label: str
     detail: str = ""
     fix: str = ""
+    #: `prepare()` 能把这一项自动补齐 —— 登录页据此渲染「一键完成前置准备」。
+    fixable: bool = False
+
+
+class PreflightIn(BaseModel):
+    """登录前置检查 / 一键准备的请求体。
+
+    `params` 是表单上下文：集群凭据传 `server` / `kubeconfig`，Teleport 传
+    `proxy`（代理地址缺失时在面板里填的那个）。都是可选键。
+    """
+
+    provider: str | None = None
+    params: dict[str, str] = {}
 
 
 class PreflightOut(BaseModel):
