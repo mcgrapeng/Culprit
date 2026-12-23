@@ -92,3 +92,40 @@ def test_login_with_an_unknown_provider_is_400(monkeypatch):
         json={"username": "alice", "fields": {}, "provider": "nope"},
     )
     assert r.status_code == 400
+
+
+async def test_login_status_exposes_uses_username_and_advanced_and_allows_blank_username(monkeypatch):
+    class NoUserPlugin:
+        id = "nopass"
+        label = "凭据"
+        uses_username = False
+
+        def form_fields(self):
+            return [
+                FormField(name="kubeconfig", label="kubeconfig", type="textarea"),
+                FormField(name="otp", label="OTP", type="otp", required=False, advanced=True),
+            ]
+
+        async def login(self, username, fields, session_dir):
+            assert username == ""
+            return Identity(username="kc-owner")
+
+        async def list_clusters(self, identity, session_dir):
+            return []
+
+        async def acquire(self, identity, cluster, session_dir):
+            return Kubeconfig(yaml=b"x", context=cluster)
+
+        async def logout(self, identity, session_dir):
+            return None
+
+    client = _client(monkeypatch, [NoUserPlugin()])
+    s = client.get("/api/v1/auth/status").json()
+    p = s["providers"][0]
+    assert p["uses_username"] is False
+    assert p["fields"][0]["advanced"] is False
+    assert p["fields"][1]["advanced"] is True
+
+    r = client.post("/api/v1/auth/login", json={"fields": {"kubeconfig": "apiVersion: v1"}, "provider": "nopass"})
+    assert r.status_code == 200, r.text
+    assert r.json()["username"] == "kc-owner"

@@ -20,10 +20,14 @@ export interface ProviderField {
   /** One line under the label. The backend sends its own wording; the login
    * page prefers `login.fieldHint.<name>` and falls back to this. */
   hint?: string
+  /** 高级/备用字段：默认收起，不直接摆在主表单上。 */
+  advanced?: boolean
 }
 export interface ProviderInfo {
   id: string
   label: string
+  /** 这种登录方式是否问「用户名」（kubeconfig 凭据本身即身份，为 false）。 */
+  uses_username?: boolean
   fields: ProviderField[]
 }
 export interface AuthSessionInfo {
@@ -37,6 +41,20 @@ export interface AuthStatus {
   auth_required: boolean
   client_session: boolean
   session: AuthSessionInfo | null
+}
+export interface PreflightCheck {
+  key: string
+  ok: boolean
+  label: string
+  detail: string
+  fix: string
+  /** `prepare()` 能把这一项自动补齐 —— 面板据此给「一键完成前置准备」。 */
+  fixable?: boolean
+}
+export interface PreflightResult {
+  provider: string
+  ready: boolean
+  checks: PreflightCheck[]
 }
 export interface LoginResult {
   ok: boolean
@@ -59,6 +77,22 @@ export interface ChooseClusterResult {
 
 export const authApi = {
   status: () => http.get<AuthStatus>('/auth/status').then((r) => r.data),
+  // 没有表单上下文（Teleport）走 GET 的静态检查；集群凭据带着 server /
+  // kubeconfig 走 POST /auth/preflight/check —— 路径里带 kubeconfig 不行。
+  preflight: (provider: string, params?: Record<string, string>) => {
+    const hasParams = !!params && Object.keys(params).length > 0
+    return hasParams
+      ? http
+          .post<PreflightResult>('/auth/preflight/check', { provider, params }, { timeout: 15_000 })
+          .then((r) => r.data)
+      : http.get<PreflightResult>('/auth/preflight', { params: { provider } }).then((r) => r.data)
+  },
+  // 一键完成前置准备：后端把能自动补的项补上（写服务端 .env 的受控白名单），
+  // 再返回重新检查的结果。同一条请求可能包含一次网络探测，给足超时。
+  preparePreflight: (provider: string, params?: Record<string, string>) =>
+    http
+      .post<PreflightResult>('/auth/preflight/prepare', { provider, params: params ?? {} }, { timeout: 20_000 })
+      .then((r) => r.data),
   // Login can take a while when the cluster enforces MFA — `tsh` fails fast at
   // 20s when no OTP is supplied and gets a 60s budget when one is, and after
   // that the route still enumerates the user's clusters (`tsh kube ls`, 15s).

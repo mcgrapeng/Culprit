@@ -46,7 +46,7 @@ async def _fake_clusters(env: dict) -> list[str]:
 async def test_login_passes_username_and_session_env(plugin, tmp_path, monkeypatch):
     captured = {}
 
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         captured["cmd"] = cmd
         captured["env"] = env or {}
         captured["lines"] = lines
@@ -70,7 +70,7 @@ async def test_login_with_otp_forces_otp_mfa_mode(plugin, tmp_path, monkeypatch)
     """OTP given → tsh must not fall into a webauthn ceremony the code can't answer."""
     captured = {}
 
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         captured["cmd"] = cmd
         return 0, "ok", ""
 
@@ -92,7 +92,7 @@ async def test_login_refuses_an_auth_mode_it_cannot_drive(plugin, tmp_path, monk
     monkeypatch.setenv("TELEPORT_AUTH", "oidc")
     get_settings.cache_clear()
 
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         raise AssertionError("tsh must not be launched for an unsupported auth mode")
 
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
@@ -119,7 +119,7 @@ async def test_login_rejects_a_non_ascii_otp_as_invalid_credentials(
     plugin, tmp_path, monkeypatch,
 ):
     """非 ASCII 的 otp 曾经在 `otp.encode("ascii")` 抛 UnicodeEncodeError → 500。"""
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         raise AssertionError("tsh must not be launched with an unusable code")
 
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
@@ -137,7 +137,7 @@ async def test_login_env_paths_are_absolute(plugin, tmp_path, monkeypatch):
     """
     captured = {}
 
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         captured["env"] = env or {}
         return 0, "ok", ""
 
@@ -149,7 +149,7 @@ async def test_login_env_paths_are_absolute(plugin, tmp_path, monkeypatch):
 
 
 async def test_login_maps_mfa_prompt(plugin, tmp_path, monkeypatch):
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         return 124, "Enter an OTP code from a device:", "timeout"
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
     with pytest.raises(AuthError) as ei:
@@ -165,7 +165,7 @@ async def test_login_maps_a_security_key_prompt_to_mfa_required(
     没有这条关键词的话它会落成 invalid_credentials（「用户名或密码错误」）——
     关于用户密码的假事实。
     """
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         return 1, "Tap your security key", ""
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
     with pytest.raises(AuthError) as ei:
@@ -174,7 +174,7 @@ async def test_login_maps_a_security_key_prompt_to_mfa_required(
 
 
 async def test_login_maps_bad_otp(plugin, tmp_path, monkeypatch):
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         return 1, "Enter an OTP code from a device:\ninvalid", ""
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
     with pytest.raises(AuthError) as ei:
@@ -195,7 +195,7 @@ async def test_login_reports_a_real_tsh_failure_without_quoting_tsh(
     and tsh's own words carry file paths, proxy names and cluster names.
     The raw text stays in the server log.
     """
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         return 1, "", (
             "Enter password for Teleport user bob:\n"
             "Enter an OTP code from a device:\n"
@@ -234,7 +234,7 @@ TSH_UNREGISTERED_KUBE_CLUSTER = (
 async def test_real_tsh_failures_are_not_reported_as_a_wrong_code(
     plugin, tmp_path, monkeypatch, output
 ):
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         return 1, "", output
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
     with pytest.raises(AuthError) as ei:
@@ -258,7 +258,7 @@ async def test_tsh_error_text_is_extracted_without_ansi_codes():
 async def test_login_still_reports_bad_otp_when_tsh_refuses_the_code(
     plugin, tmp_path, monkeypatch,
 ):
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         return 1, "", "Enter an OTP code from a device:\nERROR: invalid one-time password"
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
     with pytest.raises(AuthError) as ei:
@@ -281,7 +281,7 @@ async def test_login_reports_a_missing_tsh_binary(plugin, tmp_path, monkeypatch)
         "app.infrastructure.auth.plugins.teleport.tsh_available", lambda *a, **k: False,
     )
 
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         raise AssertionError("tsh must not be run when it is not installed")
 
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
@@ -352,7 +352,7 @@ async def test_list_clusters_keeps_genuinely_empty_result(
 async def test_acquire_runs_kube_login(plugin, tmp_path, monkeypatch):
     captured = {}
 
-    async def fake_run(cmd, lines, *, env=None, timeout=60.0):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         captured["cmd"] = cmd
         (tmp_path / "kubeconfig.yaml").write_text("apiVersion: v1\nkind: Config\n")
         return 0, "", ""
@@ -365,3 +365,55 @@ async def test_acquire_runs_kube_login(plugin, tmp_path, monkeypatch):
     assert "c1" in captured["cmd"]
     assert kc.yaml.startswith(b"apiVersion")
     assert kc.context == "c1"
+
+
+async def test_login_dns_failure_is_reported_as_unreachable_not_wrong_password(
+    plugin, tmp_path, monkeypatch,
+):
+    """真实 tsh v18 的 DNS 失败输出（2026-12-23 实测）。
+
+    这是网络/前置条件问题，不是密码问题：不能返回 invalid_credentials
+    （401「请检查用户名、密码」），否则用户会反复重输正确的密码。
+    同时不能把 tsh 原文（内部域名、路径）回给未认证客户端。
+    """
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
+        return 1, "", (
+            'ERROR: Get "https://gt.internal.zhiman.tech:443/webapi/ping/local": '
+            "dial tcp: lookup gt.internal.zhiman.tech: no such host"
+        )
+    monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
+    with pytest.raises(AuthError) as ei:
+        await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
+    assert ei.value.code == "teleport_unreachable"
+    assert "内网" in ei.value.message or "VPN" in ei.value.message
+    assert "gt.internal.zhiman.tech" not in ei.value.message
+    assert "no such host" not in ei.value.message
+
+
+async def test_login_connection_refused_is_unreachable(plugin, tmp_path, monkeypatch):
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
+        return 1, "", "ERROR: dial tcp 10.0.0.2:443: connect: connection refused"
+    monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
+    with pytest.raises(AuthError) as ei:
+        await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
+    assert ei.value.code == "teleport_unreachable"
+    assert "10.0.0.2" not in ei.value.message
+
+
+async def test_preflight_reports_unreachable_proxy(plugin, monkeypatch):
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins.teleport._probe_proxy",
+        lambda proxy: _async_return((False, "域名解析失败。通常是服务器未连接公司内网 / VPN")),
+    )
+    checks = await plugin.preflight()
+    by_key = {c.key: c for c in checks}
+    assert by_key["tsh_installed"].ok is True
+    assert by_key["proxy_configured"].ok is True
+    assert by_key["auth_mode"].ok is True
+    assert by_key["proxy_reachable"].ok is False
+    assert "内网" in by_key["proxy_reachable"].fix
+    assert all("gt.internal" not in (c.detail + c.fix + c.label) for c in checks)
+
+
+async def _async_return(value):
+    return value

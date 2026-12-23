@@ -2,151 +2,113 @@ export default {
   login: {
     username: '用户名',
     usernamePlaceholder: '用户名',
-    bearerOnly: '此部署不提供浏览器登录：服务端设了 API_TOKEN，但没有启用登录插件。',
-    bearerOnlyFix: '要在这里登录，请在服务端 .env 里设置 AUTH_PROVIDER（teleport、credentials 或 jumpserver）并重启。',
-    bearerOnlyCli: '脚本或 CLI 调用请发送：',
-    openHint: '此部署未启用登录，无需凭据即可进入。',
-    openDeployNote: '当前是开放模式：进入后使用运行 Culprit 的服务器上的 kubeconfig（KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config）。要启用登录，请在服务端 .env 设置 AUTH_PROVIDER 与对应凭据后重启。',
+    passwordPlaceholder: '密码',
+    bearerOnly: '这台机器设了 API_TOKEN，但没有开启页面登录。',
+    bearerOnlyCli: '调接口时请带上这个请求头：',
+    openHint: '这台机器没开登录，直接进来就能看到服务器上的集群。',
     openEnter: '直接进入',
-    // 「第一次用」引导。
-    //
-    // 之前登录页只有一句话（「此部署未启用登录，无需凭据即可进入」）加一个按钮。
-    // 一个刚拿到 Culprit 的人看到的是：有个登录页，我被判为“不需要登录”，
-    // 那我到底是该登录还是不该登录？令牌从哪来？用户名填什么？
-    //
-    // 这些问题的答案**不在这一页**，而在仓库的 DEPLOY.md 里 ——
-    // 而读代码仓库不是读者此刻能做的事。界面必须自己回答。
-    //
-    // 分两层：
-    //   - **你现在该做什么**（默认展开）：当前这台部署的情况与下一步。
-    //   - **全部登录方式**（收在后面）：给要部署这台机器的人看的。
-    firstTimeTitle: '第一次用 Culprit？',
-    // 「你现在该做什么」只有两句：**这台部署的状态**与**卡住了找谁**。
-    //
-    // 「具体填什么」不写在这里 —— 那是**字段自己的事**，由后端随字段一起
-    // 给（`FormField.hint`）。写死在这里的话，每加一种登录方式就要改一次
-    // 前端文案，而漏改的那一种就会给读者一句错的话（“用你的 Teleport 账号
-    // 登录”出现在一个用 token 的部署上，就是假事实）。
-    //
-    // 所以这一层只说**事实**（要登录 / 不要登录），具体内容由字段说。
-    firstTimeOpenBody: '不用登录，点「直接进入」。看到的是这台服务器 kubeconfig 里的集群。',
-    firstTimeOpenNext: '需要账号登录的话，让管理员在 .env 里填上 AUTH_PROVIDER 并重启。',
-    firstTimeAuthBody: '这台部署要求登录。',
-    firstTimeAuthNext: '没有密码或令牌？找部署这套系统的人要。',
-    firstTimeUnknownBody: '这台要登录，但没装好登录插件。请联系管理员检查 .env 里的 AUTH_PROVIDER。',
-    // 「看全部登录方式」改成了「看全部可用方式」。
-    //
-    // 原因是一个真实的测试事故：这个按钮在登录**表单里**，而表单里的
-    // 提交按钮自己叫「登录」。`getByRole('button', { name: '登录' })` 是
-    // **子串**匹配，所以这个按钮把那个选择器抢走了 —— e2e 点下去的是
-    // 「展开说明」，登录根本没提交，路由也不跳。
-    //
-    // 英文那边没有这个问题（"Sign in" 不是 "See every sign-in mode" 的
-    // 子串），所以只改中文。
-    firstTimeShowAll: '看全部登录方式',
-    // 按钮的可访问名：不能包含「登录」二字。
-    //
-    // 提交按钮叫「登录」，而 Playwright 的 `getByRole('button', { name:
-    // '登录' })` 是**子串**匹配 —— 表单里任何名字里带「登录」的按钮都会抢
-    // 走那个选择器。于是点它点到的是这个按钮，提交压根没发生。
-    //
-    // 所以它说的是「**认证**方式」—— 同一件事，换一个不撞的词。
-    firstTimeShowAllLabel: '认证方式的完整说明',
-    firstTimeHideAll: '收起',
-    // 登录模式徽标：只在需要鉴权时出现。
-    //
-    // 「开放」那个说法删掉了 —— 在 K8s 与安全的语境里，「开放」的第一联想
-    // 是「对外开放端口」，而它真正说的是「本部署不要求登录」。而且开放模式
-    // 下卡片里已经写着「此部署未启用登录」，徽标是重复信息。
-    //
-    // 「鉴权」也换成了「需要登录」：前者是术语，后者是读者要回答的那个
-    // 问题，而徽标上只有这两个字 —— 它得自己站得住。
-    modeAuth: '需要登录',
-    chooseMethod: '选择登录方式',
-    otherMethod: '换一种登录方式',
-    providerHint: {
-      credentials: '自带凭据模式：API Server 必须能从运行 Culprit 的服务器访问；凭据至少需要集群的 view 权限。',
-      teleport: 'Teleport 接入：Teleport 本身也是堡垒机，这里走它的 tsh 协议，用 Teleport 账号登录，由代理下发每会话的集群凭证与集群列表。',
-      jumpserver: 'JumpServer 接入：装 jumpserver 插件包（plugins/culprit-auth-jumpserver）；连接令牌把你带进该 k8s 资产的会话，ServiceAccount token 留在 JumpServer 里。',
+    chooseMethod: '登录方式',
+    providerLabel: {
+      teleport: 'Teleport',
+      credentials: '集群凭据',
+      jumpserver: 'JumpServer',
     },
-    guideOpen: '登录方式说明',
-    guideTitle: '登录方式说明',
-    guideIntro: '当前用的是哪一种，左边标题已经写了。下面三种是 Culprit 支持的登录方式，管理员改 .env 时怎么配也一并列了。',
-    guideOpenTitle: '不设登录',
-    guideOpenBody: '直接进来，读这台服务器上的 kubeconfig。只适合自己的电脑或内网，启动日志会提示未鉴权。\n怎么开：把 AUTH_PROVIDER 和 API_TOKEN 都留空。',
-    guideCredentialsTitle: 'k8s 原生认证',
-    guideCredentialsBody: '用集群自己的凭据登录：粘一份 kubeconfig，或者填 API Server 地址加 Token（也可以加账号密码）。需要至少有 view 权限，证书自签就勾选跳过校验。\n怎么开：AUTH_PROVIDER=credentials，这台服务器要能连上 API Server。',
-    guideTeleportTitle: 'Teleport',
-    guideTeleportBody: '填你的 Teleport 账号和密码，开了 MFA 再填一次 6 位码。每次登录会单独下发 kubeconfig。\n怎么开：这台机器装好 tsh，设 AUTH_PROVIDER=teleport 和 TELEPORT_PROXY（多集群再加 TELEPORT_CLUSTER），你的账号要有目标集群的访问权限。',
-    guideJumpserverTitle: 'JumpServer',
-    guideJumpserverBody: '填 JumpServer 地址、账号和密码（开了 MFA 再填 6 位码）。集群凭证留在 JumpServer 里，这里只拿到只读访问。\n怎么开：在仓库的 plugins/culprit-auth-jumpserver 目录里跑 pip install .，再设 AUTH_PROVIDER=jumpserver。你的 JumpServer 账号要有对应 k8s 资产的使用权限。',
-    guideCustomTitle: '自定义插件',
-    guideCustomBody: '公司自己的登录方式写成一个 AuthPlugin，通过 entry point 注册，设 AUTH_PROVIDER=<插件 id>。\n示例：backend/examples/auth_plugin_example.py。表单上的字段由插件自己声明。',
-    guideFooter: '部署和排障步骤见仓库里的 DEPLOY.md。',
-    clustersUnavailable: '无法列出你可访问的集群。',
-    clustersUnavailableHint: '此时继续会看到服务端自己的集群，而不是你的，所以 Culprit 停在了这一步。这通常是临时故障 —— 可以重试，或退出后重新登录。',
+    // 还没做好的登录方式：标签置灰 + 「敬请期待」（见 LoginView 的
+    // COMING_SOON_PROVIDER_IDS）。
+    providerComingSoon: '敬请期待',
+    providerComingSoonHint: 'JumpServer 登录还在开发中，先用其它方式登录',
+    preflight: {
+      ready: '登录前置检查通过',
+      blockedCount: '还有 {n} 项前置准备未完成',
+      recheck: '重新检查',
+      checking: '检查中…',
+      prepare: '一键完成前置准备',
+      preparing: '正在准备…',
+      prepareFailed: '准备失败，请稍后再试',
+      passedSummary: '已通过 {n} 项：{labels}',
+      proxyLabel: 'Teleport 代理地址',
+      proxyPlaceholder: 'proxy.example.com:443',
+      accountNote: '还需要：你的 Teleport 账号密码；如果账号开了 MFA，再准备认证器里的 6 位验证码。',
+      credentialsNote: '还需要：一份能访问集群的 kubeconfig，或 API Server 地址加 Token / 账号密码。',
+    },
+
+    credMode: {
+      kubeconfig: '粘贴 kubeconfig',
+      server: '用 API 地址和 Token',
+    },
+    kubeconfigLabel: 'kubeconfig',
+    kubeconfigRequired: '请粘贴 kubeconfig 内容',
+    serverRequired: '请填写 API Server 地址',
+    tokenRequired: '请填写 Token',
+    basicRequired: '请填写集群账号和密码',
+    kubeconfigPlaceholder: '把 kubeconfig 内容粘贴到这里',
+    serverLabel: 'API Server 地址',
+    serverPlaceholder: 'https://10.0.0.5:6443',
+    tokenLabel: 'Token',
+    tokenPlaceholder: '集群 Token',
+    bearerTokenPlaceholder: 'Token',
+    basicUserLabel: '集群账号',
+    basicPasswordLabel: '集群密码',
+    basicUserPlaceholder: '集群用户名',
+    basicPasswordPlaceholder: '集群密码',
+    useBasicAuth: '改用账号密码',
+    useTokenAuth: '改用 Token',
+    tlsInsecureLabel: '自签证书（跳过校验）',
+    moreOptions: '更多选项',
+    advancedSettings: '高级设置',
+    mfaLabel: '验证码（MFA）',
+    mfaPlaceholder: '6 位数字',
+    mfaLink: '账号开了两步验证？填验证码',
+    mfaHint: '这台机器要求两步验证，请输入认证器里的 6 位码',
+    jumpserverUrlLabel: 'JumpServer 地址',
+    jumpserverUrlPlaceholder: 'https://jms.example.com',
+    orgLabel: '组织',
+    orgPlaceholder: '留空用默认组织',
+    kokoHostLabel: 'SSH 主机',
+    kokoPortLabel: 'SSH 端口',
+    knownHostsLabel: '主机指纹（known_hosts）',
+    insecureHostKeyLabel: '跳过主机密钥校验',
+    reasonLabel: '连接理由',
+    k8sTokenLabel: 'Kubernetes Token',
+    clustersUnavailable: '连上了，但没能拿到你能访问的集群列表。',
+    clustersUnavailableHint: '这通常是临时故障，稍后再试一次；不要直接进去看服务器自己的集群。',
     retryClusters: '重试',
     optional: '(可选)',
-    otpPlaceholder: '例如 123456',
+    otpPlaceholder: '6 位数字',
     submitting: '登录中…',
     submit: '登录',
     verifiedAs: '已通过 {user} 验证身份',
-    clusterLabel: 'K8s 集群',
-    clusterCount: '(共 {count} 个)',
-    clusterPlaceholder: '选择要管理的集群',
+    clusterLabel: '选择集群',
+    clusterCount: '({count} 个可选)',
+    clusterPlaceholder: '选一个集群',
     connecting: '连接中…',
-    connect: '连接',
-    relogin: '重新登录',
+    connect: '进入',
+    relogin: '换个账号登录',
     failed: '登录失败',
-    clusterFailed: '选择集群失败',
+    clusterFailed: '连接集群失败',
     statusUnavailable: '无法从服务端读取登录状态。',
     retryStatus: '重试',
     noClusters: '登录成功，但没有可用的 Kubernetes 集群。',
     noClustersHint: '请检查服务端 kubeconfig 或账号权限，然后退出并重新登录。',
     logoutFailed: '退出登录失败 —— 服务端会话可能仍然有效。',
-    // ponytail: 动态字段的标签归前端管。
-    //
-    // 这些标签以前是后端 auth plugin 写死的中文（「访问令牌」「密码」
-    // 「MFA 一次性码」），英文界面里也显示中文 —— 一个英文界面上写着
-    // 「MFA 一次性码（6 位 TOTP）」的登录框，看起来像没做完。
-    //
-    // 后端仍然发 label（那是它对字段的理解，第三方 plugin 也可能用），
-    // 但前端有同名字段的翻译时用自己的，没有才退回后端那个。key 用的是
-    // 字段的 name（token / password / otp），那是稳定的机器名。
+    placeholder: {
+      jumpserver_org: '留空用默认组织',
+      koko_host: '默认同上方地址',
+      koko_port: '默认 2222',
+      known_hosts: '可选，ssh-keyscan 的输出',
+      reason: '可选，写进审计',
+      k8s_token: '仅手动输入账号时需要',
+    },
     field: {
       token: '访问令牌',
       password: '密码',
-      otp: 'MFA 一次性码（6 位 TOTP）',
+      otp: '验证码',
       kubeconfig: 'kubeconfig',
       server: 'API Server 地址',
-      bearer_token: 'Bearer Token',
+      bearer_token: 'Token',
       cluster_user: '集群账号',
       cluster_password: '集群密码',
-      insecure: '跳过 TLS 证书校验',
-      jumpserver_url: 'JumpServer 地址',
-      jumpserver_org: '组织 ID / 名称',
-      koko_host: 'KoKo SSH 主机',
-      koko_port: 'KoKo SSH 端口',
-      known_hosts: 'KoKo 指纹（known_hosts 行）',
-      insecure_host_key: '跳过主机密钥校验（不安全）',
-      reason: '连接理由',
-      k8s_token: 'Kubernetes Token',
-    },
-    fieldHint: {
-      kubeconfig: '三选一：粘贴完整 kubeconfig；或填 API Server + Token；或 API Server + 账号密码',
-      insecure: '自签证书的集群才需要勾选',
-      server: '如 https://10.0.0.5:6443',
-      bearer_token: 'ServiceAccount 的 token',
-      cluster_user: '有账号密码时填这个',
-      cluster_password: '有账号密码时填这个',
-      jumpserver_url: '如 https://jumpserver.example.com',
-      jumpserver_org: '可选：组织 ID 或名称',
-      koko_host: '可选：KoKo SSH 主机，默认同 JumpServer 主机',
-      koko_port: '可选：KoKo SSH 端口，默认 2222',
-      known_hosts: 'ssh-keyscan <koko-host> 的输出；不填则必须勾选下面的跳过项',
-      insecure_host_key: '仅当拿不到 known_hosts 行时勾选',
-      reason: '可选：JumpServer 记录的连接理由',
-      k8s_token: '可选：ServiceAccount token；留空则由 JumpServer 下发',
+      insecure: '跳过证书校验',
     },
   },
   dashboard: {
