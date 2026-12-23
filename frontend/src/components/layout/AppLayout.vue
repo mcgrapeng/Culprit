@@ -242,6 +242,7 @@ useKeyboardShortcuts(() => [
   // 让模型凭问题里的字编答案 —— 那正是这个产品要避免的。
   { combo: 'g d', handler: () => router.push({ name: 'dashboard' }) },
   { combo: 'g p', handler: () => router.push({ name: 'pods' }) },
+  { combo: 'g l', handler: () => router.push({ name: 'aggregate-logs' }) },
   { combo: 'g n', handler: () => router.push({ name: 'nodes' }) },
   { combo: 'g e', handler: () => router.push({ name: 'events' }) },
   { combo: 'g f', handler: () => router.push({ name: 'favorites' }) },
@@ -345,7 +346,8 @@ useKeyboardShortcuts(() => [
           用 100dvh 减顶栏算。日志舞台因此多拿 32px 宽 + 64px 高。
         -->
         <div :class="bleed ? '' : 'container py-6 md:py-8'">
-          <RouterView v-slot="{ Component }">
+          <slot v-if="$slots.default" />
+          <RouterView v-else v-slot="{ Component }">
             <Transition name="page" mode="out-in">
               <div :key="key" class="page-stage">
                 <component :is="Component" />

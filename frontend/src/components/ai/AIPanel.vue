@@ -19,6 +19,7 @@ import { useAiStore } from '@/stores/ai'
 import MarkdownAnswer from './MarkdownAnswer.vue'
 import { useClusterStore } from '@/stores/cluster'
 import { aiApi } from '@/api/endpoints'
+import type { AIHistoryTurn } from '@/api/types'
 import { useNodeTarget } from '@/composables/useNodeTarget'
 import { useResourceTarget } from '@/composables/useResourceTarget'
 import { cn, formatNumber } from '@/lib/utils'
@@ -73,6 +74,11 @@ const showRawContext = ref(false)
 const copied = ref(false)
 const elapsedMs = ref<number | null>(null)
 const answerModel = ref('')
+/** Completed earlier turns of this on-screen conversation (bounded to 6). */
+const history = ref<AIHistoryTurn[]>([])
+/** Exact question text sent for the currently displayed answer. */
+const askedQuestion = ref('')
+const HISTORY_MAX_TURNS = 6
 /**
  * 面板里那块滚动区。
  *
@@ -234,7 +240,7 @@ const canSubmit = computed(() => {
   if (loading.value || !provider.value || scopeStale.value) return false
   // 没权限读日志时 logContent 是空的，按钮必须禁用 —— 但界面要说是权限，
   // 不是「这个 Pod 没有日志」。
-  if (ai.pod?.logPermission) return false
+  if (ai.pod?.logPermission || ai.pod?.previewError) return false
   if (isResourceTarget.value) {
     return !!(ai.pod?.resourceKind && ai.pod.context)
   }
@@ -301,12 +307,16 @@ const logExcerpt = computed(() => {
  * 告诉模型「这是 M 行匹配结果里的末尾 N 行」，避免把末尾连锁症状当成最早根因。
  */
 const effectiveScope = computed(() => {
-  const base = ai.pod?.scope ?? ''
-  if (!ai.pod?.logContent) return base
+  const base = (ai.pod?.scope ?? '').trim()
+  if (!ai.pod?.logContent) return base.slice(0, 500)
   const total = ai.pod.logContent.split('\n').length
-  if (total <= excerptLines.value) return base
+  if (total <= excerptLines.value) return base.slice(0, 500)
   const extra = `window=last:${logExcerpt.value.lines}/${total}`
-  return (base ? `${base} ${extra}` : extra).slice(0, 500)
+  // Reserve room for the window token so a long filter query cannot truncate
+  // it (a chopped `window=last:10` silently removed the tail-window note).
+  const budget = 500 - extra.length - (base ? 1 : 0)
+  const trimmed = budget > 0 ? base.slice(0, budget).trimEnd() : ''
+  return trimmed ? `${trimmed} ${extra}` : extra
 })
 
 /**
@@ -388,12 +398,23 @@ async function loadProvider(): Promise<void> {
  * 带 mode。
  */
 interface LastExchange {
+  /** Identity of the object the answer belongs to (kind/cluster/namespace/name). */
+  targetKey: string
   question: string
   result: string
   answerModel: string
   elapsedMs: number | null
 }
 const lastExchange = ref<LastExchange | null>(null)
+
+const currentTargetKey = computed(() => {
+  const p = ai.pod
+  if (!p) return ''
+  return [p.kind ?? 'pod', p.workloadKind ?? '', p.resourceKind ?? '',
+    cluster.activeCluster ?? '', p.namespace ?? '', p.name ?? ''].join('|')
+})
+/** The target the currently displayed answer was produced for. */
+const answerTargetKey = ref('')
 /**
  * 界面上这条答案是「还回来的上一条」，不是刚问出来的。
  *
@@ -434,21 +455,25 @@ const {
 function rememberExchange(): void {
   if (!result.value) return
   lastExchange.value = {
-    question: question.value,
+    targetKey: answerTargetKey.value,
+    question: askedQuestion.value || question.value,
     result: result.value,
     answerModel: answerModel.value,
     elapsedMs: elapsedMs.value,
   }
 }
 
-/** 还回上一条。 */
+/** Restore the previous answer only when it belongs to the same target. */
 function restoreExchange(): void {
   const last = lastExchange.value
-  if (!last) return
+  if (!last || last.targetKey !== currentTargetKey.value) return
   question.value = last.question
+  askedQuestion.value = last.question
   result.value = last.result
   answerModel.value = last.answerModel
   elapsedMs.value = last.elapsedMs
+  answerTargetKey.value = last.targetKey
+  ai.setLastAnswer(last.result, last.answerModel)
   restored.value = true
 }
 
@@ -456,6 +481,8 @@ function restoreExchange(): void {
 function startNewQuestion(): void {
   lastExchange.value = null
   restored.value = false
+  history.value = []
+  askedQuestion.value = ''
   result.value = ''
   question.value = ''
   error.value = ''
@@ -463,8 +490,19 @@ function startNewQuestion(): void {
   answerModel.value = ''
   elapsedMs.value = null
   copied.value = false
+  ai.setLastAnswer('', '')
   // 新的一条答案从零开始跟：读者上一条看哪，不该决定这一条从哪开始。
   resetFollow()
+}
+
+/** Closing via X/Esc must clear the store like `ai.close()` does. */
+function onSheetOpenChange(open: boolean): void {
+  if (open) {
+    ai.open = true
+    return
+  }
+  rememberExchange()
+  ai.close()
 }
 
 watch(
@@ -490,6 +528,8 @@ watch(
     // 重开是一次新的阅读：跟随从头算。上一条的位置不该带过来 ——
     // 面板会还回上一条答案（restored），而那条不参与跟随。
     resetFollow()
+    history.value = []
+    askedQuestion.value = ''
     result.value = ''
     error.value = ''
     errorPermission.value = null
@@ -553,6 +593,13 @@ function resetDeltas(): void {
 }
 
 async function submit(): Promise<void> {
+  // Keep the previous completed answer as conversation context. A failed or
+  // reader-stopped partial answer is not a completed turn; retry keeps it.
+  if (result.value && askedQuestion.value && !error.value && !userStopped.value) {
+    history.value = [...history.value, {
+      question: askedQuestion.value, answer: result.value,
+    }].slice(-HISTORY_MAX_TURNS)
+  }
   // 新提交就是新答案：上一条已经让位，「还回来的」标记跟着消失。
   restored.value = false
   lastExchange.value = null
@@ -579,7 +626,14 @@ async function runRequest(): Promise<void> {
     noProvider.value = true
     return
   }
+  const defaultQuestion = isNodeTarget.value
+    ? t('ai.nodeAnalyzePrompt')
+    : isResourceTarget.value ? t('ai.resourceAnalyzePrompt') : t('ai.analyzePrompt')
+  const asked = question.value.trim() || defaultQuestion
+  askedQuestion.value = asked
+  const historyPayload = history.value.slice(-HISTORY_MAX_TURNS)
   const mine = ++answerSeq
+  answerTargetKey.value = currentTargetKey.value
   answerAbort?.abort()
   const controller = new AbortController()
   answerAbort = controller
@@ -628,8 +682,9 @@ async function runRequest(): Promise<void> {
         cluster: cluster.activeCluster,
         name: podReq.name,
         providerId: p.id,
-        question: question.value.trim() || t('ai.nodeAnalyzePrompt'),
+        question: asked,
         signal: controller.signal,
+        history: historyPayload,
       })
       if (mine !== answerSeq) return
       // 节点这条不是流式的 —— 一次拿回完整答案，直接写进结果。
@@ -651,9 +706,10 @@ async function runRequest(): Promise<void> {
         kind: podReq.resourceKind,
         name: podReq.name,
         providerId: p.id,
-        question: question.value.trim() || t('ai.resourceAnalyzePrompt'),
+        question: asked,
         scope: podReq.scope ?? '',
         signal: controller.signal,
+        history: historyPayload,
       })
       if (mine !== answerSeq) return
       result.value = res.answer
@@ -671,7 +727,7 @@ async function runRequest(): Promise<void> {
       // 空日志时不能发 `['']` —— 那是给模型的一句「有一行日志，内容是空
       // 的」。事件提问的证据在 context 里，log_lines 要真的为空。
       logExcerpt.value.text ? logExcerpt.value.text.split('\n') : [],
-      question.value.trim() || t('ai.analyzePrompt'),
+      asked,
       effectiveScope.value,
       (text) => onDelta(text, mine),
       controller.signal,
@@ -687,6 +743,8 @@ async function runRequest(): Promise<void> {
       // 工作负载的聚合行 —— 不传就是 Pod 那一档，prompt 头会说成同一个
       // 进程的输出。
       targetKind.value,
+      podReq.evidenceWindow ?? '',
+      historyPayload,
     )
     // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。
     flushDeltas(mine)
@@ -835,18 +893,15 @@ const answerMeta = computed(() => {
 /**
  * 答案里可以被链接的 Pod 名。
  *
- * ask 模式：快照里点过名的那些（模型读到的就是这些）。
- * analyze 模式：只有当前这个 Pod —— 而那个名字在标题里，不在正文里，
- * 所以这里其实用不上；传空列表就不会产生任何链接（`MarkdownAnswer` 对
- * 空列表直接跳过链接化）。
- *
- * 还原上一条答案时（`restored`）不能链接：那份快照可能已经不在了，
- * 而「还回来的上一条」上面已经挂着一条「依据可能已过时」的警告 ——
- * 再给一个点了会 404 的链接就是自相矛盾。
+ * analyze 模式：当前正在分析的这个 Pod（标题里的对象）—— 模型在答案里
+ * 提到它时可以点回详情页；工作负载/节点/资源与还原的旧答案不给链接。
  */
 const linkablePods = computed<string[]>(() => {
   if (restored.value) return []
-  return []
+  const p = ai.pod
+  if (!p) return []
+  if (p.kind && p.kind !== 'pod') return []
+  return p.namespace && p.name ? [`${p.namespace}/${p.name}`] : []
 })
 
 /**
@@ -900,7 +955,7 @@ function originalLineFor(text: string): string {
 </script>
 
 <template>
-  <Sheet :open="ai.open" :modal="!inline" @update:open="(v) => (ai.open = v)">
+  <Sheet :open="ai.open" :modal="!inline" @update:open="onSheetOpenChange">
     <!--
       停靠时**不抢焦点**。
 
@@ -918,6 +973,7 @@ function originalLineFor(text: string): string {
       dispatchMountAutoFocus），所以 `.prevent` 就够。
     -->
     <SheetContent side="right" :inline="inline"
+      :close-label="t('ai.close')"
       :instant="ai.instant"
       :trap-focus="!inline"
       @open-auto-focus="(e) => { if (inline) e.preventDefault() }"
@@ -1068,6 +1124,14 @@ function originalLineFor(text: string): string {
         </div>
 
         <template v-if="ai.pod">
+          <div
+            v-if="ai.pod.previewError"
+            class="flex items-start gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning"
+            role="alert"
+          >
+            <AlertTriangle :size="14" :stroke-width="1.75" class="mt-px shrink-0" />
+            <span>{{ ai.pod.previewError }}</span>
+          </div>
           <!--
             没权限读这个 Pod 的日志：说「没权限」，不说「最近 0 行」。
             后者是关于这个 Pod 的一句假事实，而读者会据此去做别的检查。
@@ -1163,8 +1227,31 @@ function originalLineFor(text: string): string {
               @keydown="onQuestionKeydown"
             />
             <p class="mt-1 text-xs text-muted-foreground">{{ questionHint }}</p>
+            <p
+              v-if="history.length || result"
+              class="mt-1 text-xs text-muted-foreground"
+            >{{ t('ai.followUpSent') }}</p>
           </div>
         </template>
+
+        <section
+          v-if="history.length"
+          class="space-y-2"
+          :aria-label="t('ai.historyLabel')"
+        >
+          <details
+            v-for="(turn, idx) in history"
+            :key="idx"
+            class="rounded-md border border-border bg-muted/30"
+          >
+            <summary class="cursor-pointer select-none px-2.5 py-2 text-xs font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md">
+              {{ t('ai.historyTurn', { n: idx + 1, question: turn.question }) }}
+            </summary>
+            <div class="border-t border-border px-2.5 py-2 text-base">
+              <MarkdownAnswer :text="turn.answer" :pods="linkablePods" />
+            </div>
+          </details>
+        </section>
 
         <div v-if="result">
           <!--

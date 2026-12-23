@@ -124,6 +124,8 @@ export interface AiPodRequest {
    * 不替模型加「可能不对」之类的空话。
    */
   evidenceWindow?: string | null
+  /** Client-side notice when the resource facts preview could not be read. */
+  previewError?: string | null
 }
 
 export const useAiStore = defineStore('ai', () => {

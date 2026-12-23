@@ -8,6 +8,7 @@ type Schemas = components['schemas']
 
 export type AIAnalyzeIn = Schemas['AIAnalyzeIn']
 export type AIAnalyzeOut = Schemas['AIAnalyzeOut']
+export type AIHistoryTurn = Schemas['AIHistoryTurn']
 export type AIContextOut = Schemas['AIContextOut']
 export type AINodeContextOut = Schemas['AINodeContextOut']
 export type AIResourceContextOut = Schemas['AIResourceContextOut']

@@ -345,7 +345,9 @@ function clearFilters() {
         :transition="liftTransition"
         class="rounded-card border border-border bg-card overflow-hidden transition-[border-color,box-shadow] duration-200 ease-app hover:border-foreground/15 hover:shadow-md"
       >
-        <table class="w-full text-xs">
+        <!-- 窄屏下表格不裁列：横向滚动容器放在卡片内部，圆角裁切留在外层。 -->
+        <div class="overflow-x-auto scroll-x-hint">
+        <table class="w-full min-w-[40rem] text-xs">
           <thead class="bg-muted/40 text-muted-foreground">
             <tr>
               <th class="w-8 px-3 py-2" aria-hidden="true"></th>
@@ -425,6 +427,7 @@ function clearFilters() {
             </tr>
           </tbody>
         </table>
+        </div>
       </motion.div>
     </div>
 

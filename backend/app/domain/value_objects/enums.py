@@ -67,9 +67,19 @@ class LogSeverity(str, Enum):
         ]
 
     def rank(self) -> int:
+        """Ordering for threshold comparisons; UNKNOWN has no rank (-1).
+
+        `ordered()` still lists UNKNOWN last for display, but a line whose
+        severity could not be determined must never pass an "error or worse"
+        filter just because UNKNOWN sorted last.
+        """
+        if self is LogSeverity.UNKNOWN:
+            return -1
         return self.ordered().index(self)
 
     def is_at_least(self, threshold: "LogSeverity") -> bool:
+        if self is LogSeverity.UNKNOWN or threshold is LogSeverity.UNKNOWN:
+            return False
         return self.rank() >= threshold.rank()
 
     @property

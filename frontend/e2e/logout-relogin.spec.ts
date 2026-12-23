@@ -187,6 +187,14 @@ test.describe('登出之后再登录，集群信息还在', () => {
         }),
       }),
     )
+    await page.route('**/api/v1/auth/cluster', (route) => {
+      const req = route.request().postDataJSON() as { cluster?: string } | null
+      const chosen = req?.cluster || CLUSTER_A
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ ok: true, cluster: chosen, context: chosen }),
+      })
+    })
     await page.route('**/api/v1/clusters', (route) =>
       route.fulfill({
         status: 200, contentType: 'application/json',
@@ -200,7 +208,7 @@ test.describe('登出之后再登录，集群信息还在', () => {
       return route.fulfill({
         status: 200, contentType: 'application/json',
         body: JSON.stringify({
-          ok: true, kube_clusters: [], message: 'ok',
+          ok: true, kube_clusters: [CLUSTER_A], message: 'ok',
           clusters_error: null, username: who,
         }),
       })

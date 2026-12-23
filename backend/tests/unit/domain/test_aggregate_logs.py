@@ -1,6 +1,8 @@
 """聚合日志的纯函数 —— 选择器匹配、合并顺序、归属、截断。"""
 from __future__ import annotations
 
+import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -205,6 +207,54 @@ class TestGatherPods:
 
         await gather_pods(pods, read_one=read_one, concurrency=3)
         assert peak <= 3
+
+    async def test_a_hanging_pod_times_out_and_is_reported_unreadable(self):
+        """一个卡住的 Pod 不能拖住整条轴 —— 超时进 unreadable_pods。"""
+        pods = [_pod("web-1"), _pod("hung"), _pod("web-2")]
+
+        async def read_one(pod):
+            if pod.name == "hung":
+                await asyncio.Event().wait()
+            return [_entry(f"from {pod.name}")]
+
+        started = time.monotonic()
+        out = await gather_pods(pods, read_one=read_one, per_pod_timeout=0.05)
+        elapsed = time.monotonic() - started
+        assert elapsed < 1.0
+        assert out.unreadable_pods == ("hung",)
+        assert out.pods_read == 2
+        assert {l.content for l in out.lines} == {"from web-1", "from web-2"}
+
+    async def test_redaction_runs_off_the_event_loop(self, monkeypatch):
+        """脱敏是同步 CPU 工作 —— 放到线程里，别把事件循环钉住。"""
+        import app.domain.services.aggregate_logs as mod
+
+        ticks = 0
+        stop = False
+
+        def slow_redact(lines):
+            time.sleep(0.15)
+            return list(lines), 0
+
+        async def ticker():
+            nonlocal ticks
+            while not stop:
+                ticks += 1
+                await asyncio.sleep(0.01)
+
+        monkeypatch.setattr(mod, "redact_lines", slow_redact)
+
+        async def read_one(pod):
+            return [_entry("hello")]
+
+        task = asyncio.create_task(ticker())
+        try:
+            out = await gather_pods([_pod("web-1")], read_one=read_one)
+        finally:
+            stop = True
+            await task
+        assert out.lines[0].content == "hello"
+        assert ticks >= 3
 
     async def test_the_axis_lines_are_sorted_by_time(self):
         pods = [_pod("web-1"), _pod("web-2")]

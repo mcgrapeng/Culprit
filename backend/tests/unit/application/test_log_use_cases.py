@@ -87,3 +87,32 @@ def test_the_since_filter_compares_instants_not_strings():
     assert apply_filter(entry, LogFilter(since="2026-10-20T09:59:59Z")) is True
     assert apply_filter(entry, LogFilter(since="2026-10-20T10:00:00Z")) is True
     assert apply_filter(entry, LogFilter(since="2026-10-20T10:00:01Z")) is False
+
+
+def _entry_sev(severity: str):
+    from app.application.dto import LogStreamParams
+
+    return LogStreamParams(
+        timestamp="2026-10-20T10:00:00.000Z", content="x", container="app",
+        severity=severity,
+    )
+
+
+def test_unknown_severity_does_not_pass_an_error_filter():
+    """UNKNOWN 曾排在 ordered() 最后，`rank >= error` 恒真 —— 混进 error 结果。"""
+    assert apply_filter(_entry_sev("unknown"), LogFilter(severities={"error"})) is False
+    assert apply_filter(_entry_sev("unknown"), LogFilter(severities={"trace"})) is False
+
+
+def test_severity_threshold_uses_semantic_order_not_string_order():
+    """`min(LogSeverity(...))` 是 str/Enum 字典序：min(warn, error) 成了 error。
+    语义上 {warn, error} 的阈值应是 warn：warn/error 都通过，info 不过。"""
+    assert apply_filter(_entry_sev("warn"), LogFilter(severities={"warn", "error"})) is True
+    assert apply_filter(_entry_sev("error"), LogFilter(severities={"warn", "error"})) is True
+    assert apply_filter(_entry_sev("info"), LogFilter(severities={"warn", "error"})) is False
+    assert apply_filter(_entry_sev("warn"), LogFilter(severities={"error"})) is False
+
+
+def test_asking_for_only_unknown_matches_only_unclassified_rows():
+    assert apply_filter(_entry_sev("unknown"), LogFilter(severities={"unknown"})) is True
+    assert apply_filter(_entry_sev("info"), LogFilter(severities={"unknown"})) is False

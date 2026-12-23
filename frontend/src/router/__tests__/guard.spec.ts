@@ -115,12 +115,17 @@ describe('router auth guard', () => {
     expect(statusMock).toHaveBeenCalledTimes(1)
   })
 
-  it('survives a status endpoint that is unreachable', async () => {
+  it('fails closed when the status endpoint is unreachable', async () => {
     statusMock.mockRejectedValue(new Error('network down'))
     const { router, useAuthStore } = await freshRouter()
 
     await expect(router.push('/login')).resolves.not.toThrow()
-    // Failed open, matching the server's own is_open_mode() default.
-    expect(useAuthStore().required).toBe(false)
+    // Fail closed: we cannot tell whether a login is required, so keep the
+    // gate armed and let LoginView show a retryable status error instead of
+    // walking into an app shell that would answer 401/409.
+    expect(useAuthStore().required).toBe(true)
+
+    await router.push('/pods')
+    expect(router.currentRoute.value.name).toBe('login')
   })
 })

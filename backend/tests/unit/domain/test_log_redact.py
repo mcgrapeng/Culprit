@@ -161,3 +161,34 @@ def test_session_id_is_always_masked_even_when_value_is_uuid():
     out = redact_text('{"sessionId":"11111111-2222-3333-4444-555555555555"}')
     assert out.count == 1
     assert "11111111-2222-3333-4444" not in out.text
+
+
+def test_context_redaction_covers_pem_oauth_cookie_and_quoted_secrets():
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----"  # gitleaks:allow
+    r = redact_text(pem)
+    assert "BEGIN RSA PRIVATE KEY" not in r.text  # gitleaks:allow
+    assert "MIIEpAIBAAKCAQEA" not in r.text  # gitleaks:allow
+    assert r.count >= 1
+
+    for raw, secret in [
+        ("access_token=abcdef123456", "abcdef123456"),  # gitleaks:allow
+        ("refreshToken: eyJabc.def.ghi123456789", "eyJabc"),  # gitleaks:allow
+        ("Cookie: session=abcdef123456; csrf=987654321", "abcdef123456"),  # gitleaks:allow
+        ("password='abc def ghi'", "abc def ghi"),  # gitleaks:allow
+        ('{"accessToken":"abcdef123456"}', "abcdef123456"),  # gitleaks:allow
+    ]:
+        out = redact_text(raw)
+        assert out.count == 1, raw
+        assert secret not in out.text, raw
+
+    bearer = redact_text("Authorization: Bearer abcdefgh!tail")  # gitleaks:allow
+    assert "abcdefgh" not in bearer.text
+    assert "tail" not in bearer.text
+
+
+def test_cookie_header_redaction_is_idempotent():
+    first = redact_text("Cookie: session=abcdef123456; csrf=xyz987654")  # gitleaks:allow
+    assert first.count == 1
+    second = redact_text(first.text)
+    assert second.count == 0
+    assert second.text == first.text

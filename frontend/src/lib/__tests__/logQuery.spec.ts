@@ -177,3 +177,60 @@ describe('compileText / hasInvalidRegex', () => {
     ])
   })
 })
+
+describe('parseLogQuery — 引号短语不再拆字段条件', () => {
+  it('"level:error" / "container:app" / "key=value" 都是字面文本条件', () => {
+    expect(parseLogQuery('"level:error"').terms).toEqual([
+      { exclude: false, field: 'text', value: 'level:error' },
+    ])
+    expect(parseLogQuery('"container:app"').terms).toEqual([
+      { exclude: false, field: 'text', value: 'container:app' },
+    ])
+    expect(parseLogQuery('"result=success"').terms).toEqual([
+      { exclude: false, field: 'text', value: 'result=success' },
+    ])
+    expect(parseLogQuery('-"pod:web-1"').terms).toEqual([
+      { exclude: true, field: 'text', value: 'pod:web-1' },
+    ])
+  })
+
+  it('不带引号的字段条件仍按原语法解析（container:"app" 仍剥 payload 引号）', () => {
+    expect(parseLogQuery('container:"app"').terms).toEqual([
+      { exclude: false, field: 'container', value: 'app' },
+    ])
+    expect(parseLogQuery('level:"error"').terms[0]).toMatchObject({
+      field: 'text', value: 'level:"error"',
+    })
+  })
+})
+
+describe('parseLogQuery — 范围声明 token 可还原', () => {
+  const uuid = '9f2c1a3b-4d5e-4f60-8a7b-0c1d2e3f4a5b'
+
+  it('level>= / level=unknown / container= / pod= / trace= 与 : 语法同义', () => {
+    expect(parseLogQuery('level>=warn').terms).toEqual([
+      { exclude: false, field: 'level', rank: 2, unknownOnly: false },
+    ])
+    expect(parseLogQuery('level=unknown').terms).toEqual([
+      { exclude: false, field: 'level', rank: 0, unknownOnly: true },
+    ])
+    expect(parseLogQuery('container=app').terms).toEqual([
+      { exclude: false, field: 'container', value: 'app' },
+    ])
+    expect(parseLogQuery('pod="web 1"').terms).toEqual([
+      { exclude: false, field: 'pod', value: 'web 1' },
+    ])
+    expect(parseLogQuery(`trace=${uuid}`).terms).toEqual([
+      { exclude: false, field: 'trace', value: uuid },
+    ])
+    expect(parseLogQuery('-level>=error').terms).toEqual([
+      { exclude: true, field: 'level', rank: 3, unknownOnly: false },
+    ])
+  })
+
+  it('普通 JSON 字段 key=value 仍是 json 条件', () => {
+    expect(parseLogQuery('result=success').terms).toEqual([
+      { exclude: false, field: 'json', key: 'result', value: 'success' },
+    ])
+  })
+})

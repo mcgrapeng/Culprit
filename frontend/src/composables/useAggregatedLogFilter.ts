@@ -279,6 +279,7 @@ export function useAggregatedLogFilter(
     selectedContainer,
     regexInvalid,
     traceFilterActive,
+    traceIdOf,
     counts,
     levelAllCount,
     severityChipCounts,

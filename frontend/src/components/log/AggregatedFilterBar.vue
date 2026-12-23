@@ -42,8 +42,26 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:since': [value: string | null]
   'update:until': [value: string | null]
+  nextHit: []
+  prevHit: []
 }>()
 const { t } = useI18n()
+
+/** 搜索框引用：`/` / `f` 聚焦，Esc 失焦；Enter / Shift+Enter 跳命中。 */
+const searchInput = ref<{ focus: () => void; blur: () => void } | null>(null)
+function focusSearch(): void {
+  searchInput.value?.focus()
+}
+function blurSearch(): void {
+  searchInput.value?.blur()
+}
+function onSearchKeydown(e: KeyboardEvent): void {
+  if (e.key !== 'Enter' || e.isComposing) return
+  e.preventDefault()
+  if (e.shiftKey) emit('prevHit')
+  else emit('nextHit')
+}
+defineExpose({ focusSearch, blurSearch })
 
 /** 当前窗口在按钮上的名字（同日志面板）。未知值原样显示，不编一个档位名。 */
 const timeRangeLabel = computed(() => {
@@ -180,10 +198,12 @@ const showUnknownChip = computed(() => {
           :stroke-width="1.75"
         />
         <Input
+          ref="searchInput"
           v-model="filter.search.value"
           :placeholder="t('aggregatedLogs.filterSearchPlaceholder')"
           :aria-label="t('aggregatedLogs.filterSearchLabel')"
           class="pl-8 pr-8 h-7 text-xs coarse:h-9"
+          @keydown="onSearchKeydown"
         />
         <button
           v-if="filter.search.value"

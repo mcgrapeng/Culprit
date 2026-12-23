@@ -90,3 +90,34 @@ def test_an_int64_overflow_id_is_a_422_not_a_500(client):
     # and surfaced as a 500.
     r = client.delete("/api/v1/ai/providers/18446744073709551617")
     assert r.status_code == 422
+
+
+def test_analyze_provider_id_overflow_is_a_422(client):
+    r = client.post("/api/v1/ai/analyze/default/web", json={
+        "provider_id": 2**63, "log_lines": ["boom"],
+    })
+    assert r.status_code == 422
+
+
+def test_analyze_oversized_question_and_log_line_are_422(client):
+    r = client.post("/api/v1/ai/analyze/default/web", json={
+        "provider_id": 1, "question": "x" * 4001, "log_lines": ["boom"],
+    })
+    assert r.status_code == 422
+    r = client.post("/api/v1/ai/analyze/default/web", json={
+        "provider_id": 1, "log_lines": ["x" * 8001],
+    })
+    assert r.status_code == 422
+
+
+def test_analyze_history_and_turn_bounds_are_422(client):
+    r = client.post("/api/v1/ai/analyze/default/web", json={
+        "provider_id": 1, "log_lines": ["boom"],
+        "history": [{"question": "q", "answer": "a"}] * 9,
+    })
+    assert r.status_code == 422
+    r = client.post("/api/v1/ai/analyze/default/web", json={
+        "provider_id": 1, "log_lines": ["boom"],
+        "history": [{"question": "q", "answer": "x" * 8001}],
+    })
+    assert r.status_code == 422

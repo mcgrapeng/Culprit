@@ -334,7 +334,8 @@ function clearFilters() {
     <ErrorState v-else-if="error && !items.length" :message="error" @retry="load" />
 
     <div v-else-if="items.length" class="rounded-md border border-border bg-card overflow-hidden">
-      <table class="w-full text-xs">
+      <div class="overflow-x-auto scroll-x-hint">
+      <table class="w-full min-w-[32rem] text-xs">
         <thead class="bg-muted/40 text-muted-foreground">
           <tr>
             <th class="w-8 px-3 py-2" aria-hidden="true"></th>
@@ -464,6 +465,7 @@ function clearFilters() {
           </tr>
         </tbody>
       </table>
+      </div>
     </div>
 
     <LoadingState v-else-if="loading && !list" :message="t('access.loading')" />

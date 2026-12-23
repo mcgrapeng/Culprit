@@ -15,12 +15,12 @@
  *
  * ## 什么算「顶层页面」
  *
- * 带 `meta.titleKey`、路径只有**一段**（`/pods`），不是登录页、不带参数。
+ * 带 `meta.titleKey`、不是登录页/兜底路由/带参数详情页，并且不是多段详情路径。
  *
- * 多段路径的是详情页，不是导航目的地：`/pods/:namespace/:name` 要靠一个
- * Pod 名才成立，`/logs/aggregate` 要靠 `kind` / `namespace` / `name` 三个
- * query 参数才成立 —— 它们从列表进去，不需要、也不应该有导航项。同样，
- * 登录页与兜底路由也不在内。
+ * 多段路径一般是详情页：`/pods/:namespace/:name` 要靠一个 Pod 名才成立。
+ * `/logs/aggregate` 是例外 —— 页内 `WorkloadTargetPicker` 让它不需要任何
+ * query 参数就能使用，因此它必须是导航目的地（侧栏 + ⌘K 都能到）。
+ * 登录页与兜底路由不在内。
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -37,12 +37,19 @@ function routes(): Array<{ path: string; line: string }> {
   }))
 }
 
-/** 顶层页面：单段路径 + 带 titleKey + 不是登录页/兜底/重定向。 */
+/**
+ * 顶层页面：带 titleKey + 不是登录页/兜底/重定向，并且不是详情页。
+ *
+ * 多段路径一般是详情页（`/pods/:namespace/:name` 要靠 Pod 名才成立），
+ * 但 `/logs/aggregate` 是例外：PR #58 的页内 WorkloadTargetPicker 让它
+ * 不需要任何 query 参数就能使用，因此它和单段页面一样必须是导航目的地。
+ */
+const MULTI_SEGMENT_DESTINATIONS: Record<string, true> = { '/logs/aggregate': true }
+
 function topLevelPages(): string[] {
   return routes()
     .filter(({ path, line }) => {
-      // 多段路径 = 详情页（见文件头）。
-      if (path.slice(1).includes('/')) return false
+      if (path.slice(1).includes('/') && !MULTI_SEGMENT_DESTINATIONS[path]) return false
       if (path.includes(':')) return false
       if (!line.includes('titleKey')) return false
       if (line.includes("'route.login'")) return false
@@ -72,6 +79,14 @@ describe('导航清单覆盖所有顶层页面', () => {
     const inSidebar = NAV_ENTRIES.filter(e => e.inSidebar).map(e => e.path)
     expect(inSidebar).not.toContain('/ai')
     expect(NAV_ENTRIES.map(e => e.path)).toContain('/ai')
+  })
+
+  it('聚合日志是第一核心卖点，必须可从侧栏与 ⌘K 直达', () => {
+    const entry = NAV_ENTRIES.find(e => e.path === '/logs/aggregate')
+    expect(entry, '/logs/aggregate 不在 NAV_ENTRIES —— 侧栏没有、⌘K 也搜不到').toBeTruthy()
+    expect(entry!.inSidebar).toBe(true)
+    expect(entry!.labelKey).toBe('nav.aggregatedLogs')
+    expect(entry!.keywords).toContain('聚合日志')
   })
 
   it('每个条目都有非空的 keywords（搜索索引不能是空数组）', () => {

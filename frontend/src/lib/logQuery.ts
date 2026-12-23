@@ -12,11 +12,16 @@
  *   trace:<uuid>    精确 trace
  *   key=value       JSON 字段的值精确匹配（字段名与值都不区分大小写）
  *   -word           排除（含 -level:… / -container:… / "短语"）
- *   "exact phrase"  短语（含空格）
+ *   "exact phrase"  短语（含空格；完整包裹引号后不再按字段条件解析）
  *   其余 / 未识别的 key:value 当普通子串（JSON 字段筛选用 `"key":` 短语）
  *
  * 字段条件的 payload 支持成对双引号：`container:"app"` / `pod:"web 1"` /
  * `trace:"<uuid>"` —— 剥掉外层引号后再归一（container/pod 小写、trace 过校验）。
+ *
+ * 范围声明（`logScope.ts`）里的 `level>=error` / `level=unknown` / `container=app` /
+ * `pod=web-1` / `trace=<uuid>` 也按同一份语义解析：读者把筛选范围里的字段 token
+ * 粘回搜索框不会静默变成 JSON 字段或 0 行。`search=` / `since=` / `until=` 是
+ * 声明层的事实记录，不是行过滤条件。
  *
  * **`key=value` 与 `key:value` 是两件事。** 前者是「这个字段的值等于它」
  * —— 结构化日志里真正要筛的东西（`result=success` / `status=200`）；后者
@@ -173,7 +178,28 @@ export function parseLogQuery(input: string): ParsedQuery {
     const wrapped = tok.length >= 2 && tok.startsWith('"') && tok.endsWith('"')
     const value = wrapped ? tok.slice(1, -1) : tok
     if (!value) continue
+    // 完整包裹的引号是字面短语 —— 不再继续拆成字段条件
+    // （`"level:error"` 搜的是这串文本，不是级别过滤）。
+    if (wrapped) {
+      terms.push({ exclude, field: 'text', value })
+      continue
+    }
     const lower = value.toLowerCase()
+    // 范围声明方言：`level>=warn`（查询语法里的 `level:warn` 同义）。
+    // 未识别载荷回落成普通子串（与 `level:bogus` 的旧行为一致）。
+    const gePrefix = lower.startsWith('level>=')
+      ? 'level>='
+      : lower.startsWith('severity>=') ? 'severity>=' : ''
+    if (gePrefix) {
+      const payload = lower.slice(gePrefix.length)
+      if (payload) {
+        const level = mapLevel(payload)
+        if (level) {
+          terms.push({ exclude, field: 'level', rank: level.rank, unknownOnly: level.unknownOnly })
+          continue
+        }
+      }
+    }
     const colon = lower.indexOf(':')
     const key = colon > 0 ? lower.slice(0, colon) : ''
     const payload = colon > 0 ? lower.slice(colon + 1) : ''
@@ -213,6 +239,33 @@ export function parseLogQuery(input: string): ParsedQuery {
     // 确认；认不出就回落成子串 —— 旧语义一个字都不变。
     const eq = value.indexOf('=')
     if (eq > 0) {
+      // 范围声明方言：`container=app` / `pod=web-1` / `trace=<uuid>` /
+      // `level=unknown` 与对应的 `:` 条件同义。普通 `key=value` 仍走 JSON 字段条件。
+      const scopeKey = value.slice(0, eq).toLowerCase()
+      const scopePayload = value.slice(eq + 1)
+      if (scopeKey === 'container' && scopePayload) {
+        const v = stripPayloadQuotes(scopePayload.toLowerCase())
+        if (v) {
+          terms.push({ exclude, field: 'container', value: v })
+          continue
+        }
+      } else if (scopeKey === 'pod' && scopePayload) {
+        const v = stripPayloadQuotes(scopePayload.toLowerCase())
+        if (v) {
+          terms.push({ exclude, field: 'pod', value: v })
+          continue
+        }
+      } else if (scopeKey === 'trace' && scopePayload) {
+        const v = stripPayloadQuotes(scopePayload.toLowerCase())
+        if (v && TRACE_PAYLOAD_RE.test(v)) {
+          terms.push({ exclude, field: 'trace', value: v })
+          continue
+        }
+      } else if ((scopeKey === 'level' || scopeKey === 'severity')
+        && scopePayload.toLowerCase() === 'unknown') {
+        terms.push({ exclude, field: 'level', rank: 0, unknownOnly: true })
+        continue
+      }
       const k = value.slice(0, eq)
       const v = value.slice(eq + 1)
       if (JSON_KEY_RE.test(k) && v) {

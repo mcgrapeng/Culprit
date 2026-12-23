@@ -8,6 +8,8 @@ export interface LogShortcutHandlers {
   blurSearch?: () => void
   /** 'e' — toggle "Errors only" (minSeverity 3 ↔ 0). */
   toggleErrorsOnly?: () => void
+  /** 'e' — jump to the next error (aggregated stage uses this instead of toggle). */
+  jumpErrorOnE?: () => void
   /** 'p' — toggle stream pause/resume. */
   togglePause?: () => void
   /** 'c' — emit clear. */
@@ -94,6 +96,12 @@ export function useLogKeyboardShortcuts(
     // 而组合期间焦点可能在任何地方（自定义编辑器、contenteditable）。先
     // 拦住才是对的 —— 而且它不依赖焦点，所以不会误伤。
     if (isComposingEvent(e)) return
+    // F3 / Shift+F3: browser-standard find-next / find-prev.
+    if (e.key === 'F3') {
+      e.preventDefault()
+      handlers.jumpHit?.(e.shiftKey ? -1 : 1)
+      return
+    }
     if (isTyping(e)) {
       // Escape inside the search box: blur so keyboard shortcuts work again.
       // 修前调的是 `focusSearch`（重新聚焦）—— 注释写「clear and blur」而实现
@@ -132,7 +140,8 @@ export function useLogKeyboardShortcuts(
         return
       case 'e':
         e.preventDefault()
-        handlers.toggleErrorsOnly?.()
+        if (handlers.jumpErrorOnE) handlers.jumpErrorOnE()
+        else handlers.toggleErrorsOnly?.()
         return
       case 'p':
         e.preventDefault()

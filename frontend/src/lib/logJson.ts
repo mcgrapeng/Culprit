@@ -38,6 +38,17 @@ export function parseJsonLine(content: string): JsonFields | null {
   }
 }
 
+/** 按行对象缓存解析结果（同一行对象只 JSON.parse 一次）。 */
+const fieldsCache = new WeakMap<object, JsonFields | null>()
+
+export function parseJsonLineForLine(line: { content: string }): JsonFields | null {
+  const hit = fieldsCache.get(line)
+  if (hit !== undefined) return hit
+  const parsed = parseJsonLine(line.content)
+  fieldsCache.set(line, parsed)
+  return parsed
+}
+
 /**
  * 字段值取成**字符串**，用于比较与展示。
  *
@@ -48,25 +59,30 @@ export function parseJsonLine(content: string): JsonFields | null {
 export function fieldValueToString(v: unknown): string {
   if (v === null || v === undefined) return ''
   if (typeof v === 'string') return v
-  if (typeof v === 'number' || typeof v === 'boolean') return String(v)
+  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v)
+  if (typeof v === 'function' || typeof v === 'symbol') return ''
   // 对象 / 数组：JSON 化回去，让读者看到真实的值而不是 `[object Object]`。
   try {
-    return JSON.stringify(v)
+    const s = JSON.stringify(v)
+    return s === undefined ? '' : s
   } catch {
     return String(v)
   }
 }
 
 /**
- * 取顶层字段的值。字段名不区分大小写 —— JSON 里的键大小写常常只是
+ * 取字段的值。字段名不区分大小写 —— JSON 里的键大小写常常只是
  * 风格差异（`event` / `Event`），而读者记不住。
+ *
+ * 用 `Object.hasOwn` 而不是 `in`：`constructor` / `toString` 这类原型属性
+ * 不是日志字段，撞上时不能让过滤抛 TypeError。
  *
  * 嵌套字段用点号：`a.b`。找不到返回 undefined（= 字段不存在）。
  */
 export function readJsonField(fields: JsonFields, key: string): unknown {
   const k = key.toLowerCase()
-  // 第一层：直接命中，或大小写变体命中。
-  if (k in fields) return fields[k]
+  // 第一层：直接命中，或大小写变体命中（只看自有属性）。
+  if (Object.hasOwn(fields, k)) return fields[k]
   for (const name of Object.keys(fields)) {
     if (name.toLowerCase() === k) return fields[name]
   }
@@ -109,6 +125,36 @@ export function collectJsonFieldNames(contents: readonly string[]): Set<string> 
   return names
 }
 
+/** 一行对一个 JSON 字段条件的三种结果。 */
+export type JsonFieldMatch = 'match' | 'miss' | 'unknown'
+
+/**
+ * 一行是否满足 `key=value` 的判定核心。
+ *
+ * `unknown` 表示这一行不是 JSON（字段未知，既不是命中也不是明确不命中）：
+ * 正条件保留 unknown（不藏证据），排除条件也保留 unknown（不因为「读不懂」
+ * 就把纯文本行藏掉）。
+ */
+export function jsonFieldMatchResult(
+  fields: JsonFields | null,
+  key: string,
+  value: string,
+): JsonFieldMatch {
+  if (!fields) return 'unknown'
+  const actual = readJsonField(fields, key)
+  if (actual === undefined) return 'miss'
+  const s = fieldValueToString(actual)
+  return s.toLowerCase() === value.toLowerCase() ? 'match' : 'miss'
+}
+
+export function jsonFieldMatchForLine(
+  line: { content: string },
+  key: string,
+  value: string,
+): JsonFieldMatch {
+  return jsonFieldMatchResult(parseJsonLineForLine(line), key, value)
+}
+
 /**
  * 一行是否满足 `key=value`。
  *
@@ -120,11 +166,7 @@ export function collectJsonFieldNames(contents: readonly string[]): Set<string> 
  * 面板里其它条件（`container:`、级别档位）的口径一致。
  */
 export function jsonFieldMatches(content: string, key: string, value: string): boolean {
-  const fields = parseJsonLine(content)
-  if (!fields) return true
-  const actual = readJsonField(fields, key)
-  if (actual === undefined) return false
-  return fieldValueToString(actual).toLowerCase() === value.toLowerCase()
+  return jsonFieldMatchResult(parseJsonLine(content), key, value) !== 'miss'
 }
 
 /**
@@ -227,14 +269,19 @@ export interface JsonSummary {
  * **只收短值字段**，且排除「读不出东西的长标识符」与惯例字段。剩下的字段
  * 全部收进 JSON 按钮 —— 数据一个不少，只是默认不印。
  *
+ * `fields` 可传入已解析结果，避免每次摘要再 `JSON.parse` 一遍。
+ *
  * 非 JSON 行没有摘要（null）。
  */
-export function buildJsonSummary(content: string): JsonSummary | null {
-  const fields = parseJsonLine(content)
-  if (!fields) return null
+export function buildJsonSummary(
+  content: string,
+  fields?: JsonFields | null,
+): JsonSummary | null {
+  const parsed = fields === undefined ? parseJsonLine(content) : fields
+  if (!parsed) return null
   const out: SummaryField[] = []
   let hidden = 0
-  for (const [k, v] of Object.entries(fields)) {
+  for (const [k, v] of Object.entries(parsed)) {
     if (SUMMARY_SKIP_KEYS.has(k.toLowerCase())) {
       hidden++
       continue
@@ -257,4 +304,3 @@ export function buildJsonSummary(content: string): JsonSummary | null {
   }
   return { fields: out, hidden }
 }
-

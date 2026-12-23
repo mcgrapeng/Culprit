@@ -9,8 +9,9 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import LoginView from '@/views/LoginView.vue'
-import { authApi } from '@/api/endpoints'
+import { authApi, clustersApi, namespacesApi } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
+import { useClusterStore } from '@/stores/cluster'
 import { getI18n } from '@/i18n'
 
 vi.mock('@/api/endpoints', () => ({
@@ -21,6 +22,8 @@ vi.mock('@/api/endpoints', () => ({
     kubeClusters: vi.fn(),
     logout: vi.fn().mockResolvedValue({ ok: true }),
   },
+  clustersApi: { list: vi.fn().mockResolvedValue([]) },
+  namespacesApi: { list: vi.fn().mockResolvedValue([]) },
 }))
 
 // `next` is read off the route, so the two redirect tests need to vary it.
@@ -87,6 +90,7 @@ describe('LoginView', () => {
     // happy-dom. Pin it so the assertions below describe one known locale.
     getI18n().global.locale.value = 'zh-CN'
     routerReplace.mockClear()
+    localStorage.clear()
     delete routeQuery.next
     vi.clearAllMocks()
     vi.mocked(authApi.logout).mockResolvedValue({ ok: true })
@@ -216,7 +220,9 @@ describe('LoginView', () => {
     expect(auth.required).toBe(true)                     // guard still armed
   })
 
-  it('proceeds normally when there are genuinely zero clusters', async () => {
+  it('shows an explicit empty state when there are genuinely zero clusters', async () => {
+    // No session kubeconfig exists, so entering the app would make every
+    // page answer 409. Stay on /login with a clear message + re-login.
     vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
     vi.mocked(authApi.login).mockResolvedValue({
       ok: true, kube_clusters: [], message: 'ok', clusters_error: null,
@@ -230,7 +236,58 @@ describe('LoginView', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
-    expect(routerReplace).toHaveBeenCalledWith('/dashboard')
+    expect(routerReplace).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-testid="login-no-clusters"]').exists()).toBe(true)
+    expect(auth.required).toBe(true)
+  })
+
+  it('shows a retryable error when /auth/status cannot be read', async () => {
+    vi.mocked(authApi.status).mockResolvedValueOnce(teleportStatus as any)
+    const auth = useAuthStore()
+    // Deliberately leave status null (as after a failed refreshStatus).
+    const wrapper = await mountLogin(pinia)
+    expect(wrapper.find('[data-testid="login-status-unavailable"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Authorization')
+
+    await wrapper.find('[data-testid="login-status-unavailable"] button').trigger('click')
+    await flushPromises()
+    expect(auth.status?.provider?.id).toBe('teleport')
+    expect(wrapper.find('#login-user').exists()).toBe(true)
+  })
+
+  it('preselects the saved cluster after login and restores its namespace', async () => {
+    localStorage.setItem('culprit.selection.v3', JSON.stringify({
+      alice: { cluster: 'prod-east', namespace: 'payments' },
+    }))
+    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: ['prod-east', 'staging-eu'],
+      message: 'ok', clusters_error: null, username: 'alice',
+    } as any)
+    vi.mocked(clustersApi.list).mockResolvedValue([
+      { name: 'prod-east', cluster: '', user: '', namespace: '', is_current: true },
+      { name: 'staging-eu', cluster: '', user: '', namespace: '', is_current: false },
+    ] as never)
+    vi.mocked(authApi.chooseCluster).mockResolvedValue({
+      ok: true, cluster: 'prod-east', context: 'prod-east',
+    } as any)
+    const auth = useAuthStore()
+    await auth.refreshStatus()
+    const wrapper = await mountLogin(pinia)
+
+    await wrapper.find('#login-user').setValue('alice')
+    await wrapper.find('#login-password').setValue('secret')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    // Picker is visible and the saved cluster is already selected.
+    expect(wrapper.find('#login-cluster').exists()).toBe(true)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(authApi.chooseCluster).toHaveBeenCalledWith('prod-east')
+    const clusters = useClusterStore()
+    expect(clusters.activeCluster).toBe('prod-east')
+    expect(clusters.activeNamespace).toBe('payments')
   })
 
   it('retry recovers and shows the cluster picker', async () => {
@@ -285,7 +342,15 @@ describe('LoginView', () => {
 
   it('ignores a protocol-relative next parameter', async () => {
     vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
-    vi.mocked(authApi.login).mockResolvedValue({ ok: true, kube_clusters: [], message: "ok", clusters_error: null })
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: ['ctx-a'], message: "ok", clusters_error: null,
+    })
+    vi.mocked(clustersApi.list).mockResolvedValueOnce([
+      { name: 'ctx-a', cluster: '', user: '', namespace: '', is_current: true },
+    ] as never)
+    vi.mocked(authApi.chooseCluster).mockResolvedValueOnce({
+      ok: true, cluster: 'ctx-a', context: 'ctx-a',
+    })
     routeQuery.next = '//evil.com'
 
     const auth = useAuthStore()
@@ -302,7 +367,15 @@ describe('LoginView', () => {
 
   it('honours a same-origin next path', async () => {
     vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
-    vi.mocked(authApi.login).mockResolvedValue({ ok: true, kube_clusters: [], message: "ok", clusters_error: null })
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: ['ctx-a'], message: "ok", clusters_error: null,
+    })
+    vi.mocked(clustersApi.list).mockResolvedValueOnce([
+      { name: 'ctx-a', cluster: '', user: '', namespace: '', is_current: true },
+    ] as never)
+    vi.mocked(authApi.chooseCluster).mockResolvedValueOnce({
+      ok: true, cluster: 'ctx-a', context: 'ctx-a',
+    })
     routeQuery.next = '/pods'
 
     const auth = useAuthStore()
