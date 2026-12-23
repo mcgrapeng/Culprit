@@ -2,11 +2,16 @@
 /**
  * 外壳 / 登录页的装饰环境层。
  *
- * 只剩**一束低饱和冷色光晕**（`login` 与 `shell` 各一个位置），不再有
- * info/success/warning 三色光斑和彩带 —— 状态色只表达状态，不当地板装饰
- * （DESIGN.md Signal Rule）。外壳里的两条 `glass-ribbon` 是顶栏下方内边距
- * 里的 1px 冷灰细线，避开标题/按钮带；登录页不再渲染彩带，只留互动网格
- * 作为品牌动态。整层 pointer-events-none，永不拦截输入。
+ * 一束低饱和冷色光晕（`login` 与 `shell` 各一个位置）加两条 `glass-ribbon`：
+ *
+ * - **登录页**：两条细长的动线，横向是标志的品牌渐变（朱红 → 品红 → 紫 →
+ *   蓝），纵向靠 mask 收成一条中线加柔光，26s / 34s 缓慢漂移。用品牌色而
+ *   不是状态色 —— 状态色只表达状态，不当地板装饰（DESIGN.md Signal Rule）。
+ *   它们只是背景：卡片 82% 的底，字不会坐在花底上。
+ * - **外壳**：同样是两条 `glass-ribbon`，降成顶栏下方内边距带里的 1px 冷灰
+ *   细线、静态不漂移，避开标题/按钮带。
+ *
+ * 整层 pointer-events-none，永不拦截输入；reduced-motion 下动画关掉，线还在。
  */
 withDefaults(defineProps<{ variant?: 'login' | 'shell' }>(), { variant: 'login' })
 </script>
@@ -18,9 +23,7 @@ withDefaults(defineProps<{ variant?: 'login' | 'shell' }>(), { variant: 'login' 
     aria-hidden="true"
   >
     <span class="glass-ambient__glow" />
-    <template v-if="variant === 'shell'">
-      <span class="glass-ribbon glass-ribbon--one" />
-      <span class="glass-ribbon glass-ribbon--two" />
-    </template>
+    <span class="glass-ribbon glass-ribbon--one" />
+    <span class="glass-ribbon glass-ribbon--two" />
   </div>
 </template>

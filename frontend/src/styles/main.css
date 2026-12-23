@@ -1184,15 +1184,18 @@
 
 /* ── Liquid Glass surfaces ─────────────────────────────────────────────── */
 /*
- * 外壳 / 登录页的环境层：一束低饱和冷色光晕，不是彩虹落地页。
+ * 外壳 / 登录页的环境层：一束低饱和冷色光晕加两条 `glass-ribbon`。
  *
- * 旧版是 3 个 40–46% 视口光斑 + 2 条 74%/62% 宽彩带，渐变直接引用
- * --info / --success / --warning / --error 状态色（违反 Signal Rule：状态色
- * 只在表达状态时出现），而且彩带穿过 h1 与按钮带（390 宽实测与 h1 垂直
- * 重叠 11px）。现在只留一个冷色 radial glow（不引用状态 token），外壳里的
- * 两条 `glass-ribbon` 降成顶栏下方内边距带里的 1px 冷灰细线、静态不漂移，
- * 避开标题/按钮带；登录页不再渲染彩带，只留 InteractiveGridPattern 作为
- * 品牌动态。整层 pointer-events-none。
+ * 旧版登录页是 3 个 40–46% 视口光斑 + 2 条 74%/62% 宽、52px/36px 厚的彩带，
+ * 渐变直接引用 --info / --success / --warning / --error 状态色（违反 Signal
+ * Rule：状态色只在表达状态时出现），而且彩带穿过 h1 与按钮带（390 宽实测与
+ * h1 垂直重叠 11px）。
+ *
+ * 现在没有光斑，只剩一个冷色 radial glow（不引用状态 token）；登录页的两条
+ * `glass-ribbon` 回来，但换成**品牌渐变**（朱红 → 品红 → 紫 → 蓝，与标志同
+ * 一套颜料）并且收成细线（横向渐变、纵向 mask 收窄到 2px 中线加柔光）——
+ * 读作缓慢扫过的光，不是一根彩条；外壳里的两条降成顶栏下方内边距带里的 1px
+ * 冷灰细线、静态不漂移，避开标题/按钮带。整层 pointer-events-none。
  */
 .glass-ambient {
   --glass-accent-violet: 262 88% 68%;
@@ -1250,11 +1253,60 @@
   top: calc(var(--app-header-h) + 14px);
   opacity: 0.28;
 }
-:root:not(.dark) .glass-ambient__glow {
-  opacity: 0.14;
+/*
+ * 登录页的两条动线。
+ *
+ * 品牌渐变与 LogoMark 同源（朱红 #E5482C → 品红 #E0407F → 紫 #9B4DFF → 蓝
+ * #3A78FF），没有绿、没有琥珀 —— 不花状态色（Signal Rule）。两端透明淡出，
+ * 所以没有旧彩带那种圆头胶囊的轮廓；纵向用 mask 从 22px 收到 2px 中线，
+ * 上下留一点柔光，读起来是一道光而不是一块色带。mask 是静态的，动的只有
+ * transform。
+ *
+ * 两条线速度不同（26s / 34s，错开 9s）、角度也不同（-7deg / -5deg），
+ * 所以它们的相位永远不会锁在一起。卡片是 82% 的底，线在卡片背后，字面
+ * 不受影响。
+ */
+.glass-ambient--login .glass-ribbon {
+  height: 22px;
+  border-radius: 0;
+  opacity: 0.6;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    #e5482c 16%,
+    #e0407f 40%,
+    #9b4dff 62%,
+    #3a78ff 82%,
+    transparent 100%
+  );
+  /* mask 只读 alpha：用不透明的 --foreground 而不是 #000（designBans 禁纯黑纯白）。 */
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, hsl(var(--foreground)) 42%, hsl(var(--foreground)) 58%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, hsl(var(--foreground)) 42%, hsl(var(--foreground)) 58%, transparent 100%);
+  animation: glass-ribbon-drift 26s var(--ease) infinite alternate;
+}
+.glass-ambient--login .glass-ribbon--one {
+  --ribbon-angle: -7deg;
+  width: 78%;
+  left: -6%;
+  top: 30%;
+}
+.glass-ambient--login .glass-ribbon--two {
+  --ribbon-angle: -5deg;
+  width: 64%;
+  left: 16%;
+  top: 62%;
+  opacity: 0.45;
+  animation-duration: 34s;
+  animation-delay: -9s;
 }
 :root:not(.dark) .glass-ribbon {
   opacity: 0.35;
+}
+:root:not(.dark) .glass-ambient--login .glass-ribbon {
+  opacity: 0.6;
+}
+:root:not(.dark) .glass-ambient--login .glass-ribbon--two {
+  opacity: 0.42;
 }
 @keyframes glass-ambient-drift {
   from {
@@ -1263,6 +1315,21 @@
   to {
     transform: translate3d(8%, 6%, 0) scale(1.08);
   }
+}
+/*
+ * 双向往返：慢慢移到一端再回来。位移是百分比（相对自身宽度），所以窄屏上
+ * 扫过的绝对距离也跟着缩，不会顶出视口。
+ */
+@keyframes glass-ribbon-drift {
+  from {
+    transform: translate3d(-6%, 0, 0) rotate(var(--ribbon-angle, -7deg));
+  }
+  to {
+    transform: translate3d(6%, 0, 0) rotate(var(--ribbon-angle, -7deg));
+  }
+}
+:root:not(.dark) .glass-ambient__glow {
+  opacity: 0.14;
 }
 /*
  * 登录卡：同样的玻璃，但底更实、更暗。

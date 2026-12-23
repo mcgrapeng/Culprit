@@ -224,7 +224,9 @@ test.describe('登出之后再登录，集群信息还在', () => {
     // First identity signs in.
     await page.goto('/login')
     await page.getByLabel('用户名').fill('alice')
-    await page.getByLabel('访问令牌').fill('token-value')
+    // 字段的 label 走前端 i18n（`login.field.token` → 'Token'），不是 mock 里
+    // 那个后端 label —— 所以按输入框 id 找，不按可见文字找。
+    await page.locator('#login-token').fill('token-value')
     await page.getByRole('button', { name: '登录' }).first().click()
     await page.waitForURL(/\/(pods|dashboard)$/, { timeout: 10_000 })
 
@@ -254,7 +256,7 @@ test.describe('登出之后再登录，集群信息还在', () => {
 
     who = 'bob'
     await page.getByLabel('用户名').fill('bob')
-    await page.getByLabel('访问令牌').fill('token-value')
+    await page.locator('#login-token').fill('token-value')
     await page.getByRole('button', { name: '登录' }).first().click()
     await page.waitForURL(/\/(pods|dashboard)$/, { timeout: 10_000 })
     // No reload here either: a page reload would remount the shell and load

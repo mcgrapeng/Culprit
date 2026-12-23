@@ -350,9 +350,14 @@ async function onRetryClusters() {
     <InteractiveGridPattern class="z-0" :squares="[24, 16]" />
 
     <div class="login-card-in relative z-10 w-full max-w-[440px] min-h-0 flex flex-col max-h-[calc(100dvh-6rem)]">
+      <!--
+        环境层（光晕 + 两条品牌彩带）不进玻璃的取景：`except` 把它从背板图里
+        拿掉。彩带被折射/磨砂之后会把整张卡面提亮成一团雾，字就坐在雾上 ——
+        旧版彩带被撤掉就是因为这个。彩带照旧从卡片两侧露出来，卡面保持干净。
+      -->
       <component
         :is="glassLive ? GlassCard : 'div'"
-        v-bind="glassLive ? { live: true, blur: 14, tint: 0.82, optics: loginGlassOptics } : {}"
+        v-bind="glassLive ? { live: true, blur: 14, tint: 0.82, optics: loginGlassOptics, except: '.glass-ambient' } : {}"
         class="login-glass-card w-full rounded-card min-h-0 flex flex-col"
       >
         <CardContent class="p-6 sm:p-7 flex flex-col min-h-0 flex-1 overflow-hidden">
