@@ -65,7 +65,7 @@ describe('LoginGuide', () => {
     const w = mountGuide({ providerId: null, authRequired: false })
     const text = w.text()
     // 第一段回答「我该登录吗」——
-    expect(text).toContain('不需要登录')
+    expect(text).toContain('不用登录')
     // 第二段回答「那我怎么才能登录」——
     expect(text).toContain('AUTH_PROVIDER')
   })
@@ -98,7 +98,7 @@ describe('LoginGuide', () => {
   it('要登录但没有插件：读者要找的是管理员，不是表单', () => {
     const w = mountGuide({ providerId: null, authRequired: true })
     const text = w.text()
-    expect(text).toContain('没有可用的登录插件')
+    expect(text).toContain('没装好登录插件')
     expect(text).toContain('AUTH_PROVIDER')
   })
 
@@ -165,17 +165,12 @@ describe('LoginGuide', () => {
     await flushPromises()
     // 弹窗 teleport 到 body，所以要查 document。
     const text = document.body.textContent ?? ''
-    // 六种方式都在。
-    for (const marker of [
-      'AUTH_PROVIDER=credentials',
-      'AUTH_PROVIDER=teleport',
-      'AUTH_PROVIDER=jumpserver',
-    ]) {
+    // 三种方式都在，但不再给要登录的人看 AUTH_PROVIDER=xxx 这种服务端配置。
+    for (const marker of ['k8s 原生认证', 'Teleport', 'JumpServer']) {
       expect(text, `展开后少了「${marker}」这一段`).toContain(marker)
     }
-    // 每种方式说的是「部署 / 集群 / 登录」三段 —— 那是部署者的视角。
-    expect(text).toContain('部署：')
-    expect(text).toContain('登录：')
+    expect(text).not.toContain('部署：')
+    expect(text).not.toContain('\n登录：')
     document.body.innerHTML = ''
   })
 
@@ -254,6 +249,6 @@ describe('登录页真的有这个引导', () => {
     expect(guide.exists(), 'bearer-only 没有引导 —— 读者不知道该找谁').toBe(true)
     expect(guide.props('authRequired')).toBe(true)
     // 这一档的处境是「要登录但没有插件」。
-    expect(guide.text()).toContain('没有可用的登录插件')
+    expect(guide.text()).toContain('没装好登录插件')
   })
 })

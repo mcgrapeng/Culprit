@@ -276,7 +276,7 @@ describe('登录页「不能登录」时的那段说明', () => {
     expect(text).toContain('不提供浏览器登录')
 
     // 第二段：怎么改（管理员）。
-    expect(text).toContain('AUTH_PROVIDER=token')
+    expect(text).toContain('AUTH_PROVIDER')
 
     // 第三段：怎么调（脚本 / CLI）—— 与前面分开，不再挤在同一句里。
     expect(text).toContain('Authorization: Bearer')
@@ -300,7 +300,7 @@ describe('登录页「不能登录」时的那段说明', () => {
     const wrapper = await mountBearerOnly()
     const text = wrapper.text()
     expect(text).toContain('no browser sign-in')
-    expect(text).toContain('AUTH_PROVIDER=token')
+    expect(text).toContain('AUTH_PROVIDER')
     expect(text).toContain('Authorization: Bearer')
   })
 })
