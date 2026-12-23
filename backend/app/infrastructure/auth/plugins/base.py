@@ -16,6 +16,9 @@ class FormField:
     #: One line under the label, for fields whose shape is not obvious from
     #: the label alone ("三选一" forms). Empty means the frontend shows none.
     hint: str = ""
+    #: 主输入框之外的高级/备用字段：前端默认收起，放进「高级设置」或按 MFA
+    #: 错误码按需展开，而不是一上来把全部可选项摊给读者。
+    advanced: bool = False
 
 
 @dataclass(frozen=True)
@@ -37,9 +40,28 @@ class Kubeconfig:
     context: str
 
 
+@dataclass(frozen=True)
+class Check:
+    """One precondition check a login page shows before the form.
+
+    `ok=False` means the reader cannot log in yet and `fix` says what to do.
+    `detail` is a short honest state (no hostnames / paths); `fix` is the
+    action sentence.
+    """
+
+    key: str
+    ok: bool
+    label: str
+    detail: str = ""
+    fix: str = ""
+
+
 class AuthPlugin(Protocol):
     id: str
     label: str
+    #: 登录表单是否需要「用户名」这一项。集群凭据（kubeconfig / Token）本身
+    #: 就是身份，不需要用户再声明一个名字；设为 False 的插件前端不画用户名框。
+    uses_username: bool = True
 
     def form_fields(self) -> list[FormField]: ...
 

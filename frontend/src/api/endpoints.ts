@@ -20,10 +20,14 @@ export interface ProviderField {
   /** One line under the label. The backend sends its own wording; the login
    * page prefers `login.fieldHint.<name>` and falls back to this. */
   hint?: string
+  /** 高级/备用字段：默认收起，不直接摆在主表单上。 */
+  advanced?: boolean
 }
 export interface ProviderInfo {
   id: string
   label: string
+  /** 这种登录方式是否问「用户名」（kubeconfig 凭据本身即身份，为 false）。 */
+  uses_username?: boolean
   fields: ProviderField[]
 }
 export interface AuthSessionInfo {
@@ -37,6 +41,18 @@ export interface AuthStatus {
   auth_required: boolean
   client_session: boolean
   session: AuthSessionInfo | null
+}
+export interface PreflightCheck {
+  key: string
+  ok: boolean
+  label: string
+  detail: string
+  fix: string
+}
+export interface PreflightResult {
+  provider: string
+  ready: boolean
+  checks: PreflightCheck[]
 }
 export interface LoginResult {
   ok: boolean
@@ -59,6 +75,8 @@ export interface ChooseClusterResult {
 
 export const authApi = {
   status: () => http.get<AuthStatus>('/auth/status').then((r) => r.data),
+  preflight: (provider: string) =>
+    http.get<PreflightResult>('/auth/preflight', { params: { provider } }).then((r) => r.data),
   // Login can take a while when the cluster enforces MFA — `tsh` fails fast at
   // 20s when no OTP is supplied and gets a 60s budget when one is, and after
   // that the route still enumerates the user's clusters (`tsh kube ls`, 15s).
