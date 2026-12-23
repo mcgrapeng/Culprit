@@ -120,3 +120,19 @@ describe('buildLogScope — 组合查询的范围声明', () => {
       .toBe(`trace=${uuid} since=1h`)
   })
 })
+
+describe('范围声明 token × parseLogQuery round-trip', () => {
+  it('字段 token（level>= / container= / pod= / trace=）粘回搜索框按同语义解析', () => {
+    const uuid = '9f2c1a3b-4d5e-4f60-8a7b-0c1d2e3f4a5b'
+    const scope = buildLogScope({
+      ...clean, minSeverity: 3, container: 'app', search: `pod:web-1 trace:${uuid}`,
+    })
+    expect(scope).toBe(`level>=error container=app pod=web-1 trace=${uuid}`)
+    expect(parseLogQuery(scope).terms).toEqual([
+      { exclude: false, field: 'level', rank: 3, unknownOnly: false },
+      { exclude: false, field: 'container', value: 'app' },
+      { exclude: false, field: 'pod', value: 'web-1' },
+      { exclude: false, field: 'trace', value: uuid },
+    ])
+  })
+})

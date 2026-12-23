@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Any
 
 import httpx
 
@@ -149,14 +148,8 @@ class VictoriaLogsAdapter(HistoricalLogPort):
                 f"VictoriaLogs 拒绝了查询（{resp.status_code}）：{resp.text[:200]}"
             )
 
-        try:
-            payload = resp.json()
-        except (json.JSONDecodeError, ValueError) as exc:
-            raise HistoryBackendUnavailable(
-                "VictoriaLogs 的响应不是 JSON"
-            ) from exc
-
-        return self._to_entries(payload)
+        records = _parse_records(resp.text)
+        return self._to_entries(records)
 
     # ── time window ───────────────────────────────────────────────────
 
@@ -213,70 +206,66 @@ class VictoriaLogsAdapter(HistoricalLogPort):
         """把 `HistoryQuery` 翻成 LogsQL。
 
         LogsQL 的字段名带点（`kubernetes.pod.name`），而查询语法里这些
-        名字要**加引号**当字段名用。不加引号的话 `kubernetes.pod.name:web`
-        会被当成嵌套路径，匹配不到东西 —— 表现为「永远查不到」，而不是
-        报错，最难查的那种。
+        名字要**加引号**当字段名用；精确等值过滤的语法是 `field:="value"`
+        （不是 `field="value"` —— 那会被解析成别的东西或语法错误）。
         """
         parts: list[str] = []
         if query.namespace:
-            parts.append(f'"{self._namespace_field}"={_quote(query.namespace)}')
+            parts.append(_exact_filter(self._namespace_field, query.namespace))
         if query.pod:
-            parts.append(f'"{self._pod_field}"={_quote(query.pod)}')
+            parts.append(_exact_filter(self._pod_field, query.pod))
         if query.container:
-            parts.append(f'"{self._container_field}"={_quote(query.container)}')
+            parts.append(_exact_filter(self._container_field, query.container))
         if query.keyword:
             # 关键词是**子串**匹配：LogsQL 的裸词是「整词匹配」，而读者
             # 搜的是 trace id 片段、错误码片段 —— 整词匹配会漏掉。
-            parts.append(f'*{_quote(query.keyword)}*')
+            parts.append(f"*{_quote(query.keyword)}*")
         # 没有条件时 `*` 匹配全部 —— 但那样会把整个命名空间的历史拉回来，
         # 所以 limit 必须真的兜住（上面已经夹过）。
         return " ".join(parts) if parts else "*"
 
     # ── response parsing ──────────────────────────────────────────────
 
-    def _to_entries(self, payload: Any) -> list[LogEntry]:
-        """把 VictoriaLogs 的响应翻成 `LogEntry`。
+    def _to_entries(self, records: list[dict]) -> list[LogEntry]:
+        """把解析后的 VictoriaLogs 记录翻成 `LogEntry`。
 
-        响应形状：`{"hits": [{"_msg": "...", "_time": "...", "fields": {...}}]}`。
-        字段名按 VictoriaLogs 的约定：`_time` 是时间，`_msg` 是正文，其余
-        在 `fields` 里。
+        真实响应是 NDJSON，一行一个扁平对象：`_time` 是时间，`_msg` 是正文，
+        其余字段（如 `kubernetes.container.name`）在顶层。也兼容旧的
+        `fields` 嵌套形状（历史 mock / 旧适配器），但顶层优先。
 
         容器名从**可配的**字段名读 —— 与查询那边用同一个字段名，否则
         会出现「筛得出但显示不出容器名」（查询按一个字段名筛，解析按另一个
         名字找）。
         """
         container_field = self._container_field
-        if not isinstance(payload, dict):
-            raise HistoryBackendUnavailable("VictoriaLogs 的响应不是对象")
-        hits = payload.get("hits")
-        if hits is None:
-            # 没有 hits 字段 = 不是我们认识的响应形状。
-            raise HistoryBackendUnavailable("VictoriaLogs 的响应里没有 hits")
-        if not isinstance(hits, list):
-            raise HistoryBackendUnavailable("VictoriaLogs 的 hits 不是数组")
-
         entries: list[LogEntry] = []
-        for hit in hits:
-            if not isinstance(hit, dict):
+        for record in records:
+            if not isinstance(record, dict):
                 continue
-            fields = hit.get("fields")
+            fields = record.get("fields")
             if not isinstance(fields, dict):
-                fields = {}
-            # 正文可能在顶层（_msg），也可能在 fields 里（被改名过）。
-            message = hit.get("_msg")
+                fields = None
+            # 不认识的形状不能当成「零条」：真正的日志记录至少有这几样之一。
+            if not ({"_time", "_msg", "message", "fields"} & record.keys()):
+                raise HistoryBackendUnavailable(
+                    "VictoriaLogs 的响应不是已知的日志记录"
+                )
+            message = record.get("_msg")
+            if message is None and fields is not None:
+                message = fields.get("_msg") or fields.get("message")
             if message is None:
-                message = fields.get("_msg") or fields.get("message") or ""
-            container = (
-                hit.get(container_field)
-                or fields.get(container_field)
-                or ""
-            )
-            timestamp = hit.get("_time") or fields.get("_time") or ""
+                message = record.get("message")
+            container = record.get(container_field)
+            if not container and fields is not None:
+                container = fields.get(container_field)
+            timestamp = record.get("_time")
+            if timestamp is None and fields is not None:
+                timestamp = fields.get("_time")
             entries.append(
                 LogEntry(
-                    timestamp=_normalize_time(timestamp),
-                    content=str(message),
-                    container=str(container),
+                    timestamp=_normalize_time(str(timestamp or "")),
+                    content=str(message or ""),
+                    container=str(container or ""),
                 )
             )
         # 后端可能已经排序，但**不假设**它 —— 前端依赖正序。
@@ -306,9 +295,64 @@ class VictoriaLogsAdapter(HistoricalLogPort):
 
 
 def _quote(value: str) -> str:
-    """LogsQL 字符串字面量。"""
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    """LogsQL 字符串字面量（Go 风格双引号字符串）。
+
+    反斜杠、双引号和换行必须转义：原始换行不是合法的字符串字面量，
+    带引号的值不转义会把查询拼坏。
+    """
+    return json.dumps(str(value), ensure_ascii=False)
+
+
+def _exact_filter(field: str, value: str) -> str:
+    """LogsQL 字段精确等值过滤：`"field":="value"`。"""
+    return f"{_quote(field)}:={_quote(value)}"
+
+
+def _parse_records(text: str) -> list[dict]:
+    """解析 `/select/logsql/query` 的响应。
+
+    官方返回的是 JSON Lines（NDJSON）：每行一个扁平记录。空响应体 = 查到了
+    但确实没有（空列表）。也兼容旧的 `{"hits": [...]}` 整文档形状 —— 但
+    任何一行不是 JSON 对象都是「读不到」，不能静默吞掉。
+    """
+    stripped = text.strip()
+    if not stripped:
+        return []
+    try:
+        whole = json.loads(stripped)
+    except ValueError:
+        whole = None
+    else:
+        if isinstance(whole, dict) and "hits" in whole:
+            hits = whole["hits"]
+            if not isinstance(hits, list):
+                raise HistoryBackendUnavailable("VictoriaLogs 的 hits 不是数组")
+            return hits
+        if isinstance(whole, dict):
+            return [whole]
+        if isinstance(whole, list):
+            if all(isinstance(item, dict) for item in whole):
+                return whole
+            raise HistoryBackendUnavailable("VictoriaLogs 的响应不是对象数组")
+        raise HistoryBackendUnavailable("VictoriaLogs 的响应不是 JSON 对象")
+
+    records: list[dict] = []
+    for lineno, line in enumerate(stripped.splitlines(), start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError as exc:
+            raise HistoryBackendUnavailable(
+                f"VictoriaLogs 的响应不是 JSON/NDJSON（第 {lineno} 行）"
+            ) from exc
+        if not isinstance(record, dict):
+            raise HistoryBackendUnavailable(
+                f"VictoriaLogs 的响应第 {lineno} 行不是对象"
+            )
+        records.append(record)
+    return records
 
 
 def _parse_timestamp(raw: str | None) -> datetime | None:

@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
   STAGE_ROW_HEIGHT,
+  compileStageHighlight,
   decorateStageLines,
+  splitHighlightParts,
+  textMatchesHighlight,
   orderStageSelection,
   rangeSelectStage,
   toggleStageLine,
 } from '../aggregatedStage'
+import { buildTraceIdMap } from '../logTrace'
 import type { AggregatedLineOut } from '@/api/types'
 
 const T = '2026-01-01T00:00:01Z'
@@ -77,5 +81,41 @@ describe('aggregatedStage — 多选逻辑', () => {
     // 被筛掉但选中的行不丢，排在末尾
     const subset = [rows[0]]
     expect(orderStageSelection(subset, new Set([rows[2], rows[0]])).map((l) => l.content)).toEqual(['a', 'c'])
+  })
+})
+
+describe('aggregatedStage — 缓存与搜索高亮', () => {
+  it('同一行对象再次装饰复用 ANSI 片段与摘要（WeakMap 缓存，不重新解析）', () => {
+    const l = line({ content: JSON.stringify({ message: 'timeout boom', result: 'success', status: 500 }) })
+    const a = decorateStageLines([l])[0]!
+    const b = decorateStageLines([l])[0]!
+    expect(b.segments).toBe(a.segments)
+    expect(b.summary).toBe(a.summary)
+    expect(b.primary).toBe('timeout boom')
+  })
+
+  it('注入整轴 traceIdOf 后，子集装饰沿用整轴 id（不在子集频次上重算）', () => {
+    const rows = [
+      line({ content: `one ${UUID_B} ${UUID_A}` }),
+      line({ content: `two ${UUID_A}` }),
+    ]
+    // 整轴（含另外 3 行 A）里 A 最高频；子集两行里若是自己算会选第一个 B。
+    const fullAxis = [...rows, line({ content: `three ${UUID_A}` }), line({ content: `four ${UUID_A}` })]
+    const map = buildTraceIdMap(fullAxis.map((l) => l.content))
+    const dec = decorateStageLines(rows, (l) => map.get(l.content))
+    expect(dec.map((d) => d.traceId)).toEqual([UUID_A, UUID_A])
+  })
+
+  it('高亮只切分文本条件，排除项与字段条件不参与', () => {
+    const re = compileStageHighlight('timeout -noise level:err', { caseSensitive: false, regex: false })
+    expect(re).not.toBeNull()
+    expect(textMatchesHighlight('TIMEOUT happened', re)).toBe(true)
+    expect(textMatchesHighlight('noise only', re)).toBe(false)
+    expect(splitHighlightParts('a timeout b', re)).toEqual([
+      { text: 'a ', hit: false },
+      { text: 'timeout', hit: true },
+      { text: ' b', hit: false },
+    ])
+    expect(compileStageHighlight('level:err', { caseSensitive: false, regex: false })).toBeNull()
   })
 })

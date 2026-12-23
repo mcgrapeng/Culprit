@@ -31,7 +31,12 @@ from app.application.dto import (
     StatusOut,
 )
 from app.infrastructure.auth import session as session_store
-from app.infrastructure.auth.plugins import available_plugins, plugin_for
+from app.infrastructure.auth.plugins import (
+    available_plugins,
+    configured_provider_ids,
+    plugin_for,
+)
+from app.infrastructure.auth.session import Session
 from app.infrastructure.auth.plugins.base import AuthError, Identity
 from app.infrastructure.cache.ttl_cache import invalidate_scope
 from app.infrastructure.config.settings import get_settings
@@ -139,6 +144,52 @@ def _http_for_auth_error(e: AuthError) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": e.code, "message": e.message})
 
 
+def _configured_plugins_or_503():
+    """Configured login methods; an entirely invalid config fails closed."""
+    configured = configured_provider_ids()
+    plugins = available_plugins()
+    if configured and not plugins:
+        log.error("auth.provider.invalid", providers=",".join(configured))
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "unavailable",
+                "message": "服务端认证插件配置错误，请联系管理员检查 AUTH_PROVIDER / AUTH_PROVIDERS",
+            },
+        )
+    return plugins
+
+
+def _plugin_for_session_or_503(sess: Session):
+    """Resolve the login method chosen at sign-in; a bad id fails closed."""
+    try:
+        plugin = plugin_for(sess.provider_id)
+    except ValueError as e:
+        log.error("auth.provider.invalid", error=str(e))
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "unavailable",
+                "message": "服务端认证插件配置错误，请联系管理员检查 AUTH_PROVIDER / AUTH_PROVIDERS",
+            },
+        ) from None
+    if plugin is None:
+        raise HTTPException(status_code=503, detail="认证服务未配置")
+    return plugin
+
+
+def _revoke_session_resources(sess: Session) -> None:
+    """Drop a real session's credentials, pooled clients and cached reads.
+
+    Never touches the shared dev session: it backs every Bearer/open-mode
+    caller, and tearing it down would log all of them out at once.
+    """
+    if sess.token == session_store.DEV_TOKEN:
+        return
+    session_store.revoke_session(sess.token)
+    invalidate_scope(sess.token)
+    get_pool().drop_session(sess.token)
+
 def _resolve_session(request: Request):
     """Return the active Session for this request, or None.
 
@@ -172,7 +223,7 @@ def _provider_info(plugin) -> ProviderInfoOut:
 @router.get("/auth/status", response_model=StatusOut)
 async def status(request: Request) -> StatusOut:
     s = get_settings()
-    plugins = available_plugins()
+    plugins = _configured_plugins_or_503()
     providers = [_provider_info(p) for p in plugins]
     sess = _resolve_session(request)
     # Culprit 是自托管单用户：没有“这个人能做什么”的权限清单可报。
@@ -215,6 +266,16 @@ async def post_login(payload: LoginIn, request: Request, response: Response) -> 
         _record_failure(ip)
         log.warning("auth.login.failed", code=e.code, ip=ip)
         raise _http_for_auth_error(e) from None
+    except Exception:
+        # A plugin bug (RuntimeError/OSError/…) must not leak the
+        # half-created session and its credential directory for 12h.
+        session_store.revoke_session(sess.token)
+        _record_failure(ip)
+        log.exception("auth.login.error", ip=ip)
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "internal_error", "message": "登录失败，请稍后重试"},
+        ) from None
 
     # The attempt succeeded, so it was not a guess. The reader gets a clean
     # slate: whatever failures this IP had before this (a fat finger, a
@@ -257,6 +318,10 @@ async def post_login(payload: LoginIn, request: Request, response: Response) -> 
         log.warning("auth.list_clusters.failed", code=e.code, ip=ip)
         kube_clusters = []
         clusters_error = e.message
+    except Exception:
+        log.exception("auth.list_clusters.error", ip=ip)
+        kube_clusters = []
+        clusters_error = "读取集群列表失败，请稍后重试"
     return LoginOut(
         ok=True,
         kube_clusters=kube_clusters,
@@ -267,30 +332,27 @@ async def post_login(payload: LoginIn, request: Request, response: Response) -> 
 
 
 # ── POST /auth/cluster ───────────────────────────────────────────────────
-def _require_cookie_session(request: Request) -> None:
-    """Reject cluster requests without a real session cookie.
+def _require_cookie_session(request: Request) -> Session:
+    """Resolve the real session cookie, or reject.
 
-    `POST /auth/cluster` needs a logged-in caller; `require_auth` is too
-    permissive (it also lets Bearer + open-mode through, neither of which
-    carries a per-session kubeconfig dir).
+    `POST /auth/cluster` and `/auth/kube-clusters` operate on the cookie
+    session's kubeconfig directory. Accepting a Bearer override here would
+    point them at the shared dev session, whose directory belongs to every
+    open-mode/Bearer caller at once.
     """
     cookie_token = request.cookies.get(session_store.COOKIE_NAME)
-    if session_store.get_session(cookie_token) is None:
-        raise HTTPException(status_code=401, detail="未认证，请先登录")
-
-
-@router.post("/auth/cluster", dependencies=[Depends(_require_cookie_session)])
-async def post_cluster(payload: ClusterSelectIn, request: Request) -> dict:
-    sess = _resolve_session(request)
+    sess = session_store.get_session(cookie_token)
     if sess is None:
-        # Dependency should have rejected; defensive.
         raise HTTPException(status_code=401, detail="未认证，请先登录")
-    try:
-        plugin = plugin_for(sess.provider_id)
-    except ValueError:
-        plugin = None
-    if plugin is None:
-        raise HTTPException(status_code=503, detail="认证服务未配置")
+    return sess
+
+
+@router.post("/auth/cluster")
+async def post_cluster(
+    payload: ClusterSelectIn,
+    sess: Session = Depends(_require_cookie_session),
+) -> dict:
+    plugin = _plugin_for_session_or_503(sess)
 
     try:
         kc = await plugin.acquire(sess.identity, payload.cluster, sess.dir)
@@ -300,16 +362,16 @@ async def post_cluster(payload: ClusterSelectIn, request: Request) -> dict:
         # Revoke it instead of leaving it alive for its full TTL: a session
         # that looks logged in but reads nothing is worse than a clean 401
         # that sends the user back through the login.
-        #
-        # Never the shared dev session: it backs every Bearer/open-mode
-        # caller, and tearing it down would log all of them out at once
-        # (the logout handler draws the same line). Its cached clients stay
-        # valid — it has no kubeconfig of its own to go stale.
-        if sess.token != session_store.DEV_TOKEN:
-            session_store.revoke_session(sess.token)
-            invalidate_scope(sess.token)
-            get_pool().drop_session(sess.token)
+        _revoke_session_resources(sess)
         raise _http_for_auth_error(e) from None
+    except Exception:
+        # Non-AuthError plugin failure: same cleanup, no leaked session dir.
+        _revoke_session_resources(sess)
+        log.exception("auth.cluster.error", cluster=payload.cluster)
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "internal_error", "message": "切换集群失败，请重新登录"},
+        ) from None
 
     # ponytail: write kubeconfig bytes to session.kubeconfig_path, then
     # pool.drop_session + invalidate_scope — otherwise the cached client
@@ -329,27 +391,33 @@ async def post_cluster(payload: ClusterSelectIn, request: Request) -> dict:
 
 
 # ── GET /auth/kube-clusters ───────────────────────────────────────────────
-@router.get("/auth/kube-clusters", response_model=list[str], dependencies=[Depends(_require_cookie_session)])
-async def get_kube_clusters(request: Request) -> list[str]:
-    sess = _resolve_session(request)
-    assert sess is not None  # _require_cookie_session guarantees this
-    try:
-        plugin = plugin_for(sess.provider_id)
-    except ValueError:
-        plugin = None
-    if plugin is None:
-        raise HTTPException(status_code=503, detail="认证服务未配置")
+@router.get("/auth/kube-clusters", response_model=list[str])
+async def get_kube_clusters(
+    sess: Session = Depends(_require_cookie_session),
+) -> list[str]:
+    plugin = _plugin_for_session_or_503(sess)
     try:
         return await plugin.list_clusters(sess.identity, sess.dir)
     except AuthError as e:
         log.warning("auth.kube_clusters.failed", code=e.code)
         raise _http_for_auth_error(e) from None
-
+    except Exception:
+        log.exception("auth.kube_clusters.error")
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "internal_error", "message": "读取集群列表失败，请稍后重试"},
+        ) from None
 
 # ── POST /auth/logout ─────────────────────────────────────────────────────
 @router.post("/auth/logout")
 async def post_logout(request: Request, response: Response) -> dict:
-    sess = _resolve_session(request)
+    # A browser may carry both the session cookie and an Authorization
+    # header; the cookie session is the one being logged out. Resolving
+    # Bearer first would leave the real session alive on the server.
+    cookie_sess = session_store.get_session(
+        request.cookies.get(session_store.COOKIE_NAME)
+    )
+    sess = cookie_sess or _resolve_session(request)
     # The synthetic "dev" session backs Bearer/open-mode callers and is shared
     # by all of them. Tearing it down would close the ApiClient out from under
     # every other in-flight request, and it holds no real credentials anyway.
@@ -364,8 +432,7 @@ async def post_logout(request: Request, response: Response) -> dict:
             try:
                 await plugin.logout(sess.identity, sess.dir)
             except Exception:
-                pass
-        get_pool().drop_session(sess.token)
-        session_store.revoke_session(sess.token)
+                log.warning("auth.logout.plugin_failed")
+        _revoke_session_resources(sess)
     response.delete_cookie(session_store.COOKIE_NAME, path="/")
     return {"ok": True}

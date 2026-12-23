@@ -19,6 +19,7 @@
 `RESOURCE_KINDS` 是白名单，**大小写敏感**，与路由层共用同一份。
 """
 from __future__ import annotations
+import asyncio
 
 from dataclasses import dataclass, field
 from typing import Optional
@@ -158,16 +159,16 @@ def _workload_section(w: Workload) -> tuple[list[str], str, Optional[str]]:
         lines.append("  conditions:")
         for c in w.conditions:
             lines.append(
-                f"    - {c.type} status={c.status} "
-                f"reason={c.reason or 'none'} message={c.message or 'none'}"
+                f"    - {_one_line(c.type)} status={_one_line(c.status)} "
+                f"reason={_one_line(c.reason or 'none')} message={_one_line(c.message or 'none')}"
             )
     else:
         lines.append("  conditions: none")
-    lines.append(f"  images: {', '.join(w.images) if w.images else 'none'}")
+    lines.append(f"  images: {', '.join(_one_line(i) for i in w.images) if w.images else 'none'}")
     if w.revision is not None:
         lines.append(f"  revision: {w.revision}")
     if w.owner_kind:
-        lines.append(f"  owner: {w.owner_kind}/{w.owner_name}")
+        lines.append(f"  owner: {_one_line(w.owner_kind)}/{_one_line(w.owner_name)}")
     lines.append(
         f"  selector_labels: {_pairs(w.selector_labels)}"
         if w.selector_labels else "  selector_labels: none"
@@ -182,20 +183,20 @@ def _ingress_section(ing: Ingress) -> tuple[list[str], str, Optional[str]]:
     v = ingress_verdict(ing)
     lines = [
         "## Resource",
-        f"- name: {ing.name}",
-        f"  class_name: {ing.class_name or '(unset; cluster default may apply)'}",
+        f"- name: {_one_line(ing.name)}",
+        f"  class_name: {_one_line(ing.class_name or '(unset; cluster default may apply)')}",
     ]
     # 读不到地址 ≠ 读到空地址。空地址才是 `no_load_balancer`（判定负责说）。
     if not ing.load_balancer_readable:
         lines.append("  load_balancer_ips: unreadable")
     else:
         lines.append(
-            f"  load_balancer_ips: {', '.join(ing.load_balancer_ips) if ing.load_balancer_ips else 'none'}"
+            f"  load_balancer_ips: {', '.join(_one_line(ip) for ip in ing.load_balancer_ips) if ing.load_balancer_ips else 'none'}"
         )
     lines.extend([
-        f"  hosts: {', '.join(ing.hosts) if ing.hosts else 'none'}",
+        f"  hosts: {', '.join(_one_line(h) for h in ing.hosts) if ing.hosts else 'none'}",
         f"  tls_count: {ing.tls_count}",
-        f"  backend_services: {', '.join(ing.backend_services) if ing.backend_services else 'none'}",
+        f"  backend_services: {', '.join(_one_line(b) for b in ing.backend_services) if ing.backend_services else 'none'}",
     ])
     lines.extend(_verdict_lines(v))
     return lines, v.tone.value, v.issue.value if v.issue is not None else None
@@ -205,12 +206,12 @@ def _pvc_section(pvc: PersistentVolumeClaim) -> tuple[list[str], str, Optional[s
     v = pvc_verdict(pvc)
     lines = [
         "## Resource",
-        f"- name: {pvc.name}",
+        f"- name: {_one_line(pvc.name)}",
         f"  phase: {_one_line(pvc.phase) or 'unreadable'}",
-        f"  capacity: {pvc.capacity or 'unreadable'}",
-        f"  access_modes: {', '.join(pvc.access_modes) if pvc.access_modes else 'none'}",
-        f"  storage_class_name: {pvc.storage_class_name or 'unreadable'}",
-        f"  volume_name: {pvc.volume_name or 'not bound'}",
+        f"  capacity: {_one_line(pvc.capacity) or 'unreadable'}",
+        f"  access_modes: {', '.join(_one_line(m) for m in pvc.access_modes) if pvc.access_modes else 'none'}",
+        f"  storage_class_name: {_one_line(pvc.storage_class_name) or 'unreadable'}",
+        f"  volume_name: {_one_line(pvc.volume_name) or 'not bound'}",
     ]
     lines.extend(_verdict_lines(v))
     return lines, v.tone.value, v.issue.value if v.issue is not None else None
@@ -221,8 +222,8 @@ def _hpa_section(hpa: HorizontalPodAutoscaler) -> tuple[list[str], str, Optional
     mu = hpa.metrics_unavailable
     lines = [
         "## Resource",
-        f"- name: {hpa.name}",
-        f"  target: {hpa.target_kind}/{hpa.target_name}",
+        f"- name: {_one_line(hpa.name)}",
+        f"  target: {_one_line(hpa.target_kind)}/{_one_line(hpa.target_name)}",
         f"  min_replicas: {_num(hpa.min_replicas)}",
         f"  max_replicas: {_num(hpa.max_replicas)}",
         f"  current_replicas: {_num(hpa.current_replicas)}",
@@ -302,11 +303,11 @@ async def _backend_services(repo, cluster, namespace, backends):
     for b in backends:
         svc = by_name.get(b)
         if svc is None:
-            lines.append(f"- {b}: not found in namespace '{namespace}'")
+            lines.append(f"- {_one_line(b)}: not found in namespace '{_one_line(namespace)}'")
             continue
         v = service_verdict(svc)
         lines.append(
-            f"- {b}: endpoint_count={_num(svc.endpoint_count)} "
+            f"- {_one_line(b)}: endpoint_count={_num(svc.endpoint_count)} "
             f"verdict: {v.tone.value} / {_issue_str(v)}"
         )
     return lines, None
@@ -319,14 +320,14 @@ def _prompt(kind, namespace, name, cluster,
             verdict: tuple[str, Optional[str]] | None,
             unavailable: list[str], sections: list[list[str]]) -> str:
     parts = [
-        f"# Resource: {kind} {namespace}/{name}",
-        f"# Cluster: {cluster or 'default'}",
+        f"# Resource: {_one_line(kind)} {_one_line(namespace)}/{_one_line(name)}",
+        f"# Cluster: {_one_line(cluster or 'default')}",
     ]
     if verdict is not None:
         tone, issue = verdict
         parts.append(f"# Verdict: {tone} / {issue or 'none'}")
     if unavailable:
-        parts.append("# Could not read: " + ", ".join(unavailable))
+        parts.append("# Could not read: " + ", ".join(_one_line(u) for u in unavailable))
     for sec in sections:
         parts.extend(sec)
     return "\n".join(parts)
@@ -372,6 +373,7 @@ async def build_resource_context(
             found=False, unavailable=[note],
             prompt=_prompt(kind, namespace, name, cluster, None, [note], []),
         )
+    events_task = asyncio.create_task(_events(repo, cluster, namespace, name))
 
     sections: list[list[str]] = []
     unavailable: list[str] = []
@@ -420,7 +422,7 @@ async def build_resource_context(
         section, tone, issue = _hpa_section(target)
         sections.append(section)
 
-    section, label = await _events(repo, cluster, namespace, name)
+    section, label = await events_task
     sections.append(section)
     if label:
         unavailable.append(label)

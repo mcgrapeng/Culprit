@@ -263,7 +263,8 @@ async def test_analyze_stream_yields_the_answer_in_pieces(uc):
     # 流式与非流式同一个契约：同样的行数上限、同样的范围声明。
     # 不同行 —— 降噪不折它们，于是上限仍然是 500。
     assert len(req.log_lines) == 500
-    assert req.scope == "level>=error"
+    # 600 → 500 的服务端截断必须写进范围声明（不只是 UI 自己加 window 时）。
+    assert req.scope == "level>=error window=last:500/600"
     assert req.question == "why?"
 
 
@@ -326,11 +327,13 @@ async def test_ask_uses_the_cluster_prompt():
         await adapter.analyze(saved, type("R", (), {
             "question": "which pod?", "context": "total=1", "pod_ref": None, "log_lines": [],
                 "scope": "", "context_is_user_supplied": False,
+                "evidence_window": "", "denoised_count": 0, "history": (),
         })())
         await adapter.analyze(saved, type("R", (), {
             "question": "why?", "context": "",
             "pod_ref": ResourceRef(cluster="", namespace="ns", kind="Pod", name="p"),
             "log_lines": ["x"], "scope": "level>=error",
+            "evidence_window": "", "denoised_count": 0, "history": (),
         })())
 
     assert captured[0]["messages"][0]["content"] == ASK_SYSTEM_PROMPT
@@ -641,3 +644,99 @@ async def test_prepare_evidence_is_idempotent(uc):
     assert first.redacted_count == 1
     assert second.redacted_count == 0
     assert second.log_lines == first.log_lines
+
+
+async def test_analyze_discloses_server_side_tail_truncation(uc):
+    """Posting >500 lines with an empty scope must not look like full evidence."""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        [f"l{i}" for i in range(800)], "?",
+    )
+    _, req = uc._repo.analysis_calls[-1]
+    assert len(req.log_lines) == 500
+    assert "window=last:500/800" in req.scope
+
+
+async def test_analyze_does_not_duplicate_a_window_the_ui_already_declared(uc):
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        [f"l{i}" for i in range(800)], "?",
+        scope="filtered=12/800 window=last:500/800",
+    )
+    _, req = uc._repo.analysis_calls[-1]
+    assert req.scope == "filtered=12/800 window=last:500/800"
+
+
+async def test_streaming_path_also_discloses_tail_truncation(uc):
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    pieces = []
+    async for text in uc.analyze_stream(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        [f"l{i}" for i in range(700)], "?",
+    ):
+        pieces.append(text)
+    _, req = uc._repo.analysis_calls[-1]
+    assert "window=last:500/700" in req.scope
+    assert len(req.log_lines) == 500
+    assert "".join(pieces) == "mock answer streamed"
+
+
+async def test_test_provider_works_even_when_disabled(uc):
+    """A saved but disabled model must be testable before switching to it."""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k", enabled=False,
+    ))
+    res = await uc.test_provider(saved.id)
+    assert "mock answer" in res.answer
+    _, req = uc._repo.analysis_calls[-1]
+    assert "Connectivity check" in req.question
+    assert req.log_lines == ["INFO connection probe"]
+
+
+async def test_test_provider_rejects_unknown_id(uc):
+    with pytest.raises(LookupError):
+        await uc.test_provider(999)
+
+
+async def test_evidence_window_is_carried_into_both_requests(uc):
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    ref = ResourceRef(cluster="", namespace="n", kind="Pod", name="p")
+    await uc.analyze_logs(saved.id, ref, ["l1"], "?", evidence_window="last:100/300")
+    _, req = uc._repo.analysis_calls[-1]
+    assert req.evidence_window == "last:100/300"
+    async for _ in uc.analyze_stream(saved.id, ref, ["l1"], "?", evidence_window="last:50/300"):
+        pass
+    _, req = uc._repo.analysis_calls[-1]
+    assert req.evidence_window == "last:50/300"
+
+
+async def test_history_is_bounded_and_redacted_and_denoise_count_is_disclosed(uc):
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    ref = ResourceRef(cluster="", namespace="n", kind="Pod", name="p")
+    history = [(f"q{i}", f"a{i} token=secret{i}") for i in range(9)]
+    await uc.analyze_logs(
+        saved.id, ref, ["dup", "dup"], "follow up", history=history,
+    )
+    _, req = uc._repo.analysis_calls[-1]
+    assert len(req.history) == 6
+    # Newest turn survives; older turns are dropped; credentials are masked.
+    assert req.history[-1][0] == "q8"
+    assert "secret8" not in req.history[-1][1]
+    assert "***" in req.history[-1][1]
+    assert req.denoised_count == 1
+    assert req.log_lines == ["dup  (x2)"]

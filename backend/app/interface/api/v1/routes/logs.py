@@ -96,6 +96,10 @@ class _SlotLease:
 # memory per stream (≈1MB), then the producer thread applies backpressure.
 QUEUE_MAX_BATCHES = 100
 BATCH_MAX = 100
+#: How long the producer waits for room to put the end sentinel on a full
+#: queue before dropping the oldest batch to make room. Bounded so a vanished
+#: consumer can never strand the producer task forever.
+SENTINEL_PUT_TIMEOUT = 0.5
 
 
 @router.get(
@@ -241,7 +245,7 @@ async def stream(
         except Exception as exc:  # noqa: BLE001
             log.exception("sse.stream.producer_error", error=str(exc))
         finally:
-            await queue.put(None)  # sentinel = stream ended
+            await _signal_stream_end(queue)
 
     async def event_gen() -> AsyncIterator[dict]:
         task = asyncio.create_task(producer())
@@ -369,3 +373,33 @@ def _put(
             fut.cancel()
             return False
     return True
+
+
+async def _signal_stream_end(queue: asyncio.Queue) -> None:
+    """Put the end sentinel without ever blocking forever.
+
+    The producer task's `finally` runs after the task was cancelled once (the
+    cancellation may have been consumed by the `asyncio.to_thread` await), so
+    an unbounded `await queue.put(None)` on a full queue whose consumer is gone
+    strands the producer task for the life of the process. Try immediately, wait
+    a bounded moment for an active consumer to make room, then drop the oldest
+    batch so a remaining consumer can still see the sentinel.
+    """
+    try:
+        queue.put_nowait(None)
+        return
+    except asyncio.QueueFull:
+        pass
+    try:
+        await asyncio.wait_for(queue.put(None), timeout=SENTINEL_PUT_TIMEOUT)
+        return
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        pass
+    try:
+        queue.get_nowait()
+    except asyncio.QueueEmpty:
+        pass
+    try:
+        queue.put_nowait(None)
+    except asyncio.QueueFull:
+        pass

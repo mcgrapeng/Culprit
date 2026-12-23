@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import { Plus, Star, Trash2, Pencil, AlertTriangle } from '@lucide/vue'
+import { Plus, Star, Trash2, Pencil, AlertTriangle, Activity } from '@lucide/vue'
 import { aiApi } from '@/api/endpoints'
 import { nameCoversModel } from '@/lib/modelEndpoint'
 import { useResource } from '@/composables/useResource'
@@ -28,6 +28,8 @@ const editing = ref<(Partial<AIProviderIn> & { id?: number }) | undefined>()
 // ponytail: 删除确认从原生 confirm() 升级为内联 Dialog，与全站设计语言一致 (Audit §10.1)
 const deleteConfirm = ref<{ id: number; name: string } | null>(null)
 const deleting = ref(false)
+const testingId = ref<number | null>(null)
+const testResults = ref<Record<number, { ok: boolean; text: string }>>({})
 
 const { data: _raw, loading, error, errorStatus, errorPermission, reload: load } = useResource<AIProviderOut[]>(
   () => aiApi.listProviders(),
@@ -61,7 +63,7 @@ function openEdit(p: AIProviderOut) {
   editing.value = {
     id: p.id, name: p.name, provider: p.provider, model: p.model,
     api_base: p.api_base, temperature: p.temperature, max_tokens: p.max_tokens,
-    is_default: p.is_default, enabled: p.enabled,
+    is_default: p.is_default, enabled: p.enabled, extra: { ...p.extra },
   }
   dialogOpen.value = true
 }
@@ -149,6 +151,28 @@ async function toggleEnabled(p: AIProviderOut) {
     await load()
   } catch (e: any) {
     toast.error(errorMessage(e))
+  }
+}
+
+/**
+ * Send a minimal probe to a saved provider so a wrong key / model / address is
+ * discovered at configuration time rather than during an incident. Works even
+ * while the provider is disabled — verify a model before switching to it.
+ */
+async function testProvider(p: AIProviderOut) {
+  if (testingId.value !== null) return
+  testingId.value = p.id
+  try {
+    const res = await aiApi.testProvider(p.id)
+    const text = t('ai.testPassed', { model: res.model, ms: res.latency_ms })
+    testResults.value = { ...testResults.value, [p.id]: { ok: true, text } }
+    toast.success(text)
+  } catch (e: any) {
+    const msg = errorMessage(e)
+    testResults.value = { ...testResults.value, [p.id]: { ok: false, text: msg } }
+    toast.error(msg)
+  } finally {
+    testingId.value = null
   }
 }
 </script>
@@ -248,6 +272,18 @@ async function toggleEnabled(p: AIProviderOut) {
             <Button
               variant="ghost"
               size="sm"
+              :loading="testingId === p.id"
+              :disabled="testingId !== null && testingId !== p.id"
+              :aria-label="t('ai.testConnection')"
+              :title="t('ai.testConnection')"
+              @click="testProvider(p)"
+            >
+              <Activity v-if="testingId !== p.id" :size="12" :stroke-width="1.75" class="mr-1" />
+              {{ testingId === p.id ? t('ai.testing') : t('ai.testConnection') }}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               :aria-label="p.enabled ? t('ai.disableTitle') : t('ai.enableTitle')"
               :title="p.enabled ? t('ai.disableTitle') : t('ai.enableTitle')"
               @click="toggleEnabled(p)"
@@ -265,6 +301,12 @@ async function toggleEnabled(p: AIProviderOut) {
             </Button>
           </div>
         </div>
+        <p
+          v-if="testResults[p.id]"
+          class="mt-2 text-xs"
+          :class="testResults[p.id]!.ok ? 'text-success' : 'text-error'"
+          :role="testResults[p.id]!.ok ? 'status' : 'alert'"
+        >{{ testResults[p.id]!.text }}</p>
       </CardContent>
     </Card>
   </div>

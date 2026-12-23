@@ -831,8 +831,9 @@ describe('AIPanel 节点级提问', () => {
     await flushPromises()
     await frame()
     const call = (aiApi.analyzeNode as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
-    // 节点的事实是结构化的，没有 log_lines 这一档。
-    expect(call.length).toBe(5)
+    // 节点的事实是结构化的，没有 log_lines 这一档；最后一项是有界历史（此处为空）。
+    expect(call.length).toBe(6)
+    expect(call[5]).toEqual([])
   })
 })
 
@@ -921,5 +922,40 @@ describe('AIPanel 提问框对着实际发出去的证据说话', () => {
     expect(hint).toContain('这些事件')
     expect(hint).not.toContain('这些行')
     expect(hint).not.toContain('trace')
+  })
+})
+
+describe('AIPanel 还原上一条答案的边界', () => {
+  it('不同目标的答案不会被当作上一条还回来', async () => {
+    const store = useAiStore()
+    const streamMock = aiApi.analyzeStream as unknown as {
+      mockImplementation: (fn: (...args: unknown[]) => Promise<void>) => void
+    }
+    streamMock.mockImplementation(async (...args: unknown[]) => {
+      const onDelta = args[7] as (t: string) => void
+      onDelta('p 的答案')
+    })
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+    await frame()
+    expect(document.body.textContent).toContain('p 的答案')
+
+    store.close()
+    store.openAnalyze({ namespace: 'default', name: 'q', logContent: 'a\nb' })
+    await flushPromises()
+    await frame()
+    expect(document.body.textContent).not.toContain('p 的答案')
+    expect(document.body.textContent).not.toContain('这是上一次提问的答案')
+
+    // 回到原目标，那条答案仍属于它。
+    store.close()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    await frame()
+    expect(document.body.textContent).toContain('p 的答案')
+    expect(document.body.textContent).toContain('这是上一次提问的答案')
   })
 })

@@ -488,4 +488,19 @@ describe('NodesView 节点级提问', () => {
     const ai = useAiStore()
     expect(ai.prefill).toContain('1')
   })
+  it('focus 节点不在列表里时不开面板，并传 focus 给预览接口', async () => {
+    ;(aiApi.nodeContext as any).mockResolvedValue({
+      cluster: 'demo', total_nodes: 2, ready_nodes: 2, not_ready_nodes: 0,
+      nodes: ['n2'], focus_missing: true,
+      unavailable: {},
+      unavailable_summary: ["node 'n1' is not in the list of nodes that could be read"],
+      prompt: '# Cluster: demo\n# Could not read: node n1 missing',
+    })
+    const w = await mountWith([node()])
+    await aiButtons(w)[0]!.trigger('click')
+    await flushPromises()
+    expect(aiApi.nodeContext).toHaveBeenCalledWith(expect.any(String), 'n1')
+    expect(useAiStore().open).toBe(false)
+    expect(w.text()).toContain("node 'n1'")
+  })
 })

@@ -114,6 +114,13 @@ class AIAnalysisRequest:
     # a caller's text is data to analyse. Without the flag the model treats
     # a reader's sentence as a fact about the cluster.
     context_is_user_supplied: bool = False
+    evidence_window: str = ""
+    # Adjacent duplicate lines folded by server-side denoise (0 = none); the
+    # prompt says so instead of contradicting its own line counts.
+    denoised_count: int = 0
+    # Earlier turns ((question, answer), oldest first), already redacted and
+    # bounded by the use case. Sent as messages before the current prompt.
+    history: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

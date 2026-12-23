@@ -154,6 +154,33 @@ function close() {
           <Input id="provider-base" v-model="apiBaseInput" :placeholder="customCompat ? 'https://llm-gw.internal.example/v1' : 'https://api.openai.com/v1'" :required="customCompat" />
         </div>
 
+        <div class="grid grid-cols-2 gap-3">
+          <div class="grid gap-1.5">
+            <label class="text-base font-medium" for="provider-temperature">{{ t('ai.fieldTemperature') }}</label>
+            <Input
+              id="provider-temperature"
+              :model-value="form.temperature"
+              type="number"
+              min="0"
+              max="2"
+              step="0.1"
+              @update:model-value="(v) => { form.temperature = Number(v) || 0 }"
+            />
+          </div>
+          <div class="grid gap-1.5">
+            <label class="text-base font-medium" for="provider-max-tokens">{{ t('ai.fieldMaxTokens') }}</label>
+            <Input
+              id="provider-max-tokens"
+              :model-value="form.max_tokens"
+              type="number"
+              min="1"
+              max="8192"
+              step="1"
+              @update:model-value="(v) => { form.max_tokens = Number(v) || 1 }"
+            />
+          </div>
+        </div>
+
         <label class="flex items-center gap-2 text-base">
           <input v-model="form.is_default" type="checkbox" class="h-4 w-4 rounded-sm border-input" />
           {{ t('ai.formSetDefault') }}

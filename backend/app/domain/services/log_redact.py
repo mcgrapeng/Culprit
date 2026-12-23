@@ -75,12 +75,13 @@ _JWT = re.compile(
     r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"
 )
 
-# `Authorization: Basic <base64>` / `Bearer <token>`。
+# `Authorization: Basic <base64>` / `Bearer <token>`.
 #
-# Bearer 后面跟的通常是不透明 token（不是 JWT），而 `Bearer` 这个词本身就
-# 说明了它是凭据，所以长度门槛可以低一些。
+# The whole non-space token (not a narrow charset) so a punctuation tail in an
+# opaque token cannot survive — `Bearer abcdefgh!tail` used to leak `!tail`.
+# 8+ chars also keeps `***` (post-redaction) from matching again.
 _AUTH_SCHEME = re.compile(
-    r"\b(?P<scheme>Bearer|Basic)(?P<gap>\s+)(?P<value>[A-Za-z0-9._~+/=-]{8,})",
+    r"\b(?P<scheme>Bearer|Basic)(?P<gap>\s+)(?P<value>[^\s,;'\"]{8,})",
     re.IGNORECASE,
 )
 
@@ -94,14 +95,39 @@ _URL_CRED = re.compile(
 # 明确的键值对。键名是**白名单**：只有这些名字后面跟的值才当成凭据 ——
 # 泛化成「任何长得像随机串的值」就是假阳性地狱（UUID、trace id、sha 全中）。
 #
-# 值要求 4 个字符以上且不含空白/引号/括号：`token=` 后面什么都没跟不算，
-# 已经是 `***` 的也不算（3 个字符，且全是星号）。
+# Key names cover snake_case, kebab-case and camelCase variants (OAuth tokens,
+# session tokens, apiKey/clientSecret). Lookarounds replace `\b` so a key that
+# is part of a longer identifier (`httpRequestId`, `traceId`) never matches.
+_KV_KEY = (
+    r"(?<![A-Za-z0-9_])(?:"
+    r"pass(?:word|wd)?|pwd|secret|token|api[_-]?key|apikey|apiKey"
+    r"|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret|clientSecret"
+    r"|auth[_-]?token|session[_-]?id|credentials?"
+    r"|access[_-]?token|refresh[_-]?token|id[_-]?token|session[_-]?token"
+    r"|accessToken|refreshToken|idToken|sessionToken"
+    r")(?![A-Za-z0-9_])"
+)
+
+# Quoted values may contain spaces: `password='abc def ghi'`.
+_KV_QUOTED = re.compile(
+    r"(?P<key>" + _KV_KEY + r")"
+    r"(?P<quote>['\"]?)(?P<sep>\s*[=:]\s*)"
+    r"(?P<vq>['\"])(?P<value>[^'\"\r\n]{4,})(?P=vq)",
+    re.IGNORECASE,
+)
+
+# Unquoted values: 4+ chars, no whitespace/quotes/brackets; `token=` with nothing
+# after it and the `***` mask itself do not match.
 _KV = re.compile(
-    r"(?P<key>\b(?:pass(?:word|wd)?|pwd|secret|token|api[_-]?key|apikey"
-    r"|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret"
-    r"|auth[_-]?token|session[_-]?id|credentials?)\b)"
+    r"(?P<key>" + _KV_KEY + r")"
     r"(?P<quote>['\"]?)(?P<sep>\s*[=:]\s*)"
     r"(?P<vq>['\"]?)(?P<value>[^\s'\",;&}\]]{4,})",
+    re.IGNORECASE,
+)
+
+# Whole Cookie header value: `Cookie: session=abc...; csrf=...`.
+_COOKIE_HEADER = re.compile(
+    r"\b(?P<key>(?:set-)?cookie)(?P<sep>\s*:\s*)(?P<value>[^\r\n]+)",
     re.IGNORECASE,
 )
 
@@ -116,6 +142,14 @@ _NOT_SECRET_VALUES = frozenset({
 # 它跨行，所以整块都要抹 —— 只抹 BEGIN 那一行，下面的 base64 正文照样出去。
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 _PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_BLOCK = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+    re.DOTALL,
+)
+_PEM_ORPHAN = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*\Z",
+    re.DOTALL,
+)
 
 
 def _mask_kv(m: re.Match[str]) -> str:
@@ -129,6 +163,25 @@ def _mask_kv(m: re.Match[str]) -> str:
         m.group("key") + m.group("quote") + m.group("sep")
         + m.group("vq") + MASK
     )
+
+
+def _mask_kv_quoted(m: re.Match[str]) -> str:
+    value = m.group("value")
+    if value.lower() in _NOT_SECRET_VALUES or set(value) == {"*"}:
+        return m.group(0)
+    vq = m.group("vq")
+    return m.group("key") + m.group("quote") + m.group("sep") + vq + MASK + vq
+
+
+def _mask_cookie(m: re.Match[str]) -> str:
+    value = m.group("value").strip()
+    if not value or set(value) == {"*"}:
+        return m.group(0)
+    return m.group("key") + m.group("sep") + MASK
+
+
+def _mask_pem(m: re.Match[str]) -> str:
+    return MASK
 
 
 def _mask_prefixed(m: re.Match[str]) -> str:
@@ -147,15 +200,32 @@ def _mask_url_cred(m: re.Match[str]) -> str:
     return m.group("head") + MASK + m.group("at")
 
 
-# 顺序有意义：先抹**结构化的**（URL 里的口令、Authorization 头），再抹裸的
-# 前缀与 JWT，最后才是键值对 —— 否则 `Authorization: Bearer eyJ…` 会先被
-# JWT 规则拆开，`Bearer` 后面的长度门槛就没得判了。
+# 顺序有意义：先抹**结构化的**（私钥块、Cookie 头、URL 里的口令、Authorization
+# 头），再抹裸的前缀与 JWT，最后才是键值对 —— 否则 `Authorization: Bearer eyJ…`
+# 会先被 JWT 规则拆开，`Bearer` 后面的长度门槛就没得判了。
 _PASSES: tuple[tuple[re.Pattern[str], object], ...] = (
+    (_PEM_BLOCK, _mask_pem),
+    (_PEM_ORPHAN, _mask_pem),
+    (_COOKIE_HEADER, _mask_cookie),
     (_URL_CRED, _mask_url_cred),
     (_AUTH_SCHEME, _mask_auth),
     (_PREFIXED, _mask_prefixed),
     (_JWT, _mask_jwt),
+    (_KV_QUOTED, _mask_kv_quoted),
     (_KV, _mask_kv),
+)
+
+# Single-scan cheap gate before the nine redaction passes: a clean line (most of
+# a 10k/100k-line log) matches none of these substrings. Must cover every pattern
+# in `_PASSES`; a false positive only costs the regex passes, a false negative
+# would leak a credential.
+_SECRET_HINT = re.compile(
+    r"(?:"
+    r"pass|pwd|secret|token|key|credential|session|auth|cookie"
+    r"|bearer|basic|eyJ|://|-----BEGIN"
+    r"|AKIA|ASIA|gh[pousr]_|github_pat_|xox|sk-|AIza"
+    r")",
+    re.IGNORECASE,
 )
 
 
@@ -181,6 +251,8 @@ def _apply(pattern: re.Pattern[str], fn, text: str) -> tuple[str, int]:
 def redact_text(text: str) -> Redaction:
     """遮蔽一段文本里的疑似凭据，返回新文本与遮蔽处数。"""
     if not text:
+        return Redaction(text=text, count=0)
+    if not _SECRET_HINT.search(text):
         return Redaction(text=text, count=0)
     count = 0
     out = text

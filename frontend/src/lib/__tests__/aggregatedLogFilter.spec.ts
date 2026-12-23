@@ -152,10 +152,10 @@ describe('chipCounts / filterByAttribution', () => {
     expect(out[0]).toBe(keep)
   })
 
-  it('没有选择时返回全部（拷贝一份，调用方改不动原数组）', () => {
+  it('没有选择时返回原数组（只读引用，不做整表 slice 拷贝）', () => {
     const lines = [line()]
     const out = filterByAttribution(lines, null, null)
     expect(out).toEqual(lines)
-    expect(out).not.toBe(lines)
+    expect(out).toBe(lines)
   })
 })

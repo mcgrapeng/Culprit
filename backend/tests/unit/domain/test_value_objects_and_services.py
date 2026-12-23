@@ -5,6 +5,7 @@ from app.domain.services.duration import format_age
 from app.domain.services.log_parser import (
     normalize_timestamp,
     parse_log_line,
+    parse_timestamped_line,
     strip_app_prefix,
 )
 from app.domain.value_objects.enums import PodPhase
@@ -90,6 +91,28 @@ def test_nanosecond_stamps_are_normalised_to_milliseconds():
     )
     assert ts == "2026-10-20T10:29:42.050Z"
     assert content == "hello world"
+
+
+def test_parse_timestamped_line_exposes_the_parsed_moment_once():
+    ts, content, moment = parse_timestamped_line(
+        "2026-10-20T10:29:42.050646139Z hello world", "app"
+    )
+    assert ts == "2026-10-20T10:29:42.050Z"
+    assert content == "hello world"
+    assert moment is not None
+    assert moment.isoformat() == "2026-10-20T10:29:42.050646+00:00"
+    # `parse_log_line` keeps the exact same (ts, content) contract.
+    assert parse_log_line("2026-10-20T10:29:42.050646139Z hello world", "app") == (
+        ts, content,
+    )
+
+
+def test_parse_timestamped_line_moment_is_none_when_unstamped():
+    ts, content, moment = parse_timestamped_line("plain line", "app")
+    assert ts
+    assert content == "plain line"
+    assert moment is None
+    assert parse_timestamped_line("", "app")[1:] == ("", None)
 
 
 # ── strip_app_prefix ────────────────────────────────────────────────────────

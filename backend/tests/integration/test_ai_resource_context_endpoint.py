@@ -228,7 +228,8 @@ def _capture_analyze(monkeypatch) -> dict:
 
     async def fake_analyze_logs(
         self, provider_id, ref, log_lines, question, scope="",
-        context="", context_is_user_supplied=False,
+        context="", context_is_user_supplied=False, evidence_window="",
+        history=None,
     ):
         captured["provider_id"] = provider_id
         captured["ref"] = ref

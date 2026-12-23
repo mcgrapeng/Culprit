@@ -76,12 +76,14 @@ describe('auth store', () => {
     expect(store.required).toBe(false)
   })
 
-  it('refreshStatus swallows network errors gracefully', async () => {
+  it('refreshStatus fails closed on network errors', async () => {
+    // A status read failure must not let the router into an app shell (and
+    // must not render the bearer-only copy as if the provider were absent).
     vi.mocked(authApi.status).mockRejectedValueOnce(new Error('network'))
     const store = useAuthStore()
     await store.refreshStatus()
     expect(store.status).toBeNull()
-    expect(store.required).toBe(false)
+    expect(store.required).toBe(true)
   })
 
   it('login posts {username, fields} and keeps the gate armed until chooseCluster lands', async () => {
@@ -97,7 +99,9 @@ describe('auth store', () => {
     expect(store.required).toBe(true)
   })
 
-  it('token login (no kube clusters) completes immediately', async () => {
+  it('zero-cluster login keeps the gate armed', async () => {
+    // No kubeconfig is written without chooseCluster; walking in would make
+    // every data route answer 409.
     vi.mocked(authApi.login).mockResolvedValueOnce({
       ok: true, kube_clusters: [], message: 'ok', clusters_error: null,
     })
@@ -106,7 +110,7 @@ describe('auth store', () => {
     const r = await store.login('svc', { token: 's3cret' })
     expect(authApi.login).toHaveBeenCalledWith('svc', { token: 's3cret' })
     expect(r).not.toBeNull()
-    expect(store.required).toBe(false)
+    expect(store.required).toBe(true)
     expect(store.error).toBeNull()
   })
 
@@ -280,16 +284,14 @@ describe('auth store', () => {
     expect(store.sessionOwner).toBe('alice')
   })
 
-  it('login loads the scope when there is no cluster step', async () => {
-    // Token plugin：没有集群要选，所以没有 chooseCluster 来触发范围载入。
-    // 不在这里载入的话，读者进来看到的是一屏空 —— 顶栏的集群选择器是
-    // 空的，Pod 数是 0，而 0 是关于集群的一句假事实。
+  it('zero-cluster login does not load an app scope', async () => {
     vi.mocked(authApi.login).mockResolvedValueOnce({
       ok: true, kube_clusters: [], message: 'ok', clusters_error: null, username: 'svc',
     })
     const store = useAuthStore()
     await store.login('svc', { token: 'x' })
-    expect(clustersApi.list).toHaveBeenCalled()
+    expect(clustersApi.list).not.toHaveBeenCalled()
+    expect(store.required).toBe(true)
   })
 
   it('loadScope asks for the current session’s owner', async () => {
@@ -389,5 +391,68 @@ describe('auth store', () => {
     const book = JSON.parse(localStorage.getItem('culprit.selection.v3') ?? '{}')
     expect(book.alice).toBeDefined()
     expect(book.open).toBeUndefined()
+  })
+
+  it('logout failure surfaces an error and blocks silent re-entry', async () => {
+    vi.mocked(authApi.status).mockResolvedValueOnce(baseStatus)
+    vi.mocked(authApi.logout).mockRejectedValueOnce(new Error('network down'))
+    const store = useAuthStore()
+    await store.refreshStatus()
+    await store.logout()
+    expect(store.logoutFailed).toBe(true)
+    expect(store.required).toBe(true)
+    expect(store.error).toBeTruthy()
+    expect(useClusterStore().activeCluster).toBeNull()
+
+    // Reload/status refresh still sees the old server session: do NOT
+    // silently log the reader back in.
+    vi.mocked(authApi.status).mockResolvedValueOnce({
+      ...baseStatus, client_session: true, session: { username: 'alice' },
+    })
+    await store.refreshStatus()
+    expect(store.required).toBe(true)
+
+    // A fresh login clears the failed-logout state.
+    vi.mocked(authApi.login).mockResolvedValueOnce({
+      ok: true, kube_clusters: ['ctx-a'], message: 'ok', clusters_error: null, username: 'alice',
+    })
+    await store.login('alice', { token: 'x' })
+    expect(store.logoutFailed).toBe(false)
+  })
+
+  it('logout → relogin restores the saved cluster and namespace', async () => {
+    localStorage.clear()
+    const rows = [
+      { name: 'ctx-prod', cluster: '', user: '', namespace: '', is_current: true },
+      { name: 'ctx-staging', cluster: '', user: '', namespace: '', is_current: false },
+    ]
+    vi.mocked(clustersApi.list).mockResolvedValue(rows as never)
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: ['ctx-prod', 'ctx-staging'],
+      message: 'ok', clusters_error: null, username: 'alice',
+    })
+    vi.mocked(authApi.status).mockResolvedValue({
+      ...baseStatus, client_session: true, session: { username: 'alice' },
+    })
+    vi.mocked(authApi.chooseCluster).mockResolvedValue({
+      ok: true, cluster: 'ctx-prod', context: 'ctx-prod',
+    })
+    vi.mocked(authApi.logout).mockResolvedValue({ ok: true })
+
+    const store = useAuthStore()
+    const clusters = useClusterStore()
+    await store.login('alice', { token: 'x' })
+    await store.chooseCluster('ctx-prod')
+    clusters.setNamespace('payments')
+    expect(clusters.activeCluster).toBe('ctx-prod')
+    expect(clusters.activeNamespace).toBe('payments')
+
+    await store.logout()
+    expect(useClusterStore().activeCluster).toBeNull()
+
+    await store.login('alice', { token: 'x' })
+    await store.chooseCluster('ctx-prod')
+    expect(clusters.activeCluster).toBe('ctx-prod')
+    expect(clusters.activeNamespace).toBe('payments')
   })
 })

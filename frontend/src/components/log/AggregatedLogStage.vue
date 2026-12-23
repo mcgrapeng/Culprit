@@ -1,22 +1,29 @@
 <script setup lang="ts">
 /**
  * 聚合日志舞台 —— 窗口化渲染（行高跟随根字号）、trace 色轨与列表、严重度实心格、
- * ANSI（无 v-html）、JSON 摘要、多选分析与行详情抽屉。
+ * ANSI（无 v-html）、JSON 摘要、搜索高亮/命中跳转、多选分析与行详情抽屉。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronUp, ChevronDown, Layers, X } from '@lucide/vue'
 import type { AggregatedLineOut } from '@/api/types'
-import { useLogSeverityCounts, isUnknownSeverity } from '@/composables/useLogSeverityCounts'
+import { isUnknownSeverity } from '@/composables/useLogSeverityCounts'
+import { buildTraceIdMap } from '@/lib/logTrace'
 import { summarizeTraces, traceIdColor } from '@/lib/traceList'
 import {
   STAGE_ROW_HEIGHT,
-  decorateStageLines,
+  compileStageHighlight,
+  decorateStageLine,
+  isErrorSeverity,
   orderStageSelection,
   rangeSelectStage,
+  splitHighlightParts,
+  stageLineKey,
   stageWindow,
+  textMatchesHighlight,
   toggleStageLine,
   type DecoratedStageLine,
+  type HighlightPart,
 } from '@/lib/aggregatedStage'
 import { currentLocale, cn, formatNumber } from '@/lib/utils'
 import TraceList from './TraceList.vue'
@@ -27,7 +34,13 @@ const props = defineProps<{
   citedKey: string | null
   /** 每次引用请求递增，保证重挂舞台或 2.6s 内重复点同一行都能重新定位。 */
   citedSeq?: number
-  /** 已在搜索框中生效的查询（用来只给 text 条件做简单提示，不强行拼 HTML）。 */
+  /** 已在搜索框中生效的查询（用来高亮文本条件并数命中）。 */
+  search?: string
+  /** 搜索模式（与过滤引擎同一份开关）。 */
+  caseSensitive?: boolean
+  regexMode?: boolean
+  /** 整条轴的 trace id 解析器（单一口径，不能在可见子集上重算）。 */
+  traceIdOf?: (line: AggregatedLineOut) => string | null
   selectedLines: ReadonlySet<AggregatedLineOut>
 }>()
 
@@ -44,12 +57,13 @@ function attributedLine(l: AggregatedLineOut): string {
   return `[${l.pod}/${l.container}] ${l.content}`
 }
 
-const decorated = computed(() => decorateStageLines(props.lines))
-const decoratedByLine = computed(() => {
-  const m = new Map<AggregatedLineOut, DecoratedStageLine>()
-  for (const d of decorated.value) m.set(d.line, d)
-  return m
-})
+/** 没注入整轴 traceIdOf（独立使用/单测）时，从这批行自己算一份。 */
+const fallbackTraceMap = computed(() =>
+  props.traceIdOf ? null : buildTraceIdMap(props.lines.map((l) => l.content)),
+)
+function resolveTraceId(l: AggregatedLineOut): string | null {
+  return props.traceIdOf ? props.traceIdOf(l) : fallbackTraceMap.value!.get(l.content)
+}
 
 const scroller = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
@@ -81,23 +95,48 @@ onMounted(() => {
 onUnmounted(() => { resizeObserver?.disconnect() })
 
 const win = computed(() =>
-  stageWindow(decorated.value.length, scrollTop.value, viewportHeight.value, rowHeight.value, 12))
+  stageWindow(props.lines.length, scrollTop.value, viewportHeight.value, rowHeight.value, 12))
 
-const windowed = computed(() =>
-  decorated.value.slice(win.value.start, win.value.end).map((d, offset) => ({
-    ...d,
-    idx: win.value.start + offset,
-  })))
+const highlightRe = computed(() => compileStageHighlight(props.search ?? '', {
+  caseSensitive: props.caseSensitive ?? false,
+  regex: props.regexMode ?? false,
+}))
+
+interface SegParts {
+  cls: string | null
+  parts: HighlightPart[]
+}
+
+/**
+ * 只装饰窗口内的行（32–44 行，不是全轴 5000 行）。装饰核心按行对象 WeakMap
+ * 缓存，滚动回到同一行时不再 JSON.parse / ANSI 分段。
+ */
+const windowed = computed(() => {
+  const start = win.value.start
+  const end = win.value.end
+  const re = highlightRe.value
+  const out: Array<DecoratedStageLine & { idx: number; segParts: SegParts[] }> = []
+  for (let i = start; i < end; i++) {
+    const l = props.lines[i]!
+    const d = decorateStageLine(l, i, resolveTraceId(l))
+    const segParts = d.segments.map((seg) => ({
+      cls: seg.cls,
+      parts: re ? splitHighlightParts(seg.text, re) : [{ text: seg.text, hit: false }],
+    }))
+    out.push({ ...d, idx: i, segParts })
+  }
+  return out
+})
 
 function onScroll(): void {
   scrollTop.value = scroller.value?.scrollTop ?? 0
 }
 
 // 切筛选/换目标时，若滚动位置超出新列表长度，夹回合法范围。
-watch(() => decorated.value.length, () => {
+watch(() => props.lines.length, () => {
   void nextTick(() => {
     if (!scroller.value) return
-    const maxTop = Math.max(0, decorated.value.length * rowHeight.value - scroller.value.clientHeight)
+    const maxTop = Math.max(0, props.lines.length * rowHeight.value - scroller.value.clientHeight)
     if (scroller.value.scrollTop > maxTop) {
       scroller.value.scrollTop = maxTop
       scrollTop.value = maxTop
@@ -105,26 +144,59 @@ watch(() => decorated.value.length, () => {
   })
 })
 
-const traces = computed(() => summarizeTraces(
-  decorated.value
-    .filter((d) => d.traceId !== null)
-    .map((d) => ({
-      traceId: d.traceId!,
-      timestamp: d.line.timestamp,
-      isError: (d.line.severity || '').toLowerCase() === 'error'
-        || ['fatal', 'critical', 'err'].includes((d.line.severity || '').toLowerCase()),
-    })),
-  50,
-))
+// === 搜索命中计数 / 逐命中跳转 ===
+const hitTargets = computed<number[]>(() => {
+  const re = highlightRe.value
+  if (!re) return []
+  const out: number[] = []
+  for (let i = 0; i < props.lines.length; i++) {
+    if (textMatchesHighlight(props.lines[i]!.content, re)) out.push(i)
+  }
+  return out
+})
+
+const hitIndex = ref(-1)
+watch(highlightRe, () => { hitIndex.value = -1 })
+watch(() => props.lines, () => { hitIndex.value = -1 })
+
+function jumpToHit(dir: 1 | -1): void {
+  const targets = hitTargets.value
+  if (!targets.length) return
+  let idx: number
+  if (hitIndex.value >= 0) {
+    idx = (hitIndex.value + dir + targets.length) % targets.length
+  } else {
+    const curRow = Math.floor(scrollTop.value / rowHeight.value)
+    idx = -1
+    if (dir === 1) {
+      for (let i = 0; i < targets.length; i++) {
+        if (targets[i]! >= curRow) { idx = i; break }
+      }
+    } else {
+      for (let i = targets.length - 1; i >= 0; i--) {
+        if (targets[i]! <= curRow) { idx = i; break }
+      }
+    }
+    if (idx < 0) idx = dir === 1 ? 0 : targets.length - 1
+  }
+  hitIndex.value = idx
+  scrollToIndex(targets[idx]!)
+}
+
+const traces = computed(() => {
+  const rows: Array<{ traceId: string; timestamp: string; isError: boolean }> = []
+  for (const l of props.lines) {
+    const tid = resolveTraceId(l)
+    if (tid) rows.push({ traceId: tid, timestamp: l.timestamp, isError: isErrorSeverity(l.severity) })
+  }
+  return summarizeTraces(rows, 50)
+})
 const tracePanelOpen = ref(false)
 
 const errorIndices = computed(() => {
   const out: number[] = []
-  for (let i = 0; i < decorated.value.length; i++) {
-    const s = (decorated.value[i].line.severity || '').toLowerCase()
-    if (s === 'error' || s === 'err' || s === 'critical' || s === 'fatal' || s === 'alert' || s === 'emergency') {
-      out.push(i)
-    }
+  for (let i = 0; i < props.lines.length; i++) {
+    if (isErrorSeverity(props.lines[i]!.severity)) out.push(i)
   }
   return out
 })
@@ -137,20 +209,21 @@ const activeErrorIdx = computed(() => (
     : (errorIndices.value[0] ?? -1)
 ))
 
+/**
+ * 下一个/上一个错误：以**当前激活光标**为基准环绕，而不是每次重新用
+ * scrollTop 找「大于当前屏第一行」—— 那会让重复按 next 永远停在同一个
+ * 错误上（光标在首行且该行仍在视口时滚不动，下一次又选中它）。
+ */
 function jumpError(dir: 1 | -1): void {
   const idxs = errorIndices.value
-  if (!idxs.length) return
-  const curRow = Math.floor(scrollTop.value / rowHeight.value)
-  let target = dir === 1 ? idxs[0] : idxs[idxs.length - 1]
-  if (dir === 1) {
-    for (const i of idxs) {
-      if (i > curRow + 1) { target = i; break }
-    }
-  } else {
-    for (let k = idxs.length - 1; k >= 0; k--) {
-      if (idxs[k] < curRow - 1) { target = idxs[k]; break }
-    }
+  if (!idxs.length) {
+    errorCursor.value = -1
+    return
   }
+  const currentPos = idxs.indexOf(activeErrorIdx.value)
+  const base = currentPos >= 0 ? currentPos : (dir === 1 ? -1 : 0)
+  const nextPos = (base + dir + idxs.length) % idxs.length
+  const target = idxs[nextPos]!
   errorCursor.value = target
   scrollToIndex(target)
 }
@@ -178,8 +251,15 @@ function scrollToIndex(index: number): void {
 }
 
 const detailKey = ref<string | null>(null)
-const detailItem = computed<DecoratedStageLine | null>(() =>
-  decorated.value.find((d) => d.key === detailKey.value) ?? null)
+const detailItem = computed<DecoratedStageLine | null>(() => {
+  const key = detailKey.value
+  if (!key) return null
+  for (let i = 0; i < props.lines.length; i++) {
+    const l = props.lines[i]!
+    if (stageLineKey(l, i) === key) return decorateStageLine(l, i, resolveTraceId(l))
+  }
+  return null
+})
 const anchorLine = ref<AggregatedLineOut | null>(null)
 
 const orderedSelected = computed(() =>
@@ -212,21 +292,31 @@ function onRowClick(e: MouseEvent, d: DecoratedStageLine, index: number): void {
   detailKey.value = detailKey.value === d.key ? null : d.key
 }
 
+function moveSelection(dir: 1 | -1): void {
+  const len = props.lines.length
+  if (!len) {
+    detailKey.value = null
+    return
+  }
+  let i = -1
+  for (let k = 0; k < len; k++) {
+    if (stageLineKey(props.lines[k]!, k) === detailKey.value) { i = k; break }
+  }
+  const nextIdx = i < 0 ? 0 : Math.max(0, Math.min(len - 1, i + dir))
+  detailKey.value = stageLineKey(props.lines[nextIdx]!, nextIdx)
+  scrollToIndex(nextIdx)
+}
+
 function onKeydown(e: KeyboardEvent): void {
+  if (e.defaultPrevented) return
   const tag = (e.target as HTMLElement | null)?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) return
   if (e.key === 'ArrowDown' || e.key === 'j') {
     e.preventDefault()
-    const i = decorated.value.findIndex((d) => d.key === detailKey.value)
-    const nextIdx = i < 0 ? 0 : Math.min(decorated.value.length - 1, i + 1)
-    detailKey.value = decorated.value[nextIdx]?.key ?? null
-    scrollToIndex(nextIdx)
+    moveSelection(1)
   } else if (e.key === 'ArrowUp' || e.key === 'k') {
     e.preventDefault()
-    const i = decorated.value.findIndex((d) => d.key === detailKey.value)
-    const nextIdx = i < 0 ? 0 : Math.max(0, i - 1)
-    detailKey.value = decorated.value[nextIdx]?.key ?? null
-    scrollToIndex(nextIdx)
+    moveSelection(-1)
   } else if (e.key === 'Escape' && detailKey.value) {
     detailKey.value = null
   }
@@ -234,7 +324,7 @@ function onKeydown(e: KeyboardEvent): void {
 
 function acuityClass(sev: string): string {
   const s = sev.toLowerCase()
-  if (s === 'error' || s === 'err' || s === 'critical' || s === 'fatal' || s === 'alert' || s === 'emergency') return 'bg-error'
+  if (isErrorSeverity(s)) return 'bg-error'
   if (s === 'warn' || s === 'warning') return 'bg-warning'
   if (isUnknownSeverity(s)) return 'bg-muted-foreground/40'
   return 'bg-success'
@@ -256,9 +346,9 @@ function barClass(sev: string): string {
  * 不把三天前的 03:12:44 伪装成今天的 03:12:44。
  */
 const spanDays = computed(() => {
-  if (decorated.value.length < 2) return false
-  const first = dayKey(decorated.value[0].line.timestamp)
-  const last = dayKey(decorated.value[decorated.value.length - 1].line.timestamp)
+  if (props.lines.length < 2) return false
+  const first = dayKey(props.lines[0]!.timestamp)
+  const last = dayKey(props.lines[props.lines.length - 1]!.timestamp)
   return first !== last
 })
 function dayKey(ts: string): string {
@@ -279,9 +369,9 @@ function fmtTime(ts: string): string {
 watch(() => props.citedSeq, () => {
   const key = props.citedKey
   if (!key) return
-  const i = decorated.value.findIndex((d) => attributedLine(d.line) === key)
+  const i = props.lines.findIndex((l) => attributedLine(l) === key)
   if (i >= 0) {
-    detailKey.value = decorated.value[i].key
+    detailKey.value = stageLineKey(props.lines[i]!, i)
     void nextTick(() => {
       scrollToIndex(i)
       // 若目标行原本就在 DOM 中，再用原生 scrollIntoView 精修像素对齐。
@@ -292,12 +382,14 @@ watch(() => props.citedSeq, () => {
 }, { immediate: true })
 watch(() => props.citedKey, (key) => {
   if (!key) return
-  const i = decorated.value.findIndex((d) => attributedLine(d.line) === key)
+  const i = props.lines.findIndex((l) => attributedLine(l) === key)
   if (i >= 0) {
-    detailKey.value = decorated.value[i].key
+    detailKey.value = stageLineKey(props.lines[i]!, i)
     void nextTick(() => scrollToIndex(i))
   }
 })
+
+defineExpose({ jumpError, jumpToHit, moveSelection })
 </script>
 
 <template>
@@ -308,7 +400,7 @@ watch(() => props.citedKey, (key) => {
     :aria-label="t('aggregatedLogs.stageRegionLabel')"
     @keydown="onKeydown"
   >
-    <!-- 舞台顶栏：trace 面板开关、错误跳转、操作提示 -->
+    <!-- 舞台顶栏：trace 面板开关、错误跳转、命中跳转、操作提示 -->
     <div class="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-border bg-card text-xs">
       <button
         type="button"
@@ -346,6 +438,36 @@ watch(() => props.citedKey, (key) => {
           @click="jumpError(1)"
         >
           <ChevronDown :size="14" :stroke-width="2" aria-hidden="true" />
+        </button>
+      </div>
+
+      <!-- 搜索命中计数 n/N + 逐命中跳转（与日志面板同一套按钮/文案）。 -->
+      <div
+        v-if="hitTargets.length"
+        class="inline-flex items-center gap-0.5 shrink-0"
+        role="status"
+        :aria-label="t('log.hitCounter', { n: hitIndex >= 0 ? hitIndex + 1 : 0, total: hitTargets.length })"
+      >
+        <button
+          type="button"
+          class="inline-flex items-center justify-center min-h-6 min-w-6 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          :aria-label="t('log.hitPrev')"
+          :title="t('log.hitPrev')"
+          @click="jumpToHit(-1)"
+        >
+          <ChevronUp :size="12" :stroke-width="2" aria-hidden="true" />
+        </button>
+        <span class="text-xs tabular-nums text-muted-foreground min-w-[2.75rem] text-center">
+          {{ hitIndex >= 0 ? hitIndex + 1 : '–' }}/{{ formatNumber(hitTargets.length) }}
+        </span>
+        <button
+          type="button"
+          class="inline-flex items-center justify-center min-h-6 min-w-6 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          :aria-label="t('log.hitNext')"
+          :title="t('log.hitNext')"
+          @click="jumpToHit(1)"
+        >
+          <ChevronDown :size="12" :stroke-width="2" aria-hidden="true" />
         </button>
       </div>
 
@@ -408,7 +530,7 @@ watch(() => props.citedKey, (key) => {
             <td colspan="3" class="p-0" :style="{ height: `${win.topPad}px` }"></td>
           </tr>
           <tr
-            v-for="(d, offset) in windowed"
+            v-for="d in windowed"
             :key="d.key"
             :data-cite-key="attributedLine(d.line)"
             :data-line-index="d.idx"
@@ -429,18 +551,18 @@ watch(() => props.citedKey, (key) => {
                 :class="barClass(d.line.severity)"
                 aria-hidden="true"
               />
-              <!-- 灯光光标：当前视图第一个 ERROR -->
+              <!-- 灯光光标：当前错误光标 -->
               <span
                 v-if="d.idx === activeErrorIdx"
                 class="next-cursor"
                 aria-hidden="true"
               />
               <span class="inline-flex items-center gap-1.5 pl-1 text-muted-foreground tabular-nums">
-                <!-- trace 色条：点击只看同一条链路 -->
+                <!-- trace 色条：点击只看同一条链路（24×24 触控目标） -->
                 <button
                   v-if="d.traceId"
                   type="button"
-                  class="inline-flex items-center justify-center w-3 h-5 -my-1 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  class="inline-flex items-center justify-center size-6 shrink-0 rounded-sm hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   :title="t('log.filterTraceTitle', { traceId: d.traceId })"
                   :aria-label="t('log.filterTraceLabel', { traceId: d.traceId })"
                   @click.stop="emit('filterTrace', d.traceId!)"
@@ -467,7 +589,7 @@ watch(() => props.citedKey, (key) => {
                 >{{ sevLabel(d.line.severity) }}</span>
               </span>
               <span class="text-foreground align-middle">
-                <template v-for="(seg, si) in d.segments" :key="si"><span :class="seg.cls">{{ seg.text }}</span></template>
+                <span v-for="(sp, si) in d.segParts" :key="si" :class="sp.cls"><template v-for="(part, pi) in sp.parts" :key="pi"><mark v-if="part.hit" class="bg-warning/30 text-foreground rounded-sm px-0.5">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
               </span>
               <span v-if="d.summary && d.summary.fields.length" class="ml-2 inline-flex items-center gap-1.5 font-sans align-middle">
                 <span

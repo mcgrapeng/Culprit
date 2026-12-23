@@ -181,4 +181,14 @@ describe('WorkloadsView', () => {
     expect(text).toContain('没有权限')
     expect(text).not.toContain('尚无 Deployment')
   })
+
+  it('把表格放进横向滚动容器并给最小宽度（日志列在 390px 可达）', async () => {
+    workloadsList.mockResolvedValue(payload([wl()]))
+    const w = await mountView()
+    const table = w.find('table')
+    expect(table.exists()).toBe(true)
+    expect(table.classes()).toContain('min-w-[36rem]')
+    const scroller = table.element.parentElement
+    expect(scroller?.className).toContain('overflow-x-auto')
+  })
 })

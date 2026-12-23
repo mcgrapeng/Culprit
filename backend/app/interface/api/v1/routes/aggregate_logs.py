@@ -39,6 +39,14 @@ async def aggregate_logs(
         default=None, max_length=64,
         description="ISO timestamp or short form like 5m / 1h / 7d — the upper bound of each Pod's log window",
     ),
+    level: str | None = Query(
+        default=None, max_length=16,
+        description="minimum severity (trace/debug/info/notice/warn/error/critical/fatal/unknown); unknown matches only unclassified lines",
+    ),
+    query: str | None = Query(
+        default=None, max_length=200,
+        description="case-insensitive literal substring filter on line content",
+    ),
     uc: AggregateLogUseCases = Depends(aggregate_log_uc),
 ):
     """One workload's logs, merged into a single time-ordered axis.
@@ -63,6 +71,12 @@ async def aggregate_logs(
     "unreadable pods". `until` must be later than `since`; the adapter trims
     lines newer than the upper bound per container.
 
+    Optional `level` (minimum severity) and `query` (case-insensitive literal
+    substring) filter each Pod's lines server-side before the merged axis is
+    cut. Response fields keep their meaning: `total` is the number of matching
+    lines before axis truncation, and `pods_read` still counts Pods whose log
+    fetch succeeded even if every line was filtered out.
+
     Four Pod counts are returned together: `pods_total`, `pods_read`,
     `unreadable_pods` (read failed — that is not "no logs"), `skipped_pods`
     (over the cap and therefore never read).
@@ -73,7 +87,7 @@ async def aggregate_logs(
         return await k8s_call(
             uc.read_workload_logs(
                 context, namespace, kind, name, tail_lines, container,
-                since=since, until=until,
+                since=since, until=until, level=level, query=query,
             ),
             what="读取聚合日志",
         )
