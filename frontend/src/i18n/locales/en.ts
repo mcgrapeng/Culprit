@@ -100,7 +100,7 @@ export default {
       k8s_token: 'Only for manual-input accounts',
     },
     field: {
-      token: 'Token',
+      token: 'Access token',
       password: 'Password',
       otp: 'Verification code',
       kubeconfig: 'kubeconfig',
