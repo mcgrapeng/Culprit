@@ -127,7 +127,10 @@ test.describe('Login gate (Teleport tsh)', () => {
     // input is fixed (it's the login() parameter, not a provider field).
     await expect(page.getByLabel('用户名')).toBeVisible()
     await expect(page.getByLabel('密码')).toBeVisible()
-    await expect(page.getByLabel('MFA 一次性码（6 位 TOTP）')).toBeVisible()
+    // 验证码平时收起，点「账号开了两步验证？」展开
+    await expect(page.locator('#login-otp')).toHaveCount(0)
+    await page.locator('[data-toggle-mfa]').click()
+    await expect(page.locator('#login-otp')).toBeVisible()
 
     // Submit empty username — should NOT navigate away.
     const loginBtn = page.getByRole('button', { name: '登录' }).first()

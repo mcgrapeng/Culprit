@@ -25,6 +25,9 @@ from app.application.dto import (
     ClusterSelectIn,
     LoginIn,
     LoginOut,
+    PreflightCheckOut,
+    PreflightIn,
+    PreflightOut,
     ProviderFieldOut,
     ProviderInfoOut,
     SessionInfoOut,
@@ -212,11 +215,146 @@ def _provider_info(plugin) -> ProviderInfoOut:
         fields=[
             ProviderFieldOut(
                 name=f.name, label=f.label, type=f.type, required=f.required,
-                hint=f.hint,
+                hint=f.hint, advanced=f.advanced,
             )
             for f in plugin.form_fields()
         ],
+        uses_username=getattr(plugin, "uses_username", True),
     )
+
+
+# ── /auth/preflight ──────────────────────────────────────────────────────
+#
+# 登录页在表单上方展示的前置检查与「一键完成前置准备」。
+#
+# 三个入口的分工：
+#   GET  /auth/preflight          —— 不带表单上下文的静态检查（Teleport 的
+#                                    tsh / 代理 / 认证模式 / 网络）
+#   POST /auth/preflight/check    —— 带表单上下文的检查（集群凭据把当前填的
+#                                    server / kubeconfig 传上来，多查地址可达、
+#                                    exec 插件）
+#   POST /auth/preflight/prepare  —— 一键完成前置准备：插件把能自动补的项补上
+#                                    （写服务端 .env 的受控白名单，见
+#                                    config/env_file.py），再返回重新检查的结果
+#
+# 这三个都在登录之前调用（未认证），所以：不泄露服务端主机名与路径；prepare
+# 只补缺、不覆盖运维已经配好的值。
+
+#: 请求体里单个参数的大小上限（kubeconfig 正常几 KB；挡一下拿大文本耗 CPU 的）。
+_MAX_PREFLIGHT_PARAM = 262_144
+
+
+def _preflight_plugin(provider: str | None):
+    """解析出要做前置检查的插件；未知方式 400，没配任何插件 503。"""
+    if provider:
+        try:
+            plugin = plugin_for(provider)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="未知的登录方式") from None
+    else:
+        avail = available_plugins()
+        plugin = avail[0] if avail else None
+    if plugin is None:
+        raise HTTPException(status_code=503, detail="认证服务未配置")
+    return plugin
+
+
+def _accepts_params(fn) -> bool:
+    """第三方插件可能仍写的是无参 preflight()/prepare() —— 两种都认。"""
+    import inspect
+
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_KEYWORD)
+        for p in sig.parameters.values()
+    )
+
+
+async def _run_preflight(plugin, params: dict[str, str]):
+    fn = getattr(plugin, "preflight", None)
+    if not callable(fn):
+        return []
+    return await fn(params) if _accepts_params(fn) else await fn()
+
+
+def _preflight_out(plugin, checks) -> PreflightOut:
+    return PreflightOut(
+        provider=plugin.id,
+        ready=all(c.ok for c in checks),
+        checks=[
+            PreflightCheckOut(
+                key=c.key, ok=c.ok, label=c.label, detail=c.detail, fix=c.fix,
+                fixable=getattr(c, "fixable", False),
+            )
+            for c in checks
+        ],
+    )
+
+
+def _check_params(payload: PreflightIn) -> dict[str, str]:
+    if any(len(v) > _MAX_PREFLIGHT_PARAM for v in payload.params.values()):
+        raise HTTPException(status_code=413, detail="参数过长")
+    return payload.params
+
+
+@router.get("/auth/preflight", response_model=PreflightOut)
+async def preflight(provider: str | None = None) -> PreflightOut:
+    """登录前的前置检查（登录页在表单上方展示）。
+
+    只有声明了 `preflight()` 的插件才有检查项（Teleport：tsh / 代理配置 /
+    认证模式 / 网络可达；集群凭据：服务端开关 + 可用 exec 插件）；其他方式
+    返回空 checks + ready。不泄露主机名与路径：检查项的 detail/fix 是对读者
+    有用的话。
+    """
+    plugin = _preflight_plugin(provider)
+    checks = await _run_preflight(plugin, {})
+    return _preflight_out(plugin, checks)
+
+
+@router.post("/auth/preflight/check", response_model=PreflightOut)
+async def preflight_check(payload: PreflightIn) -> PreflightOut:
+    """带表单上下文的前置检查（不修改服务端状态）。
+
+    集群凭据靠它把「当前填的 API Server 地址 / 粘贴的 kubeconfig」带上来：
+    地址能不能到、明文 http 允不允许、kubeconfig 的 exec 插件在不在。
+    """
+    plugin = _preflight_plugin(payload.provider)
+    checks = await _run_preflight(plugin, _check_params(payload))
+    return _preflight_out(plugin, checks)
+
+
+@router.post("/auth/preflight/prepare", response_model=PreflightOut)
+async def preflight_prepare(payload: PreflightIn, request: Request) -> PreflightOut:
+    """一键完成前置准备：插件把能自动补的项补上，再返回重新检查的结果。
+
+    只补缺、不覆盖：写进 .env 的键受 `config/env_file.py` 的白名单约束
+    （代理地址 / 认证方式 / tsh 路径 / 内网与明文 http 开关 / exec 白名单目录），
+    凭据类设置永远写不到。没实现 `prepare()` 的插件退化成重新检查。
+    """
+    plugin = _preflight_plugin(payload.provider)
+    params = _check_params(payload)
+    fn = getattr(plugin, "prepare", None)
+    try:
+        if callable(fn):
+            checks = await fn(params) if _accepts_params(fn) else await fn()
+        else:
+            checks = await _run_preflight(plugin, params)
+    except AuthError as e:
+        # 前置准备的入参问题（如代理地址格式）→ 400，前端直接显示 message。
+        raise HTTPException(
+            status_code=400,
+            detail={"code": e.code, "message": e.message},
+        ) from None
+    log.info(
+        "auth.preflight.prepare",
+        provider=plugin.id,
+        ip=client_ip(request),
+        ready=all(c.ok for c in checks),
+    )
+    return _preflight_out(plugin, checks)
 
 
 # ── GET /auth/status ──────────────────────────────────────────────────────
@@ -258,7 +396,7 @@ async def post_login(payload: LoginIn, request: Request, response: Response) -> 
     # ponytail: issue the session BEFORE plugin.login so we always have a
     # private dir ready for plugin state (tsh TELEPORT_HOME, kubeconfig
     # bootstrap). On login failure we revoke the half-created session.
-    sess = session_store.create_session(plugin.id, Identity(username=payload.username), s.session_ttl_seconds)
+    sess = session_store.create_session(plugin.id, Identity(username=payload.username.strip()), s.session_ttl_seconds)
     try:
         identity = await plugin.login(payload.username, payload.fields, sess.dir)
     except AuthError as e:

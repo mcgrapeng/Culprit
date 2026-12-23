@@ -20,13 +20,16 @@ except ImportError:  # pragma: no cover - Windows Python has no stdlib pty
     pty = None  # type: ignore[assignment]
 import re
 import shutil
+import socket
 from pathlib import Path
 from typing import Mapping
 
+from app.infrastructure.config.env_file import persist_setting
 from app.infrastructure.config.settings import get_settings
 from app.infrastructure.logging import get_logger
 from app.infrastructure.auth.plugins.base import (
     AuthError,
+    Check,
     FormField,
     Identity,
     Kubeconfig,
@@ -47,6 +50,52 @@ _MFA_FAIL_FAST_TIMEOUT = 20.0
 
 def tsh_available(binary: str = "tsh") -> bool:
     return shutil.which(binary) is not None
+
+
+#: 服务进程的 PATH 里没有 tsh 时，再去这些常见安装目录找一找。找到了只需把
+#: TSH_BINARY 指过去（一键准备能代劳），找不到才真的要装。
+_TSH_CANDIDATE_DIRS: tuple[str, ...] = (
+    "~/.local/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/opt/bin",
+)
+
+
+def _find_tsh() -> str:
+    """An executable tsh outside PATH, or "" when there is none to point at."""
+    for d in _TSH_CANDIDATE_DIRS:
+        p = Path(d).expanduser() / "tsh"
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return ""
+
+
+_PROXY_SHAPE = re.compile(
+    r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?"
+    r"(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(\:[0-9]{1,5})?$"
+)
+
+
+def _normalize_proxy(raw: str) -> str:
+    """The proxy address a reader typed / pasted, or AuthError saying why not.
+
+    Accepts `proxy.example.com:443`, `proxy.example.com`, and the `https://…`
+    URL copied out of a browser (scheme and trailing slash dropped). Anything
+    with a path, space or odd characters is refused — this value goes straight
+    into `.env` and becomes `tsh --proxy=`.
+    """
+    value = raw.strip()
+    for prefix in ("https://", "http://"):
+        if value.lower().startswith(prefix):
+            value = value[len(prefix):]
+    value = value.rstrip("/").strip()
+    if not value or not _PROXY_SHAPE.match(value):
+        raise AuthError(
+            "invalid_proxy",
+            "代理地址应形如 proxy.example.com:443（不带路径）",
+        )
+    host, _, port_s = value.partition(":")
+    if port_s and not (0 < int(port_s) < 65536):
+        raise AuthError("invalid_proxy", "代理端口应在 1–65535 之间")
+    return f"{host.lower()}:{port_s}" if port_s else host.lower()
 
 
 # ── 子进程 + PTY 工具（自 teleport.py 原样迁入） ─────────────────────────
@@ -132,6 +181,27 @@ def _is_otp_rejected(text: str) -> bool:
     )
 
 
+def _is_network_failure(text: str) -> bool:
+    """True when tsh failed to REACH the proxy — not a credential problem.
+
+    A DNS failure (`lookup ...: no such host`) or an unreachable proxy is a
+    precondition the user fixes by connecting to the corporate network/VPN
+    or by fixing TELEPORT_PROXY — it is not a wrong username, password or
+    cluster name, and reporting it as `invalid_credentials` made people
+    re-type a correct password while the real fault was the network.
+    """
+    low = text.lower()
+    return any(
+        k in low
+        for k in (
+            "no such host", "could not resolve host", "server misbehaving",
+            "dial tcp", "i/o timeout", "connection refused",
+            "connection reset", "network is unreachable", "no route to host",
+            "proxyconnect", "tls handshake timeout", "context deadline exceeded",
+        )
+    )
+
+
 # tsh asks for the one-time code with wording that varies by release
 # ("Enter an OTP code", "Enter your one-time password (OTP)"). Match the code
 # wording only — a bare "MFA" also shows up in "MFA required" notices that
@@ -142,6 +212,22 @@ _OTP_PROMPT_RE = re.compile(
     r"|\b(mfa|2fa)\b[^\n]{0,40}\b(code|token)\b",
     re.I,
 )
+
+
+def _is_otp_ask(text: str) -> bool:
+    """True when tsh is actively prompting for a one-time code right now.
+
+    Stricter than ``_OTP_PROMPT_RE``: tsh also prints banner notices like
+    "Cluster requires OTP" BEFORE asking for the password. Only a line that
+    asks for the code and ends with ':' (after ANSI stripping) counts as an
+    interactive prompt, so ``stop_on_otp_prompt`` never kills a password
+    prompt on a mere banner notice.
+    """
+    clean = _ANSI.sub("", text)
+    return any(
+        _OTP_PROMPT_RE.search(line) and line.strip().endswith(":")
+        for line in clean.splitlines()
+    )
 
 
 def _write_line(fd: int, line: bytes) -> bool:
@@ -161,7 +247,8 @@ def _write_line(fd: int, line: bytes) -> bool:
 
 async def _run_with_pty(cmd: list[str], lines: list[bytes], *,
                         env: dict[str, str] | None = None,
-                        timeout: float = 60.0) -> tuple[int, str, str]:
+                        timeout: float = 60.0,
+                        stop_on_otp_prompt: bool = False) -> tuple[int, str, str]:
     """Like `_run`, but connects the child's stdin to a real PTY and feeds
     input lines through the master fd.
 
@@ -226,18 +313,28 @@ async def _run_with_pty(cmd: list[str], lines: list[bytes], *,
         pending = list(lines)
         if pending:
             _write_line(master_fd, pending.pop(0))
-        while pending:
-            if loop.time() > deadline:
-                break
-            if _OTP_PROMPT_RE.search("".join(out) + "".join(err)):
-                _write_line(master_fd, pending.pop(0))
-                continue
+        otp_fed = False
+        while loop.time() <= deadline:
             if proc.returncode is not None:
-                # The child exited before asking for a code — no prompt will
-                # ever come. Waiting out the whole timeout would stall a
-                # plain wrong-password login for a full minute.
+                # 子进程已经退出（比如密码错 / DNS 不通），不会再有下一个提示。
+                # 不能看 pending 是否为空：填了验证码时 pending 里还剩一项，
+                # 等它就会硬等到整个 60 秒超时，界面上就是“一直登录中…”。
                 break
-            await asyncio.sleep(0.2)
+            combined = "".join(out) + "".join(err)
+            asking_otp = _is_otp_ask(combined)
+            if stop_on_otp_prompt and asking_otp:
+                # 表单没给一次性码：一看到真正的验证码提问就停，不必干等 timeout。
+                # 返回非零退出码让上层走 _is_mfa_prompt 分支。
+                o, e = "".join(out), "".join(err)
+                proc.kill()
+                for t in (out_task, err_task):
+                    t.cancel()
+                return (1, o, e)
+            if pending and not otp_fed and asking_otp:
+                _write_line(master_fd, pending.pop(0))
+                otp_fed = True
+                continue
+            await asyncio.sleep(0.1)
 
         timed_out = False
         # `asyncio.wait` leaves what it waits on alone when the timeout
@@ -402,6 +499,14 @@ class TeleportPlugin:
             # cluster explicitly (positional arg / `tsh kube login`).
             "TELEPORT_KUBE_CLUSTER": "",
             "TELEPORT_CLUSTER": "",
+            # 不继承宿主 shell 里的代理（尤其 agent 沙箱注入的临时本地代理：
+            # 那个端口早已关闭，tsh 会报 proxyconnect connection refused）。
+            "http_proxy": "",
+            "https_proxy": "",
+            "all_proxy": "",
+            "HTTP_PROXY": "",
+            "HTTPS_PROXY": "",
+            "ALL_PROXY": "",
         }
 
     async def login(self, username: str, fields: Mapping[str, str], session_dir: Path) -> Identity:
@@ -448,7 +553,10 @@ class TeleportPlugin:
             cmd.append("--insecure")
         lines = [password.encode("utf-8")] + ([otp.encode("ascii")] if otp else [])
         run_timeout = _LOGIN_TIMEOUT if otp else _MFA_FAIL_FAST_TIMEOUT
-        rc, out, err = await _run_with_pty(cmd, lines, env=self._env(session_dir), timeout=run_timeout)
+        rc, out, err = await _run_with_pty(
+            cmd, lines, env=self._env(session_dir), timeout=run_timeout,
+            stop_on_otp_prompt=not otp,
+        )
         if rc != 0:
             # Log what tsh actually said: "bad code" and "we never got a code
             # into the prompt" look identical from the outside.
@@ -456,6 +564,20 @@ class TeleportPlugin:
                         stdout=out.strip()[:400], stderr=err.strip()[:400])
             text = f"{out}\n{err}"
             error = _tsh_error(text)
+            if _is_network_failure(text):
+                # 网络/前置条件问题，不是密码错：让读者去查内网/VPN，
+                # 不要把 tsh 原文（含内部域名、路径）回给未认证调用方。
+                if "no such host" in text.lower() or "could not resolve" in text.lower():
+                    raise AuthError(
+                        "teleport_unreachable",
+                        "连不上 Teleport 服务器：服务器解析不到代理域名。"
+                        "请先确认这台服务器已连接公司内网 / VPN，再重试。",
+                    )
+                raise AuthError(
+                    "teleport_unreachable",
+                    "连不上 Teleport 服务器：到代理的网络连接失败。"
+                    "请先确认这台服务器已连接公司内网 / VPN，再重试。",
+                )
             if error and not _is_otp_rejected(error):
                 # A real tsh failure (unknown cluster, TLS problem, …) — do
                 # not blame the one-time code for it.
@@ -495,3 +617,134 @@ class TeleportPlugin:
             await _run_with_pty([s.tsh_binary, "logout"], [], env=self._env(session_dir), timeout=10.0)
         except Exception:
             pass
+
+    async def preflight(self, params: Mapping[str, str] | None = None) -> list[Check]:
+        """登录前的前置检查：登录页在表单上方展示。
+
+        `detail` 不写主机名：这是未认证接口，内部代理地址不进响应；
+        `fix` 说人话，告诉读者下一步做什么。
+        """
+        s = get_settings()
+        checks: list[Check] = []
+
+        tsh_ok = tsh_available(s.tsh_binary)
+        # 只在用默认的 "tsh" 时去常见目录找：运维已经指名道姓配了 TSH_BINARY
+        # 却找不到，那是他把路径填错了 —— 页面不该悄悄改成另一个二进制。
+        tsh_found = "" if tsh_ok else (_find_tsh() if s.tsh_binary == "tsh" else "")
+        checks.append(Check(
+            key="tsh_installed",
+            ok=tsh_ok,
+            label="服务端已安装 tsh",
+            detail="" if tsh_ok else (
+                "tsh 不在服务进程的 PATH 里" if tsh_found
+                else f"找不到 {s.tsh_binary}"
+            ),
+            fix="" if tsh_ok else (
+                "一键把 TSH_BINARY 指向服务器上已找到的 tsh" if tsh_found
+                else "在运行 Culprit 的服务器上安装 Teleport 客户端（tsh），并确认它在 PATH 里"
+            ),
+            fixable=bool(tsh_found),
+        ))
+
+        proxy = (s.teleport_proxy or "").strip()
+        proxy_ok = bool(proxy)
+        checks.append(Check(
+            key="proxy_configured",
+            ok=proxy_ok,
+            label="已配置 Teleport 代理",
+            detail="" if proxy_ok else "TELEPORT_PROXY 为空",
+            fix="" if proxy_ok else "在下面填上代理地址（如 proxy.example.com:443），再点一键完成前置准备",
+            fixable=not proxy_ok,
+        ))
+
+        mode = (s.teleport_auth or "").strip().lower()
+        mode_ok = mode in ("local", "password")
+        checks.append(Check(
+            key="auth_mode",
+            ok=mode_ok,
+            label="认证方式为账号密码（local / password）",
+            detail="" if mode_ok else f"TELEPORT_AUTH={s.teleport_auth}",
+            fix="" if mode_ok else "Culprit 只能驱动密码登录；一键把 TELEPORT_AUTH 改为 local",
+            fixable=not mode_ok,
+        ))
+
+        if proxy_ok:
+            reachable, why = await _probe_proxy(proxy)
+            checks.append(Check(
+                key="proxy_reachable",
+                ok=reachable,
+                label="服务器能连上 Teleport 代理",
+                detail=why,
+                fix="" if reachable else (
+                    "先确认这台服务器已连接公司内网 / VPN；内网 DNS 生效、能访问代理端口后再试"
+                ),
+            ))
+        return checks
+
+    async def prepare(self, params: Mapping[str, str] | None = None) -> list[Check]:
+        """一键补齐能自动完成的前置项，并返回补完之后的检查结果。
+
+        **只补缺，不覆盖**：代理已配就不动它，认证方式已经是 local /
+        password 也不动。能自动做的只有三件：
+
+        - tsh 不在 PATH 里但本机找得到 → 把 TSH_BINARY 指过去；
+        - TELEPORT_PROXY 为空且面板里填了代理地址 → 写进 .env；
+        - TELEPORT_AUTH 不是 local / password → 改回 local。
+
+        剩下的（tsh 根本不存在、代理连不上）不是页面能修的，重新检查后会
+        继续作为不可自动修的失败项显示。
+        """
+        params = params or {}
+        s = get_settings()
+
+        if not tsh_available(s.tsh_binary) and s.tsh_binary == "tsh":
+            found = _find_tsh()
+            if found:
+                persist_setting("TSH_BINARY", found)
+                log.info("teleport.prepare.tsh_binary_set")
+                s = get_settings()
+
+        if not (s.teleport_proxy or "").strip():
+            requested = (params.get("proxy") or "").strip()
+            if requested:
+                persist_setting("TELEPORT_PROXY", _normalize_proxy(requested))
+                log.info("teleport.prepare.proxy_set")
+                s = get_settings()
+
+        if (s.teleport_auth or "").strip().lower() not in ("local", "password"):
+            persist_setting("TELEPORT_AUTH", "local")
+            log.info("teleport.prepare.auth_mode_set")
+
+        return await self.preflight()
+
+
+async def _probe_proxy(proxy: str, *, timeout: float = 3.0) -> tuple[bool, str]:
+    """Best-effort reachability probe for the configured Teleport proxy.
+
+    Returns (ok, reason). Never leaks the hostname: the reason is generic.
+    """
+    host, _, port_s = proxy.partition(":")
+    host = host.strip()
+    port = int(port_s) if port_s.isdigit() else 443
+    if not host:
+        return False, "代理地址为空"
+
+    def _probe() -> tuple[bool, str]:
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            return False, "域名解析失败。通常是服务器未连接公司内网 / VPN，或内网 DNS 未生效"
+        for family, socktype, proto, _canon, sockaddr in infos:
+            try:
+                with socket.socket(family, socktype, proto) as sock:
+                    sock.settimeout(timeout)
+                    sock.connect(sockaddr)
+                return True, ""
+            except OSError:
+                continue
+        return False, "端口连不上（连接超时或被拒）。请确认 VPN 已连通且代理端口可达"
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_probe), timeout=timeout + 1.0)
+    except asyncio.TimeoutError:
+        return False, "探测超时。请确认 VPN 已连通且代理端口可达"

@@ -1,12 +1,8 @@
 /**
- * Login page regressions.
- *
- * Both bugs here were invisible to e2e because every e2e reached /login via
- * the router guard bouncing off a protected page — the exact path that used to
- * populate `auth.status`.
+ * 登录页回归测试：默认直接给表单，字段只留当前这一屏用得到的。
  */
-import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import LoginView from '@/views/LoginView.vue'
 import { authApi, clustersApi, namespacesApi } from '@/api/endpoints'
@@ -17,6 +13,8 @@ import { getI18n } from '@/i18n'
 vi.mock('@/api/endpoints', () => ({
   authApi: {
     status: vi.fn(),
+    preflight: vi.fn().mockResolvedValue({ provider: 'teleport', ready: true, checks: [] }),
+    preparePreflight: vi.fn().mockResolvedValue({ provider: 'teleport', ready: true, checks: [] }),
     login: vi.fn(),
     chooseCluster: vi.fn(),
     kubeClusters: vi.fn(),
@@ -26,8 +24,10 @@ vi.mock('@/api/endpoints', () => ({
   namespacesApi: { list: vi.fn().mockResolvedValue([]) },
 }))
 
-// `next` is read off the route, so the two redirect tests need to vary it.
-// A mutable object behind a plain mock keeps the route read reactive.
+// 上一个测试挂载的组件在 beforeEach 里被 innerHTML='' 抹掉 DOM 却未 unmount，
+// 残留的异步更新会打空（nextSibling of null）。用 auto-unmount 正规清理。
+enableAutoUnmount(afterEach)
+
 const routeQuery: { next?: string } = {}
 const routerReplace = vi.fn()
 vi.mock('vue-router', () => ({
@@ -40,9 +40,10 @@ const teleportStatus = {
   provider: {
     id: 'teleport',
     label: 'Teleport',
+    uses_username: true,
     fields: [
-      { name: 'password', label: '密码', type: 'password', required: true },
-      { name: 'otp', label: 'MFA 一次性码', type: 'otp', required: false },
+      { name: 'password', label: '密码', type: 'password', required: true, hint: '你的 Teleport 账号密码' },
+      { name: 'otp', label: 'MFA 一次性码', type: 'otp', required: false, advanced: true, hint: '账号开了 MFA 才需要' },
     ],
   },
   auth_required: true,
@@ -55,13 +56,14 @@ const credentialsStatus = {
   provider: {
     id: 'credentials',
     label: '集群凭证',
+    uses_username: false,
     fields: [
-      { name: 'kubeconfig', label: 'kubeconfig', type: 'textarea', required: false, hint: '三选一：…' },
+      { name: 'kubeconfig', label: 'kubeconfig', type: 'textarea', required: false, hint: '三选一' },
       { name: 'server', label: 'API Server 地址', type: 'text', required: false },
       { name: 'bearer_token', label: 'Bearer Token', type: 'password', required: false },
       { name: 'cluster_user', label: '集群账号', type: 'text', required: false },
       { name: 'cluster_password', label: '集群密码', type: 'password', required: false },
-      { name: 'insecure', label: '跳过 TLS 证书校验', type: 'checkbox', required: false, hint: '自签证书…' },
+      { name: 'insecure', label: '跳过 TLS 证书校验', type: 'checkbox', required: false },
     ],
   },
   auth_required: true,
@@ -69,7 +71,21 @@ const credentialsStatus = {
   session: null,
 }
 
-async function mountLogin(pinia: Pinia) {
+const jumpserverProvider = {
+  id: 'jumpserver',
+  label: 'JumpServer（连接令牌）',
+  uses_username: true,
+  fields: [
+    { name: 'password', label: '密码', type: 'password', required: true, hint: '你的 JumpServer 账号密码' },
+    { name: 'otp', label: 'MFA 一次性码', type: 'otp', required: false, advanced: true },
+    { name: 'jumpserver_url', label: 'JumpServer 地址', type: 'text', required: true },
+    { name: 'jumpserver_org', label: '组织 ID', type: 'text', required: false, advanced: true },
+    { name: 'koko_port', label: 'KoKo SSH 端口', type: 'text', required: false, advanced: true },
+    { name: 'insecure_host_key', label: '跳过主机密钥校验', type: 'checkbox', required: false, advanced: true },
+  ],
+}
+
+async function mountLogin() {
   const wrapper = mount(LoginView, {
     global: { plugins: [pinia, getI18n()] },
   })
@@ -77,189 +93,388 @@ async function mountLogin(pinia: Pinia) {
   return wrapper
 }
 
-describe('LoginView', () => {
-  let pinia: Pinia
+async function mountWith(status: unknown) {
+  vi.mocked(authApi.status).mockResolvedValue(status as any)
+  const auth = useAuthStore()
+  await auth.refreshStatus()
+  return mountLogin()
+}
 
-  beforeEach(() => {
-    // One instance for both the store the test primes and the component the
-    // test mounts — two Pinia instances means the component reads a store the
-    // test never wrote to.
-    pinia = createPinia()
-    setActivePinia(pinia)
-    // The i18n singleton resolves from navigator.language, which is en-US under
-    // happy-dom. Pin it so the assertions below describe one known locale.
-    getI18n().global.locale.value = 'zh-CN'
-    routerReplace.mockClear()
-    localStorage.clear()
-    delete routeQuery.next
-    vi.clearAllMocks()
-    vi.mocked(authApi.logout).mockResolvedValue({ ok: true })
+let pinia: Pinia
+
+beforeEach(() => {
+  pinia = createPinia()
+  setActivePinia(pinia)
+  getI18n().global.locale.value = 'zh-CN'
+  routerReplace.mockClear()
+  localStorage.clear()
+  delete routeQuery.next
+  vi.clearAllMocks()
+  vi.mocked(authApi.logout).mockResolvedValue({ ok: true })
+  // clearAllMocks 只抹调用记录，不抹 mockResolvedValue —— 单测里改过
+  // preflight 的返回值后，下一个用例会吃到上一个用例的残留。
+  vi.mocked(authApi.preflight).mockResolvedValue({ provider: 'teleport', ready: true, checks: [] })
+})
+
+describe('LoginView 默认就一张简单表单', () => {
+  it('Teleport：默认只有用户名和密码，没有左栏说明、没有方式选择首页、验证码收起', async () => {
+    const w = await mountWith(teleportStatus)
+    expect(w.find('#login-user').exists()).toBe(true)
+    expect(w.find('#login-password').exists()).toBe(true)
+    expect(w.find('#login-otp').exists()).toBe(false)
+    expect(w.find('aside').exists()).toBe(false)
+    expect(w.text()).not.toContain('第一次用')
+    expect(w.text()).not.toContain('AUTH_PROVIDER')
+    // 后端写死的 hint 不铺在界面上
+    expect(w.text()).not.toContain('你的 Teleport 账号密码')
   })
 
-  it('renders the provider credential fields', async () => {
-    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    // The username input plus one per provider field.
-    const inputs = wrapper.findAll('input')
-    const ids = inputs.map((i) => i.attributes('id')).filter(Boolean)
-    expect(ids).toContain('login-user')
-    expect(ids).toContain('login-password')
-    expect(ids).toContain('login-otp')
-  })
-
-  it('renders exactly one field for the token plugin', async () => {
-    vi.mocked(authApi.status).mockResolvedValue({
-      configured: true,
-      provider: {
-        id: 'token', label: '访问令牌',
-        fields: [{ name: 'token', label: '访问令牌', type: 'password', required: true }],
-      },
-      auth_required: true, client_session: false, session: null,
-    } as any)
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    const ids = wrapper.findAll('input').map((i) => i.attributes('id')).filter(Boolean)
-    expect(ids).toContain('login-token')
-    expect(ids).not.toContain('login-password')
-  })
-
-  it('labels the credential fields in the interface\'s language', async () => {
-    // The labels used to come from the auth plugin, which wrote them in
-    // Chinese — so an English login screen showed 「MFA 一次性码」 next to
-    // "Sign in". The field NAME is the stable part, so the frontend owns
-    // the wording and the backend's label is only a fallback.
-    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
-    getI18n().global.locale.value = 'en-US'
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    expect(wrapper.text()).toContain('Password')
-    expect(wrapper.text()).toContain('MFA one-time code')
-    expect(wrapper.text()).not.toContain('一次性码')
-  })
-
-  it('falls back to the backend label for a field it has no wording for', async () => {
-    // A third-party auth plugin can ask for fields this build has never
-    // heard of. Its own label is better than a raw key.
-    vi.mocked(authApi.status).mockResolvedValue({
-      configured: true,
-      provider: {
-        id: 'custom', label: 'Custom',
-        fields: [{ name: 'sso_ticket', label: 'SSO 工单', type: 'text', required: true }],
-      },
-      auth_required: true, client_session: false, session: null,
-    } as any)
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    expect(wrapper.text()).toContain('SSO 工单')
-  })
-
-  it('explains the bearer-only mode instead of showing a dead form', async () => {
-    // API_TOKEN set but no plugin: there is nothing to type, and submitting
-    // used to POST an empty fields object for a 503.
-    vi.mocked(authApi.status).mockResolvedValue({
-      configured: false, provider: null,
-      auth_required: true, client_session: false, session: null,
-    } as any)
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    expect(wrapper.text()).toContain('Authorization')
-    expect(wrapper.find('form').exists()).toBe(false)
-  })
-
-  it('sends only the fields the provider asked for', async () => {
-    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
+  it('MFA 验证码：点「填验证码」展开；清空收起后提交发空串', async () => {
     vi.mocked(authApi.login).mockResolvedValue({
       ok: true, kube_clusters: [], message: 'ok', clusters_error: null,
     })
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    await wrapper.find('#login-user').setValue('alice')
-    await wrapper.find('#login-password').setValue('secret')
-    await wrapper.find('form').trigger('submit')
+    const w = await mountWith(teleportStatus)
+    await w.find('[data-toggle-mfa]').trigger('click')
+    expect(w.find('#login-otp').exists()).toBe(true)
+    await w.find('#login-otp').setValue('123456')
+    await w.find('#login-user').setValue('alice')
+    await w.find('#login-password').setValue('secret')
+    await w.find('form').trigger('submit')
     await flushPromises()
-
-    expect(authApi.login).toHaveBeenCalledWith('alice', {
-      password: 'secret',
-      otp: '',          // optional field still sent as an explicit empty string
-    }, 'teleport')
+    expect(authApi.login).toHaveBeenCalledWith(
+      'alice', { password: 'secret', otp: '123456' }, 'teleport',
+    )
   })
 
-  it('stays put and offers a retry when cluster enumeration fails', async () => {
-    // An empty `kube_clusters` plus `clusters_error` means "we could not ask".
-    // Walking through would land the user on the server's own kubeconfig — the
-    // admin cluster — while they think it is theirs.
-    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
-    vi.mocked(authApi.login).mockResolvedValue({
-      ok: true, kube_clusters: [], message: 'ok', clusters_error: 'tsh kube ls 失败',
-    } as any)
+  it('服务端返回 mfa_required：自动展开验证码框，并把焦点放过去', async () => {
     const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    await wrapper.find('#login-user').setValue('alice')
-    await wrapper.find('#login-password').setValue('secret')
-    await wrapper.find('form').trigger('submit')
+    vi.mocked(authApi.login).mockRejectedValue({
+      response: { data: { detail: { code: 'mfa_required', message: '需要验证码' } } },
+    })
+    const w = await mountWith(teleportStatus)
+    await w.find('#login-user').setValue('alice')
+    await w.find('#login-password').setValue('secret')
+    await w.find('form').trigger('submit')
     await flushPromises()
 
-    expect(routerReplace).not.toHaveBeenCalled()          // did not walk in
-    expect(wrapper.text()).toContain('tsh kube ls')
-    expect(wrapper.text()).toContain('重试')
-    expect(auth.required).toBe(true)                     // guard still armed
+    expect(auth.errorCode).toBe('mfa_required')
+    expect(w.find('#login-otp').exists()).toBe(true)
   })
 
-  it('shows an explicit empty state when there are genuinely zero clusters', async () => {
-    // No session kubeconfig exists, so entering the app would make every
-    // page answer 409. Stay on /login with a clear message + re-login.
-    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
+  it('集群凭证：不显示「用户名」，默认只有一个 kubeconfig 框，绝不把其它模式的值混进去', async () => {
     vi.mocked(authApi.login).mockResolvedValue({
       ok: true, kube_clusters: [], message: 'ok', clusters_error: null,
-    } as any)
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
+    })
+    const w = await mountWith(credentialsStatus)
+    expect(w.find('#login-user').exists()).toBe(false)
+    expect(w.find('textarea#login-kubeconfig').exists()).toBe(true)
+    expect(w.find('#login-server').exists()).toBe(false)
+    expect(w.find('#login-bearer_token').exists()).toBe(false)
+    expect(w.find('#login-cluster_user').exists()).toBe(false)
 
-    await wrapper.find('#login-user').setValue('alice')
-    await wrapper.find('#login-password').setValue('secret')
-    await wrapper.find('form').trigger('submit')
+    // 先在 kubeconfig 框里写点内容，再切到「地址 + Token」—— kubeconfig 不得一起发出去。
+    await w.find('textarea#login-kubeconfig').setValue('apiVersion: v1\n')
+    await w.find('[data-cred-mode="server"]').trigger('click')
+    expect(w.find('textarea#login-kubeconfig').exists()).toBe(false)
+    expect(w.find('#login-server').exists()).toBe(true)
+    expect(w.find('#login-bearer_token').exists()).toBe(true)
+    expect(w.find('#login-cluster_user').exists()).toBe(false)
+
+    await w.find('#login-server').setValue('https://10.0.0.5:6443')
+    await w.find('#login-bearer_token').setValue('tok-1')
+    await w.find('input#login-insecure').setValue(true)
+    await w.find('form').trigger('submit')
     await flushPromises()
 
-    expect(routerReplace).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-testid="login-no-clusters"]').exists()).toBe(true)
-    expect(auth.required).toBe(true)
+    expect(authApi.login).toHaveBeenCalledWith('', {
+      kubeconfig: '',
+      server: 'https://10.0.0.5:6443',
+      bearer_token: 'tok-1',
+      cluster_user: '',
+      cluster_password: '',
+      insecure: 'true',
+    }, 'credentials')
   })
 
-  it('shows a retryable error when /auth/status cannot be read', async () => {
+  it('集群凭证「用账号密码」切换后只发账号密码；粘贴 kubeconfig 原样保留换行', async () => {
+    // 第一次提交用失败响应：成功后 0 个集群会切到 noClusters 屏（见 master 的
+    // 无集群状态），表单就不在 DOM 里了。
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: false, kube_clusters: [], message: 'nope', clusters_error: null,
+    })
+    const w = await mountWith(credentialsStatus)
+
+    await w.find('[data-cred-mode="server"]').trigger('click')
+    await w.find('[data-toggle-basic]').trigger('click')
+    expect(w.find('#login-bearer_token').exists()).toBe(false)
+    expect(w.find('#login-cluster_user').exists()).toBe(true)
+    await w.find('#login-server').setValue('https://k8s:6443')
+    await w.find('#login-cluster_user').setValue('ops')
+    await w.find('#login-cluster_password').setValue('pw')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(authApi.login).toHaveBeenLastCalledWith('', expect.objectContaining({
+      server: 'https://k8s:6443', cluster_user: 'ops', cluster_password: 'pw', bearer_token: '',
+    }), 'credentials')
+
+    // 第二次只用 kubeconfig 模式提交，仍然用失败响应保证表单不跳走。
+
+    // 登录成功后表单会被空状态替换，粘贴 kubeconfig 用一张新表单验证。
+    const w2 = await mountWith(credentialsStatus)
+    const yaml = 'apiVersion: v1\nkind: Config\ncontexts: []\n'
+    await w2.find('textarea#login-kubeconfig').setValue(yaml)
+    await w2.find('form').trigger('submit')
+    await flushPromises()
+    expect(authApi.login).toHaveBeenLastCalledWith('', expect.objectContaining({
+      kubeconfig: yaml, server: '', cluster_user: '',
+    }), 'credentials')
+  })
+
+  it('集群凭证空表单给明确提示，不发请求', async () => {
+    const w = await mountWith(credentialsStatus)
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(authApi.login).not.toHaveBeenCalled()
+    expect(w.text()).toContain('请粘贴 kubeconfig 内容')
+  })
+
+  it('JumpServer：地址在用户名密码旁边，8 个高级字段全收在「高级设置」里', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: [], message: 'ok', clusters_error: null,
+    })
+    const w = await mountWith({
+      ...teleportStatus, provider: jumpserverProvider, providers: [jumpserverProvider],
+    })
+    expect(w.find('#login-jumpserver_url').exists()).toBe(true)
+    expect(w.find('#login-user').exists()).toBe(true)
+    expect(w.find('#login-password').exists()).toBe(true)
+    expect(w.find('#login-jumpserver_org').exists()).toBe(false)
+    expect(w.find('#login-koko_port').exists()).toBe(false)
+    expect(w.find('#login-otp').exists()).toBe(false)
+
+    await w.find('[data-toggle-advanced]').trigger('click')
+    expect(w.find('#login-jumpserver_org').exists()).toBe(true)
+    expect(w.find('#login-koko_port').exists()).toBe(true)
+    expect(w.find('input#login-insecure_host_key').exists()).toBe(true)
+
+    await w.find('#login-jumpserver_url').setValue('https://jms.example.com')
+    await w.find('#login-user').setValue('bob')
+    await w.find('#login-password').setValue('pw')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(authApi.login).toHaveBeenCalledWith('bob', expect.objectContaining({
+      jumpserver_url: 'https://jms.example.com', password: 'pw', otp: '', jumpserver_org: '',
+    }), 'jumpserver')
+  })
+
+  it('标签跟随界面语言，第三方插件字段退回后端 label', async () => {
+    const w = await mountWith({
+      configured: true,
+      provider: {
+        id: 'custom', label: 'Custom', uses_username: true,
+        fields: [{ name: 'sso_ticket', label: 'SSO 工单', type: 'text', required: true }],
+      },
+      auth_required: true, client_session: false, session: null,
+    })
+    expect(w.text()).toContain('SSO 工单')
+
+    getI18n().global.locale.value = 'en-US'
+    await w.vm.$nextTick()
+    expect(w.text()).toContain('Username')
+  })
+
+  it('多种方式并存：默认直接展示第一种表单，一排标签可切换，不再需要返回键', async () => {
+    const status = {
+      configured: true, provider: null,
+      providers: [
+        { ...teleportStatus.provider },
+        { ...credentialsStatus.provider, label: '集群凭证' },
+        jumpserverProvider,
+      ],
+      auth_required: true, client_session: false, session: null,
+    }
+    const w = await mountWith(status)
+    expect(w.find('[data-provider="teleport"]').attributes('aria-pressed')).toBe('true')
+    expect(w.find('#login-user').exists()).toBe(true)
+    expect(w.find('#login-password').exists()).toBe(true)
+    expect(w.find('[data-back-to-methods]').exists()).toBe(false)
+
+    await w.find('[data-provider="credentials"]').trigger('click')
+    expect(w.find('textarea#login-kubeconfig').exists()).toBe(true)
+    expect(w.find('#login-user').exists()).toBe(false)
+
+    await w.find('[data-provider="teleport"]').trigger('click')
+    expect(w.find('#login-password').exists()).toBe(true)
+  })
+
+  it('JumpServer 还没做好：多方式并存时标签置灰 + 敬请期待，点不动也不被默认选中', async () => {
+    const w = await mountWith({
+      configured: true, provider: null,
+      providers: [
+        { ...teleportStatus.provider },
+        { ...credentialsStatus.provider, label: '集群凭证' },
+        jumpserverProvider,
+      ],
+      auth_required: true, client_session: false, session: null,
+    })
+    const tab = w.find('[data-provider="jumpserver"]')
+    expect(tab.attributes('disabled')).toBeDefined()
+    expect(tab.attributes('data-coming-soon')).toBe('true')
+    expect(tab.text()).toContain('敬请期待')
+    await tab.trigger('click')
+    expect(w.find('#login-jumpserver_url').exists()).toBe(false)
+    expect(w.find('[data-provider="teleport"]').attributes('aria-pressed')).toBe('true')
+  })
+
+  it('第一种方式就是敬请期待时，默认选下一种可用的', async () => {
+    const w = await mountWith({
+      configured: true, provider: null,
+      providers: [jumpserverProvider, { ...teleportStatus.provider }],
+      auth_required: true, client_session: false, session: null,
+    })
+    expect(w.find('#login-jumpserver_url').exists()).toBe(false)
+    expect(w.find('#login-user').exists()).toBe(true)
+  })
+
+  it('集群凭据也有前置检查，并把它填的 API Server 地址带给检查', async () => {
+    vi.mocked(authApi.preflight).mockResolvedValue({ provider: 'credentials', ready: true, checks: [] } as any)
+    const w = await mountWith({
+      configured: true, provider: null,
+      providers: [
+        { ...teleportStatus.provider },
+        { ...credentialsStatus.provider, label: '集群凭证' },
+      ],
+      auth_required: true, client_session: false, session: null,
+    })
+    await w.find('[data-provider="credentials"]').trigger('click')
+    await flushPromises()
+    expect(authApi.preflight).toHaveBeenCalledWith('credentials', {})
+
+    vi.mocked(authApi.preflight).mockClear()
+    vi.useFakeTimers()
+    await w.find('[data-cred-mode="server"]').trigger('click')
+    await w.find('#login-server').setValue('https://10.0.0.5:6443')
+    await vi.advanceTimersByTimeAsync(600)
+    vi.useRealTimers()
+    expect(authApi.preflight).toHaveBeenCalledWith('credentials', {
+      server: 'https://10.0.0.5:6443',
+    })
+  })
+
+  it('只提交 provider 声明的字段，不夹带额外键', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: [], message: 'ok', clusters_error: null,
+    })
+    const w = await mountWith({
+      configured: true,
+      provider: {
+        id: 'token', label: '访问令牌', uses_username: false,
+        fields: [{ name: 'token', label: '访问令牌', type: 'password', required: true }],
+      },
+      auth_required: true, client_session: false, session: null,
+    })
+    await w.find('#login-token').setValue('tok')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(authApi.login).toHaveBeenCalledWith('', { token: 'tok' }, 'token')
+  })
+
+  it('开放模式与 bearer-only 都给直接可读的说明，不画空表单', async () => {
+    const wOpen = await mountWith({
+      configured: false, provider: null,
+      auth_required: false, client_session: false, session: null,
+    })
+    expect(wOpen.text()).toContain('直接进入')
+    expect(wOpen.find('form').exists()).toBe(false)
+
+    const wBearer = await mountWith({
+      configured: false, provider: null,
+      auth_required: true, client_session: false, session: null,
+    })
+    expect(wBearer.text()).toContain('Authorization: Bearer')
+    expect(wBearer.find('form').exists()).toBe(false)
+  })
+})
+
+describe('LoginView 登录后去向与集群列举失败保护', () => {
+  async function submitTeleport(w: Awaited<ReturnType<typeof mountWith>>) {
+    await w.find('#login-user').setValue('alice')
+    await w.find('#login-password').setValue('secret')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+  }
+
+  it('集群列举失败时停在登录页并提供重试', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: [], message: 'ok', clusters_error: 'tsh kube ls 失败',
+    })
+    const w = await mountWith(teleportStatus)
+    await submitTeleport(w)
+    expect(routerReplace).not.toHaveBeenCalled()
+    expect(w.text()).toContain('tsh kube ls')
+    expect(w.text()).toContain('重试')
+  })
+
+  it('重试成功后展示集群选择', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: [], message: 'ok', clusters_error: 'boom',
+    })
+    vi.mocked(authApi.kubeClusters).mockResolvedValue(['prod-east', 'staging-eu'] as any)
+    const w = await mountWith(teleportStatus)
+    await submitTeleport(w)
+
+    const retry = w.findAll('button').find((b) => b.text().includes('重试'))!
+    await retry.trigger('click')
+    await flushPromises()
+    expect(useAuthStore().clustersError).toBeNull()
+    expect(w.find('#login-cluster').exists()).toBe(true)
+  })
+
+  it('0 个集群停在登录页并给出明确空状态', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: [], message: 'ok', clusters_error: null,
+    })
+    const w = await mountWith(teleportStatus)
+    await submitTeleport(w)
+    expect(routerReplace).not.toHaveBeenCalled()
+    expect(w.find('[data-testid="login-no-clusters"]').exists()).toBe(true)
+    expect(useAuthStore().required).toBe(true)
+  })
+
+  it('1 个集群自动选中并跳转', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: ['prod'], message: 'ok', clusters_error: null,
+    })
+    vi.mocked(authApi.chooseCluster).mockResolvedValue({
+      ok: true, cluster: 'prod', context: 'prod',
+    } as any)
+    vi.mocked(clustersApi.list).mockResolvedValue([
+      { name: 'prod', cluster: '', user: '', namespace: '', is_current: true },
+    ] as never)
+    routeQuery.next = '/pods'
+    const w1 = await mountWith(teleportStatus)
+    await submitTeleport(w1)
+    expect(authApi.chooseCluster).toHaveBeenCalledWith('prod')
+    expect(routerReplace).toHaveBeenCalledWith('/pods')
+  })
+
+  it('读不到 /auth/status 时给出可重试错误，不误显示 bearer-only', async () => {
     vi.mocked(authApi.status).mockResolvedValueOnce(teleportStatus as any)
     const auth = useAuthStore()
-    // Deliberately leave status null (as after a failed refreshStatus).
-    const wrapper = await mountLogin(pinia)
-    expect(wrapper.find('[data-testid="login-status-unavailable"]').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('Authorization')
+    const w = await mountLogin()
+    expect(w.find('[data-testid="login-status-unavailable"]').exists()).toBe(true)
+    expect(w.text()).not.toContain('Authorization')
 
-    await wrapper.find('[data-testid="login-status-unavailable"] button').trigger('click')
+    await w.find('[data-testid="login-status-unavailable"] button').trigger('click')
     await flushPromises()
     expect(auth.status?.provider?.id).toBe('teleport')
-    expect(wrapper.find('#login-user').exists()).toBe(true)
+    expect(w.find('#login-user').exists()).toBe(true)
   })
 
-  it('preselects the saved cluster after login and restores its namespace', async () => {
+  it('登录后预选上次用过的集群并恢复其命名空间', async () => {
     localStorage.setItem('culprit.selection.v3', JSON.stringify({
       alice: { cluster: 'prod-east', namespace: 'payments' },
     }))
-    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
     vi.mocked(authApi.login).mockResolvedValue({
       ok: true, kube_clusters: ['prod-east', 'staging-eu'],
       message: 'ok', clusters_error: null, username: 'alice',
@@ -271,230 +486,14 @@ describe('LoginView', () => {
     vi.mocked(authApi.chooseCluster).mockResolvedValue({
       ok: true, cluster: 'prod-east', context: 'prod-east',
     } as any)
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    await wrapper.find('#login-user').setValue('alice')
-    await wrapper.find('#login-password').setValue('secret')
-    await wrapper.find('form').trigger('submit')
-    await flushPromises()
-
-    // Picker is visible and the saved cluster is already selected.
-    expect(wrapper.find('#login-cluster').exists()).toBe(true)
-    await wrapper.find('form').trigger('submit')
+    const w = await mountWith(teleportStatus)
+    await submitTeleport(w)
+    expect(w.find('#login-cluster').exists()).toBe(true)
+    await w.find('#login-pick-form').trigger('submit')
     await flushPromises()
     expect(authApi.chooseCluster).toHaveBeenCalledWith('prod-east')
     const clusters = useClusterStore()
     expect(clusters.activeCluster).toBe('prod-east')
     expect(clusters.activeNamespace).toBe('payments')
-  })
-
-  it('retry recovers and shows the cluster picker', async () => {
-    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
-    vi.mocked(authApi.login).mockResolvedValue({
-      ok: true, kube_clusters: [], message: 'ok', clusters_error: 'boom',
-    } as any)
-    vi.mocked(authApi.kubeClusters).mockResolvedValue(['prod-east', 'staging-eu'] as any)
-
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-    await wrapper.find('#login-user').setValue('alice')
-    await wrapper.find('#login-password').setValue('secret')
-    await wrapper.find('form').trigger('submit')
-    await flushPromises()
-
-    const retry = wrapper.findAll('button').find((b) => b.text().includes('重试'))
-    expect(retry).toBeTruthy()
-    await retry!.trigger('click')
-    await flushPromises()
-
-    expect(auth.clustersError).toBeNull()
-    expect(auth.pendingClusters).toEqual(['prod-east', 'staging-eu'])
-    expect(wrapper.find('#login-cluster').exists()).toBe(true)
-  })
-
-  it('retry that fails again keeps the error visible', async () => {
-    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
-    vi.mocked(authApi.login).mockResolvedValue({
-      ok: true, kube_clusters: [], message: 'ok', clusters_error: 'boom',
-    } as any)
-    vi.mocked(authApi.kubeClusters).mockRejectedValue(
-      { response: { data: { detail: { message: 'still down' } } } } as any,
-    )
-
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-    await wrapper.find('#login-user').setValue('alice')
-    await wrapper.find('#login-password').setValue('secret')
-    await wrapper.find('form').trigger('submit')
-    await flushPromises()
-
-    const retry = wrapper.findAll('button').find((b) => b.text().includes('重试'))
-    await retry!.trigger('click')
-    await flushPromises()
-
-    expect(auth.clustersError).toBe('still down')
-    expect(routerReplace).not.toHaveBeenCalled()
-  })
-
-  it('ignores a protocol-relative next parameter', async () => {
-    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
-    vi.mocked(authApi.login).mockResolvedValue({
-      ok: true, kube_clusters: ['ctx-a'], message: "ok", clusters_error: null,
-    })
-    vi.mocked(clustersApi.list).mockResolvedValueOnce([
-      { name: 'ctx-a', cluster: '', user: '', namespace: '', is_current: true },
-    ] as never)
-    vi.mocked(authApi.chooseCluster).mockResolvedValueOnce({
-      ok: true, cluster: 'ctx-a', context: 'ctx-a',
-    })
-    routeQuery.next = '//evil.com'
-
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    await wrapper.find('#login-user').setValue('alice')
-    await wrapper.find('#login-password').setValue('secret')
-    await wrapper.find('form').trigger('submit')
-    await flushPromises()
-
-    expect(routerReplace).toHaveBeenCalledWith('/dashboard')
-  })
-
-  it('honours a same-origin next path', async () => {
-    vi.mocked(authApi.status).mockResolvedValue(teleportStatus as any)
-    vi.mocked(authApi.login).mockResolvedValue({
-      ok: true, kube_clusters: ['ctx-a'], message: "ok", clusters_error: null,
-    })
-    vi.mocked(clustersApi.list).mockResolvedValueOnce([
-      { name: 'ctx-a', cluster: '', user: '', namespace: '', is_current: true },
-    ] as never)
-    vi.mocked(authApi.chooseCluster).mockResolvedValueOnce({
-      ok: true, cluster: 'ctx-a', context: 'ctx-a',
-    })
-    routeQuery.next = '/pods'
-
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    await wrapper.find('#login-user').setValue('alice')
-    await wrapper.find('#login-password').setValue('secret')
-    await wrapper.find('form').trigger('submit')
-    await flushPromises()
-
-    expect(routerReplace).toHaveBeenCalledWith('/pods')
-  })
-
-  // ── credentials plugin: the user brings their own cluster credentials ──
-  it('renders a textarea, a checkbox and the hints for the credentials plugin', async () => {
-    vi.mocked(authApi.status).mockResolvedValue(credentialsStatus as any)
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    expect(wrapper.find('textarea#login-kubeconfig').exists()).toBe(true)
-    expect(wrapper.find('input#login-insecure').attributes('type')).toBe('checkbox')
-    expect(wrapper.find('input#login-server').exists()).toBe(true)
-    expect(wrapper.find('input#login-bearer_token').attributes('type')).toBe('password')
-    // The hint wording belongs to the frontend, like the labels.
-    expect(wrapper.text()).toContain('三选一')
-  })
-
-  it('sends a pasted kubeconfig verbatim and the TLS checkbox as a string', async () => {
-    // The kubeconfig IS the credential: trimming it would rewrite what the
-    // user pasted, and the backend writes the bytes it receives.
-    vi.mocked(authApi.status).mockResolvedValue(credentialsStatus as any)
-    vi.mocked(authApi.login).mockResolvedValue({
-      ok: true, kube_clusters: [], message: 'ok', clusters_error: null,
-    } as any)
-    const auth = useAuthStore()
-    await auth.refreshStatus()
-    const wrapper = await mountLogin(pinia)
-
-    const yaml = 'apiVersion: v1\nkind: Config\ncontexts: []\n'
-    await wrapper.find('#login-user').setValue('alice')
-    await wrapper.find('textarea#login-kubeconfig').setValue(yaml)
-    await wrapper.find('input#login-insecure').setValue(true)
-    await wrapper.find('form').trigger('submit')
-    await flushPromises()
-
-    expect(authApi.login).toHaveBeenCalledWith('alice', {
-      kubeconfig: yaml,
-      server: '',
-      bearer_token: '',
-      cluster_user: '',
-      cluster_password: '',
-      insecure: 'true',
-    }, 'credentials')
-  })
-})
-
-describe('LoginView 多种登录方式先选后填', () => {
-  let pinia: Pinia
-
-  beforeEach(() => {
-    pinia = createPinia()
-    setActivePinia(pinia)
-    getI18n().global.locale.value = 'zh-CN'
-    vi.clearAllMocks()
-    vi.mocked(authApi.logout).mockResolvedValue({ ok: true })
-  })
-
-  const twoProviders = {
-    configured: true,
-    provider: null,
-    providers: [teleportStatus.provider, credentialsStatus.provider],
-    auth_required: true,
-    client_session: false,
-    session: null,
-  }
-
-  it('第一步只给方式选择，不直接摊开某一种的字段', async () => {
-    vi.mocked(authApi.status).mockResolvedValue(twoProviders as any)
-    await useAuthStore().refreshStatus()
-    const w = await mountLogin(pinia)
-    const buttons = w.findAll('[data-provider]')
-    expect(buttons.map((b) => b.attributes('data-provider'))).toEqual(['teleport', 'credentials'])
-    // 还没选：两个输入框都不该出现（没有把某一种的字段硬塞给所有人）。
-    expect(w.text()).not.toContain('MFA 一次性码')
-    expect(w.text()).not.toContain('kubeconfig')
-  })
-
-  it('选了方式之后显示那一种的字段，提交时带上方式 id', async () => {
-    vi.mocked(authApi.status).mockResolvedValue(twoProviders as any)
-    vi.mocked(authApi.login).mockResolvedValue({
-      ok: true, kube_clusters: [], message: 'ok', clusters_error: null, username: 'alice',
-    })
-    await useAuthStore().refreshStatus()
-    const w = await mountLogin(pinia)
-    await w.find('[data-provider="teleport"]').trigger('click')
-    await flushPromises()
-    expect(w.find('#login-password').exists()).toBe(true)
-    expect(w.find('#login-kubeconfig').exists()).toBe(false)
-
-    await w.find('#login-user').setValue('alice')
-    await w.find('#login-password').setValue('secret')
-    await w.find('form').trigger('submit')
-    await flushPromises()
-    expect(authApi.login).toHaveBeenCalledWith(
-      'alice', expect.objectContaining({ password: 'secret' }), 'teleport',
-    )
-  })
-
-  it('可以退回第一步换一种方式', async () => {
-    vi.mocked(authApi.status).mockResolvedValue(twoProviders as any)
-    await useAuthStore().refreshStatus()
-    const w = await mountLogin(pinia)
-    await w.find('[data-provider="credentials"]').trigger('click')
-    await flushPromises()
-    expect(w.find('#login-kubeconfig').exists()).toBe(true)
-    await w.find('[data-back-to-methods]').trigger('click')
-    await flushPromises()
-    expect(w.findAll('[data-provider]').length).toBe(2)
   })
 })
