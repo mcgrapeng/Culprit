@@ -323,6 +323,7 @@ def _classify(exc: Exception) -> AuthError:
 class CredentialsPlugin:
     id = "credentials"
     label = "集群凭证"
+    uses_username = False
 
     def form_fields(self) -> list[FormField]:
         return [
@@ -418,7 +419,12 @@ class CredentialsPlugin:
             # error can quote the file, and this endpoint is unauthenticated.
             log.warning("credentials.probe.failed", error=type(exc).__name__)
             raise _classify(exc) from None
-        return Identity(username=username)
+        identity_name = (username or "").strip()
+        if not identity_name:
+            # kubeconfig 本身就是身份，表单不问「用户名」；用 context / 主机名
+            # 给这个会话一个可读的名字（顶栏与收藏夹归属用它）。
+            identity_name = (current or names[0]) if kubeconfig else urlparse(server).netloc
+        return Identity(username=identity_name)
 
     async def list_clusters(self, identity: Identity, session_dir: Path) -> list[str]:
         path = session_dir / _KUBECONFIG_FILE

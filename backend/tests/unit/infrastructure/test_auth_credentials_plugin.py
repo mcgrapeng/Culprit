@@ -551,3 +551,7 @@ async def test_probe_uses_isolated_configuration_and_does_not_cross_talk(
         for srv in servers:
             srv.shutdown()
             srv.server_close()
+
+
+def test_credentials_plugin_uses_username_is_false(plugin):
+    assert plugin.uses_username is False

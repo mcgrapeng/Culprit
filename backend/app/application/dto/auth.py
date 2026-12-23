@@ -23,7 +23,8 @@ from pydantic import BaseModel, Field, field_validator
 class LoginIn(BaseModel):
     """Login payload: username + dynamic form fields from the active provider."""
 
-    username: str = Field(min_length=1, max_length=128)
+    # plugins with uses_username=False (e.g. kubeconfig credentials) receive ""
+    username: str = Field(default="", max_length=128)
     fields: dict[str, str] = Field(default_factory=dict)
     #: 第一步选中的登录方式 id（多种方式并存时必填）。
     provider: str | None = None
@@ -89,6 +90,7 @@ class ProviderFieldOut(BaseModel):
     type: str
     required: bool = True
     hint: str = ""
+    advanced: bool = False
 
 
 class ProviderInfoOut(BaseModel):
@@ -96,6 +98,7 @@ class ProviderInfoOut(BaseModel):
 
     id: str
     label: str
+    uses_username: bool = True
     fields: list[ProviderFieldOut]
 
 
@@ -103,6 +106,22 @@ class SessionInfoOut(BaseModel):
     """Per-session info returned in /auth/status when the caller is logged in."""
 
     username: str
+
+
+class PreflightCheckOut(BaseModel):
+    """One precondition check before a login form."""
+
+    key: str
+    ok: bool
+    label: str
+    detail: str = ""
+    fix: str = ""
+
+
+class PreflightOut(BaseModel):
+    provider: str
+    ready: bool
+    checks: list[PreflightCheckOut] = []
 
 
 class StatusOut(BaseModel):
