@@ -100,7 +100,7 @@ export default {
       k8s_token: '仅手动输入账号时需要',
     },
     field: {
-      token: 'Token',
+      token: '访问令牌',
       password: '密码',
       otp: '验证码',
       kubeconfig: 'kubeconfig',
