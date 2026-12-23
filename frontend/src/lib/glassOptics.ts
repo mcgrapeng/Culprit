@@ -43,6 +43,7 @@ export const loginGlassOptics: GlassOptics = {
   // 变成 440×742 之后，单位从 3.1px 涨到 6.2px，轮廓灯（rim）那条线的
   // 宽度（1 单位）也跟着翻倍 —— 卡边上糊出一条 10px 宽的亮带。收窄到
   // 0.5 单位，线宽回到旧版那根 3px 细边。
+  rimWidth: 0.5,
   inner: 0.5,
   mirror: 0.4,
   // 顶面的反光（reflection）与热斑（caustic）在满值时会把卡片上缘提亮一层雾
