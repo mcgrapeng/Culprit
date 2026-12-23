@@ -55,8 +55,22 @@ def _isolate_env(monkeypatch, tmp_path):
     # every query. Isolating the root here closes that for every test, not
     # just the ones that remember to.
     monkeypatch.setattr(sess, "SESSIONS_ROOT", tmp_path / "sessions")
+    # 登录前置准备的 `persist_setting` 会写「当前 cwd 下的 .env」—— 测试的 cwd
+    # 就是 backend/，不隔离的话一次 prepare 就改掉了开发机上的真 .env。
+    from app.infrastructure.config import env_file
+
+    monkeypatch.setattr(env_file, "env_file_path", lambda: tmp_path / ".env")
     for var in _ENV_LEAK_VARS:
         monkeypatch.setenv(var, "")
+    # `persist_setting` 直接写 os.environ（绕过 monkeypatch），所以这些键要
+    # 先登记到 monkeypatch 里，teardown 才会把测试里写进去的值抹掉。
+    for var in (
+        "TSH_BINARY",
+        "CREDENTIALS_ALLOW_HTTP",
+        "CREDENTIALS_ALLOW_PRIVATE_NETWORK",
+        "CREDENTIALS_EXEC_BIN_DIRS",
+    ):
+        monkeypatch.delenv(var, raising=False)
     for var in _PROXY_LEAK_VARS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.delenv("TELEPORT_AUTOLOGIN_PASSWORD", raising=False)

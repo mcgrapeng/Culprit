@@ -1,133 +1,114 @@
 export default {
   login: {
     username: 'Username',
-    usernamePlaceholder: 'Your username',
-    bearerOnly: 'This deployment has no browser sign-in: the server sets API_TOKEN but no login plugin is enabled.',
-    bearerOnlyFix: 'To sign in here, set AUTH_PROVIDER (teleport, credentials or jumpserver) in the server .env and restart.',
-    bearerOnlyCli: 'Scripts and CLIs must send:',
-    openHint: 'This deployment runs without login — no credentials needed.',
-    openDeployNote: 'Open mode: after entering, Culprit reads the kubeconfig on the server that runs it (KUBECONFIG_PATH / KUBECONFIG / ~/.kube/config). To require sign-in, set AUTH_PROVIDER and its credentials in the server .env and restart.',
-    openEnter: 'Enter',
-    // The "first time here" guidance.
-    //
-    // The login page used to be one sentence ("This deployment runs
-    // without login — no credentials needed") plus a button. Someone
-    // opening Culprit for the first time sees a login page that tells
-    // them they do not need to log in — so do they log in or not? Where
-    // does the token come from? What goes in the username field?
-    //
-    // The answers are in the repository's DEPLOY.md, and
-    // reading a repository is not something a reader can do at this
-    // moment. The interface has to answer it.
-    //
-    // Two layers:
-    //   - **What to do now** (open by default): this deployment, and the
-    //     next step.
-    //   - **Every sign-in mode** (folded below): for whoever deploys the
-    //     machine.
-    firstTimeTitle: 'First time here?',
-    firstTimeOpenBody: 'No sign-in needed. Press "Enter" to see the clusters in this server\'s kubeconfig.',
-    firstTimeOpenNext: 'Need accounts? Ask an admin to set AUTH_PROVIDER in .env and restart.',
-    firstTimeAuthBody: 'This deployment requires sign-in.',
-    firstTimeAuthNext: 'No password or token? Ask whoever set up this machine.',
-    firstTimeUnknownBody: 'Sign-in is required, but no login plugin is installed. Ask an admin to check AUTH_PROVIDER in .env.',
-    firstTimeShowAll: 'See every sign-in mode',
-    // The button's accessible name must not contain the submit button's name:
-    // `getByRole('button', { name: 'Sign in' })` is a substring match, so any
-    // button whose name contains "Sign in" steals that selector.
-    firstTimeShowAllLabel: 'The full guide to every sign-in mode',
-    firstTimeHideAll: 'Hide',
-    // The login mode badge. It only appears when auth is required.
-    //
-    // "Open" is gone: in a Kubernetes and security context "open" reads as
-    // "exposed to the network" — what it actually meant was "this deployment
-    // does not require sign-in". And in open mode the card already says so,
-    // so the badge repeated it.
-    //
-    // "Auth" became "Sign-in required": the former is a term, the latter is
-    // the question the reader actually has, and the badge has only these two
-    // words to answer it with.
-    modeAuth: 'Sign-in required',
-    chooseMethod: 'How do you sign in?',
-    otherMethod: 'Choose another sign-in method',
-    providerHint: {
-      credentials: 'Bring-your-own-credentials mode: the API Server must be reachable from the server running Culprit; credentials need at least view access to the cluster.',
-      teleport: 'Teleport access: Teleport is itself a bastion, but Culprit uses its tsh protocol — sign in with your Teleport account and the proxy issues per-session cluster credentials and the cluster list.',
-      jumpserver: 'JumpServer access: install the jumpserver plugin package (plugins/culprit-auth-jumpserver); a connection token takes you into the k8s asset session and the ServiceAccount token never leaves JumpServer.',
+    usernamePlaceholder: 'Username',
+    passwordPlaceholder: 'Password',
+    bearerOnly: 'This server sets API_TOKEN and has no browser sign-in enabled.',
+    bearerOnlyCli: 'Send this header when calling the API:',
+    openHint: 'This server has no sign-in. Step right in to see its clusters.',
+    openEnter: 'Continue',
+    chooseMethod: 'Sign-in method',
+    providerLabel: {
+      teleport: 'Teleport',
+      credentials: 'Cluster credentials',
+      jumpserver: 'JumpServer',
     },
-    guideOpen: 'How sign-in works',
-    guideTitle: 'How sign-in works',
-    guideIntro: 'The method this deployment uses is in the heading on the left. Culprit supports these three ways in; the .env setting for each is listed too.',
-    guideOpenTitle: 'No sign-in',
-    guideOpenBody: 'Anyone on this network gets in and sees the server\'s kubeconfig. Only for your own machine.\nSet AUTH_PROVIDER and API_TOKEN both empty.',
-    guideCredentialsTitle: 'Kubernetes credentials',
-    guideCredentialsBody: 'Paste a kubeconfig, or enter the API Server URL with a token (or username and password). You need at least view access. For a self-signed certificate, tick skip verification.\nSet AUTH_PROVIDER=credentials; this server must be able to reach the API Server.',
-    guideTeleportTitle: 'Teleport',
-    guideTeleportBody: 'Your Teleport username and password, plus a 6-digit code if MFA is on. Each sign-in gets its own kubeconfig.\nSet AUTH_PROVIDER=teleport and TELEPORT_PROXY (add TELEPORT_CLUSTER for multi-cluster), with tsh installed on this machine and cluster access on your Teleport account.',
-    guideJumpserverTitle: 'JumpServer',
-    guideJumpserverBody: 'Your JumpServer URL, username and password (plus a 6-digit code if MFA is on). Cluster credentials stay in JumpServer; Culprit gets read-only access.\nRun pip install . in plugins/culprit-auth-jumpserver and set AUTH_PROVIDER=jumpserver. Your JumpServer account needs access to the k8s asset.',
-    guideCustomTitle: 'Custom plugin',
-    guideCustomBody: 'Write an AuthPlugin, register it as an entry point, and set AUTH_PROVIDER=<plugin id>. It defines the form fields itself.\nExample: backend/examples/auth_plugin_example.py.',
-    guideFooter: 'Deployment and troubleshooting steps: DEPLOY.md in the repository.',
-    clustersUnavailable: 'Could not list the clusters available to you.',
-    clustersUnavailableHint: 'Connecting now would show the server\'s own cluster, not yours, so Culprit stopped here. This is usually temporary — try again, or sign out and back in.',
+    // Login methods that are not ready yet: greyed tab + "Coming soon"
+    // (see COMING_SOON_PROVIDER_IDS in LoginView).
+    providerComingSoon: 'Coming soon',
+    providerComingSoonHint: 'JumpServer sign-in is still being built — use another method for now',
+    preflight: {
+      ready: 'Preconditions look good',
+      blockedCount: '{n} preparation item(s) left',
+      recheck: 'Check again',
+      checking: 'Checking…',
+      prepare: 'Finish preparation for me',
+      preparing: 'Preparing…',
+      prepareFailed: 'Preparation failed — try again',
+      passedSummary: '{n} passed: {labels}',
+      proxyLabel: 'Teleport proxy address',
+      proxyPlaceholder: 'proxy.example.com:443',
+      accountNote: 'You also need your Teleport username and password (plus the 6-digit code if MFA is enabled).',
+      credentialsNote: 'You also need a kubeconfig that can reach the cluster, or the API Server URL plus a token / username and password.',
+    },
+
+    credMode: {
+      kubeconfig: 'Paste kubeconfig',
+      server: 'API URL + token',
+    },
+    kubeconfigLabel: 'kubeconfig',
+    kubeconfigRequired: 'Paste your kubeconfig first',
+    serverRequired: 'Enter the API Server URL',
+    tokenRequired: 'Enter a token',
+    basicRequired: 'Enter the cluster username and password',
+    kubeconfigPlaceholder: 'Paste your kubeconfig here',
+    serverLabel: 'API Server URL',
+    serverPlaceholder: 'https://10.0.0.5:6443',
+    tokenLabel: 'Token',
+    tokenPlaceholder: 'Cluster token',
+    bearerTokenPlaceholder: 'Token',
+    basicUserLabel: 'Cluster username',
+    basicPasswordLabel: 'Cluster password',
+    basicUserPlaceholder: 'Cluster username',
+    basicPasswordPlaceholder: 'Cluster password',
+    useBasicAuth: 'Use username and password',
+    useTokenAuth: 'Use a token',
+    tlsInsecureLabel: 'Self-signed certificate (skip check)',
+    moreOptions: 'More options',
+    advancedSettings: 'Advanced settings',
+    mfaLabel: 'Verification code (MFA)',
+    mfaPlaceholder: '6 digits',
+    mfaLink: 'Using two-factor auth? Enter a code',
+    mfaHint: 'This server asks for a second factor. Enter the 6-digit code from your authenticator.',
+    jumpserverUrlLabel: 'JumpServer URL',
+    jumpserverUrlPlaceholder: 'https://jms.example.com',
+    orgLabel: 'Organization',
+    orgPlaceholder: 'Blank for default org',
+    kokoHostLabel: 'SSH host',
+    kokoPortLabel: 'SSH port',
+    knownHostsLabel: 'Host key (known_hosts)',
+    insecureHostKeyLabel: 'Skip host key check',
+    reasonLabel: 'Reason',
+    k8sTokenLabel: 'Kubernetes token',
+    clustersUnavailable: 'Signed in, but could not list your clusters.',
+    clustersUnavailableHint: 'Usually temporary — try again in a moment rather than opening the server\'s own cluster.',
     retryClusters: 'Try again',
     optional: '(optional)',
-    otpPlaceholder: 'e.g. 123456',
+    otpPlaceholder: '6 digits',
     submitting: 'Signing in…',
     submit: 'Sign in',
     verifiedAs: 'Authenticated as {user}',
-    clusterLabel: 'K8s cluster',
+    clusterLabel: 'Cluster',
     clusterCount: '({count} available)',
-    clusterPlaceholder: 'Select the cluster to manage',
+    clusterPlaceholder: 'Pick a cluster',
     connecting: 'Connecting…',
-    connect: 'Connect',
-    relogin: 'Sign in again',
+    connect: 'Continue',
+    relogin: 'Sign in with another account',
     failed: 'Sign-in failed',
-    clusterFailed: 'Failed to select cluster',
+    clusterFailed: 'Could not connect to cluster',
     statusUnavailable: 'Could not read the sign-in status from the server.',
     retryStatus: 'Try again',
     noClusters: 'Signed in, but no Kubernetes clusters are available.',
     noClustersHint: 'Check the server kubeconfig or your account permissions, then sign out and back in.',
     logoutFailed: 'Sign-out failed — the server session may still be active.',
-    // The dynamic field labels belong to the frontend — see the zh-CN
-    // note. The backend still sends a label (its own wording, and what a
-    // third-party plugin would use); the frontend prefers its own
-    // translation and falls back to that one when it has none.
+    placeholder: {
+      jumpserver_org: 'Blank for default org',
+      koko_host: 'Same as host above',
+      koko_port: 'Default 2222',
+      known_hosts: 'Optional ssh-keyscan output',
+      reason: 'Optional audit reason',
+      k8s_token: 'Only for manual-input accounts',
+    },
     field: {
       token: 'Access token',
       password: 'Password',
-      otp: 'MFA one-time code (6-digit TOTP)',
+      otp: 'Verification code',
       kubeconfig: 'kubeconfig',
       server: 'API Server URL',
-      bearer_token: 'Bearer token',
+      bearer_token: 'Token',
       cluster_user: 'Cluster username',
       cluster_password: 'Cluster password',
-      insecure: 'Skip TLS certificate verification',
-      jumpserver_url: 'JumpServer URL',
-      jumpserver_org: 'Organization ID / name',
-      koko_host: 'KoKo SSH host',
-      koko_port: 'KoKo SSH port',
-      known_hosts: 'KoKo known_hosts line',
-      insecure_host_key: 'Skip host key verification (unsafe)',
-      reason: 'Connection reason',
-      k8s_token: 'Kubernetes token',
-    },
-    fieldHint: {
-      kubeconfig: 'Pick one: paste a full kubeconfig; or API Server + token; or API Server + username and password',
-      insecure: 'Only for clusters with self-signed certificates',
-      server: 'e.g. https://10.0.0.5:6443',
-      bearer_token: 'Token of the ServiceAccount',
-      cluster_user: 'Use with the cluster password',
-      cluster_password: 'Use with the cluster username',
-      jumpserver_url: 'e.g. https://jumpserver.example.com',
-      jumpserver_org: 'Optional organization ID or name',
-      koko_host: 'Optional KoKo SSH host; defaults to the JumpServer host',
-      koko_port: 'Optional KoKo SSH port; defaults to 2222',
-      known_hosts: 'Output of ssh-keyscan <koko-host>; required unless you tick the skip option below',
-      insecure_host_key: 'Tick only when no known_hosts line is available',
-      reason: 'Optional reason recorded by JumpServer',
-      k8s_token: 'Optional ServiceAccount token; leave empty to let JumpServer issue one',
+      insecure: 'Skip TLS check',
     },
   },
   dashboard: {

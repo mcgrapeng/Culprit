@@ -73,8 +73,10 @@ test('login → pick a cluster → the dashboard reads real data', async ({ page
 
   await page.fill('#login-user', USER!)
   await page.fill('#login-password', PASSWORD!)
-  const otp = page.locator('#login-otp')
-  if (await otp.count()) await otp.fill(totp(OTP_SECRET!))
+  if (await page.locator('[data-toggle-mfa]').count()) {
+    await page.locator('[data-toggle-mfa]').click()
+  }
+  await page.fill('#login-otp', totp(OTP_SECRET!))
   await page.click('button[type=submit]')
 
   // One cluster → the app picks it and moves on. Several → a picker appears

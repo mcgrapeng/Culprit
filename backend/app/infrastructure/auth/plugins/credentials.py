@@ -21,14 +21,22 @@ import asyncio
 import json
 import os
 import re
+import shutil
+import socket
 from pathlib import Path
 from typing import Mapping
 from urllib.parse import urlparse
 
 from app.infrastructure.auth.plugins.base import (
-    AuthError, FormField, Identity, Kubeconfig,
+    AuthError, Check, FormField, Identity, Kubeconfig,
+)
+from app.infrastructure.auth.exec_policy import (
+    KNOWN_EXEC,
+    exec_dirs_to_allow,
+    exec_prereq_checks,
 )
 from app.infrastructure.auth.exec_prereq import check_exec_prereqs
+from app.infrastructure.config.env_file import persist_setting
 from app.infrastructure.config.settings import get_settings
 from app.infrastructure.logging import get_logger
 from app.infrastructure.net.target_guard import (
@@ -323,6 +331,7 @@ def _classify(exc: Exception) -> AuthError:
 class CredentialsPlugin:
     id = "credentials"
     label = "集群凭证"
+    uses_username = False
 
     def form_fields(self) -> list[FormField]:
         return [
@@ -418,7 +427,12 @@ class CredentialsPlugin:
             # error can quote the file, and this endpoint is unauthenticated.
             log.warning("credentials.probe.failed", error=type(exc).__name__)
             raise _classify(exc) from None
-        return Identity(username=username)
+        identity_name = (username or "").strip()
+        if not identity_name:
+            # kubeconfig 本身就是身份，表单不问「用户名」；用 context / 主机名
+            # 给这个会话一个可读的名字（顶栏与收藏夹归属用它）。
+            identity_name = (current or names[0]) if kubeconfig else urlparse(server).netloc
+        return Identity(username=identity_name)
 
     async def list_clusters(self, identity: Identity, session_dir: Path) -> list[str]:
         path = session_dir / _KUBECONFIG_FILE
@@ -446,3 +460,195 @@ class CredentialsPlugin:
         # The session directory (and the kubeconfig in it) is removed by the
         # session store; nothing of ours lives outside it.
         return None
+
+    async def preflight(self, params: Mapping[str, str] | None = None) -> list[Check]:
+        """登录前的前置检查（集群凭据）。
+
+        分两层：
+        - 不依赖输入的服务端开关和可用插件 —— 永远出现；
+        - 依赖表单内容的检查：读者填了 API Server 地址 / 粘贴了 kubeconfig
+          才做 —— 地址过不过安全策略、端口通不通、明文 http 允不允许、
+          kubeconfig 用到的 exec 插件在不在。
+        未认证接口：不回显读者填的任何秘密，消息里只说事实。
+        """
+        params = params or {}
+        s = get_settings()
+        checks: list[Check] = []
+
+        private_ok = s.credentials_allow_private_network
+        checks.append(Check(
+            key="private_network",
+            ok=private_ok,
+            label="服务端允许连接内网 / 私网集群",
+            detail="" if private_ok else "CREDENTIALS_ALLOW_PRIVATE_NETWORK 已关闭",
+            fix="" if private_ok else "内网地址的集群会被拒绝；一键打开这个开关即可",
+            fixable=not private_ok,
+        ))
+
+        installed = _installed_exec_plugins()
+        checks.append(Check(
+            key="exec_plugins",
+            ok=True,
+            label="服务端可用的 exec 凭据插件",
+            detail=(
+                "、".join(installed) if installed
+                else "未安装（只用 Token / 证书的集群不需要）"
+            ),
+        ))
+
+        kubeconfig_text = (params.get("kubeconfig") or "").strip()
+        server_input = (params.get("server") or "").strip()
+        target_url = server_input or _server_from_kubeconfig(kubeconfig_text)
+        if target_url:
+            url = target_url if "://" in target_url else f"https://{target_url}"
+            scheme = urlparse(url).scheme.lower()
+            if scheme == "http":
+                http_ok = s.credentials_allow_http
+                checks.append(Check(
+                    key="plain_http",
+                    ok=http_ok,
+                    label="服务端允许明文 http 的集群",
+                    detail="" if http_ok else "CREDENTIALS_ALLOW_HTTP 已关闭",
+                    fix="" if http_ok else (
+                        "明文 http 会以未加密方式发送 Token / 密码，只在可信的内网里打开"
+                    ),
+                    fixable=not http_ok,
+                ))
+
+            policy_ok, policy_msg = True, ""
+            try:
+                check_target(
+                    url,
+                    policy=TargetPolicy(
+                        allow_private=s.credentials_allow_private_network,
+                        label="API Server 地址",
+                    ),
+                )
+            except UnsafeTargetError as e:
+                policy_ok, policy_msg = False, str(e)
+
+            if not policy_ok or (scheme == "http" and not s.credentials_allow_http):
+                checks.append(Check(
+                    key="api_server_reachable",
+                    ok=False,
+                    label="服务器能连上 API Server",
+                    detail=policy_msg or "地址被安全策略拦下（明文 http 未允许）",
+                    fix="先完成上面的前置准备，再重新检查",
+                ))
+            else:
+                reachable, why = await _probe_api_server(url)
+                checks.append(Check(
+                    key="api_server_reachable",
+                    ok=reachable,
+                    label="服务器能连上 API Server",
+                    detail=why,
+                    fix="" if reachable else (
+                        "确认这台服务器能访问该地址（内网 / VPN / 安全组），再重新检查"
+                    ),
+                ))
+
+        if kubeconfig_text:
+            checks.extend(exec_prereq_checks(kubeconfig_text))
+        return checks
+
+    async def prepare(self, params: Mapping[str, str] | None = None) -> list[Check]:
+        """一键补齐集群凭据登录能自动完成的前置项，返回做完后的检查结果。
+
+        - CREDENTIALS_ALLOW_PRIVATE_NETWORK 关闭 → 打开；
+        - 表单用到了明文 http 且 CREDENTIALS_ALLOW_HTTP 关闭 → 打开；
+        - kubeconfig 里绝对路径的 exec 插件文件存在可执行、只是目录不在
+          CREDENTIALS_EXEC_BIN_DIRS → 把那个目录加进允许列表。
+
+        只补缺：不替读者改 kubeconfig，也不装任何二进制。
+        """
+        params = params or {}
+        s = get_settings()
+
+        if not s.credentials_allow_private_network:
+            persist_setting("CREDENTIALS_ALLOW_PRIVATE_NETWORK", "true")
+            log.info("credentials.prepare.private_network_on")
+            s = get_settings()
+
+        kubeconfig_text = (params.get("kubeconfig") or "").strip()
+        server_input = (params.get("server") or "").strip()
+        target_url = server_input or _server_from_kubeconfig(kubeconfig_text)
+        if target_url.lower().startswith("http://") and not s.credentials_allow_http:
+            persist_setting("CREDENTIALS_ALLOW_HTTP", "true")
+            log.info("credentials.prepare.plain_http_on")
+            s = get_settings()
+
+        if kubeconfig_text:
+            wanted = exec_dirs_to_allow(kubeconfig_text)
+            existing = list(s.credentials_exec_bin_dir_list)
+            merged = existing + [d for d in wanted if d not in existing]
+            if len(merged) > len(existing):
+                persist_setting("CREDENTIALS_EXEC_BIN_DIRS", ",".join(merged))
+                log.info("credentials.prepare.exec_bin_dirs", added=len(merged) - len(existing))
+
+        return await self.preflight(params)
+
+
+def _installed_exec_plugins() -> list[str]:
+    """Known cloud credential plugins found on this server's PATH."""
+    return [cmd for cmd in sorted(KNOWN_EXEC) if shutil.which(cmd)]
+
+
+def _server_from_kubeconfig(text: str) -> str:
+    """The API server URL the kubeconfig's current (or first) context talks to."""
+    if not text:
+        return ""
+    import yaml
+
+    try:
+        doc = yaml.safe_load(text)
+    except Exception:  # noqa: BLE001 — an unparsable kubeconfig just has no URL
+        return ""
+    if not isinstance(doc, dict):
+        return ""
+    clusters = {
+        c.get("name"): c.get("cluster")
+        for c in (doc.get("clusters") or [])
+        if isinstance(c, dict) and isinstance(c.get("cluster"), dict)
+    }
+    contexts = {
+        c.get("name"): c.get("context")
+        for c in (doc.get("contexts") or [])
+        if isinstance(c, dict) and isinstance(c.get("context"), dict)
+    }
+    current = doc.get("current-context")
+    ctx = contexts.get(current) if isinstance(current, str) else None
+    if ctx is None and contexts:
+        ctx = next(iter(contexts.values()))
+    cluster_name = (ctx or {}).get("cluster")
+    body = clusters.get(cluster_name) if isinstance(cluster_name, str) else None
+    server = (body or {}).get("server")
+    return server.strip() if isinstance(server, str) else ""
+
+
+async def _probe_api_server(url: str, *, timeout: float = 3.0) -> tuple[bool, str]:
+    """Best-effort TCP reachability probe for the API Server address."""
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    if not host:
+        return False, "地址里没有主机名"
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+    def _probe() -> tuple[bool, str]:
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            return False, "域名解析失败（这台服务器连不上内网 DNS 或 VPN）"
+        for family, socktype, proto, _canon, sockaddr in infos:
+            try:
+                with socket.socket(family, socktype, proto) as sock:
+                    sock.settimeout(timeout)
+                    sock.connect(sockaddr)
+                return True, ""
+            except OSError:
+                continue
+        return False, "TCP 连不上（连接超时或被拒）"
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_probe), timeout=timeout + 1.0)
+    except asyncio.TimeoutError:
+        return False, "探测超时"
