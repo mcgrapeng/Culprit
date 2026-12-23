@@ -259,6 +259,7 @@ class JumpServerAuthPlugin:
             FormField(
                 name="otp", label="MFA 一次性码（6 位 TOTP）", type="otp", required=False,
                 hint="账号开了 MFA 才需要；从认证器 App 里取当前的 6 位码",
+                advanced=True,
             ),
             FormField(
                 name="jumpserver_url", label="JumpServer 地址",
@@ -266,31 +267,31 @@ class JumpServerAuthPlugin:
             ),
             FormField(
                 name="jumpserver_org", label="组织 ID / 名称", required=False,
-                hint="多组织部署才填（X-JMS-ORG）；留空按默认组织",
+                hint="多组织部署才填（X-JMS-ORG）；留空按默认组织", advanced=True,
             ),
             FormField(
                 name="koko_host", label="KoKo SSH 主机", required=False,
-                hint="连接令牌的 SSH 入口；留空则用 JumpServer 地址的主机名",
+                hint="连接令牌的 SSH 入口；留空则用 JumpServer 地址的主机名", advanced=True,
             ),
             FormField(
                 name="koko_port", label="KoKo SSH 端口", required=False,
-                hint="默认 2222（跳板机容器的 SSH 端口）",
+                hint="默认 2222（跳板机容器的 SSH 端口）", advanced=True,
             ),
             FormField(
                 name="known_hosts", label="KoKo 指纹（known_hosts 行）", type="textarea", required=False,
-                hint="ssh-keyscan -p <端口> <主机> 的输出；不填必须勾下面那项显式跳过",
+                hint="ssh-keyscan -p <端口> <主机> 的输出；不填必须勾下面那项显式跳过", advanced=True,
             ),
             FormField(
                 name="insecure_host_key", label="跳过主机密钥校验（不安全）", type="checkbox", required=False,
-                hint="仅当拿不到 known_hosts 行时勾选",
+                hint="仅当拿不到 known_hosts 行时勾选", advanced=True,
             ),
             FormField(
                 name="reason", label="连接理由", required=False,
-                hint="写进 JumpServer 审计（连接令牌的 reason 步骤）；留空写「Culprit 只读查看」",
+                hint="写进 JumpServer 审计（连接令牌的 reason 步骤）；留空写「Culprit 只读查看」", advanced=True,
             ),
             FormField(
                 name="k8s_token", label="Kubernetes Token", type="password", required=False,
-                hint="只有 JumpServer 授权的是「手动输入」账号（@INPUT）时才填：ServiceAccount token",
+                hint="只有 JumpServer 授权的是「手动输入」账号（@INPUT）时才填：ServiceAccount token", advanced=True,
             ),
         ]
 

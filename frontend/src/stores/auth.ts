@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { authApi, type AuthStatus, type LoginResult } from '@/api/endpoints'
-import { apiErrorMessage } from '@/lib/apiError'
+import { apiErrorMessage, readApiError } from '@/lib/apiError'
 import { getI18n } from '@/i18n'
 import { useClusterStore } from './cluster'
 
@@ -24,6 +24,9 @@ export const useAuthStore = defineStore('auth', () => {
   const required = ref(false)        // server requires login
   const busy = ref(false)
   const error = ref<string | null>(null)
+  // 后端给的机器错误码（mfa_required / bad_otp …）：登录页靠它按需展开验证码框，
+  // 不靠匹配一句会随语言变的错误文案。
+  const errorCode = ref<string | null>(null)
 
   // Set after login() succeeds, before chooseCluster() runs. Cleared once
   // chooseCluster() lands (or fails terminally). UI uses this to show the
@@ -163,6 +166,7 @@ export const useAuthStore = defineStore('auth', () => {
   ): Promise<LoginResult | null> {
     busy.value = true
     error.value = null
+    errorCode.value = null
     clustersError.value = null
     try {
       const r = provider
@@ -198,6 +202,7 @@ export const useAuthStore = defineStore('auth', () => {
       // detail is either a plain string or {code, message} (mfa_required
       // / invalid_credentials / bad_otp / unavailable).
       error.value = apiErrorMessage(e, t('login.failed'))
+      errorCode.value = readApiError(e).code
       return null
     } finally {
       busy.value = false
@@ -319,6 +324,7 @@ export const useAuthStore = defineStore('auth', () => {
     pendingClusters.value = []
     clustersError.value = null
     error.value = null
+    errorCode.value = null
     // The server drops the session, but every trace of the previous user's
     // selection and cached cluster data is still in this browser. Left in
     // place, the next person to log in inherits a cluster name their session
@@ -347,7 +353,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  return { status, required, busy, error,
+  return { status, required, busy, error, errorCode,
            pendingClusters, clustersError, sessionOwner, logoutFailed,
            refreshStatus, refreshStatusAfterLogin, requireLogin, loadScope,
            login, retryClusters, chooseCluster, logout }

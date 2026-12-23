@@ -58,7 +58,7 @@ async def test_login_targets_the_configured_cluster(monkeypatch, tmp_path):
 
     captured: dict = {}
 
-    async def fake_run_with_pty(cmd, lines, *, env=None, timeout=60.0, inter_line_delay=1.0):
+    async def fake_run_with_pty(cmd, lines, *, env=None, timeout=60.0, **_kw):
         captured["cmd"] = cmd
         return (0, "", "")
 
@@ -81,7 +81,7 @@ async def test_login_falls_back_to_proxy_hostname_when_cluster_unset(monkeypatch
 
     captured: dict = {}
 
-    async def fake_run_with_pty(cmd, lines, *, env=None, timeout=60.0, inter_line_delay=1.0):
+    async def fake_run_with_pty(cmd, lines, *, env=None, timeout=60.0, **_kw):
         captured["cmd"] = cmd
         return (0, "", "")
 
@@ -137,3 +137,58 @@ def test_is_mfa_prompt_detects_totp_stall():
     assert _is_mfa_prompt("please enter your MFA token") is True
     assert _is_mfa_prompt("Enter password for Teleport user bob:") is False
     assert _is_mfa_prompt("access denied") is False
+
+
+def test_session_env_strips_proxy_and_host_cluster(tmp_path, monkeypatch):
+    from app.infrastructure.auth.plugins.teleport import TeleportPlugin
+    monkeypatch.setenv("HTTPS_PROXY", "http://srt.token@127.0.0.1:63975")
+    env = TeleportPlugin._env(tmp_path)
+    for k in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        assert env[k] == ""
+
+
+@pytest.mark.asyncio
+async def test_run_with_pty_stops_fast_on_real_otp_prompt():
+    """开了 MFA、但没填验证码时：看到 OTP 提问立即返回，不干等 timeout。"""
+    import time
+    from app.infrastructure.auth.plugins.teleport import _is_otp_ask, _run_with_pty
+
+    t0 = time.monotonic()
+    script = (
+        "printf 'Cluster requires OTP\\nPassword: ' >&2; read p; "
+        "printf '\\nEnter an OTP code from a device: ' >&2; sleep 30"
+    )
+    rc, out, err = await _run_with_pty(
+        ["/bin/sh", "-c", script], [b"pw"], timeout=8.0, stop_on_otp_prompt=True,
+    )
+    assert time.monotonic() - t0 < 4.0, f"stalled instead of failing fast ({time.monotonic() - t0:.1f}s)"
+    assert rc != 0
+    assert _is_otp_ask(out + err) is True
+
+
+def test_is_otp_ask_ignores_banner_before_password_prompt():
+    from app.infrastructure.auth.plugins.teleport import _is_otp_ask
+    banner = "This cluster uses OTP MFA.\nEnter password for Teleport user bob:"
+    assert _is_otp_ask(banner) is False
+    assert _is_otp_ask("Enter an OTP code from a device:") is True
+
+
+@pytest.mark.asyncio
+async def test_run_with_pty_does_not_wait_for_timeout_when_child_exits_with_otp_pending():
+    """填了 OTP 但 tsh 读密码后立刻退出（密码错 / DNS 不通）时，不能干等到 timeout。
+
+    回归：2026-12-23 用户截图「一直是登录中…」——之前循环只在 pending 为空
+    时才看 proc.returncode，填了 OTP 时 pending 还剩一项，于是硬等满 60 秒。
+    """
+    import time
+    from app.infrastructure.auth.plugins.teleport import _run_with_pty
+
+    t0 = time.monotonic()
+    script = "read p; echo 'ERROR: dial tcp: lookup x: no such host' >&2; exit 1"
+    rc, out, err = await _run_with_pty(
+        ["/bin/sh", "-c", script], [b"pw", b"123456"], timeout=20.0,
+    )
+    elapsed = time.monotonic() - t0
+    assert rc == 1
+    assert "no such host" in err
+    assert elapsed < 5.0, f"waited {elapsed:.1f}s instead of exiting when tsh died"

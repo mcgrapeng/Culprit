@@ -25,6 +25,8 @@ from app.application.dto import (
     ClusterSelectIn,
     LoginIn,
     LoginOut,
+    PreflightCheckOut,
+    PreflightOut,
     ProviderFieldOut,
     ProviderInfoOut,
     SessionInfoOut,
@@ -212,9 +214,43 @@ def _provider_info(plugin) -> ProviderInfoOut:
         fields=[
             ProviderFieldOut(
                 name=f.name, label=f.label, type=f.type, required=f.required,
-                hint=f.hint,
+                hint=f.hint, advanced=f.advanced,
             )
             for f in plugin.form_fields()
+        ],
+        uses_username=getattr(plugin, "uses_username", True),
+    )
+
+
+# ── GET /auth/preflight ───────────────────────────────────────────────────
+@router.get("/auth/preflight", response_model=PreflightOut)
+async def preflight(provider: str | None = None) -> PreflightOut:
+    """登录前的前置检查（登录页在表单上方展示）。
+
+    只有声明了 `preflight()` 的插件才有检查项（目前是 Teleport：tsh /
+    代理配置 / 认证模式 / 网络可达）；其他方式返回空 checks + ready。
+    不泄露主机名与路径：检查项的 detail/fix 是对读者有用的话。
+    """
+    if provider:
+        try:
+            plugin = plugin_for(provider)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="未知的登录方式") from None
+    else:
+        avail = available_plugins()
+        plugin = avail[0] if avail else None
+    if plugin is None:
+        raise HTTPException(status_code=503, detail="认证服务未配置")
+    fn = getattr(plugin, "preflight", None)
+    checks = await fn() if callable(fn) else []
+    return PreflightOut(
+        provider=plugin.id,
+        ready=all(c.ok for c in checks),
+        checks=[
+            PreflightCheckOut(
+                key=c.key, ok=c.ok, label=c.label, detail=c.detail, fix=c.fix,
+            )
+            for c in checks
         ],
     )
 
@@ -258,7 +294,7 @@ async def post_login(payload: LoginIn, request: Request, response: Response) -> 
     # ponytail: issue the session BEFORE plugin.login so we always have a
     # private dir ready for plugin state (tsh TELEPORT_HOME, kubeconfig
     # bootstrap). On login failure we revoke the half-created session.
-    sess = session_store.create_session(plugin.id, Identity(username=payload.username), s.session_ttl_seconds)
+    sess = session_store.create_session(plugin.id, Identity(username=payload.username.strip()), s.session_ttl_seconds)
     try:
         identity = await plugin.login(payload.username, payload.fields, sess.dir)
     except AuthError as e:
