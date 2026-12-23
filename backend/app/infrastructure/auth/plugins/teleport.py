@@ -24,6 +24,7 @@ import socket
 from pathlib import Path
 from typing import Mapping
 
+from app.infrastructure.config.env_file import persist_setting
 from app.infrastructure.config.settings import get_settings
 from app.infrastructure.logging import get_logger
 from app.infrastructure.auth.plugins.base import (
@@ -49,6 +50,52 @@ _MFA_FAIL_FAST_TIMEOUT = 20.0
 
 def tsh_available(binary: str = "tsh") -> bool:
     return shutil.which(binary) is not None
+
+
+#: 服务进程的 PATH 里没有 tsh 时，再去这些常见安装目录找一找。找到了只需把
+#: TSH_BINARY 指过去（一键准备能代劳），找不到才真的要装。
+_TSH_CANDIDATE_DIRS: tuple[str, ...] = (
+    "~/.local/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/opt/bin",
+)
+
+
+def _find_tsh() -> str:
+    """An executable tsh outside PATH, or "" when there is none to point at."""
+    for d in _TSH_CANDIDATE_DIRS:
+        p = Path(d).expanduser() / "tsh"
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return ""
+
+
+_PROXY_SHAPE = re.compile(
+    r"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?"
+    r"(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(\:[0-9]{1,5})?$"
+)
+
+
+def _normalize_proxy(raw: str) -> str:
+    """The proxy address a reader typed / pasted, or AuthError saying why not.
+
+    Accepts `proxy.example.com:443`, `proxy.example.com`, and the `https://…`
+    URL copied out of a browser (scheme and trailing slash dropped). Anything
+    with a path, space or odd characters is refused — this value goes straight
+    into `.env` and becomes `tsh --proxy=`.
+    """
+    value = raw.strip()
+    for prefix in ("https://", "http://"):
+        if value.lower().startswith(prefix):
+            value = value[len(prefix):]
+    value = value.rstrip("/").strip()
+    if not value or not _PROXY_SHAPE.match(value):
+        raise AuthError(
+            "invalid_proxy",
+            "代理地址应形如 proxy.example.com:443（不带路径）",
+        )
+    host, _, port_s = value.partition(":")
+    if port_s and not (0 < int(port_s) < 65536):
+        raise AuthError("invalid_proxy", "代理端口应在 1–65535 之间")
+    return f"{host.lower()}:{port_s}" if port_s else host.lower()
 
 
 # ── 子进程 + PTY 工具（自 teleport.py 原样迁入） ─────────────────────────
@@ -571,7 +618,7 @@ class TeleportPlugin:
         except Exception:
             pass
 
-    async def preflight(self) -> list[Check]:
+    async def preflight(self, params: Mapping[str, str] | None = None) -> list[Check]:
         """登录前的前置检查：登录页在表单上方展示。
 
         `detail` 不写主机名：这是未认证接口，内部代理地址不进响应；
@@ -581,12 +628,22 @@ class TeleportPlugin:
         checks: list[Check] = []
 
         tsh_ok = tsh_available(s.tsh_binary)
+        # 只在用默认的 "tsh" 时去常见目录找：运维已经指名道姓配了 TSH_BINARY
+        # 却找不到，那是他把路径填错了 —— 页面不该悄悄改成另一个二进制。
+        tsh_found = "" if tsh_ok else (_find_tsh() if s.tsh_binary == "tsh" else "")
         checks.append(Check(
             key="tsh_installed",
             ok=tsh_ok,
             label="服务端已安装 tsh",
-            detail="" if tsh_ok else f"找不到 {s.tsh_binary}",
-            fix="" if tsh_ok else "在运行 Culprit 的服务器上安装 Teleport 客户端（tsh），并确认它在 PATH 里",
+            detail="" if tsh_ok else (
+                "tsh 不在服务进程的 PATH 里" if tsh_found
+                else f"找不到 {s.tsh_binary}"
+            ),
+            fix="" if tsh_ok else (
+                "一键把 TSH_BINARY 指向服务器上已找到的 tsh" if tsh_found
+                else "在运行 Culprit 的服务器上安装 Teleport 客户端（tsh），并确认它在 PATH 里"
+            ),
+            fixable=bool(tsh_found),
         ))
 
         proxy = (s.teleport_proxy or "").strip()
@@ -596,7 +653,8 @@ class TeleportPlugin:
             ok=proxy_ok,
             label="已配置 Teleport 代理",
             detail="" if proxy_ok else "TELEPORT_PROXY 为空",
-            fix="" if proxy_ok else "在服务端 .env 设置 TELEPORT_PROXY（如 proxy.example.com:443）并重启",
+            fix="" if proxy_ok else "在下面填上代理地址（如 proxy.example.com:443），再点一键完成前置准备",
+            fixable=not proxy_ok,
         ))
 
         mode = (s.teleport_auth or "").strip().lower()
@@ -606,7 +664,8 @@ class TeleportPlugin:
             ok=mode_ok,
             label="认证方式为账号密码（local / password）",
             detail="" if mode_ok else f"TELEPORT_AUTH={s.teleport_auth}",
-            fix="" if mode_ok else "Culprit 只能驱动密码登录；把 TELEPORT_AUTH 改为 local 或 password",
+            fix="" if mode_ok else "Culprit 只能驱动密码登录；一键把 TELEPORT_AUTH 改为 local",
+            fixable=not mode_ok,
         ))
 
         if proxy_ok:
@@ -621,6 +680,42 @@ class TeleportPlugin:
                 ),
             ))
         return checks
+
+    async def prepare(self, params: Mapping[str, str] | None = None) -> list[Check]:
+        """一键补齐能自动完成的前置项，并返回补完之后的检查结果。
+
+        **只补缺，不覆盖**：代理已配就不动它，认证方式已经是 local /
+        password 也不动。能自动做的只有三件：
+
+        - tsh 不在 PATH 里但本机找得到 → 把 TSH_BINARY 指过去；
+        - TELEPORT_PROXY 为空且面板里填了代理地址 → 写进 .env；
+        - TELEPORT_AUTH 不是 local / password → 改回 local。
+
+        剩下的（tsh 根本不存在、代理连不上）不是页面能修的，重新检查后会
+        继续作为不可自动修的失败项显示。
+        """
+        params = params or {}
+        s = get_settings()
+
+        if not tsh_available(s.tsh_binary) and s.tsh_binary == "tsh":
+            found = _find_tsh()
+            if found:
+                persist_setting("TSH_BINARY", found)
+                log.info("teleport.prepare.tsh_binary_set")
+                s = get_settings()
+
+        if not (s.teleport_proxy or "").strip():
+            requested = (params.get("proxy") or "").strip()
+            if requested:
+                persist_setting("TELEPORT_PROXY", _normalize_proxy(requested))
+                log.info("teleport.prepare.proxy_set")
+                s = get_settings()
+
+        if (s.teleport_auth or "").strip().lower() not in ("local", "password"):
+            persist_setting("TELEPORT_AUTH", "local")
+            log.info("teleport.prepare.auth_mode_set")
+
+        return await self.preflight()
 
 
 async def _probe_proxy(proxy: str, *, timeout: float = 3.0) -> tuple[bool, str]:
