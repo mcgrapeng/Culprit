@@ -367,6 +367,14 @@ async def test_acquire_runs_kube_login(plugin, tmp_path, monkeypatch):
     assert kc.context == "c1"
 
 
+async def _resolver_ok(*_a, **_k):
+    return True
+
+
+async def _resolver_dead(*_a, **_k):
+    return False
+
+
 async def test_login_dns_failure_is_reported_as_unreachable_not_wrong_password(
     plugin, tmp_path, monkeypatch,
 ):
@@ -375,6 +383,8 @@ async def test_login_dns_failure_is_reported_as_unreachable_not_wrong_password(
     这是网络/前置条件问题，不是密码问题：不能返回 invalid_credentials
     （401「请检查用户名、密码」），否则用户会反复重输正确的密码。
     同时不能把 tsh 原文（内部域名、路径）回给未认证客户端。
+
+    解析器正常（对照名解析得出来）时，文案才指向内网 / VPN。
     """
     async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         return 1, "", (
@@ -382,6 +392,9 @@ async def test_login_dns_failure_is_reported_as_unreachable_not_wrong_password(
             "dial tcp: lookup gt.internal.zhiman.tech: no such host"
         )
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins.teleport.resolver_works", _resolver_ok,
+    )
     with pytest.raises(AuthError) as ei:
         await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
     assert ei.value.code == "teleport_unreachable"
@@ -390,20 +403,78 @@ async def test_login_dns_failure_is_reported_as_unreachable_not_wrong_password(
     assert "no such host" not in ei.value.message
 
 
-async def test_login_connection_refused_is_unreachable(plugin, tmp_path, monkeypatch):
+async def test_login_dns_failure_with_a_dead_resolver_is_not_blamed_on_vpn(
+    plugin, tmp_path, monkeypatch,
+):
+    """同一个 `no such host`，解析器不可用时不能让读者去查 VPN。
+
+    2026-12-24 现场：服务进程跑在限制网络的沙箱里，连公网域名都解析不了，
+    而代理在沙箱外完全可达。文案要说「解析器不可用」，不是「没连内网」。
+    """
     async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
-        return 1, "", "ERROR: dial tcp 10.0.0.2:443: connect: connection refused"
+        return 1, "", (
+            'ERROR: Get "https://gt.internal.zhiman.tech:443/webapi/ping/local": '
+            "dial tcp: lookup gt.internal.zhiman.tech: no such host"
+        )
     monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins.teleport.resolver_works", _resolver_dead,
+    )
     with pytest.raises(AuthError) as ei:
         await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
     assert ei.value.code == "teleport_unreachable"
+    assert "公网域名也解析不出来" in ei.value.message
+    assert "与内网 / VPN 无关" in ei.value.message
+    assert "gt.internal.zhiman.tech" not in ei.value.message
+    assert "no such host" not in ei.value.message
+
+
+async def test_login_resolver_misbehaving_takes_the_control_lookup_path(
+    plugin, tmp_path, monkeypatch,
+):
+    """`server misbehaving` 是解析器的另一种说法，同样要对照后再下结论。"""
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
+        return 1, "", "ERROR: lookup gt.internal.zhiman.tech: server misbehaving"
+    monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins.teleport.resolver_works", _resolver_dead,
+    )
+    with pytest.raises(AuthError) as ei:
+        await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
+    assert ei.value.code == "teleport_unreachable"
+    assert "公网域名也解析不出来" in ei.value.message
+    assert "gt.internal.zhiman.tech" not in ei.value.message
+
+
+async def test_login_connection_refused_never_asks_the_resolver(
+    plugin, tmp_path, monkeypatch,
+):
+    """地址解析出来了、连接被拒：与 DNS 无关，不该多跑一次对照解析。"""
+    asked: list[bool] = []
+
+    async def spy(*_a, **_k):
+        asked.append(True)
+        return True
+
+    async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
+        return 1, "", "ERROR: dial tcp 10.0.0.2:443: connect: connection refused"
+    monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._run_with_pty", fake_run)
+    monkeypatch.setattr("app.infrastructure.auth.plugins.teleport.resolver_works", spy)
+    with pytest.raises(AuthError) as ei:
+        await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
+    assert ei.value.code == "teleport_unreachable"
+    assert asked == []
     assert "10.0.0.2" not in ei.value.message
 
 
 async def test_preflight_reports_unreachable_proxy(plugin, monkeypatch):
     monkeypatch.setattr(
         "app.infrastructure.auth.plugins.teleport._probe_proxy",
-        lambda proxy: _async_return((False, "域名解析失败。通常是服务器未连接公司内网 / VPN")),
+        lambda proxy: _async_return((
+            False,
+            "这个域名解析不出来；解析器本身正常（公网域名能解析）",
+            "确认这台服务器已连接公司内网 / VPN、内网 DNS 已生效",
+        )),
     )
     checks = await plugin.preflight()
     by_key = {c.key: c for c in checks}

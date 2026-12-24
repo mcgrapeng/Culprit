@@ -20,7 +20,6 @@ except ImportError:  # pragma: no cover - Windows Python has no stdlib pty
     pty = None  # type: ignore[assignment]
 import re
 import shutil
-import socket
 from pathlib import Path
 from typing import Mapping
 
@@ -34,6 +33,7 @@ from app.infrastructure.auth.plugins.base import (
     Identity,
     Kubeconfig,
 )
+from app.infrastructure.net.reachability import probe_tcp, resolver_works
 
 log = get_logger("auth.teleport")
 
@@ -101,6 +101,30 @@ def _normalize_proxy(raw: str) -> str:
 # ── 子进程 + PTY 工具（自 teleport.py 原样迁入） ─────────────────────────
 
 
+def _resolve_binary(name: str) -> str:
+    """The absolute path of `name`, resolved the way `shutil.which` does.
+
+    `create_subprocess_exec` with a bare name lets the C library walk PATH
+    itself (`execvp`). That walk and `shutil.which` disagree on one thing that
+    matters: a directory on PATH that the process **cannot read**. `which`
+    skips it and keeps looking; `execvp` gets `EACCES`/`EPERM` from the
+    kernel and fails the whole call — so the preflight check says "tsh is
+    installed" (it was found in a later PATH entry) and the spawn that
+    follows dies with `PermissionError`.
+
+    That is not a sandbox quirk to shrug at: any deployment whose PATH has a
+    root-owned or mode-700 entry ahead of the real binary hits it. Resolving
+    the path ourselves and handing the child an absolute path sidesteps the
+    library's PATH walk entirely.
+
+    Returns `name` unchanged when it is not on PATH — the caller's own
+    "not installed" error path stays the one that reports it.
+    """
+    if os.sep in name:
+        return name
+    return shutil.which(name) or name
+
+
 async def _run(cmd: list[str], *, stdin: bytes | None = None,
                env: dict[str, str] | None = None,
                timeout: float = 60.0) -> tuple[int, str, str]:
@@ -113,7 +137,8 @@ async def _run(cmd: list[str], *, stdin: bytes | None = None,
     if env:
         full_env.update(env)
     proc = await asyncio.create_subprocess_exec(
-        *cmd,
+        _resolve_binary(cmd[0]),
+        *cmd[1:],
         stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -181,24 +206,92 @@ def _is_otp_rejected(text: str) -> bool:
     )
 
 
+#: Go wraps **every** resolve-phase failure as ``lookup <host>: <reason>``
+#: (``net.DNSError``), whatever the reason — ``no such host``, ``server
+#: misbehaving``, ``i/o timeout``, ``no answer``… Enumerating reasons therefore
+#: silently misses the ones nobody thought of (``lookup host: no answer`` is a
+#: resolve failure no keyword list contains, and it used to fall through to
+#: "wrong password"). The shape is the reliable signal; the keywords below
+#: cover the non-Go phrasings.
+#:
+#: ``lookup ok`` is the one shape that must NOT match: Go writes it when the
+#: lookup *succeeded* and the failure came afterwards (``lookup ok, no route
+#: to host``) — that is a routing fault, not a resolution one, and blaming
+#: the resolver for it sends the reader to the wrong place.
+_GO_LOOKUP_RE = re.compile(r"lookup\s+(?!ok\b)\S+", re.I)
+
+_DNS_KEYWORDS = (
+    "no such host", "could not resolve", "server misbehaving",
+    "no servers could be reached", "temporary failure in name resolution",
+)
+
+#: Failing to reach an address that *did* resolve.
+_REACH_KEYWORDS = (
+    "dial tcp", "i/o timeout", "connection refused", "connection reset",
+    "network is unreachable", "no route to host", "proxyconnect",
+    "tls handshake timeout", "context deadline exceeded",
+)
+
+
+def _is_dns_failure(text: str) -> bool:
+    """True when tsh failed at RESOLUTION — as opposed to failing to reach an
+    address it did resolve.
+
+    Which *kind* of resolve failure it was can only be settled by a control
+    lookup, so this only decides "resolution was the stage" and leaves the
+    verdict to ``_unreachable_message``.
+    """
+    low = text.lower()
+    return bool(_GO_LOOKUP_RE.search(low)) or any(k in low for k in _DNS_KEYWORDS)
+
+
 def _is_network_failure(text: str) -> bool:
     """True when tsh failed to REACH the proxy — not a credential problem.
 
-    A DNS failure (`lookup ...: no such host`) or an unreachable proxy is a
-    precondition the user fixes by connecting to the corporate network/VPN
-    or by fixing TELEPORT_PROXY — it is not a wrong username, password or
-    cluster name, and reporting it as `invalid_credentials` made people
-    re-type a correct password while the real fault was the network.
+    A DNS failure or an unreachable proxy is a precondition the reader fixes on
+    the server, not a wrong username, password or cluster name — reporting it
+    as `invalid_credentials` made people re-type a correct password while the
+    real fault was the network.
+
+    ``_is_dns_failure`` is included rather than its keywords: a resolve
+    failure the keyword list does not name is still a network failure, and
+    falling through to `invalid_credentials` is the worst outcome available.
     """
     low = text.lower()
-    return any(
-        k in low
-        for k in (
-            "no such host", "could not resolve host", "server misbehaving",
-            "dial tcp", "i/o timeout", "connection refused",
-            "connection reset", "network is unreachable", "no route to host",
-            "proxyconnect", "tls handshake timeout", "context deadline exceeded",
+    return _is_dns_failure(text) or any(k in low for k in _REACH_KEYWORDS)
+
+
+async def _unreachable_message(text: str) -> str:
+    """The reader-facing sentence for "tsh could not reach the proxy".
+
+    `no such host` on its own is ambiguous: it covers "this name has no
+    record" and "the resolver is unusable". Telling the second one to go check
+    the VPN sends the reader down the wrong path for hours (2026-12-24: a
+    server whose resolver was blocked by its sandbox, while the proxy was
+    perfectly reachable from outside). So a resolve failure is confirmed
+    against a control name before the sentence blames anything — the same
+    check `net.reachability.probe_tcp` makes for the preflight panel.
+
+    tsh's own words never reach the caller: they carry the internal hostname
+    and paths, and this endpoint is unauthenticated.
+    """
+    if not _is_dns_failure(text):
+        return (
+            "连不上 Teleport 服务器：到代理的网络连接失败。"
+            "请先确认这台服务器已连接公司内网 / VPN，再重试。"
         )
+    if await resolver_works():
+        return (
+            "连不上 Teleport 服务器：解析器本身正常（公网域名能解析），"
+            "只是代理域名解析不出来。"
+            "请先确认这台服务器已连接公司内网 / VPN、内网 DNS 已生效，再重试。"
+        )
+    return (
+        "连不上 Teleport 服务器：连公网域名也解析不出来，"
+        "是这台服务器的 DNS 解析器不可用，或它访问不到公网 DNS —— "
+        "与内网 / VPN 无关。"
+        "请先确认服务进程自己的网络与 DNS 可用（沙箱 / 防火墙 / 解析器配置），"
+        "必要时换到沙箱外重启它，再重试。"
     )
 
 
@@ -282,7 +375,8 @@ async def _run_with_pty(cmd: list[str], lines: list[bytes], *,
     try:
         try:
             proc = await asyncio.create_subprocess_exec(
-                *cmd,
+                _resolve_binary(cmd[0]),
+                *cmd[1:],
                 stdin=slave_fd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -567,17 +661,7 @@ class TeleportPlugin:
             if _is_network_failure(text):
                 # 网络/前置条件问题，不是密码错：让读者去查内网/VPN，
                 # 不要把 tsh 原文（含内部域名、路径）回给未认证调用方。
-                if "no such host" in text.lower() or "could not resolve" in text.lower():
-                    raise AuthError(
-                        "teleport_unreachable",
-                        "连不上 Teleport 服务器：服务器解析不到代理域名。"
-                        "请先确认这台服务器已连接公司内网 / VPN，再重试。",
-                    )
-                raise AuthError(
-                    "teleport_unreachable",
-                    "连不上 Teleport 服务器：到代理的网络连接失败。"
-                    "请先确认这台服务器已连接公司内网 / VPN，再重试。",
-                )
+                raise AuthError("teleport_unreachable", await _unreachable_message(text))
             if error and not _is_otp_rejected(error):
                 # A real tsh failure (unknown cluster, TLS problem, …) — do
                 # not blame the one-time code for it.
@@ -669,15 +753,15 @@ class TeleportPlugin:
         ))
 
         if proxy_ok:
-            reachable, why = await _probe_proxy(proxy)
+            # detail / fix 都由探测给出：解析失败分「这个名字没有记录」与「解析器
+            # 不可用」两种，下一步完全不同，不能再一律说成「去连内网 / VPN」。
+            reachable, detail, fix = await _probe_proxy(proxy)
             checks.append(Check(
                 key="proxy_reachable",
                 ok=reachable,
                 label="服务器能连上 Teleport 代理",
-                detail=why,
-                fix="" if reachable else (
-                    "先确认这台服务器已连接公司内网 / VPN；内网 DNS 生效、能访问代理端口后再试"
-                ),
+                detail=detail,
+                fix=fix,
             ))
         return checks
 
@@ -718,33 +802,22 @@ class TeleportPlugin:
         return await self.preflight()
 
 
-async def _probe_proxy(proxy: str, *, timeout: float = 3.0) -> tuple[bool, str]:
+async def _probe_proxy(proxy: str, *, timeout: float = 3.0) -> tuple[bool, str, str]:
     """Best-effort reachability probe for the configured Teleport proxy.
 
-    Returns (ok, reason). Never leaks the hostname: the reason is generic.
+    Returns ``(ok, detail, fix)``. Never leaks the hostname: both strings are
+    generic. The resolve/connect work lives in ``net.reachability`` so the
+    Teleport proxy and the credentials plugin's API Server get the same
+    wording — and the same distinction between "this name has no record" and
+    "the resolver itself is unusable".
     """
     host, _, port_s = proxy.partition(":")
     host = host.strip()
     port = int(port_s) if port_s.isdigit() else 443
     if not host:
-        return False, "代理地址为空"
-
-    def _probe() -> tuple[bool, str]:
-        try:
-            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except socket.gaierror:
-            return False, "域名解析失败。通常是服务器未连接公司内网 / VPN，或内网 DNS 未生效"
-        for family, socktype, proto, _canon, sockaddr in infos:
-            try:
-                with socket.socket(family, socktype, proto) as sock:
-                    sock.settimeout(timeout)
-                    sock.connect(sockaddr)
-                return True, ""
-            except OSError:
-                continue
-        return False, "端口连不上（连接超时或被拒）。请确认 VPN 已连通且代理端口可达"
-
-    try:
-        return await asyncio.wait_for(asyncio.to_thread(_probe), timeout=timeout + 1.0)
-    except asyncio.TimeoutError:
-        return False, "探测超时。请确认 VPN 已连通且代理端口可达"
+        return (
+            False,
+            "代理地址为空",
+            "在下面填上代理地址（如 proxy.example.com:443），再点一键完成前置准备",
+        )
+    return await probe_tcp(host, port, timeout=timeout)
