@@ -55,6 +55,19 @@ bash scripts/start.sh
 
 脚本会创建 `backend/.venv`、安装依赖、在缺少时写出 `backend/.env` 和 `frontend/.env`，然后在 `http://127.0.0.1:8002` 启动后端，并启动 Vite 开发服务器。打开 Vite 打印的地址：默认端口被占用时，它会换到下一个空闲端口。
 
+已经跑起来了、只想重启（比如换了代码）：
+
+```bash
+bash scripts/dev-up.sh
+```
+
+`dev-up.sh` 会停掉旧进程再起新的，并打印后端的 preflight 结果。
+
+> **不要在 agent 沙箱里跑后端。** Kubernetes 客户端走裸 TCP socket（urllib3 的
+> PoolManager 不读 `HTTPS_PROXY`），而沙箱只放行到本地 HTTP 代理的连接 ——
+> 后端会启动、会报健康，却连不上 API Server，登录页的前置检查则说「解析器不可用」，
+> 把矛头指向 DNS。`dev-up.sh` 会先检测这一点并拒绝启动。
+
 单进程，前端已构建：
 
 ```bash

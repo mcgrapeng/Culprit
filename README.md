@@ -55,6 +55,22 @@ bash scripts/start.sh
 
 The script creates `backend/.venv`, installs the requirements, writes `backend/.env` and `frontend/.env` if they are missing, then starts the backend on `http://127.0.0.1:8002` and the Vite dev server. Open the URL Vite prints: it takes the next free port when the default one is busy.
 
+Already running, and you just want a restart (after changing code):
+
+```bash
+bash scripts/dev-up.sh
+```
+
+`dev-up.sh` stops the old processes, starts new ones, and prints the backend's preflight result.
+
+> **Do not run the backend inside an agent sandbox.** The Kubernetes client talks
+> over a bare TCP socket (urllib3's `PoolManager` does not read `HTTPS_PROXY`),
+> while a sandbox only allows connections to its local HTTP proxy — so the
+> backend starts, reports itself healthy, and still cannot reach the API
+> Server. The login preflight then says "the resolver is down", pointing at
+> DNS instead of at the real cause. `dev-up.sh` detects this and refuses to
+> start.
+
 As one process, with the frontend built:
 
 ```bash
