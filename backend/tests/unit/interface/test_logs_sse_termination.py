@@ -241,3 +241,45 @@ def _lines(events: list[dict]) -> int:
         for e in events
         if e.get("event") == "log"
     )
+
+
+class _DeniedUseCase:
+    """The cluster refuses the log read (401/403) after the stream opened."""
+
+    def __init__(self, status: int = 403) -> None:
+        self.status = status
+
+    def stream(self, ref, container, tail, stop_event=None):
+        from kubernetes.client.exceptions import ApiException
+        raise ApiException(status=self.status, reason="Forbidden")
+        yield  # pragma: no cover
+
+
+async def test_a_permission_denial_sends_a_denied_event_before_end():
+    """A started SSE response cannot become an HTTP 403. The refusal travels as
+    a dedicated `denied` frame so the panel can say "no permission" instead of
+    "connection lost"."""
+    resp = await logs_route.stream(
+        request=_Request(),
+        namespace="ns",
+        name="p",
+        context="ctx",
+        container=None,
+        tail_lines=500,
+        keepalive_seconds=5,
+        uc=_DeniedUseCase(403),
+        s=_Session(),
+    )
+    events = []
+    async for chunk in resp.body_iterator:
+        if isinstance(chunk, dict):
+            events.append(chunk)
+
+    kinds = [e.get("event") for e in events]
+    assert "denied" in kinds, kinds
+    assert kinds[-1] == "end", kinds
+    denied = next(e for e in events if e.get("event") == "denied")
+    payload = json.loads(denied["data"])
+    assert payload["code"] == "forbidden"
+    assert payload["message"]
+    assert logs_route._session_slots == {}
