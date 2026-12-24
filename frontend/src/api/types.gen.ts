@@ -68,6 +68,11 @@ export interface paths {
          *     只补缺、不覆盖：写进 .env 的键受 `config/env_file.py` 的白名单约束
          *     （代理地址 / 认证方式 / tsh 路径 / 内网与明文 http 开关 / exec 白名单目录），
          *     凭据类设置永远写不到。没实现 `prepare()` 的插件退化成重新检查。
+         *
+         *     **访问限制**：这个端点在登录之前就能被调用，而它会改服务端配置（含
+         *     明文 http / 私网 / exec 白名单这类安全开关）。所以只允许本机（loopback，
+         *     即现场通过 localhost 或 SSH 隧道打开登录页）或已带会话 / API_TOKEN 的
+         *     调用者使用；远程匿名请求一律 403，即使部署处于开放模式也一样。
          */
         post: operations["preflight_prepare_api_v1_auth_preflight_prepare_post"];
         delete?: never;
