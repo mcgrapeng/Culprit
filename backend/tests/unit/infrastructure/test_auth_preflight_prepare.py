@@ -246,6 +246,33 @@ async def test_credentials_preflight_flags_plain_http_and_prepare_enables_it(
     assert "CREDENTIALS_ALLOW_HTTP=true" in (tmp_path / ".env").read_text()
 
 
+async def test_credentials_preflight_reports_incomplete_input_without_dns_probe(monkeypatch):
+    """敲到一半的地址 / 填错字段的用户名：说输入没填完整，不报 DNS 结论。"""
+    monkeypatch.setenv("CREDENTIALS_ALLOW_PRIVATE_NETWORK", "true")
+    get_settings.cache_clear()
+
+    probed: list[str] = []
+
+    async def fake_probe(url, *_a, **_k):
+        probed.append(url)
+        return False, "这个域名解析不出来；解析器本身正常（公网域名能解析）", "x"
+
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins.credentials._probe_api_server", fake_probe,
+    )
+    for server, fragment in (
+        ("zhangpeng", "还没填完整"),
+        ("not a url", "空格"),
+        ("https://", "主机名"),
+    ):
+        checks = await CredentialsPlugin().preflight({"server": server})
+        by_key = {c.key: c for c in checks}
+        assert by_key["api_server_reachable"].ok is False
+        assert fragment in by_key["api_server_reachable"].detail, by_key["api_server_reachable"].detail
+        assert "解析" not in by_key["api_server_reachable"].detail
+    assert probed == []
+
+
 async def test_credentials_preflight_probes_the_typed_server(monkeypatch):
     monkeypatch.setenv("CREDENTIALS_ALLOW_PRIVATE_NETWORK", "true")
     get_settings.cache_clear()
