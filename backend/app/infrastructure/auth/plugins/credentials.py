@@ -82,12 +82,52 @@ def _check_http_allowed(url: str) -> None:
         raise AuthError("invalid_credentials", "服务端不允许明文 http，请改用 https")
 
 
+def _parse_server(raw: str) -> tuple[str, str]:
+    """Normalize the API Server address typed into the login form.
+
+    Returns ``(url, "")`` for a complete address, or ``("", reason)`` with a
+    reader-facing reason when the input is not a usable address yet.
+
+    The form is a plain text box: a half-typed value ("alice", "10.",
+    "not a url") must be reported as *incomplete input*, not handed to DNS
+    where it comes back as "the resolver works but this name has no record" —
+    a statement about the network that is really a statement about what
+    was typed. It also stops a browser-autofilled username from turning into
+    a confident DNS diagnosis.
+    """
+    text = raw.strip()
+    if not text:
+        return "", "地址还没填"
+    if any(ch.isspace() for ch in text):
+        return "", "地址里不能有空格"
+    has_scheme = "://" in text
+    url = text if has_scheme else f"https://{text}"
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https"):
+            return "", "API Server 地址必须是 http(s) 地址"
+        host = (parsed.hostname or "").strip()
+        port = parsed.port
+    except ValueError:
+        return "", "地址格式不对（端口或主机名无法解析）"
+    if not host:
+        return "", "地址里没有主机名"
+    bare_host = host.rstrip(".")
+    if not bare_host:
+        return "", "地址里没有有效的主机名"
+    if not has_scheme and ("." not in bare_host and port is None):
+        # No scheme, no port, a single label: not a cluster address we can
+        # probe — either half-typed or the wrong thing was filled in.
+        return "", "地址还没填完整（示例 https://10.0.0.5:6443）"
+    return url, ""
+
+
 def _validate_server(raw: str, *, allow_private: bool | None = None) -> str:
     """The API Server address from the login form.
 
     Three gates, in order:
 
-    1. it must be an http(s) URL (a bare host gets `https://`),
+    1. it must be a complete http(s) URL (a bare host gets `https://`),
     2. plain http needs the operator's explicit opt-in — the Bearer Token
        or password would otherwise cross the wire in cleartext,
     3. the shared address gate: no cloud metadata, no link-local — and
@@ -106,12 +146,9 @@ def _validate_server(raw: str, *, allow_private: bool | None = None) -> str:
     *through* the bastion, so a private address is the normal case there
     (and the tunnel's own encryption is what protects it).
     """
-    url = raw.strip()
-    if "://" not in url:
-        url = f"https://{url}"
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise AuthError("invalid_credentials", "API Server 地址必须是 http(s) 地址")
+    url, input_error = _parse_server(raw)
+    if input_error:
+        raise AuthError("invalid_credentials", input_error)
     _check_http_allowed(url)
     if allow_private is None:
         allow_private = get_settings().credentials_allow_private_network
@@ -499,8 +536,24 @@ class CredentialsPlugin:
         kubeconfig_text = (params.get("kubeconfig") or "").strip()
         server_input = (params.get("server") or "").strip()
         target_url = server_input or _server_from_kubeconfig(kubeconfig_text)
-        if target_url:
+        input_error = ""
+        if server_input:
+            # 读者在表单里敲到一半的值（或自动填充塞进来的用户名）不是网络事实：
+            # 先按输入格式说清楚，不交给 DNS 去报「解析器正常但这个域名没有记录」。
+            url, input_error = _parse_server(server_input)
+        elif target_url:
             url = target_url if "://" in target_url else f"https://{target_url}"
+        else:
+            url = ""
+        if input_error:
+            checks.append(Check(
+                key="api_server_reachable",
+                ok=False,
+                label="服务器能连上 API Server",
+                detail=input_error,
+                fix="检查 API Server 地址（示例 https://10.0.0.5:6443），再重新检查",
+            ))
+        elif url:
             scheme = urlparse(url).scheme.lower()
             if scheme == "http":
                 http_ok = s.credentials_allow_http
@@ -515,6 +568,7 @@ class CredentialsPlugin:
                     fixable=not http_ok,
                 ))
 
+            # detail / fix 都由探测给出（与 Teleport 代理同一套措辞）。
             policy_ok, policy_msg = True, ""
             try:
                 check_target(

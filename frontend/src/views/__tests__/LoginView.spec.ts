@@ -230,12 +230,34 @@ describe('LoginView 默认就一张简单表单', () => {
     }), 'credentials')
   })
 
-  it('集群凭证空表单给明确提示，不发请求', async () => {
+  it('集群凭据空表单给明确提示，不发请求', async () => {
     const w = await mountWith(credentialsStatus)
     await w.find('form').trigger('submit')
     await flushPromises()
     expect(authApi.login).not.toHaveBeenCalled()
     expect(w.text()).toContain('请粘贴 kubeconfig 内容')
+  })
+
+  it('集群凭据：半截地址按输入错误拦下，不发请求、不报 DNS 结论', async () => {
+    const w = await mountWith(credentialsStatus)
+    await w.find('[data-cred-mode="server"]').trigger('click')
+    await w.find('#login-server').setValue('alice')
+    await w.find('#login-bearer_token').setValue('tok')
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(authApi.login).not.toHaveBeenCalled()
+    expect(w.text()).toContain('API Server 地址不完整或格式不对')
+  })
+
+  it('集群凭据：密码框用 new-password、字段 name 独立，防止密码管理器把用户名填进地址框', async () => {
+    const w = await mountWith(credentialsStatus)
+    await w.find('[data-cred-mode="server"]').trigger('click')
+    const server = w.find('#login-server').element as HTMLInputElement
+    const token = w.find('#login-bearer_token').element as HTMLInputElement
+    expect(server.getAttribute('name')).toBe('k8s_api_server')
+    expect(server.getAttribute('autocomplete')).toBe('off')
+    expect(token.getAttribute('name')).toBe('k8s_bearer_token')
+    expect(token.getAttribute('autocomplete')).toBe('new-password')
   })
 
   it('JumpServer：地址在用户名密码旁边，8 个高级字段全收在「高级设置」里', async () => {

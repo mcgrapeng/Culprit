@@ -286,6 +286,30 @@ async def test_rejects_unreachable_or_unsafe_addresses(plugin, probed, session_d
     assert e.value.code == "invalid_credentials"
 
 
+async def test_incomplete_addresses_are_refused_as_input_errors(plugin, probed, session_dir):
+    """半截地址 / 自动填充塞进来的用户名：报「地址没填完整」，不是网络错误。
+
+    这类值以前会被补成 https://alice 然后交给 DNS，前端预检显示
+    「解析器正常，但这个域名解析不出来」—— 把输入错误说成集群网络事实。
+    """
+    for server in ("alice", "not a url", "10.", "https://"):
+        with pytest.raises(AuthError) as e:
+            await plugin.login("alice", _fields(server=server, bearer_token="t"), session_dir)
+        assert e.value.code == "invalid_credentials"
+        assert "地址" in e.value.message or "主机名" in e.value.message, e.value.message
+        # 请求没有出门：在格式校验处就停了。
+        assert probed == {}
+        assert not (session_dir / "kubeconfig.yaml").exists()
+
+
+async def test_a_complete_bare_host_and_port_is_still_accepted(plugin, probed, session_dir):
+    """不带 scheme 的 `host:port` 照常能用（`k8s.example.com:6443` 是老用法）。"""
+    await plugin.login(
+        "alice", _fields(server="k8s.example.com:6443", bearer_token="t"), session_dir,
+    )
+    assert "https://k8s.example.com:6443" in (session_dir / "kubeconfig.yaml").read_text()
+
+
 async def test_plain_http_needs_an_operator_opt_in(plugin, probed, session_dir, monkeypatch):
     # 开发机可能设了这个环境变量；明确清掉，断言的是默认值下的行为。
     monkeypatch.delenv("CREDENTIALS_ALLOW_HTTP", raising=False)
