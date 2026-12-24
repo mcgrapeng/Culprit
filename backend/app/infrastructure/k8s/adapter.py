@@ -822,6 +822,12 @@ class KubernetesAdapter(K8sRepositoryPort):
                         _preload_content=True,
                     )
                 except ApiException as e:
+                    # 401/403: the cluster refused the log read. Retrying on
+                    # every poll would loop forever and the panel would show a
+                    # permanent "reconnecting" instead of "no permission".
+                    # Propagate so the SSE route can tell the reader the truth.
+                    if e.status in (401, 403):
+                        raise
                     # 400/404: that container is gone (a sidecar was
                     # removed, the pod was replaced). Drop it and keep
                     # following the others; when the last one goes, the

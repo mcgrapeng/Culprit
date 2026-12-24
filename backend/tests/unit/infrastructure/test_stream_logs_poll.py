@@ -396,3 +396,27 @@ def test_timestamp_less_lines_are_still_deduplicated_across_polls(monkeypatch):
                 seen.append(e.content)
 
     assert len(seen) == 2, f"re-sent overlapping lines across {api.calls} polls: {seen}"
+
+
+# ── 权限拒绝不能当瞬时抖动吞掉 ─────────────────────────────────────────────
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_permission_denial_propagates_instead_of_looping(monkeypatch, status):
+    """The cluster refused the log read. Retrying would loop forever and the
+    panel would show a permanent "reconnecting" instead of "no permission".
+    `stream_logs` must raise so the SSE route can send a `denied` event."""
+    class _Denied(_OneContainerPod):
+        def __init__(self):
+            self.calls = 0
+
+        def read_namespaced_pod_log(self, **kw):
+            self.calls += 1
+            raise ApiException(status=status, reason="Forbidden")
+
+    monkeypatch.setattr(adapter_mod.time, "sleep", lambda s: pytest.fail("slept"))
+    api = _Denied()
+
+    with pytest.raises(ApiException) as exc:
+        list(_repo(api).stream_logs(REF, None, 200, stop_event=threading.Event()))
+    assert exc.value.status == status
+    assert api.calls == 1
