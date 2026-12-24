@@ -214,11 +214,19 @@ def _is_otp_rejected(text: str) -> bool:
 #: "wrong password"). The shape is the reliable signal; the keywords below
 #: cover the non-Go phrasings.
 #:
-#: ``lookup ok`` is the one shape that must NOT match: Go writes it when the
-#: lookup *succeeded* and the failure came afterwards (``lookup ok, no route
-#: to host``) — that is a routing fault, not a resolution one, and blaming
-#: the resolver for it sends the reader to the wrong place.
-_GO_LOOKUP_RE = re.compile(r"lookup\s+(?!ok\b)\S+", re.I)
+#: The shape is exactly ``net.DNSError.Error()`` (go1.27.3) —
+#: ``"lookup " + Name`` + optional ``" on " + Server`` + ``": " + Err`` — so the
+#: colon is required and the optional ``on <server>`` clause is allowed:
+#:
+#: - the colon is what separates a resolve error from any other sentence that
+#:   happens to contain "lookup" (``dial tcp: lookup failed, no route to host``
+#:   is a routing fault; blaming the resolver sends the reader to the wrong
+#:   place);
+#: - the optional clause matters in the other direction: ``lookup h on
+#:   10.0.0.1:53: no such host`` IS a resolve failure, and a regex that
+#:   demands the colon right after the host misses it — which drops a network
+#:   fault into "wrong password", the worst outcome available.
+_GO_LOOKUP_RE = re.compile(r"lookup\s+\S+(?:\s+on\s+\S+)?:\s", re.I)
 
 _DNS_KEYWORDS = (
     "no such host", "could not resolve", "server misbehaving",
