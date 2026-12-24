@@ -6,6 +6,17 @@ them even spawned a real `tsh login` against the production proxy. Force
 the auth-related settings to empty for every test; individual tests may
 re-set env vars as needed (monkeypatch.setenv wins over env_file).
 
+**Why `env_file` is neutralised, not just the keys.** Emptying a key in
+`os.environ` is not enough: `Settings` is built by pydantic-settings from
+`env_file=".env"`, so any key the developer has in `backend/.env` that this
+fixture does not name keeps its real value. That is how `AUTH_PROVIDERS`
+(singular `AUTH_PROVIDER` was in the list, plural was not) turned every
+unauthenticated integration test into a 401 on any machine with a populated
+`.env`, while a clean checkout passed 48/48 — a leak that only failed on the
+developer's own box. Pointing `env_file` at a path that does not exist makes
+"unconfigured" mean the same thing everywhere; tests that need a value set
+it explicitly, and they still win over the (now absent) file.
+
 Also clears the in-memory session store between tests: T6 wires
 `current_session()` into the dependency tree, so any HTTP integration test
 that hits an auth-guarded route ends up registering the dev session in the
@@ -17,6 +28,7 @@ from __future__ import annotations
 import pytest
 
 from app.infrastructure.auth import session as sess
+from app.infrastructure.config import settings as settings_module
 from app.infrastructure.config.settings import get_settings
 
 _ENV_LEAK_VARS = (
@@ -26,6 +38,7 @@ _ENV_LEAK_VARS = (
     "TELEPORT_AUTH",
     "TELEPORT_AUTOLOGIN_PASSWORD",
     "AUTH_PROVIDER",
+    "AUTH_PROVIDERS",
     "API_TOKEN",
 )
 
@@ -60,6 +73,12 @@ def _isolate_env(monkeypatch, tmp_path):
     from app.infrastructure.config import env_file
 
     monkeypatch.setattr(env_file, "env_file_path", lambda: tmp_path / ".env")
+    # 不让 `Settings` 读开发机的 backend/.env（见模块 docstring）：只清名单里的
+    # 键不够，名单外的键（`AUTH_PROVIDERS` 就是这么漏的）会带着真值进测试。
+    # 指向一个不存在的路径 = 「没配置」，而测试自己 setenv 的值照旧生效。
+    monkeypatch.setitem(
+        settings_module.Settings.model_config, "env_file", str(tmp_path / "no-such.env"),
+    )
     for var in _ENV_LEAK_VARS:
         monkeypatch.setenv(var, "")
     # `persist_setting` 直接写 os.environ（绕过 monkeypatch），所以这些键要

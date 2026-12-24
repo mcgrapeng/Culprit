@@ -10,9 +10,18 @@
 再靠对照名判「解析器能不能用」——后者在 `test_net_reachability.py` 与
 `test_login_*` 里守，这里只守阶段分类。
 
-Go 把**所有**解析阶段失败都写成 `lookup <host>: <reason>`，reason 各种各样。
-按 reason 枚举会漏掉没人想到的那些（`lookup h: no answer` 就漏过），漏了就会
-掉进「密码错」——所以形状才是可靠信号。
+Go 把**所有**解析阶段失败都写成 `lookup <host>[: on <server>]: <reason>`，reason
+各种各样。按 reason 枚举会漏掉没人想到的那些（`lookup h: no answer` 就漏过），
+漏了就会掉进「密码错」——所以形状才是可靠信号。
+
+两个方向的代价不对称，也在这里守：
+
+- **误判成 DNS**（把路由故障说成解析器坏了）→ 读者去修一个没坏的解析器；
+- **漏判成非 DNS**（把解析失败当成密码错）→ 读者反复重输正确的密码。
+
+实测过的三个候选里，只有要求冒号且允许 `on <server>` 从句的那个两个方向都
+对；只要求冒号会漏 `lookup h on 10.0.0.1:53: no such host`（Go 在 Server
+非空时的真实形状），只排除 `lookup ok` 则会把任何含 lookup 的句子当 DNS。
 """
 from __future__ import annotations
 
@@ -25,13 +34,17 @@ from app.infrastructure.auth.plugins.teleport import (
 
 #: (tsh stderr, 是网络失败吗, 是解析阶段吗)
 _CASES = [
-    # ── 解析阶段：Go 的 `lookup <host>: <reason>`，reason 五花八门 ────────
+    # ── 解析阶段：Go 的 `lookup <host>[: on <server>]: <reason>` ─────────
     ("dial tcp: lookup proxy.example.com: no such host", True, True),
     ("lookup proxy.example.com: server misbehaving", True, True),
     # 关键词表里没有的 reason：漏掉就会掉进「密码错」，是最坏的结果。
     ("lookup proxy.example.com: i/o timeout", True, True),
     ("lookup proxy.example.com: no answer", True, True),
     ("lookup proxy.example.com: too many open files", True, True),
+    # Server 非空时的真实形状（go1.27.3 `DNSError.Error()`）：只要求冒号紧跟
+    # 主机名的正则会漏掉它，而漏掉 = 把网络故障报成「密码错」。
+    ("lookup h on 10.0.0.1:53: no such host", True, True),
+    ("lookup h on 10.0.0.1:53: server misbehaving", True, True),
     # 非 Go 措辞
     ("could not resolve host proxy.example.com", True, True),
     ("Temporary failure in name resolution", True, True),
@@ -43,6 +56,11 @@ _CASES = [
     ("connect: network is unreachable", True, False),
     ("dial tcp: lookup ok, no route to host", True, False),
     ("proxyconnect tcp: tls handshake timeout", True, False),
+    # 含 "lookup" 但不是解析阶段、也不是连不上：两个都不该命中。归成 DNS 会让
+    # 读者去修一个没坏的解析器；归成网络失败会抢走真正的原因（凭证 / 配置）。
+    ("dial tcp: lookup failed, no route to host", True, False),
+    ("lookup succeeded, connecting", False, False),
+    ("we lookup the host then dial", False, False),
     # ── 都不是：凭证 / MFA / 配置，绝不能当成网络问题 ─────────────────
     ("ERROR: access denied to cluster", False, False),
     ("ERROR: invalid otp code", False, False),
