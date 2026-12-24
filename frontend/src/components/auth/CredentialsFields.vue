@@ -63,20 +63,22 @@ const { t } = useI18n()
     <template v-else>
       <div class="space-y-1.5">
         <label class="text-sm font-medium block" for="login-server">{{ t('login.serverLabel') }}</label>
-        <Input id="login-server" v-model="server" variant="glass" type="text" autocomplete="off" :placeholder="t('login.serverPlaceholder')" :disabled="busy" />
+        <!-- 独立的 name + off：浏览器密码管理器把保存的用户名/密码填到相邻文本框是本页
+             反复出现的误填（地址框里出现用户名）。密码框还额外用 new-password 抑制回填。 -->
+        <Input id="login-server" name="k8s_api_server" v-model="server" variant="glass" type="text" autocomplete="off" :placeholder="t('login.serverPlaceholder')" :disabled="busy" />
       </div>
       <div v-if="!useBasic" class="space-y-1.5">
         <label class="text-sm font-medium block" for="login-bearer_token">{{ t('login.tokenLabel') }}</label>
-        <Input id="login-bearer_token" v-model="token" variant="glass" type="password" autocomplete="off" :placeholder="t('login.bearerTokenPlaceholder')" :disabled="busy" />
+        <Input id="login-bearer_token" name="k8s_bearer_token" v-model="token" variant="glass" type="password" autocomplete="new-password" :placeholder="t('login.bearerTokenPlaceholder')" :disabled="busy" />
       </div>
       <template v-else>
         <div class="space-y-1.5">
           <label class="text-sm font-medium block" for="login-cluster_user">{{ t('login.basicUserLabel') }}</label>
-          <Input id="login-cluster_user" v-model="clusterUser" variant="glass" type="text" autocomplete="off" :placeholder="t('login.basicUserPlaceholder')" :disabled="busy" />
+          <Input id="login-cluster_user" name="k8s_cluster_user" v-model="clusterUser" variant="glass" type="text" autocomplete="off" :placeholder="t('login.basicUserPlaceholder')" :disabled="busy" />
         </div>
         <div class="space-y-1.5">
           <label class="text-sm font-medium block" for="login-cluster_password">{{ t('login.basicPasswordLabel') }}</label>
-          <Input id="login-cluster_password" v-model="clusterPassword" variant="glass" type="password" autocomplete="off" :placeholder="t('login.basicPasswordPlaceholder')" :disabled="busy" />
+          <Input id="login-cluster_password" name="k8s_cluster_password" v-model="clusterPassword" variant="glass" type="password" autocomplete="new-password" :placeholder="t('login.basicPasswordPlaceholder')" :disabled="busy" />
         </div>
       </template>
       <div class="flex flex-wrap items-center justify-between gap-2">
