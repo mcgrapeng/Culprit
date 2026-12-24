@@ -21,7 +21,9 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 
-const KINDS = ['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet'] as const
+// ReplicaSet 不放进这里：Deployment 的 Pod 属主就是它的 ReplicaSet，selector
+// 指向同一批 Pod，点进来是同一条时间轴；历史版本还多是 0/0 ready 的旧 RS。
+const KINDS = ['Deployment', 'StatefulSet', 'DaemonSet'] as const
 const kind = ref<string>('Deployment')
 const search = ref('')
 const appliedSearch = ref('')
