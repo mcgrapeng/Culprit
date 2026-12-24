@@ -39,6 +39,7 @@ export default {
     kubeconfigLabel: 'kubeconfig',
     kubeconfigRequired: 'Paste your kubeconfig first',
     serverRequired: 'Enter the API Server URL',
+    serverInvalid: 'The API Server URL is incomplete or malformed (e.g. https://10.0.0.5:6443)',
     tokenRequired: 'Enter a token',
     basicRequired: 'Enter the cluster username and password',
     kubeconfigPlaceholder: 'Paste your kubeconfig here',

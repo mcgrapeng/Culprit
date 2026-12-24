@@ -39,6 +39,7 @@ export default {
     kubeconfigLabel: 'kubeconfig',
     kubeconfigRequired: '请粘贴 kubeconfig 内容',
     serverRequired: '请填写 API Server 地址',
+    serverInvalid: 'API Server 地址不完整或格式不对（示例 https://10.0.0.5:6443）',
     tokenRequired: '请填写 Token',
     basicRequired: '请填写集群账号和密码',
     kubeconfigPlaceholder: '把 kubeconfig 内容粘贴到这里',
