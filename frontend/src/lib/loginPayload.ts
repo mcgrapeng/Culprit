@@ -59,6 +59,35 @@ export function buildLoginPayload(opts: {
   return payload
 }
 
+/**
+ * Whether an API Server address is complete enough to submit.
+ *
+ * Mirrors the backend's `_parse_server`: a half-typed value ("alice",
+ * "10.", "not a url") must fail here as incomplete input instead of being
+ * sent and coming back as a DNS diagnosis about the network.
+ */
+export function isCompleteServerAddress(raw: string): boolean {
+  const text = (raw ?? '').trim()
+  if (!text) return false
+  if (/\s/.test(text)) return false
+  const hasScheme = text.includes('://')
+  const url = hasScheme ? text : `https://${text}`
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  const host = parsed.hostname.replace(/\.$/, '')
+  if (!host) return false
+  // No scheme, no port, single label → incomplete (or the wrong field got
+  // filled by the browser). A real cluster address has a scheme, a port or a
+  // dotted host.
+  if (!hasScheme && !host.includes('.') && !parsed.port) return false
+  return true
+}
+
 /** 返回一句给读者看的报错文案（null = 通过）；纯校验，不发请求。 */
 export function validateCredentialsInput(opts: {
   providerId: string
@@ -72,6 +101,7 @@ export function validateCredentialsInput(opts: {
     return (values.kubeconfig ?? '').trim() ? null : t('login.kubeconfigRequired')
   }
   if (!(values.server ?? '').trim()) return t('login.serverRequired')
+  if (!isCompleteServerAddress(values.server ?? '')) return t('login.serverInvalid')
   if (useBasic) {
     return (values.cluster_user ?? '').trim() && (values.cluster_password ?? '')
       ? null
