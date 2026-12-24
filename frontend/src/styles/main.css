@@ -1254,59 +1254,134 @@
   opacity: 0.28;
 }
 /*
- * 登录页的两条动线。
+ * 登录页的两条**动态光带**。
  *
- * 品牌渐变与 LogoMark 同源（朱红 #E5482C → 品红 #E0407F → 紫 #9B4DFF → 蓝
- * #3A78FF），没有绿、没有琥珀 —— 不花状态色（Signal Rule）。两端透明淡出，
- * 所以没有旧彩带那种圆头胶囊的轮廓；纵向用 mask 从 22px 收到 2px 中线，
- * 上下留一点柔光，读起来是一道光而不是一块色带。mask 是静态的，动的只有
- * transform。
+ * 旧版是两块 `glass-ribbon` —— 44px 厚的胶囊形彩带，整条平移。它有两处
+ * 结构性毛病：
  *
- * 两条线速度不同（26s / 34s，错开 9s）、角度也不同（-7deg / -5deg），
- * 所以它们的相位永远不会锁在一起。卡片是 82% 的底，线在卡片背后，字面
- * 不受影响。
+ * 1. **它被网格切碎。** 背景的 `InteractiveGridPattern` 网格线压在彩带上，
+ *    连续的一道光被切成一段段方块 —— 那不是「光扫过网格」，那是「方块」。
+ * 2. **它是静态贴图在滑动。** 形状永远不变，只有位置在动，读作一根塑料管
+ *    被推过屏幕。
+ *
+ * 现在是两条 SVG 路径 + 沿路径流动的高光：
+ *
+ * - **形状本身在动**：路径用 CSS 的 `d: path()` 做关键帧插值，光带是蜿蜒
+ *   起伏的，不是直线（18s / 26s）。
+ * - **光在路径上跑**：一段白色高光用 `stroke-dasharray` + `stroke-dashoffset`
+ *   沿同一条路径流动（9s / 13s，速度不同所以永不同步）。
+ * - **网格不再切它**：整层画在网格**上面**，`mix-blend-mode: screen` 让光带
+ *   与网格相加，而不是被网格的描边切断。
+ * - **三层叠出体积**：粗辉光（blur 17）+ 主干（blur 7）+ 细芯（不模糊），
+ *   叠起来读作一道有厚度的光。
+ *
+ * 纯 CSS，没有 canvas、没有 JS 循环。品牌渐变（朱红 → 品红 → 紫 → 蓝）与
+ * 标志同一套颜料；没有绿、没有琥珀 —— 状态色只表达状态（Signal Rule）。
  */
-.glass-ambient--login .glass-ribbon {
-  height: 22px;
-  border-radius: 0;
-  opacity: 0.6;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    #e5482c 16%,
-    #e0407f 40%,
-    #9b4dff 62%,
-    #3a78ff 82%,
-    transparent 100%
-  );
-  /* mask 只读 alpha：用不透明的 --foreground 而不是 #000（designBans 禁纯黑纯白）。 */
-  -webkit-mask-image: linear-gradient(180deg, transparent 0%, hsl(var(--foreground)) 42%, hsl(var(--foreground)) 58%, transparent 100%);
-  mask-image: linear-gradient(180deg, transparent 0%, hsl(var(--foreground)) 42%, hsl(var(--foreground)) 58%, transparent 100%);
-  animation: glass-ribbon-drift 26s var(--ease) infinite alternate;
+.login-lightlines {
+  overflow: hidden;
+  /*
+   * `screen` 是关键：光带与网格相加而不是被网格描边切断。深底上它读作
+   * 「光」，浅底上则读作「雾」—— 所以浅色主题下整层压暗（下面那条）。
+   */
+  mix-blend-mode: screen;
 }
-.glass-ambient--login .glass-ribbon--one {
-  --ribbon-angle: -7deg;
-  width: 78%;
-  left: -6%;
-  top: 30%;
+.login-lightlines__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-linecap: round;
 }
-.glass-ambient--login .glass-ribbon--two {
-  --ribbon-angle: -5deg;
-  width: 64%;
-  left: 16%;
-  top: 62%;
+.login-lightlines__halo {
+  opacity: 0.8;
+}
+.login-lightlines__core {
+  opacity: 0.95;
+}
+.login-lightlines__two .login-lightlines__halo {
+  opacity: 0.58;
+}
+.login-lightlines__two .login-lightlines__core {
+  opacity: 0.85;
+}
+/*
+ * 路径的形变：光带的**形状**在呼吸，不只是位置在移。
+ *
+ * `d: path()` 的关键帧插值要求每帧的路径**命令结构一致**（同样的曲线
+ * 数量、同样的参数个数）—— 否则浏览器在两帧之间无法插值，动画会直接
+ * 变成瞬变。所以这里是同一条曲线换控制点，不是换一条曲线。
+ */
+.login-lightlines__one {
+  animation: login-lightline-sway-one 18s var(--ease) infinite;
+}
+.login-lightlines__two {
+  animation: login-lightline-sway-two 26s var(--ease) infinite;
+}
+/*
+ * 高光沿着路径跑。
+ *
+ * `stroke-dashoffset` 是负数：dash 图案整体沿路径**向前**挪，看起来就是
+ * 一段光在往前跑。dasharray 的两段（亮段 + 暗段）之和必须等于路径长度的
+ * 整数倍，图案才不会有接缝。
+ */
+.login-lightlines__spark {
+  stroke-dasharray: 90 1110;
+  stroke-dashoffset: 0;
+  opacity: 0.9;
+  animation: login-lightline-flow 9s linear infinite;
+}
+.login-lightlines__spark--slow {
+  stroke-dasharray: 60 1140;
+  opacity: 0.75;
+  animation-duration: 13s;
+  animation-delay: -4s;
+}
+:root:not(.dark) .login-lightlines {
+  /*
+   * 浅色主题上两种加色混合都不行：`screen` 把光带推成一片白雾，
+   * `plus-lighter` 在白底上几乎不可见（加色的前提是底色暗），`multiply`
+   * 又会把彩色压成灰影。
+   *
+   * 所以浅色下不用混合模式 —— 直接画，让颜色自己透出来。不透明度要比暗色
+   * 高（0.85 对 1）：白底上同样的亮度读作「淡」，需要更实才读得出是光。
+   * 辉光层在白底上仍然靠模糊起作用。
+   */
+  opacity: 0.85;
+  mix-blend-mode: normal;
+}
+:root:not(.dark) .login-lightlines__halo {
   opacity: 0.45;
-  animation-duration: 34s;
-  animation-delay: -9s;
+}
+:root:not(.dark) .login-lightlines__core {
+  opacity: 1;
+}
+@keyframes login-lightline-flow {
+  to {
+    stroke-dashoffset: -1200;
+  }
+}
+@keyframes login-lightline-sway-one {
+  0%,
+  100% {
+    d: path("M -200 320 C 120 200, 340 430, 660 270 S 1120 160, 1400 300");
+  }
+  50% {
+    d: path("M -200 296 C 96 156, 366 476, 660 236 S 1124 116, 1400 336");
+  }
+}
+@keyframes login-lightline-sway-two {
+  0%,
+  100% {
+    d: path("M -200 480 C 180 560, 420 380, 760 470 S 1180 560, 1400 430");
+  }
+  50% {
+    d: path("M -200 448 C 206 522, 442 424, 760 502 S 1176 516, 1400 396");
+  }
 }
 :root:not(.dark) .glass-ribbon {
   opacity: 0.35;
-}
-:root:not(.dark) .glass-ambient--login .glass-ribbon {
-  opacity: 0.6;
-}
-:root:not(.dark) .glass-ambient--login .glass-ribbon--two {
-  opacity: 0.42;
 }
 @keyframes glass-ambient-drift {
   from {
@@ -1683,9 +1758,35 @@
   .login-card-in {
     animation: login-card-fade 300ms var(--ease);
   }
+  /*
+   * 环境层的三样常驻循环。
+   *
+   * `!important` 不是多余的：登录页的彩带走的是
+   * `.glass-ambient--login .glass-ribbon`（两个类，特异性更高），不加的话
+   * 这条 `animation: none` 被它盖住，reduced-motion 下彩带照样循环 ——
+   * DESIGN.md 承诺过「reduced-motion 下全部关掉」。
+   *
+   * 写成 `animation-name: none` 而不是 `animation: none`：简写会把
+   * duration / timing 一起重置，而 `animation-name` 单独写只停住运动，
+   * 别的属性（opacity 等）不受影响。
+   */
   .glass-ambient__glow,
   .glass-ribbon {
-    animation: none;
+    animation-name: none !important;
+  }
+  /*
+   * 登录页的两条动态光带：形变与流动都要停。
+   *
+   * 形变（`d: path()`）与流动（`stroke-dashoffset`）是两种不同的运动，
+   * 停掉它们光带就静止地躺在那里 —— 静态的装饰仍然在，只是不再动。
+   * 层级同样用 `!important`：`.login-lightlines__one` 只有一个类，与这里
+   * 的 `.login-lightlines__one` 同特异性，顺序能定；但形变规则在
+   * `@keyframes` 里，必须让选择器本身赢。
+   */
+  .login-lightlines__one,
+  .login-lightlines__two,
+  .login-lightlines__spark {
+    animation-name: none !important;
   }
   /* 常驻 will-change 会占合成层；减少动效时连它一起撤掉。 */
   .glass-ambient__glow {

@@ -22,7 +22,6 @@ import json
 import os
 import re
 import shutil
-import socket
 from pathlib import Path
 from typing import Mapping
 from urllib.parse import urlparse
@@ -39,6 +38,7 @@ from app.infrastructure.auth.exec_prereq import check_exec_prereqs
 from app.infrastructure.config.env_file import persist_setting
 from app.infrastructure.config.settings import get_settings
 from app.infrastructure.logging import get_logger
+from app.infrastructure.net.reachability import probe_tcp
 from app.infrastructure.net.target_guard import (
     TargetPolicy,
     UnsafeTargetError,
@@ -536,15 +536,14 @@ class CredentialsPlugin:
                     fix="先完成上面的前置准备，再重新检查",
                 ))
             else:
-                reachable, why = await _probe_api_server(url)
+                # detail / fix 都由探测给出（与 Teleport 代理同一套措辞）。
+                reachable, detail, fix = await _probe_api_server(url)
                 checks.append(Check(
                     key="api_server_reachable",
                     ok=reachable,
                     label="服务器能连上 API Server",
-                    detail=why,
-                    fix="" if reachable else (
-                        "确认这台服务器能访问该地址（内网 / VPN / 安全组），再重新检查"
-                    ),
+                    detail=detail,
+                    fix=fix,
                 ))
 
         if kubeconfig_text:
@@ -625,30 +624,15 @@ def _server_from_kubeconfig(text: str) -> str:
     return server.strip() if isinstance(server, str) else ""
 
 
-async def _probe_api_server(url: str, *, timeout: float = 3.0) -> tuple[bool, str]:
-    """Best-effort TCP reachability probe for the API Server address."""
+async def _probe_api_server(url: str, *, timeout: float = 3.0) -> tuple[bool, str, str]:
+    """Best-effort TCP reachability probe for the API Server address.
+
+    Returns ``(ok, detail, fix)``; the strings never carry the address. The
+    resolve/connect work is shared with the Teleport proxy probe.
+    """
     parsed = urlparse(url)
     host = parsed.hostname or ""
     if not host:
-        return False, "地址里没有主机名"
+        return False, "地址里没有主机名", "检查 API Server 地址是否写完整（含主机名）"
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-
-    def _probe() -> tuple[bool, str]:
-        try:
-            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except socket.gaierror:
-            return False, "域名解析失败（这台服务器连不上内网 DNS 或 VPN）"
-        for family, socktype, proto, _canon, sockaddr in infos:
-            try:
-                with socket.socket(family, socktype, proto) as sock:
-                    sock.settimeout(timeout)
-                    sock.connect(sockaddr)
-                return True, ""
-            except OSError:
-                continue
-        return False, "TCP 连不上（连接超时或被拒）"
-
-    try:
-        return await asyncio.wait_for(asyncio.to_thread(_probe), timeout=timeout + 1.0)
-    except asyncio.TimeoutError:
-        return False, "探测超时"
+    return await probe_tcp(host, port, timeout=timeout)
