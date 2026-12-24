@@ -391,7 +391,7 @@ class _Plugin:
         return [Check(key="probe", ok=True, label="检查")]
 
 
-def _client(monkeypatch, plugins):
+def _client(monkeypatch, plugins, *, client=("127.0.0.1", 50000)):
     import app.interface.api.v1.routes.auth as auth_route
     monkeypatch.setattr(auth_route, "available_plugins", lambda: plugins)
 
@@ -405,7 +405,7 @@ def _client(monkeypatch, plugins):
 
     monkeypatch.setattr(auth_route, "plugin_for", _plugin_for)
     from app.main import app
-    return TestClient(app)
+    return TestClient(app, client=client)
 
 
 def test_get_preflight_exposes_fixable(monkeypatch):
@@ -469,3 +469,47 @@ def test_preflight_rejects_unknown_provider_and_oversized_params(monkeypatch):
         json={"provider": "teleport", "params": {"kubeconfig": big}},
     )
     assert r.status_code == 413
+
+
+def test_prepare_from_remote_unauthenticated_is_refused(monkeypatch):
+    """远程匿名调用不能改服务端 .env —— 即使处于开放模式。"""
+    plugin = _Plugin("teleport")
+    client = _client(monkeypatch, [plugin], client=("10.0.0.9", 50000))
+    r = client.post(
+        "/api/v1/auth/preflight/prepare",
+        json={"provider": "teleport", "params": {"proxy": "proxy.example.com:443"}},
+    )
+    assert r.status_code == 403
+    assert plugin.prepared == []
+
+
+def test_prepare_from_remote_with_bearer_is_allowed(monkeypatch):
+    """带 API_TOKEN 的脚本可以远程调用 prepare（属于已认证调用方）。"""
+    plugin = _Plugin("teleport")
+    monkeypatch.setenv("API_TOKEN", "s3cret")
+    get_settings.cache_clear()
+    client = _client(monkeypatch, [plugin], client=("10.0.0.9", 50000))
+    r = client.post(
+        "/api/v1/auth/preflight/prepare",
+        headers={"Authorization": "Bearer s3cret"},
+        json={"provider": "teleport", "params": {"proxy": "proxy.example.com:443"}},
+    )
+    assert r.status_code == 200
+    assert plugin.prepared == [{"proxy": "proxy.example.com:443"}]
+
+
+def test_prepare_from_remote_with_session_cookie_is_allowed(monkeypatch):
+    """已登录的会话（哪怕从远程浏览器）也可以调用 prepare。"""
+    from app.infrastructure.auth import session as session_store
+    plugin = _Plugin("teleport")
+    monkeypatch.setenv("API_TOKEN", "s3cret")
+    get_settings.cache_clear()
+    sess = session_store.create_session("teleport", Identity(username="alice"), 60)
+    client = _client(monkeypatch, [plugin], client=("10.0.0.9", 50000))
+    r = client.post(
+        "/api/v1/auth/preflight/prepare",
+        cookies={session_store.COOKIE_NAME: sess.token},
+        json={"provider": "teleport", "params": {"proxy": "proxy.example.com:443"}},
+    )
+    assert r.status_code == 200
+    assert plugin.prepared == [{"proxy": "proxy.example.com:443"}]

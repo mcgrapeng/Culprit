@@ -14,6 +14,7 @@ to answer.
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import secrets
 import time
@@ -238,7 +239,8 @@ def _provider_info(plugin) -> ProviderInfoOut:
 #                                    config/env_file.py），再返回重新检查的结果
 #
 # 这三个都在登录之前调用（未认证），所以：不泄露服务端主机名与路径；prepare
-# 只补缺、不覆盖运维已经配好的值。
+# 只补缺、不覆盖运维已经配好的值。**但 prepare 会写服务端 .env**，因此额外
+# 限制为仅 loopback 或已认证调用方（见 preflight_prepare 的访问闸）。
 
 #: 请求体里单个参数的大小上限（kubeconfig 正常几 KB；挡一下拿大文本耗 CPU 的）。
 _MAX_PREFLIGHT_PARAM = 262_144
@@ -300,6 +302,35 @@ def _check_params(payload: PreflightIn) -> dict[str, str]:
     return payload.params
 
 
+def _client_is_loopback(request: Request) -> bool:
+    """The peer is this machine (direct localhost, SSH tunnel, sidecar)."""
+    host = client_ip(request)
+    if host == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback
+
+
+def _caller_is_authenticated(request: Request) -> bool:
+    """A real login session or the static Bearer gate is present.
+
+    Deliberately does NOT treat open mode as authenticated: prepare mutates
+    the server's .env, and an unauthenticated remote caller in open mode must
+    not be able to flip security switches.
+    """
+    s = get_settings()
+    header = request.headers.get("authorization", "")
+    if s.api_token and secrets.compare_digest(header, f"Bearer {s.api_token}"):
+        return True
+    token = request.cookies.get(session_store.COOKIE_NAME)
+    return session_store.get_session(token) is not None
+
+
 @router.get("/auth/preflight", response_model=PreflightOut)
 async def preflight(provider: str | None = None) -> PreflightOut:
     """登录前的前置检查（登录页在表单上方展示）。
@@ -333,7 +364,20 @@ async def preflight_prepare(payload: PreflightIn, request: Request) -> Preflight
     只补缺、不覆盖：写进 .env 的键受 `config/env_file.py` 的白名单约束
     （代理地址 / 认证方式 / tsh 路径 / 内网与明文 http 开关 / exec 白名单目录），
     凭据类设置永远写不到。没实现 `prepare()` 的插件退化成重新检查。
+
+    **访问限制**：这个端点在登录之前就能被调用，而它会改服务端配置（含
+    明文 http / 私网 / exec 白名单这类安全开关）。所以只允许本机（loopback，
+    即现场通过 localhost 或 SSH 隧道打开登录页）或已带会话 / API_TOKEN 的
+    调用者使用；远程匿名请求一律 403，即使部署处于开放模式也一样。
     """
+    if not (_client_is_loopback(request) or _caller_is_authenticated(request)):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "local_only",
+                "message": "一键完成前置准备会修改服务端配置，只允许在本机（loopback）或已登录的会话中使用",
+            },
+        )
     plugin = _preflight_plugin(payload.provider)
     params = _check_params(payload)
     fn = getattr(plugin, "prepare", None)
