@@ -124,7 +124,7 @@ docker compose up -d
 docker compose ps        # 应该是 Up (healthy)
 ```
 
-`healthy` 之后打开 `http://localhost:8002`，用 `API_TOKEN` 登录。
+`healthy` 之后打开 `http://localhost:8002`，用集群凭据（kubeconfig 或 API Server + Token）登录。`API_TOKEN` 是脚本调用 API 的 `Authorization: Bearer` 访问闸，不是页面登录方式。
 
 ---
 

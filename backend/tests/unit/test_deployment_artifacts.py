@@ -324,6 +324,23 @@ def test_the_one_command_does_not_create_cluster_credentials():
     assert "create token" not in joined, "up.sh 不应向集群要令牌"
 
 
+def test_the_compose_default_auth_provider_is_a_registered_plugin(compose):
+    """Compose 的 `AUTH_PROVIDER` 默认值必须是真实存在的登录方式。
+
+    历史坑：插件注册表删掉了 `token` 之后，compose 还写着
+    `AUTH_PROVIDER: ${AUTH_PROVIDER:-token}` —— 现场照默认起容器，登录页
+    每个 `/auth/login` 都 503，而启动日志与 compose 文件里没有任何提示。
+    这里把默认值和注册表绑在一起：默认 id 必须在 `REGISTRY` 里。
+    """
+    from app.infrastructure.auth.plugins import REGISTRY
+
+    m = re.search(r"AUTH_PROVIDER:\s*\$\{AUTH_PROVIDER:-([A-Za-z0-9_]+)\}", compose)
+    assert m, "compose 应当为 AUTH_PROVIDER 给出一个显式默认值"
+    assert m.group(1) in REGISTRY, (
+        f"compose 默认 AUTH_PROVIDER={m.group(1)!r} 不在认证插件注册表 {sorted(REGISTRY)} 里"
+    )
+
+
 def test_the_deployment_guide_mentions_the_one_command():
     """文档里写了它 —— 否则脚本存在但没人知道。"""
     text = DEPLOY_DOC.read_text()
