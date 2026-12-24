@@ -6,6 +6,7 @@ import { ChevronDown, CircleAlert, LogIn, RefreshCw, Server } from '@lucide/vue'
 import { GlassActionButton, GlassCard } from '@thegw/liquidglass-vue'
 import { useReducedMotion } from 'motion-v'
 import GlassAmbient from '@/components/common/GlassAmbient.vue'
+import LoginLightLines from '@/components/common/LoginLightLines.vue'
 import { loginGlassOptics } from '@/lib/glassOptics'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -348,6 +349,17 @@ async function onRetryClusters() {
     <div class="login-backdrop pointer-events-none absolute inset-0" aria-hidden="true" />
     <GlassAmbient variant="login" />
     <InteractiveGridPattern class="z-0" :squares="[24, 16]" />
+    <!--
+      两条动态光带画在**网格之上**（z-1），卡片之下（z-10）。
+
+      层级不是随手排的：网格的描边若压在光带**下面**，那道光就被网格线切
+      成一段段方块 —— 读作「方块」，不读作「光」。`screen` 混合让光带与网格
+      相加，两层叠在一起才是一道连续的光扫过网格。
+
+      它们不进玻璃的取景（`except` 只排除 `.glass-ambient`）—— 光带在卡片
+      **后面**，卡片是 82% 的底，字面不受影响。
+    -->
+    <LoginLightLines class="z-1" />
 
     <div class="login-card-in relative z-10 w-full max-w-[440px] min-h-0 flex flex-col max-h-[calc(100dvh-6rem)]">
       <!--

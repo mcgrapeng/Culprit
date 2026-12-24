@@ -24,11 +24,16 @@ from app.infrastructure.config.settings import get_settings
 
 
 async def _async_ok(*_args, **_kwargs):
-    return (True, "")
+    return (True, "", "")
 
 
 async def _async_unreachable(*_args, **_kwargs):
-    return (False, "域名解析失败。通常是服务器未连接公司内网 / VPN")
+    """目标域名没有记录（解析器本身正常）—— 探测的三个返回值。"""
+    return (
+        False,
+        "这个域名解析不出来；解析器本身正常（公网域名能解析）",
+        "确认这台服务器已连接公司内网 / VPN、内网 DNS 已生效；也核对一下地址有没有写错",
+    )
 
 
 # ── .env 受控写 ───────────────────────────────────────────────────────────
@@ -151,6 +156,9 @@ async def test_teleport_prepare_does_not_override_a_configured_tsh_binary(monkey
     monkeypatch.setattr(
         "app.infrastructure.auth.plugins.teleport._find_tsh", lambda: "/opt/somewhere/tsh",
     )
+    # 不打桩就会真去解析 proxy.example：探测现在返回三个值，这个测试本来
+    # 只关心 TSH_BINARY 不被覆盖，不该依赖开发机的 DNS。
+    monkeypatch.setattr("app.infrastructure.auth.plugins.teleport._probe_proxy", _async_ok)
     monkeypatch.setenv("TSH_BINARY", "/custom/tsh")
     monkeypatch.setenv("TELEPORT_PROXY", "proxy.example:443")
     monkeypatch.setenv("TELEPORT_AUTH", "local")
@@ -192,7 +200,6 @@ async def test_teleport_preflight_unreachable_proxy_is_not_fixable(teleport_plug
     assert by_key["proxy_reachable"].ok is False
     assert by_key["proxy_reachable"].fixable is False
     assert "内网" in by_key["proxy_reachable"].fix
-
 
 # ── 集群凭据：preflight / prepare ─────────────────────────────────────────
 
@@ -247,7 +254,7 @@ async def test_credentials_preflight_probes_the_typed_server(monkeypatch):
 
     async def fake_probe(url, *_a, **_k):
         seen.append(url)
-        return False, "TCP 连不上（连接超时或被拒）"
+        return False, "端口连不上（连接超时或被拒）", "确认这台服务器到该地址的网络可达（内网 / VPN / 安全组），再重新检查"
 
     monkeypatch.setattr(
         "app.infrastructure.auth.plugins.credentials._probe_api_server", fake_probe,
@@ -267,7 +274,7 @@ async def test_credentials_preflight_reads_the_server_from_a_pasted_kubeconfig(m
 
     async def fake_probe(url, *_a, **_k):
         seen.append(url)
-        return True, ""
+        return True, "", ""
 
     monkeypatch.setattr(
         "app.infrastructure.auth.plugins.credentials._probe_api_server", fake_probe,
@@ -289,6 +296,10 @@ async def test_credentials_prepare_adds_an_exec_plugin_directory_to_the_allowlis
 ):
     monkeypatch.setenv("CREDENTIALS_ALLOW_PRIVATE_NETWORK", "true")
     monkeypatch.setattr("shutil.which", lambda _c: None)
+    # 这个测试只关心 exec 白名单目录；不打桩就会真去解析 k8s.internal。
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins.credentials._probe_api_server", _async_ok,
+    )
     get_settings.cache_clear()
 
     plugin_dir = tmp_path / "plugins"
