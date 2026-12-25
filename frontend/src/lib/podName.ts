@@ -38,7 +38,7 @@ export function workloadPrefix(name: string): string {
  *   agent-chart-54d6cdc684-tf5xl
  *   agent-chart-54d6cdc684-x2kl
  *
- * CSS 的 `truncate` 打在末尾，两条都变成 `agent-…` —— 读者看不出
+ * CSS 的 `truncate` 打在末尾，两条都变成 `agent-chart-…` —— 读者看不出
  * 自己在读谁的日志。把省略号打在中间，rs 哈希和 pod 哈希都还在，两行
  * 一眼分得开。
  *
