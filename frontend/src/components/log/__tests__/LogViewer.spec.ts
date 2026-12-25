@@ -1403,3 +1403,35 @@ describe('未识别芯片的 no-op 规则', () => {
     w.unmount()
   })
 })
+
+describe('LogViewer — trace 专属 AI 入口', () => {
+  it('trace 筛选生效时出现「分析这条 trace」，点击把 trace id 抛给上层', async () => {
+    const tid = '11111111-2222-3333-4444-555555555555'
+    const wrapper = mount(LogViewer, {
+      props: {
+        lines: [line('info', `started request ${tid}`), line('info', 'unrelated')],
+        unreadCount: 0,
+      },
+      global: { plugins: [i18n] },
+    })
+    const traceBtn = wrapper.find(`button[aria-label="按 trace_id ${tid} 过滤"]`)
+    await traceBtn.trigger('click')
+    await flushSearch(wrapper)
+
+    const aiBtn = wrapper.findAll('button').find((b) => b.text().includes('分析这条 trace'))
+    expect(aiBtn, 'trace banner should expose an AI button').toBeTruthy()
+    await aiBtn!.trigger('click')
+    const events = wrapper.emitted('analyze-trace')
+    expect(events?.[0]).toEqual([tid])
+    wrapper.unmount()
+  })
+
+  it('没有 trace 筛选时不出现这个按钮', () => {
+    const wrapper = mount(LogViewer, {
+      props: { lines: [line('info', 'plain')], unreadCount: 0 },
+      global: { plugins: [i18n] },
+    })
+    expect(wrapper.text()).not.toContain('分析这条 trace')
+    wrapper.unmount()
+  })
+})
