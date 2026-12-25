@@ -12,41 +12,8 @@ from dataclasses import replace
 import pytest
 
 from app.application.use_cases.ai import AIUseCases
-from app.domain.entities.ai import AIAnalysisResult, AIProviderConfig
-
-
-class FakeProviderStore:
-    def __init__(self) -> None:
-        self._id = 0
-        self._store: dict[int, AIProviderConfig] = {}
-
-    async def list_providers(self): return list(self._store.values())
-    async def get_provider(self, provider_id: int): return self._store.get(provider_id)
-    async def add_provider(self, cfg):
-        self._id += 1
-        saved = replace(cfg, id=self._id)
-        self._store[self._id] = saved
-        return saved
-    async def update_provider(self, cfg):
-        self._store[cfg.id] = cfg
-        return cfg
-    async def remove_provider(self, provider_id: int):
-        return self._store.pop(provider_id, None) is not None
-    async def set_default(self, provider_id: int):
-        self._store[provider_id] = replace(self._store[provider_id], is_default=True)
-        return self._store[provider_id]
-    async def enable_provider(self, provider_id: int):
-        # 与真实实现同构：先停用其它，再启用它。
-        for row in self._store.values():
-            row = replace(row, enabled=False)
-            self._store[row.id] = row
-        self._store[provider_id] = replace(self._store[provider_id], enabled=True)
-        return self._store[provider_id]
-    async def disable_provider(self, provider_id: int):
-        self._store[provider_id] = replace(self._store[provider_id], enabled=False)
-        return self._store[provider_id]
-    async def analyze(self, cfg, req):
-        return AIAnalysisResult(answer="ok", model=cfg.model, latency_ms=1)
+from app.domain.entities.ai import AIProviderConfig
+from tests.fakes import InMemoryAIRepository
 
 
 async def _by_id(uc, provider_id):
@@ -66,7 +33,7 @@ def _cfg(name: str, *, enabled: bool = True, provider: str = "openai", model: st
 
 
 async def test_list_returns_all_including_disabled():
-    store = FakeProviderStore()
+    store = InMemoryAIRepository()
     uc = AIUseCases(store)
     await uc.upsert_provider(_cfg("A"))
     await uc.upsert_provider(_cfg("B", enabled=False))
@@ -78,7 +45,7 @@ async def test_list_returns_all_including_disabled():
 
 async def test_saving_a_second_enabled_provider_takes_over():
     # 配置多个、启用一个：新的接管，旧的自动停用 —— 不是被拒。
-    store = FakeProviderStore()
+    store = InMemoryAIRepository()
     uc = AIUseCases(store)
     a = await uc.upsert_provider(_cfg("A", enabled=True))
     b = await uc.upsert_provider(_cfg("B", enabled=True))
@@ -91,7 +58,7 @@ async def test_saving_a_second_enabled_provider_takes_over():
 
 
 async def test_can_enable_when_other_is_disabled():
-    store = FakeProviderStore()
+    store = InMemoryAIRepository()
     uc = AIUseCases(store)
     a = await uc.upsert_provider(_cfg("A", enabled=True))
     await uc.upsert_provider(replace(_cfg("A", enabled=False), id=a.id))
@@ -101,7 +68,7 @@ async def test_can_enable_when_other_is_disabled():
 
 
 async def test_can_update_same_provider():
-    store = FakeProviderStore()
+    store = InMemoryAIRepository()
     uc = AIUseCases(store)
     a = await uc.upsert_provider(_cfg("A", enabled=True))
     same = replace(a, temperature=0.7)
@@ -110,7 +77,7 @@ async def test_can_update_same_provider():
 
 
 async def test_enable_provider_switches_to_it():
-    store = FakeProviderStore()
+    store = InMemoryAIRepository()
     uc = AIUseCases(store)
     a = await uc.upsert_provider(_cfg("A", enabled=True))
     b = await uc.upsert_provider(_cfg("B", enabled=False))
@@ -122,7 +89,7 @@ async def test_enable_provider_switches_to_it():
 
 
 async def test_disable_provider_stops_it():
-    store = FakeProviderStore()
+    store = InMemoryAIRepository()
     uc = AIUseCases(store)
     a = await uc.upsert_provider(_cfg("A", enabled=True))
     await uc.disable_provider(a.id)
@@ -133,7 +100,7 @@ async def test_disable_provider_stops_it():
 async def test_disabling_the_last_enabled_one_is_allowed():
     # 停用最后一个是可以的 —— 面板会说「还没配模型」，那比「配了一个
     # 连不上的模型」诚实。
-    store = FakeProviderStore()
+    store = InMemoryAIRepository()
     uc = AIUseCases(store)
     a = await uc.upsert_provider(_cfg("A", enabled=True))
     await uc.disable_provider(a.id)
