@@ -439,6 +439,25 @@ describe('DESIGN.md 的布局禁令', () => {
     expectBan(/\brounded-(?:lg|xl|2xl|3xl)\b/, '配置里不存在的圆角名', ['rounded-lg'])
   })
 
+  it('视图里的行级垂直 padding 只落在 4px 网格上（py-1 / py-2 / py-3）', () => {
+    // 06-P2-2：DESIGN.md 的 spacing 是 4px 网格，而 view 的行级 padding 混进了
+    // 2px 半档（py-1.5=6 / py-2.5=10 / py-3.5=14）—— 两行 chrome 只差 2px，
+    // 读者觉得「有点歪」却说不出哪不齐。半档只留给芯片（py-0.5 在 px-1.5 的
+    // 小标签里）与 gap 这类微元素；行级垂直 padding 必须收进网格。
+    const halfStep = /\bpy-(?:1|2|3)\.5\b/
+    const bad: string[] = []
+    for (const { file, lines } of CODE) {
+      if (!file.startsWith('src/views/') || !file.endsWith('.vue')) continue
+      lines.forEach((line, i) => {
+        if (halfStep.test(line)) bad.push(`${file}:${i + 1} — ${line.trim().slice(0, 110)}`)
+      })
+    }
+    expect(bad, `视图行级半档垂直 padding：\n  ${bad.join('\n  ')}`).toEqual([])
+    // 扫描器要认得真违规，也要放行芯片的 py-0.5。
+    expect(halfStep.test('class="px-3 py-1.5 border-b"')).toBe(true)
+    expect(halfStep.test('class="px-1.5 py-0.5 rounded-sm text-xs"')).toBe(false)
+  })
+
   it('没有用 opacity 做文字层级', () => {
     // 文档点名的反例是「`opacity-60` 的『×4 次』在暗色下只有 3.2:1」。禁令针对
     // **文字**，而实现里 opacity 用在图标、禁用态、hover 过渡上都是合法的。

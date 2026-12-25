@@ -792,7 +792,7 @@ const recentActivity = computed(() => {
             v-for="p in runningPods"
             :key="`${p.namespace}/${p.name}`"
             :to="{ name: 'pod-detail', params: { namespace: p.namespace, name: p.name } }"
-            class="flex items-center gap-3 px-4 py-2.5 transition-colors ease-app dur-fast hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            class="flex items-center gap-3 px-4 py-2 transition-colors ease-app dur-fast hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <!-- 判定格子：与 Pod 列表、病历条、日志行同一套四色。 -->
             <span class="acuity-cell shrink-0" :class="podAcuityClass(p)" aria-hidden="true" />
