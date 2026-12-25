@@ -345,7 +345,7 @@ async function onRetryClusters() {
 </script>
 
 <template>
-  <div class="relative min-h-dvh flex flex-col items-center justify-center px-4 py-6 overflow-hidden">
+  <div class="login-safe relative min-h-dvh flex flex-col items-center justify-center overflow-hidden">
     <div class="login-backdrop pointer-events-none absolute inset-0" aria-hidden="true" />
     <GlassAmbient variant="login" />
     <InteractiveGridPattern class="z-0" :squares="[24, 16]" />
@@ -540,7 +540,7 @@ async function onRetryClusters() {
                   :disabled="auth.busy"
                 />
                 <div v-if="usesUsername" class="space-y-1.5">
-                  <label class="text-sm font-medium block" for="login-user">{{ t('login.username') }}</label>
+                  <label class="text-base font-medium block" for="login-user">{{ t('login.username') }}</label>
                   <Input id="login-user" v-model="username" variant="glass" type="text" autocomplete="username" :placeholder="t('login.usernamePlaceholder')" :disabled="auth.busy" required />
                 </div>
                 <LoginField
@@ -555,7 +555,7 @@ async function onRetryClusters() {
               <!-- MFA 验证码：平时收起 -->
               <template v-if="otpField">
                 <div v-if="showOtp" class="space-y-1.5">
-                  <label class="text-sm font-medium block" for="login-otp">{{ t('login.mfaLabel') }}</label>
+                  <label class="text-base font-medium block" for="login-otp">{{ t('login.mfaLabel') }}</label>
                   <Input
                     id="login-otp"
                     v-model="fieldValues[otpField.name]"
@@ -627,7 +627,7 @@ async function onRetryClusters() {
               </template>
             </i18n-t>
             <div class="space-y-1.5">
-              <label class="text-sm font-medium block" for="login-cluster">
+              <label class="text-base font-medium block" for="login-cluster">
                 {{ t('login.clusterLabel') }}
                 <span class="text-xs font-normal text-muted-foreground ml-1">{{ t('login.clusterCount', { count: availableClusters.length }) }}</span>
               </label>
@@ -638,7 +638,7 @@ async function onRetryClusters() {
 
           <!-- 底部固定：错误提示与主按钮永远在视口内 -->
           <div v-if="showForm" class="shrink-0 pt-3 border-t border-foreground/10 space-y-3">
-            <p v-if="auth.error" class="flex items-start gap-1.5 text-sm text-error" role="alert">
+            <p v-if="auth.error" class="flex items-start gap-1.5 text-base text-error" role="alert">
               <CircleAlert :size="15" :stroke-width="1.75" class="mt-0.5 shrink-0" aria-hidden="true" />
               <span>{{ auth.error }}</span>
             </p>
@@ -648,7 +648,7 @@ async function onRetryClusters() {
             </Button>
           </div>
           <div v-else-if="!openDeployment && auth.status !== null && !bearerOnly && !auth.clustersError && !noClusters" class="shrink-0 pt-4 space-y-2">
-            <p v-if="auth.error" class="flex items-start gap-1.5 text-sm text-error" role="alert">
+            <p v-if="auth.error" class="flex items-start gap-1.5 text-base text-error" role="alert">
               <CircleAlert :size="15" :stroke-width="1.75" class="mt-0.5 shrink-0" aria-hidden="true" />
               <span>{{ auth.error }}</span>
             </p>
