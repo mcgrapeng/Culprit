@@ -190,14 +190,21 @@ test.describe('下拉框与菜单的实际点击（真实集群）', () => {
     // 每一档：点开 → 点选项 → 浮层关闭 → 计数出现。
     for (const label of ['Running', 'Pending', 'Failed', 'Succeeded']) {
       await trigger.click()
+      // reka 的 PopoverContent 是异步组件：点击后内容要等下一轮挂载。立刻
+      // 去 count() 会读到 0，于是误走「这一档不存在」的分支（按 Esc 重开时
+      // 退场动画还在跑，重开的浮层 176ms 后被卸载，选项点不到）。先等浮层
+      // 真的可见，再判断有没有这一档。
+      const list = page.locator('[role="listbox"]').first()
+      await expect(list).toBeVisible()
       const item = option(page, label)
       if (await item.count() === 0) {
         // 这一档在集群里没有 Pod：下拉里可能不出现，跳过这一档。
         await page.keyboard.press('Escape')
+        await expect(list).toBeHidden()
         continue
       }
       await item.click()
-      await expect(page.locator('[cmdk-list], [role="listbox"]').first()).toBeHidden()
+      await expect(list).toBeHidden()
       await page.waitForTimeout(700)
       // 计数行必须出现 —— 「筛完什么都没有」和「筛完没反应」长得不一样。
       await expect(page.locator('text=/\\d+\\s*个|共\\s*\\d+/').first()).toBeVisible()
@@ -216,10 +223,19 @@ test.describe('下拉框与菜单的实际点击（真实集群）', () => {
 
     for (const size of ['10', '20', '50']) {
       await trigger.click()
+      // 同状态筛选下拉：PopoverContent 异步挂载，先等浮层可见再数选项。
+      // 否则 count() 立刻返回 0 → Esc → 立刻重开，重开的浮层会在 176ms 后
+      // 被退场动画的卸载带走（实测），Playwright 的 click 永远等不到稳定。
+      const list = page.locator('[role="listbox"]').first()
+      await expect(list).toBeVisible()
       const item = option(page, new RegExp(`^${size}$`))
-      if (await item.count() === 0) { await page.keyboard.press('Escape'); continue }
+      if (await item.count() === 0) {
+        await page.keyboard.press('Escape')
+        await expect(list).toBeHidden()
+        continue
+      }
       await item.click()
-      await expect(page.locator('[role="listbox"]').first()).toBeHidden()
+      await expect(list).toBeHidden()
       await page.waitForTimeout(700)
       const rows = await page.locator('tbody tr').count()
       expect(rows, `每页 ${size} 条时行数不应超过它`).toBeLessThanOrEqual(Number(size))
