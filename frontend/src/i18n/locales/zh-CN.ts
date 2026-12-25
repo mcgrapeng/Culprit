@@ -1294,8 +1294,17 @@ export default {
     keywordPlaceholder: '全文匹配',
     since: '起始时间',
     sincePlaceholder: '如 24h 或 7d',
+    until: '截止时间',
+    untilPlaceholder: '如 3h 或 ISO 时间',
+    query: '查询语法',
+    queryPlaceholder: 'level:err container:app -healthz "connection refused"',
     search: '检索',
     searchFailed: '历史检索失败',
+    narrowed: '时间窗超过上限（30 天），已收窄到最近一段；原始起点：{from}',
+    pageOffset: '已跳过 {offset} 行',
+    prevPage: '上一页',
+    nextPage: '下一页',
+    analyzeWithAi: '交给 AI 分析',
     // **「不可用」与「零条」是两件事。**
     //
     // 「不可用」说的是我们与后端之间那条链路；「零条」说的是集群。后端没

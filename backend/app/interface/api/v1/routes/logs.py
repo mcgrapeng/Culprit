@@ -184,7 +184,12 @@ async def search_history(
     ),
     until: Optional[str] = Query(default=None, description="ISO timestamp"),
     keyword: Optional[str] = Query(default=None, max_length=200),
+    query: Optional[str] = Query(
+        default=None, max_length=500,
+        description='log query syntax: level:err container:app -healthz "phrase"',
+    ),
     limit: int = Query(default=500, ge=1, le=5000),
+    offset: int = Query(default=0, ge=0, le=500_000),
     uc: HistoryUseCases = Depends(history_uc),
 ) -> HistorySearchOut:
     """跨 Pod 的历史日志检索。
@@ -197,6 +202,9 @@ async def search_history(
     `--previous` 的上一轮），而历史后端知道整个命名空间里所有 Pod 留下
     的所有行 —— 包括早就不在容器里的那些。
 
+    `query` 与实时日志面板同一门查询语法；`offset` 用于分页；读者要的
+    时间窗比上限宽时 `narrowed_from` 会带上原始起点，不静默收窄。
+
     权限不变（`pods.logs`）：历史日志同样是日志。
     """
     return await uc.search(
@@ -206,7 +214,9 @@ async def search_history(
         since=since,
         until=until,
         keyword=keyword,
+        query=query,
         limit=limit,
+        offset=offset,
     )
 
 
