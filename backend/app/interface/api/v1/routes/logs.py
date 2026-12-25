@@ -238,10 +238,32 @@ async def stream(
     loop = asyncio.get_event_loop()
 
     lease = _SlotLease(s.token)
+    # Set by the producer when the cluster refused the log read (401/403).
+    # The SSE response has already started, so the refusal cannot be an HTTP
+    # status any more — it travels as a dedicated `denied` event instead of
+    # being reported as a generic disconnect.
+    stream_error: dict | None = None
 
     async def producer() -> None:
+        nonlocal stream_error
         try:
             await asyncio.to_thread(_drain, loop, uc, ref, container, tail_lines, queue, stop_event)
+        except ApiException as exc:
+            if exc.status in (401, 403):
+                log.warning(
+                    "sse.stream.denied",
+                    pod=f"{namespace}/{name}",
+                    status=exc.status,
+                )
+                stream_error = {
+                    "event": "denied",
+                    "data": json.dumps(
+                        {"code": "forbidden", "message": "集群拒绝了读取该 Pod 日志的请求"},
+                        ensure_ascii=False,
+                    ),
+                }
+            else:
+                log.exception("sse.stream.producer_error", error=str(exc))
         except Exception as exc:  # noqa: BLE001
             log.exception("sse.stream.producer_error", error=str(exc))
         finally:
@@ -297,6 +319,8 @@ async def stream(
                     }
                 if drained_end:
                     break
+            if stream_error is not None:
+                yield stream_error
             yield {"event": "end", "data": "[DONE]"}
         finally:
             # Client gone / stream over: stop the blocking watch drain and
