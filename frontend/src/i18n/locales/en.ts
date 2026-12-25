@@ -1060,6 +1060,8 @@ export default {
     containers: 'Containers ({count})',
     containerLogs: 'Container logs',
     aiAnalyze: 'AI analysis',
+    traceAiQuestion: 'Analyze the logs in this trace ({traceId}): what happened in this request, where did it stall, what to check next',
+    traceAiQuestionAny: 'Analyze the logs under this trace filter: what happened in this request, where did it stall, what to check next',
     aiAnalyzeSelected: 'Analyze {count} selected lines',
     askAiEvents: 'Ask AI about these events',
     eventsAiQuestion: 'What do these events say? Give the root cause, the impact, and what to do next.',
@@ -1492,6 +1494,8 @@ export default {
     // Visible indicator for the trace filter (the raw `trace:<uuid>` is not self-explanatory).
     traceFilterActive: 'This trace only',
     traceFilterTitle: 'Click to clear the trace filter',
+    traceAi: 'Analyze trace',
+    traceAiTitle: 'Send this trace\'s logs to AI analysis',
     // See the zh-CN note: the quoted line has rolled out of the buffer.
     citeLineGone: 'That line is no longer in the current log',
     // ponytail: the container row is a filter, not a tab list. It used

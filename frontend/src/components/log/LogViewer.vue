@@ -5,7 +5,7 @@ import { toast } from 'vue-sonner'
 import {
   Search, Pause, Play, ChevronUp, ChevronDown, ChevronRight, ChevronsRight,
   Copy, X, Terminal, WrapText, Download, AlertCircle, HelpCircle,
-  MoreHorizontal, Trash2, CircleX, Clock, Activity, History, Info,
+  MoreHorizontal, Trash2, CircleX, Clock, Activity, History, Info, Bot,
 } from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -127,6 +127,7 @@ const emit = defineEmits<{
   'update:previous-instance': [value: boolean]
   retry: []
   'load-earlier': []
+  'analyze-trace': [traceId: string]
 }>()
 
 /**
@@ -392,6 +393,13 @@ const { filtered, searchMatched, traceFilterActive } = useLogFilters({
   regexMode,
   // 过滤器用的必须与画竖条用的是同一份 —— 否则点了竖条筛出来的不是那些行。
   traceIdOf,
+})
+
+/** 当前生效的 trace 筛选的 id（横幅上「AI 分析」按钮用）。 */
+const activeTraceId = computed(() => {
+  const parsed = parseLogQuery(appliedSearch.value)
+  const t = parsed.terms.find((x) => x.field === 'trace' && !x.exclude)
+  return t && t.field === 'trace' ? t.value : null
 })
 
 /** 恢复：把读者送回他离开的那个位置。 */
@@ -3620,6 +3628,16 @@ const helpRows = computed(() => [
       >
         <span>{{ t('log.traceFilterActive') }}</span>
         <X :size="12" :stroke-width="2" aria-hidden="true" />
+      </button>
+      <button
+        v-if="traceFilterActive"
+        type="button"
+        @click="emit('analyze-trace', activeTraceId || '')"
+        class="inline-flex items-center gap-1 min-h-6 px-2 rounded-md border border-border text-xs text-muted-foreground hover:text-foreground hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0 touch-target-y transition-colors ease-app dur-fast"
+        :title="t('log.traceAiTitle')"
+      >
+        <Bot :size="12" :stroke-width="1.75" aria-hidden="true" />
+        {{ t('log.traceAi') }}
       </button>
       <!--
         ponytail: 工具栏右侧原来是一排 6 个同权重的图标。

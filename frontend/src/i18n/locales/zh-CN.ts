@@ -1077,6 +1077,8 @@ export default {
     containers: '容器 ({count})',
     containerLogs: '容器日志',
     aiAnalyze: 'AI 分析',
+    traceAiQuestion: '分析这条 trace（{traceId}）里的日志：这次请求发生了什么、卡在哪、下一步查什么',
+    traceAiQuestionAny: '分析这个 trace 过滤下的日志：这次请求发生了什么、卡在哪、下一步查什么',
     aiAnalyzeSelected: '分析选中 {count} 行',
     askAiEvents: '问 AI：这些事件',
     eventsAiQuestion: '这些事件说明了什么？请给出根因、影响和下一步建议。',
@@ -1497,6 +1499,8 @@ export default {
     // trace 筛选生效时的可见指示（搜索框里那串 `trace:<uuid>` 不是自解释的）。
     traceFilterActive: '只看这条 trace',
     traceFilterTitle: '点一下清除 trace 筛选',
+    traceAi: '分析这条 trace',
+    traceAiTitle: '把这条 trace 的日志发给 AI 分析',
     // 引用跳转找不到那一行时说的话。它可能已经从缓冲里滚出去了（超出
     // 10000 行的上限），也可能已经不在了 —— 两种都是「你点的那一行不在这
     // 里」，而读者需要知道自己的引用不是假的。
