@@ -73,6 +73,10 @@ export interface paths {
          *     明文 http / 私网 / exec 白名单这类安全开关）。所以只允许本机（loopback，
          *     即现场通过 localhost 或 SSH 隧道打开登录页）或已带会话 / API_TOKEN 的
          *     调用者使用；远程匿名请求一律 403，即使部署处于开放模式也一样。
+         *
+         *     「本机」按 `_client_is_loopback` 的口径：请求带着转发头（`X-Forwarded-*`
+         *     / `Forwarded` / `X-Real-IP`）就说明对端是一台反向代理，loopback 不算数
+         *     （见那里的说明）。
          */
         post: operations["preflight_prepare_api_v1_auth_preflight_prepare_post"];
         delete?: never;
@@ -2155,11 +2159,8 @@ export interface components {
         PreflightIn: {
             /** Provider */
             provider?: string | null;
-            /**
-             * Params
-             * @default {}
-             */
-            params: {
+            /** Params */
+            params?: {
                 [key: string]: string;
             };
         };
