@@ -311,10 +311,17 @@ function renderBlock(block: Block): VNode {
       // 角标都不出现。读者看得见模型引用的日志行，却点不到那一行：这个功能在
       // 真实场景下从未兑现。
       //
-      // `whitespace-pre` 保留：每行仍然是一个 block，行尾的角标不会破坏等宽
-      // 对齐（角标在行末，不在行首）。
+      // **折行，不横向滚。** 原来这里是 `whitespace-pre` + `overflow-x-auto`：
+      // 一条长日志行（`[ns/pod/container] message…`）比面板宽得多，于是消息
+      // 正文与行尾的 `L42` 角标都在屏幕外 —— 读者看到的是 5 行一模一样的
+      // `[app-…/app-rag] wa`，「最可疑日志行」这一节等于没给（真实截图）。
+      // 答案区的横向滚动条在 macOS 上默认还是隐藏的，溢出的部分连提示都没有。
+      //
+      // `pre-wrap` 保得住换行（每行仍然是一个 block，角标在行末），`break-words`
+      // 让没有空格的长 token 也断得开。日志行本来就是给人读的，断了也比看
+      // 不到强。
       return h('pre', {
-        class: 'my-2 bg-muted border border-border rounded-md p-3 overflow-x-auto text-xs font-mono text-foreground whitespace-pre',
+        class: 'my-2 bg-muted border border-border rounded-md p-3 text-xs font-mono text-foreground whitespace-pre-wrap break-words',
       }, [
         h('code', block.code.split('\n').flatMap((line, i) => {
           // 模型给的模板是 `- {line}`，所以剥掉列表前缀再匹配（见 stripListMark）。

@@ -1240,6 +1240,9 @@ export default {
     // A proxy cut the stream cleanly (no done frame): what is on screen may
     // be half an answer.
     streamTruncated: 'The connection dropped before the answer finished — what is below may be incomplete',
+    // The connection is still open but not a single byte arrives (the idle
+    // watchdog cut it): the answer is just as half-written.
+    streamStalled: 'The model stopped sending data — what is below may be incomplete',
     // The reader pressed "stop" themselves: not a failure, but the answer is
     // just as half-written. Same boundary statement as streamTruncated — only
     // the cause differs (they pressed it / the tool dropped it), while what the

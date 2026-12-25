@@ -700,6 +700,19 @@ export const aiApi = {
 }
 
 /**
+ * 流式答案的空闲上限：两次读之间一个字节都不来才算超时。
+ *
+ * **不是总时长。** 一次几百行的分析跑过 90s 很正常，而答案正一个字一个字
+ * 地写出来 —— 按总时长掐它，屏幕上就是「答案完整 + 底下挂着超时与重试」
+ * （真实截图），而那句话说的是「模型没有在时限内返回」，一句假话。
+ *
+ * 任何字节都重置计时，包括 sse-starlette 每 15s 的 keepalive ping，所以这条
+ * 只在连接真的停住时才会响。模型自己卡住由后端那 45s 的读超时管（它会发
+ * `error` 帧，带后端自己的话）。
+ */
+const STREAM_IDLE_MS = 90_000
+
+/**
  * 消费分析流的 SSE 帧。`analyzeStream` 与 `analyzeSnippetStream` 共用。
  *
  * 抽出来因为两件事只该有一份：`done` 终止帧的检查（缺 done = 被代理干净
@@ -731,7 +744,7 @@ async function consumeAnalyzeStream(
   // 的代理把流干净地掐断了 —— 答案可能写了一半，而客户端看到的和正常结束
   // 一模一样（08-P2-1）。
   let sawDone = false
-  for await (const frame of readSSE(resp)) {
+  for await (const frame of readSSE(resp, { idleMs: STREAM_IDLE_MS })) {
     if (frame.event === 'delta') {
       const { text } = JSON.parse(frame.data) as { text: string }
       if (text) onDelta(text)

@@ -35,6 +35,17 @@ describe('MarkdownAnswer', () => {
     expect(w.find('pre code').text()).toBe('kubectl get pods')
   })
 
+  // 长日志行折行，不横向滚：消息正文与行尾的 `L42` 角标一旦被推到屏幕外，
+  // 「最可疑日志行」那一节就只剩几行一模一样的开头（真实截图）。
+  it('代码块折行而不是横向滚动', () => {
+    const w = render('\`\`\`text\n- [app-app-rag-5544d697ff7-vs9dv/app-rag] warning: embedding service unreachable\n\`\`\`')
+    const classes = w.find('pre').classes()
+    expect(classes).toContain('whitespace-pre-wrap')
+    expect(classes).toContain('break-words')
+    expect(classes).not.toContain('whitespace-pre')
+    expect(classes).not.toContain('overflow-x-auto')
+  })
+
   it('does not turn markup into elements — the text stays text', () => {
     // The whole point of rendering a tree instead of an HTML string.
     const w = render('<img src=x onerror="alert(1)">')
