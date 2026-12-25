@@ -40,6 +40,24 @@ class AIHistoryTurn(BaseModel):
     answer: str = Field(default="", max_length=8000)
 
 
+class AISnippetIn(BaseModel):
+    """一段**粘贴**进来的日志片段 —— 不挂在任何 Pod 上。
+
+    读者从工单、聊天记录、或者别的工具里拷来一段日志，想直接让模型分析。
+    与 Pod 分析同一条遮蔽/降噪/预算链路，只是没有 namespace/name 头。
+    """
+
+    provider_id: int = Field(ge=1, le=2**63 - 1)
+    question: str = Field(default="请分析这段日志的根因、异常点和建议", max_length=4000)
+    log_lines: list[Annotated[str, Field(max_length=8000)]] = Field(
+        default_factory=list, max_length=2000,
+    )
+    scope: str = Field(default="", max_length=500)
+    context: str = Field(default="", max_length=20000)
+    context_is_user_supplied: bool = False
+    history: list[AIHistoryTurn] = Field(default_factory=list, max_length=8)
+
+
 class AIAnalyzeIn(BaseModel):
     # int64 bound: FastAPI/Pydantic int handles arbitrary precision, but the
     # SQL provider_id column is a 64-bit integer — reject absurd ids at the
@@ -195,3 +213,5 @@ class AIAnalyzeOut(BaseModel):
     #
     # 与 `redacted_count` 同一条纪律：读者可以核对的那个数。
     denoised_count: int = 0
+    # 本次因为字符预算从前面裁掉了几行。0 = 全量发出去了。
+    budget_dropped: int = 0

@@ -17,6 +17,7 @@ from app.application.dto import (
     AIProviderIn,
     AIProviderOut,
     AIResourceContextOut,
+    AISnippetIn,
 )
 from app.application.services.ai_context import ClusterContextBuilder
 from app.application.services.node_context import (
@@ -669,6 +670,133 @@ async def analyze_resource(
 
 
 @router.post(
+    "/ai/analyze-snippet",
+    response_model=AIAnalyzeOut,
+    summary="Analyse a pasted log snippet that belongs to no Pod",
+    dependencies=[Depends(_limit_model_calls)],
+)
+async def analyze_snippet(
+    payload: AISnippetIn,
+    uc: AIUseCases = Depends(ai_uc),
+):
+    """分析一段粘贴进来的日志片段。
+
+    与 Pod 分析同一条遮蔽 / 降噪 / 预算链路。片段不属于任何集群对象，
+    所以 prompt 的头写 `# Pasted log snippet` —— 不说清来源，模型会把
+    它当成某个 Pod 的输出，甚至去猜 Pod 名。
+
+    不带 `evidence_window`（读者粘贴的文本没有容器实例可言），也不做
+    `target_kind` 校验（没有对象）。
+    """
+    if not payload.log_lines and not payload.context.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="没有证据可分析 —— 至少要有一段日志或文本",
+        )
+    ref = ResourceRef(cluster="", namespace="", kind="Snippet", name="snippet")
+    try:
+        result = await uc.analyze_logs(
+            payload.provider_id, ref, payload.log_lines, payload.question,
+            payload.scope, payload.context, payload.context_is_user_supplied,
+            history=[(t.question, t.answer) for t in payload.history],
+        )
+    except LLMTimeoutError as e:
+        raise _llm_failure(e) from e
+    except LLMProviderError as e:
+        raise _llm_failure(e) from e
+    except (ValueError, LookupError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001 — SDK errors become a safe 502
+        log.error("ai.analyze.snippet.failed", error_type=type(e).__name__)
+        raise _llm_failure(e) from e
+    return AIAnalyzeOut(
+        answer=result.answer, model=result.model, latency_ms=result.latency_ms,
+        input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+        redacted_count=result.redacted_count,
+        denoised_count=result.denoised_count,
+        budget_dropped=result.budget_dropped,
+    )
+
+
+@router.post(
+    "/ai/analyze-snippet/stream",
+    summary="Analyse a pasted log snippet, streaming the answer",
+    dependencies=[Depends(_limit_model_calls)],
+)
+async def analyze_snippet_stream(
+    payload: AISnippetIn,
+    uc: AIUseCases = Depends(ai_uc),
+):
+    """流式版粘贴片段分析。SSE 协议与 `/ai/analyze/{ns}/{name}/stream` 一致。"""
+    if not payload.log_lines and not payload.context.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="没有证据可分析 —— 至少要有一段日志或文本",
+        )
+    ref = ResourceRef(cluster="", namespace="", kind="Snippet", name="snippet")
+    try:
+        await uc.check_analyze(payload.provider_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+    bounded = uc._bounded(payload.log_lines)
+    offset0 = max(0, len(payload.log_lines) - len(bounded))
+    window, budget_dropped = uc.fit_budget(bounded)
+    offset = offset0 + budget_dropped
+    redacted = prepare_evidence(window, payload.context)
+    masked_lines = {
+        str(offset + i): new
+        for i, (old, new) in enumerate(zip(window, redacted.log_lines))
+        if old != new
+    }
+    prepared = uc.prepare_evidence(window, payload.context)
+    collapsed = [[offset + idx, count] for idx, count in prepared.collapsed]
+
+    async def event_gen() -> AsyncIterator[dict]:
+        yield {
+            "event": "evidence",
+            "data": json.dumps(
+                {
+                    "redacted_count": prepared.redacted_count,
+                    "masked_lines": masked_lines,
+                    "denoised_count": prepared.denoised_count,
+                    "collapsed": collapsed,
+                    "budget_dropped": budget_dropped,
+                },
+                ensure_ascii=False,
+            ),
+        }
+        try:
+            async for text in uc.analyze_stream(
+                payload.provider_id, ref, payload.log_lines,
+                payload.question, payload.scope,
+                payload.context, payload.context_is_user_supplied,
+                "",
+                [(t.question, t.answer) for t in payload.history],
+            ):
+                yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
+        except LLMTimeoutError as exc:
+            log.error("ai.analyze.snippet.stream.timeout")
+            yield {
+                "event": "error",
+                "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
+            }
+        except Exception as exc:  # noqa: BLE001
+            log.error(
+                "ai.analyze.snippet.stream.failed",
+                error_type=type(exc).__name__,
+                provider_code=getattr(exc, "code", ""),
+            )
+            yield {
+                "event": "error",
+                "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
+            }
+        yield {"event": "done", "data": "[DONE]"}
+
+    return EventSourceResponse(event_gen())
+
+
+@router.post(
     "/ai/analyze/{namespace}/{name}",
     response_model=AIAnalyzeOut,
     summary="Answer a question about a Pod or a workload's Pods, grounded in evidence",
@@ -719,6 +847,7 @@ async def analyze_logs(
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         redacted_count=result.redacted_count,
         denoised_count=result.denoised_count,
+        budget_dropped=result.budget_dropped,
     )
 
 
@@ -763,10 +892,13 @@ async def analyze_stream(
     # 幂等，所以 `uc.analyze_stream` 内部再算一次不会翻倍。
     #
     # 索引的坐标系是**客户端发来的那份列表**（它知道自己在第几行发出去的）。
-    # 发送上限是 500 行，而进了这个函数的列表可能更长 —— `_bounded` 会从
-    # 头部切掉。所以先用偏移量把界内行的编号对上去，不然行号会整体错位。
-    offset = max(0, len(payload.log_lines) - 500)
-    window = payload.log_lines[offset:]
+    # 发送上限是 500 行，且字符预算可能再从前面裁掉若干行 —— `_bounded`
+    # 与 `fit_budget` 都在用例里跑同一份逻辑。先用偏移量把界内行的编号对
+    # 上去，不然行号会整体错位。
+    bounded = uc._bounded(payload.log_lines)
+    offset0 = max(0, len(payload.log_lines) - len(bounded))
+    window, budget_dropped = uc.fit_budget(bounded)
+    offset = offset0 + budget_dropped
     # 先把遮蔽算出来：**它的行数与传入的一致**，所以 `zip` 不会错位
     # （降噪会折行，折过的列表再与 `window` zip 就会把后一行对到前一行）。
     # 这一次不开降噪（纯遮蔽）—— 幂等，所以与下面那次降噪后的遮蔽一致。
@@ -795,6 +927,7 @@ async def analyze_stream(
                     "masked_lines": masked_lines,
                     "denoised_count": prepared.denoised_count,
                     "collapsed": collapsed,
+                    "budget_dropped": budget_dropped,
                 },
                 ensure_ascii=False,
             ),

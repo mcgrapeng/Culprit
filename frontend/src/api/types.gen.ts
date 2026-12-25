@@ -513,6 +513,9 @@ export interface paths {
          *     `--previous` 的上一轮），而历史后端知道整个命名空间里所有 Pod 留下
          *     的所有行 —— 包括早就不在容器里的那些。
          *
+         *     `query` 与实时日志面板同一门查询语法；`offset` 用于分页；读者要的
+         *     时间窗比上限宽时 `narrowed_from` 会带上原始起点，不静默收窄。
+         *
          *     权限不变（`pods.logs`）：历史日志同样是日志。
          */
         get: operations["search_history_api_v1_logs_history_get"];
@@ -964,6 +967,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/analyze-snippet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyse a pasted log snippet that belongs to no Pod
+         * @description 分析一段粘贴进来的日志片段。
+         *
+         *     与 Pod 分析同一条遮蔽 / 降噪 / 预算链路。片段不属于任何集群对象，
+         *     所以 prompt 的头写 `# Pasted log snippet` —— 不说清来源，模型会把
+         *     它当成某个 Pod 的输出，甚至去猜 Pod 名。
+         *
+         *     不带 `evidence_window`（读者粘贴的文本没有容器实例可言），也不做
+         *     `target_kind` 校验（没有对象）。
+         */
+        post: operations["analyze_snippet_api_v1_ai_analyze_snippet_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/analyze-snippet/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyse a pasted log snippet, streaming the answer
+         * @description 流式版粘贴片段分析。SSE 协议与 `/ai/analyze/{ns}/{name}/stream` 一致。
+         */
+        post: operations["analyze_snippet_stream_api_v1_ai_analyze_snippet_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/analyze/{namespace}/{name}": {
         parameters: {
             query?: never;
@@ -1096,6 +1146,11 @@ export interface components {
              * @default 0
              */
             denoised_count: number;
+            /**
+             * Budget Dropped
+             * @default 0
+             */
+            budget_dropped: number;
         };
         /**
          * AIContextOut
@@ -1300,6 +1355,41 @@ export interface components {
             unavailable?: string[];
             /** Prompt */
             prompt: string;
+        };
+        /**
+         * AISnippetIn
+         * @description 一段**粘贴**进来的日志片段 —— 不挂在任何 Pod 上。
+         *
+         *     读者从工单、聊天记录、或者别的工具里拷来一段日志，想直接让模型分析。
+         *     与 Pod 分析同一条遮蔽/降噪/预算链路，只是没有 namespace/name 头。
+         */
+        AISnippetIn: {
+            /** Provider Id */
+            provider_id: number;
+            /**
+             * Question
+             * @default 请分析这段日志的根因、异常点和建议
+             */
+            question: string;
+            /** Log Lines */
+            log_lines?: string[];
+            /**
+             * Scope
+             * @default
+             */
+            scope: string;
+            /**
+             * Context
+             * @default
+             */
+            context: string;
+            /**
+             * Context Is User Supplied
+             * @default false
+             */
+            context_is_user_supplied: boolean;
+            /** History */
+            history?: components["schemas"]["AIHistoryTurn"][];
         };
         /**
          * AggregatedLineOut
@@ -1701,6 +1791,16 @@ export interface components {
              * @default 0
              */
             total: number;
+            /**
+             * Offset
+             * @default 0
+             */
+            offset: number;
+            /**
+             * Narrowed From
+             * @default
+             */
+            narrowed_from: string;
             /**
              * Items
              * @default []
@@ -3188,7 +3288,10 @@ export interface operations {
                 /** @description ISO timestamp */
                 until?: string | null;
                 keyword?: string | null;
+                /** @description log query syntax: level:err container:app -healthz "phrase" */
+                query?: string | null;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -3930,6 +4033,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AIAnalyzeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_snippet_api_v1_ai_analyze_snippet_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AISnippetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIAnalyzeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_snippet_stream_api_v1_ai_analyze_snippet_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AISnippetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
