@@ -19,7 +19,7 @@ set -euo pipefail
 
 COND=$1; TASK=$2; REP=$3; OUT=$4
 COND_L=$(echo "$COND" | tr 'A-Z' 'a-z')
-REPO=/repo
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 WT="/tmp/ab-cond-$COND_L/culprit"
 SESS="$OUT/sessions/${COND}-${TASK}-${REP}"
 mkdir -p "$SESS"

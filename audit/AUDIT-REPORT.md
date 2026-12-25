@@ -1,6 +1,6 @@
 # 面向智能体的文本审计 —— 报告
 
-仓库：`/repo`（Culprit，Kubernetes 控制台）
+仓库：Culprit（Kubernetes 控制台）
 基线：`448a1c95`，后端 654 测试 / 前端 955 测试全绿
 
 ---
