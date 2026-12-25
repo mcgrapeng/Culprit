@@ -74,6 +74,19 @@ describe('字号档：全 rem，最小 12px', () => {
     expect(Math.min(...sizes), '出现了 12px 以下的字号档').toBeGreaterThanOrEqual(0.75)
   })
 
+  it('源码里没有已删除的 text-sm 档（13px 不存在了）', () => {
+    for (const f of sourceFiles(resolve('src'))) {
+      const src = readFileSync(f, 'utf8')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|\s)\/\/.*$/gm, '$1')
+      expect(
+        src,
+        `${f} 还在用 text-sm —— 13px 档已删，这个类不生成任何样式，文字会退回继承字号`,
+      ).not.toMatch(/\btext-sm\b/)
+    }
+  })
+
   it('源码里没有 12px 以下的任意值字号', () => {
     for (const f of sourceFiles(resolve('src'))) {
       const src = readFileSync(f, 'utf8')
