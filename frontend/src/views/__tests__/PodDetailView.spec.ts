@@ -374,7 +374,7 @@ describe('PodDetailView failure reporting', () => {
 
   it('keeps both ends of a long name on that one line, so two pods stay tellable apart', async () => {
     // 同一个 ReplicaSet 的两个 Pod 只差尾巴。CSS 的 truncate 打在末尾，
-    // 两条都变成 `agent-…` —— 读者看不出自己在读谁的日志。一行之内
+    // 两条都变成 `agent-chart-…` —— 读者看不出自己在读谁的日志。一行之内
     // 保住两端（DESIGN.md：窄屏名字那行保住身份串），完整名字在 title 里。
     const name = 'agent-chart-54d6cdc684-tf5xl'
     const wrapper = await mountWith({ ...CRASH_LOOPING, name })
