@@ -137,6 +137,7 @@ export default {
     actionNodesNotReady: 'Nodes not ready: {count}',
     actionNodesNotReadyDetail: 'Node Ready {ready}/{total}',
     actionNeedsAttention: 'Pods needing a look: {count}',
+    actionNeedsAttentionReadyDetail: 'The pods page is filtered to pods needing a look, sorted by not-ready containers',
     // The sub-line names the one to look at.
     //
     // The action row says "how many", not "who": the big number is **one**
@@ -175,6 +176,7 @@ export default {
     // 「最高」的对照：这一行的标签是条目计数（N pods），主位上的大数字是
     // 单个 Pod 的最高重启次数。不标出来就是一行两种度量语义。
     unitRestarts: 'restarts · worst',
+    unitNotReadyContainers: 'containers not ready',
     unitWarningEvents: 'warning events',
     recentActivity: 'Recent activity',
     recentActivityWindow: 'Last 1h',
@@ -1272,6 +1274,9 @@ export default {
     // excerpt makes the model read it the way it reads logs.
     contextEvidenceLabel: 'Evidence',
     logExcerpt: 'Log excerpt (last {lines} lines / {count} chars)',
+    logExcerptSelected: 'Log excerpt ({lines} selected lines / {count} chars)',
+    contextAsOf: 'Facts read at {time}',
+    contextAsOfTitle: '{stamp} · {rel}',
     // How much to send is the reader's call: less when the logs hold
     // something sensitive, more when hunting an OOMKilled from three hours ago.
     excerptSizeLabel: 'Choose how many log lines to send to the model',

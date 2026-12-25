@@ -29,6 +29,7 @@ import { readItem, writeItem } from '@/lib/safeStorage'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { isComposingEvent } from '@/composables/useKeyboardShortcuts'
 import { useAutoFollow } from '@/composables/useAutoFollow'
+import dayjs from '@/utils/dayjs'
 import { applyCollapse, originalFromCollapsed } from '@/domain/services/logDenoise'
 
 /**
@@ -310,6 +311,18 @@ function armDeadline(abort: () => void): () => void {
  */
 const EXCERPT_OPTIONS = [100, 200, 500] as const
 
+/**
+ * 这次证据是不是「选中行」模式（scope 里带 `selection=N`）。
+ *
+ * 选中行模式发出去的是选中的那几行，不一定是「最近」的 —— 标签写
+ * 「最近 N 行」是假话，scope 里的 `selection=N` 在选中超过上限被截后
+ * 也会与实发数不符（08-P3-1）。两处都按实发数说。
+ */
+const isSelectionScope = computed(() => /\bselection=\d+\b/.test(ai.pod?.scope ?? ''))
+const excerptLabelKey = computed(() =>
+  isSelectionScope.value ? 'ai.logExcerptSelected' : 'ai.logExcerpt',
+)
+
 function readStoredExcerptLines(): number {
   const raw = Number(readItem('local', STORAGE_KEYS.appAiExcerptLines))
   return (EXCERPT_OPTIONS as readonly number[]).includes(raw) ? raw : 200
@@ -338,13 +351,18 @@ const logExcerpt = computed(() => {
 const effectiveScope = computed(() => {
   const base = (ai.pod?.scope ?? '').trim()
   if (!ai.pod?.logContent) return base.slice(0, 500)
+  // 选中行模式下 `selection=N` 说的是开启 AI 时选了多少行，而面板只发
+  // 摘录档位以内的行 —— 选 800 发 500 时 scope 仍写 800 是一句假话。
+  // 改成实发行数（未截断时两者相等）。
+  const sent = logExcerpt.value.lines
+  const withSelection = base.replace(/\bselection=\d+\b/, `selection=${sent}`)
   const total = ai.pod.logContent.split('\n').length
-  if (total <= excerptLines.value) return base.slice(0, 500)
-  const extra = `window=last:${logExcerpt.value.lines}/${total}`
+  if (total <= excerptLines.value) return withSelection.slice(0, 500)
+  const extra = `window=last:${sent}/${total}`
   // Reserve room for the window token so a long filter query cannot truncate
   // it (a chopped `window=last:10` silently removed the tail-window note).
-  const budget = 500 - extra.length - (base ? 1 : 0)
-  const trimmed = budget > 0 ? base.slice(0, budget).trimEnd() : ''
+  const budget = 500 - extra.length - (withSelection ? 1 : 0)
+  const trimmed = budget > 0 ? withSelection.slice(0, budget).trimEnd() : ''
   return trimmed ? `${trimmed} ${extra}` : extra
 })
 
@@ -957,6 +975,19 @@ async function copyAnswer() {
  * 「发了什么」的假话。
  */
 const contextSummary = computed(() => ai.pod?.contextSummary ?? '')
+const contextTakenAt = computed(() => ai.pod?.contextTakenAt ?? '')
+// 可见的是绝对时刻、相对时间做 title —— 与总览「更新于」同一取舍：
+// 绝对时刻是可复述的事实，相对时间只是一句关于「现在」的话。
+// 不用 useRelativeTime 的全局心跳：它挂一个 30s 定时器，而面板的
+// contextTakenAt 在打开那一刻就固定了，可见时刻本身不会变。
+const contextTakenTitle = computed(() => {
+  const iso = contextTakenAt.value
+  if (!iso) return ''
+  return t('ai.contextAsOfTitle', {
+    stamp: dayjs(iso).format('YYYY-MM-DD HH:mm:ss'),
+    rel: dayjs(iso).fromNow(),
+  })
+})
 
 const answerMeta = computed(() => {
   if (!answerModel.value && elapsedMs.value === null) return ''
@@ -1235,7 +1266,7 @@ function originalLineFor(text: string): string {
             -->
             <div class="mb-2 flex items-center gap-2">
               <h3 class="text-xs font-semibold text-muted-foreground label-caps">
-                {{ t('ai.logExcerpt', { count: logExcerpt.chars, lines: logExcerpt.lines }) }}
+                {{ t(excerptLabelKey, { count: logExcerpt.chars, lines: logExcerpt.lines }) }}
               </h3>
               <div
                 class="ml-auto inline-flex items-center rounded-md border border-border p-0.5"
@@ -1278,6 +1309,11 @@ function originalLineFor(text: string): string {
             <p v-if="contextSummary" class="text-base text-foreground mb-1.5">
               {{ contextSummary }}
             </p>
+            <p
+              v-if="contextTakenAt"
+              class="text-xs text-muted-foreground tabular-nums mb-1.5"
+              :title="contextTakenTitle"
+            >{{ t('ai.contextAsOf', { time: dayjs(contextTakenAt).format('HH:mm:ss') }) }}</p>
             <pre tabindex="0" class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{{ ai.pod.context }}</pre>
           </div>
           <div v-else-if="ai.pod?.context">
@@ -1287,6 +1323,11 @@ function originalLineFor(text: string): string {
             <p v-if="contextSummary" class="text-base text-foreground mb-1.5">
               {{ contextSummary }}
             </p>
+            <p
+              v-if="contextTakenAt"
+              class="text-xs text-muted-foreground tabular-nums mb-1.5"
+              :title="contextTakenTitle"
+            >{{ t('ai.contextAsOf', { time: dayjs(contextTakenAt).format('HH:mm:ss') }) }}</p>
             <pre tabindex="0" class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{{ ai.pod.context }}</pre>
           </div>
           <!--
