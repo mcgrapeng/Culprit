@@ -125,7 +125,7 @@ const verdictLabel = computed(() => brokenContainers.value[0]?.reason ?? null)
 /**
  * 病历条上显示的名字：一行，但保住两端。
  *
- * `truncate` 打在末尾会把两个只差尾巴的 Pod 变成同一个 `agent-…`；
+ * `truncate` 打在末尾会把两个只差尾巴的 Pod 变成同一个 `agent-chart-…`；
  * 换行则会把日志挤没（390px 实测名字折 5 行时日志只剩 3 行）。
  * shortenMiddle 在一行内把 rs 哈希和 pod 哈希都留下。完整名字在 title
  * 和「详情」页签里。
