@@ -16,6 +16,7 @@ Error mapping (see `routes/auth.py`):
 from __future__ import annotations
 
 import unicodedata
+from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -25,7 +26,13 @@ class LoginIn(BaseModel):
 
     # plugins with uses_username=False (e.g. kubeconfig credentials) receive ""
     username: str = Field(default="", max_length=128)
-    fields: dict[str, str] = Field(default_factory=dict)
+    # **个数**有上限（一个表单最多 6 个字段）—— 这是这一层真正生效的闸：
+    # 没有它，100 个小字段能凑出一个绕过逐值限制的请求体。
+    # 逐值上限与 `BodyLimitMiddleware` 的 256 KiB 同一个数；整体请求体先被
+    # 那一道卡住（在读进内存之前），所以逐值这一条是纵深，不是主闸。
+    fields: dict[str, Annotated[str, Field(max_length=262_144)]] = Field(
+        default_factory=dict, max_length=16,
+    )
     #: 第一步选中的登录方式 id（多种方式并存时必填）。
     provider: str | None = None
 
@@ -128,7 +135,11 @@ class PreflightIn(BaseModel):
     """
 
     provider: str | None = None
-    params: dict[str, str] = {}
+    # 个数有上限（面板只传 server / kubeconfig / proxy 三个键）；逐值上限与
+    # `BodyLimitMiddleware` 的 256 KiB 同一个数，整体请求体先被那一道卡住。
+    params: dict[str, Annotated[str, Field(max_length=262_144)]] = Field(
+        default_factory=dict, max_length=16,
+    )
 
 
 class PreflightOut(BaseModel):

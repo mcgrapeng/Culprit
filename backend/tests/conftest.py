@@ -111,12 +111,17 @@ def _isolate_env(monkeypatch, tmp_path):
     from app.interface.api.v1.routes import auth as auth_routes
 
     auth_routes._failures.clear()
+    # The preflight limiter is per-process state too, and it counts ATTEMPTS
+    # (there is no "failed preflight" to count). A test that spends the budget
+    # would otherwise make the next test see a 429 it never asked for.
+    auth_routes._pf_calls.clear()
     yield
     get_settings.cache_clear()
     sess._sessions.clear()
     ai_routes._ai_calls.clear()
     ai_routes._provider_calls.clear()
     auth_routes._failures.clear()
+    auth_routes._pf_calls.clear()
 
 
 @pytest.fixture(scope="session", autouse=True)

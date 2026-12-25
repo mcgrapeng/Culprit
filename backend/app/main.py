@@ -21,6 +21,7 @@ from app.infrastructure.k8s.client.pool import (
 )
 from app.infrastructure.logging import configure_logging, get_logger
 from app.infrastructure.persistence.db import init_db
+from app.infrastructure.web.body_limit import BodyLimitMiddleware
 from app.infrastructure.web.security_headers import SecurityHeadersMiddleware
 from app.interface.api.v1.router import v1_router
 
@@ -255,6 +256,9 @@ def create_app() -> FastAPI:
         )
 
     app.add_middleware(GZipMiddleware, minimum_size=1024)
+    # 请求体上限放在安全头**里面**（先 add 的更靠内）：这样它自己拒掉的 413
+    # 也带着安全头出去。它必须在路由之前 —— 路由拿到 receive 时已经太晚了。
+    app.add_middleware(BodyLimitMiddleware)
     # Security headers go on FIRST, so they are the outermost layer: they
     # must reach the static file mount and the SSE stream too, not just the
     # API routes.

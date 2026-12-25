@@ -513,3 +513,212 @@ def test_prepare_from_remote_with_session_cookie_is_allowed(monkeypatch):
     )
     assert r.status_code == 200
     assert plugin.prepared == [{"proxy": "proxy.example.com:443"}]
+
+
+# ── 反向代理后面：loopback 的对端不代表调用方在本机 ───────────────────────
+#
+# `prepare` 会改服务端 `.env`（含把 Teleport 代理指向调用方给的地址、打开
+# 明文 http / 私网开关）。闸原来只看 TCP 对端是不是 loopback —— 同机 nginx
+# 转发时对端恒为 127.0.0.1，于是任何能到达那台 nginx 的匿名调用者都能改
+# 服务端配置。转发头是「对端是代理」唯一可在请求里观察到的信号。
+
+
+def test_prepare_through_a_loopback_proxy_is_refused(monkeypatch):
+    """同机反代转发的匿名请求：403，`prepare` 不执行。"""
+    plugin = _Plugin("teleport")
+    client = _client(monkeypatch, [plugin], client=("127.0.0.1", 50000))
+    r = client.post(
+        "/api/v1/auth/preflight/prepare",
+        headers={"X-Forwarded-For": "203.0.113.7"},
+        json={"provider": "teleport", "params": {"proxy": "attacker.example:443"}},
+    )
+    assert r.status_code == 403
+    assert plugin.prepared == []
+
+
+def test_every_forwarding_header_is_taken_as_a_proxy(monkeypatch):
+    """nginx / Ingress / 云 LB 各自会加不同的头；任一个在场都算数。"""
+    for header in ("X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host",
+                   "X-Real-IP", "Forwarded"):
+        plugin = _Plugin("teleport")
+        client = _client(monkeypatch, [plugin], client=("127.0.0.1", 50000))
+        r = client.post(
+            "/api/v1/auth/preflight/prepare",
+            headers={header: "203.0.113.7"},
+            json={"provider": "teleport", "params": {"proxy": "attacker.example:443"}},
+        )
+        assert r.status_code == 403, f"{header} 没有被当成代理"
+        assert plugin.prepared == []
+
+
+def test_a_trusted_proxy_list_does_not_reopen_the_gate(monkeypatch):
+    """配了 `TRUSTED_PROXY_IPS` 也不放行 —— 文档里的例子是 `10.0.0.0/8`，
+    不含 127.0.0.1，所以同机 nginx 下 uvicorn 根本不重写 client；「配了信任
+    列表」不能当作「调用方在本机」的证据。"""
+    plugin = _Plugin("teleport")
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", "10.0.0.0/8,192.168.0.0/16")
+    get_settings.cache_clear()
+    client = _client(monkeypatch, [plugin], client=("127.0.0.1", 50000))
+    r = client.post(
+        "/api/v1/auth/preflight/prepare",
+        headers={"X-Forwarded-For": "203.0.113.7"},
+        json={"provider": "teleport", "params": {"proxy": "attacker.example:443"}},
+    )
+    assert r.status_code == 403
+    assert plugin.prepared == []
+
+
+def test_a_direct_local_browser_is_still_allowed(monkeypatch):
+    """对照：没有转发头、来自本机 —— 现场通过 localhost / SSH 隧道打开登录页
+    的正常用法照旧可用。"""
+    plugin = _Plugin("teleport")
+    client = _client(monkeypatch, [plugin], client=("127.0.0.1", 50000))
+    r = client.post(
+        "/api/v1/auth/preflight/prepare",
+        json={"provider": "teleport", "params": {"proxy": "proxy.example.com:443"}},
+    )
+    assert r.status_code == 200
+    assert plugin.prepared == [{"proxy": "proxy.example.com:443"}]
+
+
+def test_an_authenticated_caller_may_prepare_through_a_proxy(monkeypatch):
+    """带 API_TOKEN 的调用方走代理过来：已认证这一支照旧放行。"""
+    plugin = _Plugin("teleport")
+    monkeypatch.setenv("API_TOKEN", "s3cret")
+    get_settings.cache_clear()
+    client = _client(monkeypatch, [plugin], client=("127.0.0.1", 50000))
+    r = client.post(
+        "/api/v1/auth/preflight/prepare",
+        headers={"Authorization": "Bearer s3cret", "X-Forwarded-For": "203.0.113.7"},
+        json={"provider": "teleport", "params": {"proxy": "proxy.example.com:443"}},
+    )
+    assert r.status_code == 200
+    assert plugin.prepared == [{"proxy": "proxy.example.com:443"}]
+
+
+def test_the_proxied_refusal_says_what_to_do_instead(monkeypatch):
+    """403 要说清为什么被拒、以及下一步 —— 读者在登录页上只看得到这句话。"""
+    plugin = _Plugin("teleport")
+    client = _client(monkeypatch, [plugin], client=("127.0.0.1", 50000))
+    r = client.post(
+        "/api/v1/auth/preflight/prepare",
+        headers={"X-Forwarded-For": "203.0.113.7"},
+        json={"provider": "teleport", "params": {"proxy": "attacker.example:443"}},
+    )
+    detail = r.json()["detail"]
+    assert detail["code"] == "local_only"
+    assert "反向代理" in detail["message"]
+    # 不回显调用方填的地址。
+    assert "attacker.example" not in detail["message"]
+
+
+# ── 前置检查的限流（数**尝试**，不是失败）────────────────────────────────
+#
+# 登录那个限流器数的是失败，而前置检查没有「失败」这回事 —— 它一条也挡不住
+# 这里。一次调用可能让服务端解析 YAML、解析域名、连一个端口（最长 3s）。
+
+
+def test_preflight_calls_are_rate_limited(monkeypatch):
+    import app.interface.api.v1.routes.auth as auth_route
+    plugin = _Plugin("teleport")
+    client = _client(monkeypatch, [plugin])
+    for _ in range(auth_route._PF_MAX):
+        r = client.get("/api/v1/auth/preflight", params={"provider": "teleport"})
+        assert r.status_code == 200
+    r = client.get("/api/v1/auth/preflight", params={"provider": "teleport"})
+    assert r.status_code == 429
+
+
+def test_the_preflight_budget_is_per_ip(monkeypatch):
+    import app.interface.api.v1.routes.auth as auth_route
+    plugin = _Plugin("teleport")
+    local = _client(monkeypatch, [plugin], client=("127.0.0.1", 50000))
+    other = _client(monkeypatch, [plugin], client=("10.0.0.9", 50000))
+    for _ in range(auth_route._PF_MAX):
+        local.get("/api/v1/auth/preflight", params={"provider": "teleport"})
+    assert local.get("/api/v1/auth/preflight", params={"provider": "teleport"}).status_code == 429
+    assert other.get("/api/v1/auth/preflight", params={"provider": "teleport"}).status_code == 200
+
+
+def _fake_clock(monkeypatch):
+    """A clock the test advances by hand.
+
+    The window cannot be tested with a real sleep: 60 `TestClient` round-trips
+    take longer than any window short enough to sleep on, so early calls age
+    out before the budget is spent and the test measures nothing.
+    """
+    import app.interface.api.v1.routes.auth as auth_route
+
+    class _Clock:
+        def __init__(self) -> None:
+            self.now = 1000.0
+
+        def monotonic(self) -> float:
+            return self.now
+
+    clock = _Clock()
+    monkeypatch.setattr(auth_route.time, "monotonic", clock.monotonic)
+    return clock
+
+
+def test_the_preflight_budget_frees_up_after_the_window(monkeypatch):
+    import app.interface.api.v1.routes.auth as auth_route
+    clock = _fake_clock(monkeypatch)
+    plugin = _Plugin("teleport")
+    client = _client(monkeypatch, [plugin])
+    for _ in range(auth_route._PF_MAX):
+        client.get("/api/v1/auth/preflight", params={"provider": "teleport"})
+    assert client.get("/api/v1/auth/preflight", params={"provider": "teleport"}).status_code == 429
+    # 窗口边缘之内仍然被拒，过了窗口就放行。
+    clock.now += auth_route._PF_WINDOW - 0.01
+    assert client.get("/api/v1/auth/preflight", params={"provider": "teleport"}).status_code == 429
+    clock.now += 0.02
+    assert client.get("/api/v1/auth/preflight", params={"provider": "teleport"}).status_code == 200
+
+
+def test_a_refused_preflight_call_does_not_extend_the_lockout(monkeypatch):
+    """被限流的那次调用不再计数 —— 否则越敲越久，窗口永远过不去。"""
+    import app.interface.api.v1.routes.auth as auth_route
+    clock = _fake_clock(monkeypatch)
+    plugin = _Plugin("teleport")
+    client = _client(monkeypatch, [plugin])
+    for _ in range(auth_route._PF_MAX):
+        client.get("/api/v1/auth/preflight", params={"provider": "teleport"})
+    # 窗口里继续敲：全部被拒，而且每次都不该把窗口往后推。
+    for _ in range(20):
+        assert client.get("/api/v1/auth/preflight", params={"provider": "teleport"}).status_code == 429
+    clock.now += auth_route._PF_WINDOW + 0.01
+    assert client.get("/api/v1/auth/preflight", params={"provider": "teleport"}).status_code == 200
+
+
+def test_an_idle_ip_leaves_no_entry_behind(monkeypatch):
+    """窗口空了就把 key 删掉 —— 否则每个碰过前置检查的 IP 都留一条永久记录。"""
+    import app.interface.api.v1.routes.auth as auth_route
+    clock = _fake_clock(monkeypatch)
+    plugin = _Plugin("teleport")
+    client = _client(monkeypatch, [plugin])
+    client.get("/api/v1/auth/preflight", params={"provider": "teleport"})
+    assert "127.0.0.1" in auth_route._pf_calls
+    clock.now += auth_route._PF_WINDOW + 0.01
+    client.get("/api/v1/auth/preflight", params={"provider": "teleport"})
+    assert list(auth_route._pf_calls) == ["127.0.0.1"]
+    assert len(auth_route._pf_calls["127.0.0.1"]) == 1, "旧时间戳没被清掉"
+
+
+def test_the_limiter_also_covers_check_and_prepare(monkeypatch):
+    """三个前置端点共用一个预算：扫描器换端点绕不过去。"""
+    import app.interface.api.v1.routes.auth as auth_route
+    plugin = _Plugin("credentials")
+    client = _client(monkeypatch, [plugin], client=("127.0.0.1", 50000))
+    for _ in range(auth_route._PF_MAX):
+        r = client.post(
+            "/api/v1/auth/preflight/check",
+            json={"provider": "credentials", "params": {"server": "https://10.0.0.5:6443"}},
+        )
+        assert r.status_code == 200
+    r = client.post(
+        "/api/v1/auth/preflight/prepare",
+        json={"provider": "credentials", "params": {}},
+    )
+    assert r.status_code == 429
+    assert plugin.prepared == []
