@@ -165,3 +165,32 @@ describe('AIPanel — 发出去的日志行数由读者选', () => {
     expect(scope).toContain('window=last:200/300')
   })
 })
+
+describe('AIPanel — 选中行模式（08-P3-1）', () => {
+  it('标签说「选中」，实发 scope 的 selection= 是实发行数', async () => {
+    const store = useAiStore()
+    mountPanel()
+    const lines = Array.from({ length: 800 }, (_, i) => `line-${i}`)
+    store.openAnalyze({
+      namespace: 'default', name: 'p',
+      logContent: lines.join('\n'),
+      scope: 'selection=800',
+    })
+    await flushPromises()
+    // 标签写「选中」而非「最近」—— 发的是选中的行，不是最近的行。
+    expect(document.body.textContent).toContain('选中 200 行')
+    expect(document.body.textContent).not.toContain('最近 200 行')
+
+    sizeButton(500).click()
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+
+    const scope = (aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>)
+      .mock.calls[0]?.[6] as string
+    // 选 800 只发 500：scope 里不能还写 selection=800。
+    expect(scope).toContain('selection=500')
+    expect(scope).not.toContain('selection=800')
+    expect(scope).toContain('window=last:500/800')
+  })
+})

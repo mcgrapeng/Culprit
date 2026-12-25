@@ -143,6 +143,7 @@ export default {
     actionNodesNotReady: '{count} 个 Node 未就绪',
     actionNodesNotReadyDetail: '节点就绪 {ready}/{total}',
     actionNeedsAttention: '{count} 个 Pod 需要人看一眼',
+    actionNeedsAttentionReadyDetail: 'Pods 页已自动过滤「需要人看一眼」，按未就绪容器数排序',
     // 副行点名那个最该看的对象。
     //
     // 行动行给的是「有多少」，不是「是谁」：主位上那个 284 是**单个** Pod
@@ -185,6 +186,7 @@ export default {
     // 而主位上那个数字是**单个 Pod 的最高重启次数**，不是这 N 个的
     // 总和。不标出来，一行里就是两种度量语义。
     unitRestarts: '次重启 · 最高',
+    unitNotReadyContainers: '个未就绪容器',
     unitWarningEvents: '个告警事件',
     recentActivity: '最近活动',
     recentActivityWindow: '最近 1h',
@@ -1272,6 +1274,9 @@ export default {
     // 记录」，不是「一行行输出」，混进日志片段会让模型按日志的读法去读它。
     contextEvidenceLabel: '证据',
     logExcerpt: '日志片段（最近 {lines} 行 / {count} 字符）',
+    logExcerptSelected: '日志片段（选中 {lines} 行 / {count} 字符）',
+    contextAsOf: '事实读于 {time}',
+    contextAsOfTitle: '{stamp} · {rel}',
     // 「发出去多少」是读者的决定：日志里有敏感内容时想少发，找三小时前那次
     // OOMKilled 时想多发。
     excerptSizeLabel: '选择发给模型的日志行数',
