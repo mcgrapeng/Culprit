@@ -26,15 +26,22 @@ httpx[socks]>=0.28.0
 asyncssh>=2.17,<3
 # Transitive floors, declared so that no resolver can pick a version with a
 # published CVE: anyio 4.9.0 (PYSEC-2026-4024, PYSEC-2026-4025),
-# certifi 2026.7.22 (PYSEC-2026-4320), idna 3.9.0 (PYSEC-2026-215).
+# certifi 2026.7.22 (PYSEC-2026-4320), idna 3.9.0 (PYSEC-2026-215),
+# oauthlib 4.0.1 (CVE-2026-49272), opentelemetry-api 1.45.2 (CVE-2026-126360).
 # Floors, not pins: the CI matrix still installs the newest releases.
 anyio>=4.14.2
 certifi>=2026.10.18
 idna>=3.15
+oauthlib>=4.0.1
+opentelemetry-api>=1.45.2
 # Secret at rest: the AI provider API key is encrypted before it
 # reaches the database (app/infrastructure/crypto/secret_box.py).
 cryptography>=42.0.0
 structlog>=24.4.0
+# litellm — filelock: every 3.x release carries CVEs; litellm >= 1.115.1
+# allows filelock 4.x (filelock>=3.16.1,<5) and its upper bound `<2` lets a
+# fresh install take that. The scheduled dependency audit
+# (.github/workflows/audit.yml) catches if a resolver falls back to 3.x.
 litellm>=1.81.0,<2
 
 # Tests. pytest-cov is listed because backend/README.md documents a

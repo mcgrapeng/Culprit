@@ -1,0 +1,54 @@
+name: audit
+
+# CVE 门禁放在**定时**层，不进 ci.yml 的必需 check（03-TEST-SUITE-AUDIT.md
+# 遗留 5）：依赖库什么时候被公开 CVE，不由这个仓库决定 —— 必需 check 必须
+# 离线且确定，「今天恰好没有新 CVE」才能真正表示「这份提交没问题」。
+#
+# 失败时只红这一条工作流，不阻塞合并；第二天 03:41 UTC 自动重跑。
+on:
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-deps:
+    name: pip-audit (backend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install pip-audit
+        run: python -m pip install pip-audit
+      - name: Audit backend/requirements.txt
+        # Resolves the full dependency tree from the floors in requirements.txt,
+        # so a transitive CVE (the filelock / oauthlib kind) is caught even when
+        # it is not named in the file.
+        run: pip-audit -r backend/requirements.txt
+
+  frontend-deps:
+    name: pnpm audit (frontend)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Audit production dependencies
+        working-directory: frontend
+        # --prod: dev-only tooling reaching a CVE is not a runtime risk for a
+        # static build; --audit-level high: moderate advisories in a build tool
+        # should not page anyone at 03:41.
+        run: pnpm audit --prod --audit-level high
