@@ -1,5 +1,4 @@
 """Tests for AIUseCases + LiteLLM adapter (with mocked LiteLLM call)."""
-from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
@@ -7,48 +6,13 @@ import pytest
 from app.application.use_cases.ai import AIUseCases
 from app.domain.entities.ai import AIAnalysisResult, AIProviderConfig
 from app.domain.value_objects.primitives import ResourceRef
+from tests.fakes import InMemoryAIRepository
 
 
-class InMemoryAIProviderRepo:
+class FakeAIRepo(InMemoryAIRepository):
     def __init__(self) -> None:
-        self._store: dict[int, AIProviderConfig] = {}
-        self._id = 0
-
-    async def list(self):
-        return list(self._store.values())
-
-    async def get(self, provider_id):
-        return self._store.get(provider_id)
-
-    async def add(self, cfg):
-        self._id += 1
-        saved = replace(cfg, id=self._id)
-        self._store[self._id] = saved
-        return saved
-
-    async def update(self, cfg):
-        self._store[cfg.id] = cfg
-        return cfg
-
-    async def remove(self, pid):
-        return self._store.pop(pid, None) is not None
-
-    async def set_default(self, pid):
-        self._store[pid] = replace(self._store[pid], is_default=True)
-        return self._store[pid]
-
-
-class FakeAIRepo:
-    def __init__(self) -> None:
-        self.providers = InMemoryAIProviderRepo()
+        super().__init__()
         self.analysis_calls: list = []
-
-    async def list_providers(self): return await self.providers.list()
-    async def get_provider(self, provider_id: int): return await self.providers.get(provider_id)
-    async def add_provider(self, cfg: AIProviderConfig): return await self.providers.add(cfg)
-    async def update_provider(self, cfg: AIProviderConfig): return await self.providers.update(cfg)
-    async def remove_provider(self, provider_id: int): return await self.providers.remove(provider_id)
-    async def set_default(self, provider_id: int): return await self.providers.set_default(provider_id)
 
     async def analyze(self, cfg, req):
         self.analysis_calls.append((cfg, req))

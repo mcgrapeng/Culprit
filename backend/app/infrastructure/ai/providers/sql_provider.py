@@ -48,11 +48,11 @@ class SQLAIProviderRepository:
     async def update(self, cfg: AIProviderConfig) -> AIProviderConfig:
         if cfg.id is None:
             raise ValueError("update requires id")
-        if cfg.is_default:
-            await self._unset_defaults()
         row = await self._session.get(AIProviderRow, cfg.id)
         if not row:
             raise LookupError(f"ai provider {cfg.id} not found")
+        if cfg.is_default:
+            await self._unset_defaults()
         row.name = cfg.name
         row.provider = cfg.provider
         row.model = cfg.model
@@ -77,10 +77,10 @@ class SQLAIProviderRepository:
         return True
 
     async def set_default(self, provider_id: int) -> AIProviderConfig:
-        await self._unset_defaults()
         row = await self._session.get(AIProviderRow, provider_id)
         if not row:
             raise LookupError(f"ai provider {provider_id} not found")
+        await self._unset_defaults()
         row.is_default = True
         await self._session.commit()
         await self._session.refresh(row)
