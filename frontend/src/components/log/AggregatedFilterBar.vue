@@ -123,6 +123,17 @@ function clearUntil(): void {
   emit('update:until', null)
 }
 
+/**
+ * 截止时间弹层里的 `datetime-local` 会弹出浏览器原生的日期时间选择器。
+ * 原生的选择器不在页面 DOM 里：在它上面点日期 / 钟点时，DismissableLayer
+ * 仍会收到「外部 pointerdown / focusin」，于是弹层在选定之前就被关掉，
+ * 输入框（连同已选的值）一起卸载 —— 表现就是「时间选不了、确认不了」。
+ * 这里只拦掉本层的外部交互关闭；Esc、点触发器、「应用」「至今」照常能关。
+ */
+function onUntilInteractOutside(e: Event): void {
+  e.preventDefault()
+}
+
 const CHIP_ACTIVE = 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
 const CHIP_IDLE = 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
 const CHIP_BASE = 'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target'
@@ -334,7 +345,7 @@ const showUnknownChip = computed(() => {
             <span class="text-xs">{{ until ? untilLabel : t('aggregatedLogs.untilLatest') }}</span>
           </Button>
         </PopoverTrigger>
-        <PopoverContent class="w-[240px] p-2 space-y-2" align="end">
+        <PopoverContent class="w-[240px] p-2 space-y-2" align="end" @interact-outside="onUntilInteractOutside">
           <p class="text-xs text-muted-foreground">{{ t('aggregatedLogs.untilTitle') }}</p>
           <input
             v-model="untilDraft"
