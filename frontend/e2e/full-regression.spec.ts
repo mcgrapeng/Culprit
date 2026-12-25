@@ -238,10 +238,11 @@ test.describe('全量功能回归（真点击，跨页面连续走查）', () =>
     await page.goto('/favorites')
     await page.waitForTimeout(1500)
     // **按名字删自己加的那一个**，不要删列表里的第一个 —— 那个可能是别人
-    // （别的 spec）刚加的。
+    // （别的 spec）刚加的。删除不可撤销，所以第一下只开确认弹层。
     const mine = page.locator(`button[aria-label="删除 ${pod!.name}"]`).first()
     if (await mine.count() > 0) {
       await mine.click()
+      await page.getByRole('dialog').getByRole('button', { name: '删除', exact: true }).click()
       await page.waitForTimeout(1200)
       expect(
         await page.locator(`button[aria-label="删除 ${pod!.name}"]`).count(),
