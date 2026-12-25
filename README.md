@@ -13,17 +13,25 @@
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/mcgrapeng/Culprit?style=for-the-badge&labelColor=0B0E13&color=0E9FD8"></a>
 </p>
 
-<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">Chinese (Simplified)</a></p>
 
 # Culprit
 
 **A self-hosted Kubernetes console that names the culprit, and tells you why.**
 
+<p align="center">
+  <a href="https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4">
+    <img src="assets/video/culprit-demo-poster.jpg" width="100%" alt="The demo video: a pod's live log stream beside an AI answer that cites the log lines it rests on.">
+  </a>
+</p>
+
+<sub>▶ **[Watch the 78-second demo](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)** — live logs, the query language, a cited AI answer, aggregated logs, checks.</sub>
+
 `kubectl` tells you what is happening. A dashboard tells you where it is. Culprit works out which pod is at fault, says what is wrong with it, and shows the log lines behind that claim.
 
 It runs on your own machine and reads the kubeconfig `kubectl` already uses, so nothing is deployed into the cluster and there is no desktop client to install. It is read-only: no restart, no scale, no delete. There is no SaaS, no account and no telemetry.
 
-[Quick start](#quick-start) · [Screens](#screens) · [The idea](#the-idea) · [AI](#ai-end-to-end) · [Comparison](#how-it-compares) · [Security](#security) · [Deploy](DEPLOY.md) · [MCP](MCP.md) · [Contributing](CONTRIBUTING.md)
+[Install](#install) · [Quick start](#quick-start) · [Screens](#screens) · [The idea](#the-idea) · [AI](#ai-end-to-end) · [Comparison](#how-it-compares) · [Security](#security) · [Deploy](DEPLOY.md) · [MCP](MCP.md) · [Contributing](CONTRIBUTING.md)
 
 > **Log analysis sends log text to the model you configure**, and that endpoint may be a public API. The panel names the model and its endpoint before anything is sent, and the server replaces suspected credentials with `***` first. Without a model configured, Culprit is a plain read-only console.
 
@@ -33,14 +41,15 @@ It runs on your own machine and reads the kubeconfig `kubectl` already uses, so 
 
 ## News
 
+- **[Unreleased]** Log search gets a query language, pagination and a time-window cap that says when it narrowed the window; AI gets an evidence budget, pasted-snippet analysis and a trace-scoped entry in the log viewer.
+- **[Unreleased]** A login preflight that reads as a checklist and can repair what it is allowed to repair, with JumpServer greyed out until it is finished.
+- **[2026.12.21]** v3.3.2 animates the mark, moves the sign-in guide into a dialog, and guards a Unix-only import in the Teleport plugin on Windows.
+- **[2026.12.21]** v3.3.1 fixes a sign-in badge that said the wrong thing and ribbons sliced by the header.
+- **[2026.12.21]** v3.3.0 brings the glass shell, visible motion feedback, a hardened Teleport and session-scope flow, and a secret scan over the whole history in CI.
 - **[2026.12.20]** The login limiter now counts **failed** attempts instead of attempts: a normal sign-in costs nothing, one success clears the failures before it, and a refused attempt no longer pushes the lockout further out.
 - **[2026.12.20]** Signing out and signing back in no longer loses the cluster: the scope reloads, and it reloads for the person who just signed in rather than for whoever used the browser last.
-- **[2026.12.20]** A session now dies with everything it owns — its kubeconfig directory, its Kubernetes client pool entry, its cached reads. A second login revokes the first.
-- **[2026.12.18]** v3.2.8 fixes what a full click-through QA of 3.2.7 found: the command palette showed "No results found" next to real results, and six pages were missing from it.
 - **[2026.12.18]** v3.2.7 adds a read-only MCP endpoint (13 tools), a what-changed timeline, aggregated logs for a whole workload, evidence denoising and evidence pack export.
-- **[2026.12.17]** v3.2.6 masks suspected credentials before anything leaves for the model, and adds `scripts/up.sh` for one-command deployment.
 - **[2026.12.16]** v3.2.0 makes every AI answer carry its evidence, gives nodes a verdict, and ships one Docker image for the API and the frontend.
-- **[2026.12.09]** v2.4.0 introduces cited AI answers and relicenses the project from MIT to Apache-2.0.
 
 ## Install
 
@@ -85,7 +94,7 @@ cp .env.example .env      # set API_TOKEN and KUBECONFIG_HOST_PATH
 docker compose up -d
 ```
 
-`bash scripts/up.sh ~/deploy/kubeconfig` does the same in one command: it generates `API_TOKEN` if the file has none, refuses a busy port and waits until the container is healthy. [DEPLOY.md](DEPLOY.md) has the on-site steps, including the read-only ServiceAccount to create in the cluster.
+`bash scripts/up.sh ~/deploy/kubeconfig` does the same in one command: it generates `API_TOKEN` if the file has none, refuses a busy port and waits until the container is healthy. The container binds `127.0.0.1` only, mounts the kubeconfig read-only, and drops every Linux capability. [DEPLOY.md](DEPLOY.md) has the on-site steps, including the read-only ServiceAccount to create in the cluster.
 
 ## Quick start
 
@@ -134,13 +143,15 @@ docker compose up -d
 <details>
 <summary>The Chinese interface</summary>
 
+The Chinese interface is not a translation of the English one: its sidebar labels are Chinese, so they fall back to Songti SC, and the naming reads what a resource points at rather than what the API calls it.
+
 <img src="assets/screenshots/dashboard-zh-dark.jpeg" width="100%" alt="The Chinese Overview page in the dark theme: 287 pods on 3 of 3 nodes ready, 25 warning events, the pod phase distribution (258 running, 17 pending, 12 succeeded), the two pods running now, and the three pods restarting most, with 21,320, 21,320 and 21,302 restarts. The sidebar is a 52px rail that expands on hover, with the language switch at its foot.">
 
 <sub>The Chinese interface: the sidebar's labels are Chinese, so they fall back to Songti SC — and `:lang(zh) .font-menu` puts the whole column in that one face.</sub>
 
-<img src="assets/screenshots/palette-zh-dark.jpeg" width="100%" alt="The command palette open over the Chinese Overview page, listing 总览, 容器组, 节点, 服务, 工作负载, 入口与容量, 检查器, 变更时间线, 事件, 收藏夹, AI 模型 and 设置.">
+<img src="assets/screenshots/palette-zh-dark.jpeg" width="100%" alt="The command palette open over the Chinese Overview page. Every entry is one Chinese label, naming what the resource points at rather than its API name.">
 
-<sub>One list, two languages. The English column names the resources (Pods, Ingress, Changes); the Chinese column names what they point at (容器组, 入口与容量, 变更时间线).</sub>
+<sub>One list, two languages. The English column names the resources (Pods, Ingress, Changes); the Chinese column names what they point at.</sub>
 
 <img src="assets/screenshots/diagnosis-zh-dark.jpeg" width="100%" alt="The AI log analysis panel in the Chinese interface: 8 log lines on the left, and on the right an answer in three parts — root cause, evidence and suggested fix — with the three cited lines (connection refused, retry failed, giving up) carrying L3, L4 and L5 reference badges.">
 
@@ -153,15 +164,6 @@ docker compose up -d
 <img src="assets/screenshots/aggregate-logs-zh-dark.jpeg" width="100%" alt="The Chinese aggregated logs page for the webapp Deployment: 2 of 2 pods with logs, two lines on one time axis, each attributed to its pod and container.">
 
 <img src="assets/screenshots/timeline-zh-dark.jpeg" width="100%" alt="The Chinese Changes page with 3 changes: a BackOff event that happened 3 times, a rollout of webapp revision 7, and the api container of webapp-001 starting.">
-
-</details>
-
-<details>
-<summary>What changed in the sidebar</summary>
-
-<img src="assets/screenshots/sidebar-before-after.jpeg" width="100%" alt="A four-cell comparison of the sidebar before and after. The top row is English and the bottom row is Chinese; the left column is before and the right column is after. Before, the English labels are in a sans-serif face and read 'Ingress &amp; Storage' and 'What changed'; after, they are in a didone and read 'Ingress' and 'Changes'. Before, the Chinese column mixes the Latin labels 'Pod' and 'Service' among Chinese ones; after, it reads 容器组 and 服务 in one face throughout. The bottom strip of each cell shows the foot of the rail: before, there is no language switch; after, there is one, showing EN in the English row and 中 in the Chinese row.">
-
-<sub>Two changes at once. The labels lost their sans-serif face for a didone, and the language switch moved into the rail. The Chinese row is where both show: before, that column read `Pod` and `Service` in Latin among Chinese labels — two scripts, two typefaces, one list.</sub>
 
 </details>
 
@@ -189,25 +191,26 @@ The third rule is that the console is read-only. It never writes to your cluster
 |---|---|
 | Triage | An Overview that names the pods restarting most, the warning count and the phase distribution. Three table densities. |
 | Verdicts | One function decides whether a pod is broken, needs a look, or has nothing to report. Nodes, Services, workloads, Ingresses, PVCs and HPAs each get a verdict for the question they answer. |
-| Logs | A live SSE stream of every container in the pod, init containers included, with ANSI colour, folding of repeated lines, download, and a time window from 5 minutes to 24 hours or all of it. |
+| Logs | A live SSE stream of every container in the pod, init containers included, with ANSI colour, folding of repeated lines, download, and a time window from 5 minutes to 24 hours or all of it. Four streams per session; a keepalive every 15 s. |
 | Finding a line | A query language in the filter box (`level:err container:app -healthz "connection refused"`), regex and case switches, an n/N counter that walks the hits, a trace panel and a severity strip. |
+| History search | The same query language against a log backend you already run, with pagination. A window wider than 30 days is narrowed, and the response says what it narrowed from. No backend configured reads as "unavailable", never as zero rows. |
 | Checks | 38 deterministic rules over one cluster snapshot: no probes, `latest` tags, a single replica with no PDB, a selector that matches nothing, a deprecated API still served. No model is involved. |
 | What changed | Events, rollout revisions and container starts on one time axis. |
-| Aggregated logs | One workload's pods on one axis, every line attributed to its pod and container. Virtualized up to 5000 lines, `pod:`/`trace:` (shared cross-line UUID)/severity/JSON-field queries, `since` time windows, trace bars and trace list, and multi-line selection straight into AI. |
+| Aggregated logs | One workload's pods on one axis, every line attributed to its pod and container. Windowed rendering up to 5000 lines across 40 pods, `pod:`/`trace:` (shared cross-line UUID)/severity/JSON-field queries, `since` time windows, trace bars and trace list, and multi-line selection straight into AI. |
 | Evidence pack | One incident as a single HTML file that opens offline. |
-| AI | Any model through LiteLLM (including custom OpenAI-compatible gateways), for pod logs/events, aggregated or selected log fragments, nodes, and Service, Ingress, workload replica, PVC and HPA state (resource evidence assembled live on the server). Line citations, a disclosure before sending, and server-side masking and denoising. |
+| AI | Any model through LiteLLM (including custom OpenAI-compatible gateways), for pod logs/events, aggregated or selected log fragments, a pasted snippet, nodes, and Service, Ingress, workload replica, PVC and HPA state (resource evidence assembled live on the server). Line citations, a disclosure before sending, and server-side masking, denoising and budgeting. |
 | MCP | 13 read-only tools at `POST /mcp`; what you can read is decided by the cluster. |
-| Access | No permission system of its own: what you can read comes from the cluster's kubeconfig or Teleport role. Five ways to authenticate. |
+| Access | No permission system of its own: what you can read comes from the cluster's kubeconfig or Teleport role. Three sign-in methods. |
 | Languages | English and Chinese interfaces, chosen by the browser and switchable from the sidebar. 41 Kubernetes terms explained inline, in both. |
-| Accessibility | axe-core scans 7 pages in light and dark, on desktop and mobile; any `critical` or `serious` violation fails the build. |
+| Accessibility | axe-core scans 7 pages in light and dark, on desktop and mobile; any `critical` or `serious` violation fails the build. A separate spec drives a real keyboard to prove focus is never left under a sticky header. |
 
 ### Two languages, and what follows from that
 
 English and Chinese are equal here, not one a translation of the other. The
 interface follows the language you chose — **including the numbers and the
-dates**. A Chinese interface shows `12月9日` and `21,320`; an English one
-shows `December 9` and `21,320` with the separators its language uses. Neither
-follows the machine's locale settings.
+dates**. A Chinese interface renders the same date as a Chinese month and day
+and the same counts with the separators that language uses; an English one
+renders them its own way. Neither follows the machine's locale settings.
 
 Switching the language changes the words *and* the numbers and dates: the
 separator between log days, the timestamps in the log table, and every count
@@ -238,15 +241,17 @@ The panel opens from the bot button on a pod, or from a node card. A question al
 - A pod's logs: its last 100, 200 or 500 lines. You choose how much to send.
 - A pod's events: reason, message, count and time, sent as events rather than as log lines.
 - A node: its facts, namely status, why it is not ready, resource pressure, CPU and memory headroom, pod density. The backend assembles them from the same verdict the node page shows.
+- A pasted snippet, when the text belongs to no pod at all: the prompt says so, so the model does not guess which pod it came from.
 
-What is sent is the filtered view you opened the panel with. Refine the filters and the excerpt follows; select lines and it is only those lines. Leave the question empty for the default root-cause pass, or ask about a time window, one error, one trace.
+What is sent is the filtered view you opened the panel with. Refine the filters and the excerpt follows; select lines and it is only those lines. Filter to one trace and the panel offers to analyse that trace. Leave the question empty for the default root-cause pass, or ask about a time window, one error, one trace.
 
-Before the request leaves, the server does two things to the excerpt and reports both counts:
+Before the request leaves, the server does three things to the excerpt and reports the counts:
 
 1. Masking. Known credential prefixes, JWTs, a password inside a URL, `password=` / `token=` pairs and PEM blocks become `***`. The rules are narrow on purpose: a false positive turns a whole line into `***`, and the model can then say nothing about it.
 2. Denoising. Adjacent repeated lines fold into one line with a count. On a real cluster this took 518 lines to 197.
+3. Budgeting. The excerpt is trimmed from the front to fit a character budget (32,000 by default), keeping the newest lines, and the panel says how many it dropped. A single line over budget is truncated with a visible marker rather than dropped.
 
-The answer streams as it is written. Every log line the model quotes verbatim becomes a badge (`L42`) that jumps the log panel to that line. The match is exact, so a quoted line is either in the excerpt or it is not a badge. The footer names the model and how long the answer took.
+The answer streams as it is written, and the panel judges the stream by idleness rather than by total time: a long analysis that keeps writing is not a timeout. Every log line the model quotes verbatim becomes a badge (`L42`) that jumps the log panel to that line. The match is exact, so a quoted line is either in the excerpt or it is not a badge. The footer names the model, how long the answer took, and when the context was sampled.
 
 ## How it compares
 
@@ -270,11 +275,19 @@ Three sign-in methods are supported:
 |---|---|---|
 | Cluster-native credentials | `AUTH_PROVIDER=credentials` | Sign in with what the cluster itself accepts: paste a kubeconfig (certs / token / exec credential plugin / account + password), or give an API server with a bearer token, or with an account and password. Per session, never logged, never falling back to the operator's kubeconfig. |
 | Teleport | `TELEPORT_PROXY`, `TELEPORT_AUTH`, `AUTH_PROVIDER=teleport` | Each browser session runs its own `tsh login` and gets its own kubeconfig. Real per-user RBAC. |
-| JumpServer | `AUTH_PROVIDER=jumpserver` | Plugin package [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver): sign in with your JumpServer account (plus a one-time code when MFA is on), then a **connection token** takes you into that k8s asset's KoKo session. The ServiceAccount token never leaves JumpServer. Read-only: the bridge only forwards GET. |
+| JumpServer | `AUTH_PROVIDER=jumpserver` | Plugin package [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver): sign in with your JumpServer account (plus a one-time code when MFA is on), then a **connection token** takes you into that k8s asset's KoKo session. The ServiceAccount token never leaves JumpServer. Read-only: the bridge only forwards GET. **Greyed out as "coming soon" on the sign-in page while another method is available** — the plugin is in the repository and installs, but it is not finished. |
 
-Two deployment forms are not sign-in methods: **open mode** (leave `AUTH_PROVIDER` and `API_TOKEN` empty — no login, reads the server's kubeconfig) and **`API_TOKEN`** (a `Authorization: Bearer` gate for scripts; it decides who may enter, not what they may see). Open mode and the server's kubeconfig share one Kubernetes identity; for per-user RBAC use one of the three methods above.
+Two deployment forms are not sign-in methods: **open mode** (leave `AUTH_PROVIDER` and `API_TOKEN` empty — no login, reads the server's kubeconfig) and **`API_TOKEN`** (an `Authorization: Bearer` gate for scripts; it decides who may enter, not what they may see). Open mode and the server's kubeconfig share one Kubernetes identity; for per-user RBAC use one of the three methods above.
 
 To plug in your own method, write one file implementing `AuthPlugin`, or a pip package that declares a `culprit.auth` entry point: see [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py).
+
+### Preflight
+
+Before you sign in, the login page checks the method you picked and says what is missing: whether the API server is reachable, whether plain HTTP is allowed, whether the exec credential plugin a kubeconfig names is on the machine. A failing item shows the fact and the next step; passed items fold into one muted line.
+
+When the server can repair a failing item, the panel offers to do it: Teleport fills a missing proxy or `tsh` path and never overwrites a value you already set; credentials turns on the private-network and plain-HTTP switches and allowlists an exec plugin directory that already exists. Only a whitelist of keys can be written, and credentials never can.
+
+`POST /auth/preflight/prepare` is reachable before sign-in and changes server configuration, so it answers only to loopback callers or callers that are already signed in. Behind a reverse proxy it refuses with a 403 and says why.
 
 ### JumpServer plugin (`AUTH_PROVIDER=jumpserver`)
 
@@ -334,11 +347,12 @@ The limiter counts per client IP, so behind a reverse proxy set `TRUSTED_PROXY_I
 ## Security
 
 - Read-only. No code path in `backend/app` calls a mutating Kubernetes API, and a test fails the build if one appears. A second test scans the MCP tool list for write verbs. Favourites and settings are written to Culprit's own SQLite file.
-- No telemetry. Outbound traffic goes to the API servers in your kubeconfig, to the credential plugins that kubeconfig names, to the jump host in bastion mode, to the model you configure, and to a historical log backend if you set one. Culprit's own code makes no other request: fonts are self-hosted, and there is no CDN, analytics or update check.
+- No telemetry. Outbound traffic goes to the API servers in your kubeconfig, to the credential plugins that kubeconfig names, to the model you configure, and to a historical log backend if you set one. Culprit's own code makes no other request: fonts are self-hosted, and there is no CDN, analytics or update check.
 - Model endpoints. A model's base URL must be HTTPS. Plain HTTP is accepted only for a loopback address, unless the operator sets `AI_ALLOW_INSECURE_API_BASE`. Metadata and link-local addresses are refused.
+- Request bodies. Bodies are capped at the ASGI layer, before a route reads them: 256 KiB for `/api/v1/auth/*`, which is reachable before sign-in, and 128 MiB elsewhere. Request bodies are never decompressed, so there is no decompression bomb.
 - Sessions. The cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` when the request is HTTPS. Per-session credentials live in a `0700` directory, are never written to the database or the logs, and are removed on logout. Everything a session owns — that directory, its Kubernetes client pool entry, its cached reads — goes with it, whether it ends by logout, by TTL expiry (12 hours), or by being pushed out at `MAX_SESSIONS` (256).
 - Login rate limit. Ten failed attempts per five minutes per client IP — a login that succeeds costs nothing, and it clears whatever failures came before it. Behind a reverse proxy, set `TRUSTED_PROXY_IPS` to the proxy's address, or every user shares one bucket. Never `*`: any client could then forge `X-Forwarded-For`.
-- The image. It runs as a non-root user, mounts the kubeconfig read-only, keeps SQLite on a volume, declares a health check and shuts down on SIGTERM. Compose refuses to start without `API_TOKEN`.
+- The image. It runs as a non-root user with a read-only root filesystem, mounts the kubeconfig read-only, keeps SQLite on a volume, declares a health check and shuts down on SIGTERM. The only writable paths are that volume and a tmpfs `/tmp`. Compose binds `127.0.0.1`, drops every Linux capability and refuses to start without `API_TOKEN`.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -406,13 +420,13 @@ pnpm install
 pnpm test
 ```
 
-Every push and pull request runs three jobs:
+Every push and pull request runs four jobs:
 
 | Job | Command | Gate |
 |---|---|---|
 | backend tests | `pytest -q --cov=app` | Python 3.13 and 3.14 |
-| frontend unit | `pnpm exec vitest run --coverage` | coverage thresholds (68/71/57/55) |
-| frontend types | `pnpm exec vue-tsc --noEmit` | clean |
+| frontend | `pnpm exec vitest run --coverage`, then `pnpm exec vue-tsc --noEmit` | coverage thresholds (68/71/57/55), types clean |
+| secret scan | `gitleaks git` over the full history | nothing outside the frozen baseline of test fixtures |
 | e2e | `pnpm exec playwright test` | Chromium against a live backend and two fake API servers; the generated OpenAPI types must match the live spec |
 
 The screenshots in this README are generated, not taken by hand: `cd frontend && pnpm build && pnpm exec playwright test --config=playwright.shot.config.ts` captures them from the same mock data the e2e suite uses — serve the build with `pnpm preview` and point the spec at it with `SHOOT_BASE` — then `sips -Z 1440 -s format jpeg -s formatOptions 80` turns them into the JPEGs in `assets/screenshots/`. It captures both languages; `SHOT_LOCALES=en-US` narrows it to one. Run it after a change to the interface, or the README starts describing a product that no longer exists.
@@ -439,7 +453,7 @@ Culprit/
 │   │   ├── i18n/              en-US · zh-CN
 │   │   └── api/               axios endpoints + generated OpenAPI types
 │   └── e2e/                   Playwright — mocked UI specs + live-backend specs
-├── assets/                    brand SVGs (generated) · brand fonts · README screenshots
+├── assets/                    brand SVGs (generated) · brand fonts · README screenshots · demo video
 ├── scripts/                   start.sh · up.sh · gen-brand-assets.py
 ├── Dockerfile · docker-compose.yml · DEPLOY.md
 ├── DESIGN.md · PRODUCT.md     design system and product position
