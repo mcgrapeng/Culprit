@@ -37,7 +37,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import httpx
 
@@ -45,19 +45,19 @@ from app.application.ports.historical_logs import (
     HistoricalLogPort,
     HistoryBackendUnavailable,
     HistoryQuery,
+    MAX_HISTORY_LINES,
 )
 from app.domain.entities.resources import LogEntry
-
-#: 适配器自己的硬上限 —— `HistoryQuery.limit` 是**读者的请求**，这个是
-#: **我们能承受的**。两者取小。
-#:
-#: 没有它，一个 `limit=100000` 的请求会把后端的内存吃光，而它是
-#: **读**操作 —— 一个只读界面也能把别人的服务打挂。
-MAX_HISTORY_LINES = 5000
-
-#: 单次查询的时间窗上限（秒）。历史后端里存着的东西可能横跨几个月，
-#: 而「跨月检索」通常是「扫全表」—— 那不是 Culprit 该替读者做的事。
-MAX_QUERY_WINDOW_SECONDS = 30 * 24 * 3600
+from app.domain.services.log_query import (
+    LogTerm,
+    ParsedQuery,
+    TermField,
+    parse_log_query,
+)
+from app.domain.services.log_window import (
+    MAX_QUERY_WINDOW_SECONDS,  # noqa: F401 — re-exported for compatibility
+    narrow_window,
+)
 
 #: 单次 HTTP 请求的超时。
 QUERY_TIMEOUT_SECONDS = 15.0
@@ -84,6 +84,7 @@ class VictoriaLogsAdapter(HistoricalLogPort):
         namespace_field: str = DEFAULT_NAMESPACE_FIELD,
         pod_field: str = DEFAULT_POD_FIELD,
         container_field: str = DEFAULT_CONTAINER_FIELD,
+        message_field: str = "_msg",
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
@@ -94,6 +95,7 @@ class VictoriaLogsAdapter(HistoricalLogPort):
         self._namespace_field = namespace_field or DEFAULT_NAMESPACE_FIELD
         self._pod_field = pod_field or DEFAULT_POD_FIELD
         self._container_field = container_field or DEFAULT_CONTAINER_FIELD
+        self._message_field = message_field or "_msg"
 
     # ── availability ──────────────────────────────────────────────────
 
@@ -129,6 +131,8 @@ class VictoriaLogsAdapter(HistoricalLogPort):
             # 为两种来源写两套反转逻辑。
             "sort_direction": "asc",
         }
+        if query.offset > 0:
+            params["offset"] = str(query.offset)
 
         try:
             resp = await self._post("/select/logsql/query", params)
@@ -156,49 +160,11 @@ class VictoriaLogsAdapter(HistoricalLogPort):
     def _check_window(self, query: HistoryQuery) -> dict[str, str]:
         """把时间窗**收窄**到我们能承受的范围。
 
-        历史后端里存着的东西可能横跨几个月，而「跨月检索」通常是
-        「扫全表」—— 那不是 Culprit 该替读者做的事，也不是一个**只读**
-        界面该对别人的服务做的事。
-
-        所以：**读者要的时间窗太长，我们自己收窄，并说清楚**（见
-        `narrowed_from`）。这不是拒绝，是「我们按这个范围查的」。
-
-        收窄的方向：保留**最近**的那一段 —— 读者找问题通常在看最近的
-        发生过什么（昨天上午那次 OOM），而历史里最老的那部分对他没有
-        用。
-
-        起点或终点读不出来（相对形式、格式不认识）时**不收窄** —— 那是
-        「不知道」，不是「太宽」。宁可让后端自己处理一个它认识的格式。
+        收窄的逻辑在 `domain/services/log_window.py`（用例也用它报
+        `narrowed_from`），这里只负责送后端。
         """
-        start = query.since
-        end = query.until
-        start_dt = _parse_timestamp(start)
-        end_dt = _parse_timestamp(end)
-
-        if end_dt is None:
-            end_dt = datetime.now(timezone.utc)
-            end = end_dt.isoformat().replace("+00:00", "Z")
-        if start_dt is None:
-            # 起点读不出来（格式不认识）→ 原样送出去，让后端自己处理。
-            #
-            # **不能**把它变成「不限起点」—— 那是「扫全表」的意思，而那不是
-            # 一个只读界面该对别人的服务做的事。
-            return {"start": start or "", "end": end}
-
-        # 起点认得出来 → 翻成绝对时间再送出去。后端不认 `7d` 这种写法，
-        # 而读者会写。
-        start = start_dt.isoformat().replace("+00:00", "Z")
-
-        span = (end_dt - start_dt).total_seconds()
-        if span <= MAX_QUERY_WINDOW_SECONDS:
-            return {"start": start, "end": end}
-
-        # 太宽 → 保留最近的一段。
-        narrowed_start = end_dt - timedelta(seconds=MAX_QUERY_WINDOW_SECONDS)
-        return {
-            "start": narrowed_start.isoformat().replace("+00:00", "Z"),
-            "end": end,
-        }
+        win = narrow_window(query.since, query.until)
+        return {"start": win["start"], "end": win["end"]}
 
     # ── query building ────────────────────────────────────────────────
 
@@ -208,6 +174,20 @@ class VictoriaLogsAdapter(HistoricalLogPort):
         LogsQL 的字段名带点（`kubernetes.pod.name`），而查询语法里这些
         名字要**加引号**当字段名用；精确等值过滤的语法是 `field:="value"`
         （不是 `field="value"` —— 那会被解析成别的东西或语法错误）。
+
+        `query`（与前端同一门语法）里的条件逐条翻译：
+
+        - `level:err` → LogsQL 没有统一的级别字段名（摄取配置不一），所以
+          用**内容词**近似？不 —— 那会漏。改为不翻成字段条件、而是在用例层
+          按分类器**二次过滤**不够（limit 已在后端）。这里把 `level:` 翻成
+          对级别字段名的候选 OR 列表（`level` / `log.level` / `severity` /
+          `lvl`），覆盖官方 k8s 摄取约定与常见应用自定义；`unknown` 无法在
+          后端表达，留给调用方过滤。
+        - `container:` / `pod:` → 精确字段过滤（与现有 namespace 同一形状）
+        - `trace:` → 子串过滤（trace id 是 UUID，在消息里出现）
+        - `key=value` → 对字段 `key` 精确匹配
+        - `text` → 子串匹配（与 keyword 一致）
+        - `-` → `NOT (...)`
         """
         parts: list[str] = []
         if query.namespace:
@@ -220,9 +200,60 @@ class VictoriaLogsAdapter(HistoricalLogPort):
             # 关键词是**子串**匹配：LogsQL 的裸词是「整词匹配」，而读者
             # 搜的是 trace id 片段、错误码片段 —— 整词匹配会漏掉。
             parts.append(f"*{_quote(query.keyword)}*")
+        if query.query:
+            terms = self._level_terms(query.query)
+            for t in terms:
+                parts.append(t)
+        elif query.query is not None and query.query.strip() == "":
+            pass
         # 没有条件时 `*` 匹配全部 —— 但那样会把整个命名空间的历史拉回来，
         # 所以 limit 必须真的兜住（上面已经夹过）。
         return " ".join(parts) if parts else "*"
+
+    def _level_terms(self, raw_query: str) -> list[str]:
+        """把查询语法拆成若干个条件，并翻译成 LogsQL。
+
+        级别条件翻译为对常见级别字段名的 OR（`level` / `log.level` /
+        `severity` / `lvl`）+ 大小写不敏感的值，覆盖官方 k8s 摄取与常见
+        应用日志。`unknown`（未识别级别）在 LogsQL 里没有对应表达 —— 我们
+        用「所有级别字段都为空」近似，仍在用例层按分类器做最终判定。
+        """
+        parsed: ParsedQuery = parse_log_query(raw_query)
+        if parsed.legacy is not None:
+            return [f"*{_quote(parsed.legacy)}*"]
+        out: list[str] = []
+        for term in parsed.terms:
+            expr = self._term_to_logsql(term)
+            if not expr:
+                continue
+            out.append(f"NOT ({expr})" if term.exclude else expr)
+        return out
+
+    def _term_to_logsql(self, term: LogTerm) -> str:
+        if term.field is TermField.LEVEL:
+            if term.unknown_only:
+                # 没有常见级别字段、消息里也没有级别词 —— 粗略近似「未识别」。
+                return _neg_any_field(self._level_fields(), _LEVEL_WORDS_BY_RANK[1])
+            names = _level_names_for_rank(term.rank)
+            if not names:
+                return ""
+            return _any_value_field(
+                self._level_fields(), names,
+                self._message_field,  # k8s 日志的级别常只在正文里
+            )
+        if term.field is TermField.CONTAINER:
+            return _exact_filter(self._container_field, term.value)
+        if term.field is TermField.POD:
+            return _exact_filter(self._pod_field, term.value)
+        if term.field is TermField.TRACE:
+            return f"*{_quote(term.value)}*"
+        if term.field is TermField.JSON:
+            return _exact_filter(term.key, term.value)
+        return f"*{_quote(term.value)}*"
+
+    @staticmethod
+    def _level_fields() -> tuple[str, ...]:
+        return ("level", "log.level", "severity", "lvl", "loglevel")
 
     # ── response parsing ──────────────────────────────────────────────
 
@@ -308,6 +339,57 @@ def _exact_filter(field: str, value: str) -> str:
     return f"{_quote(field)}:={_quote(value)}"
 
 
+#: 档位 → 该档及以上可接受的级别词（大小写不敏感）。与前端 `SEVERITY_RANK`
+#: 的语义对齐：`level:err` 是「error 及以上」。
+_LEVEL_WORDS_BY_RANK: dict[int, tuple[str, ...]] = {
+    1: ("trace", "debug", "info", "notice", "warn", "warning", "error", "err",
+        "critical", "fatal", "panic", "alert", "emergency"),
+    2: ("warn", "warning", "error", "err", "critical", "fatal", "panic",
+        "alert", "emergency"),
+    3: ("error", "err", "critical", "fatal", "panic", "alert", "emergency"),
+    4: ("critical", "fatal", "panic", "alert", "emergency"),
+}
+
+
+def _level_names_for_rank(rank: int) -> tuple[str, ...]:
+    """`rank` 档及以上的级别名。未知档位 → 空（不生成条件）。"""
+    if rank <= 1:
+        return _LEVEL_WORDS_BY_RANK[1]
+    if rank == 2:
+        return _LEVEL_WORDS_BY_RANK[2]
+    if rank == 3:
+        return _LEVEL_WORDS_BY_RANK[3]
+    return _LEVEL_WORDS_BY_RANK[4]
+
+
+def _any_value_field(
+    fields: tuple[str, ...], names: tuple[str, ...], message_field: str = "_msg",
+) -> str:
+    """级别字段命中，或消息正文含级别词（大小写不敏感）。
+
+    `field:in("a", "b")` 是精确匹配且大小写敏感，级别词大小写混杂（`ERROR` /
+    `Error` / `error`），所以用 `~"(?i)^(a|b)$"` 正则对每个候选字段做 OR。
+    k8s 摄取常常没有级别字段（级别只在正文里），所以再 OR 一条对消息的
+    词边界正则 —— 漏掉正文里的 `ERROR` 是这一条最大的假阴性来源。
+    """
+    # names 都是固定的级别词（纯字母），不需要转义。
+    alternation = "|".join(names)
+    pattern = f"(?i)^(?:{alternation})$"
+    clauses = [f"{_quote(f)}:~{_quote(pattern)}" for f in fields]
+    msg_pattern = f"(?i)\\b(?:{alternation})\\b"
+    clauses.append(f"{_quote(message_field)}:~{_quote(msg_pattern)}")
+    return "(" + " OR ".join(clauses) + ")"
+
+
+def _neg_any_field(fields: tuple[str, ...], names: tuple[str, ...], message_field: str = "_msg") -> str:
+    """所有这些字段都没有值、消息里也没有级别词（「未识别级别」的近似）。"""
+    clauses = [f"{_quote(f)}:*" for f in fields]
+    alternation = "|".join(names)
+    msg_pattern = f"(?i)\\b(?:{alternation})\\b"
+    clauses.append(f"{_quote(message_field)}:~{_quote(msg_pattern)}")
+    return "NOT (" + " OR ".join(clauses) + ")"
+
+
 def _parse_records(text: str) -> list[dict]:
     """解析 `/select/logsql/query` 的响应。
 
@@ -353,33 +435,6 @@ def _parse_records(text: str) -> list[dict]:
             )
         records.append(record)
     return records
-
-
-def _parse_timestamp(raw: str | None) -> datetime | None:
-    """把一个时间戳翻成 `datetime` —— 认不出来就是 None。
-
-    支持两种形状：绝对时间（ISO 8601）与相对形式（`5m` / `1h` / `7d`）。
-    相对形式按**现在**算 —— 那正是读者写它时的意思（「最近一小时」）。
-    """
-    if not raw:
-        return None
-    text = raw.strip()
-    now = datetime.now(timezone.utc)
-
-    # 相对形式：`5m` / `1h` / `7d` / `30s`
-    if len(text) >= 2 and text[-1] in "smhd" and text[:-1].isdigit():
-        amount = int(text[:-1])
-        unit = text[-1]
-        seconds = {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
-        return now - timedelta(seconds=amount * seconds)
-
-    try:
-        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc)
 
 
 def _normalize_time(raw: str) -> str:

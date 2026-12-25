@@ -7,6 +7,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('@/api/endpoints', () => ({
   logsApi: { history: vi.fn() },
@@ -15,6 +16,7 @@ vi.mock('@/api/endpoints', () => ({
 import HistorySearch from '@/components/log/HistorySearch.vue'
 import { logsApi } from '@/api/endpoints'
 import { getI18n } from '@/i18n'
+import { useAiStore } from '@/stores/ai'
 
 const i18n = getI18n()
 
@@ -26,6 +28,7 @@ function mountSearch() {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   vi.clearAllMocks()
   document.body.innerHTML = ''
   i18n.global.locale.value = 'zh-CN'
@@ -37,7 +40,7 @@ describe('HistorySearch', () => {
       backend: '',
       available: false,
       unavailable_reason: '没有配置历史日志后端 —— 只能读当前实例的日志。',
-      total: 0,
+      total: 0, offset: 0, narrowed_from: '',
       items: [],
     })
     const w = mountSearch()
@@ -56,7 +59,7 @@ describe('HistorySearch', () => {
       backend: 'victorialogs',
       available: true,
       unavailable_reason: '',
-      total: 0,
+      total: 0, offset: 0, narrowed_from: '',
       items: [],
     })
     const w = mountSearch()
@@ -73,7 +76,7 @@ describe('HistorySearch', () => {
       backend: 'victorialogs',
       available: false,
       unavailable_reason: 'connection refused',
-      total: 0,
+      total: 0, offset: 0, narrowed_from: '',
       items: [],
     })
     const w = mountSearch()
@@ -97,7 +100,7 @@ describe('HistorySearch', () => {
   it('把筛选条件交给后端', async () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
-      total: 0, items: [],
+      total: 0, offset: 0, narrowed_from: '', items: [],
     })
     const w = mountSearch()
     await w.find('#history-keyword').setValue('OOMKilled')
@@ -115,7 +118,7 @@ describe('HistorySearch', () => {
   it('命名空间是锁死的 —— 一次检索扫的是一个命名空间', async () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
-      total: 0, items: [],
+      total: 0, offset: 0, narrowed_from: '', items: [],
     })
     const w = mountSearch()
     const ns = w.find('#history-ns')
@@ -125,7 +128,7 @@ describe('HistorySearch', () => {
   it('有结果时把行显示出来', async () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
-      total: 2,
+      total: 2, offset: 0, narrowed_from: '',
       items: [
         { timestamp: '2026-12-12T10:00:00.000Z', content: 'first line', container: 'app', severity: 'info' },
         { timestamp: '2026-12-12T10:00:01.000Z', content: 'second line', container: 'app', severity: 'error' },
@@ -138,5 +141,76 @@ describe('HistorySearch', () => {
     expect(w.text()).toContain('first line')
     expect(w.text()).toContain('second line')
     expect(w.text()).toContain('victorialogs')
+  })
+})
+
+describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
+  it('把查询语法与分页偏移交给后端', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 0, offset: 0, narrowed_from: '', items: [],
+    })
+    const w = mountSearch()
+    await w.find('#history-query').setValue('level:err -healthz')
+    await w.find('#history-until').setValue('2026-12-12T11:00:00Z')
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
+      query: 'level:err -healthz',
+      until: '2026-12-12T11:00:00Z',
+      offset: 0,
+    }))
+  })
+
+  it('时间窗被收窄时把原始起点说出来，不静默', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 1, offset: 0, narrowed_from: '2026-09-01T00:00:00Z',
+      items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'boom', container: 'app', severity: 'error' }],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('2026-09-01T00:00:00Z')
+    expect(w.text()).toContain('已收窄')
+  })
+
+  it('下一页用 offset=500 去拿，上一页回到 0', async () => {
+    const page = {
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 500, offset: 0, narrowed_from: '',
+      items: Array.from({ length: 500 }, (_, i) => ({
+        timestamp: '2026-12-12T10:00:00.000Z', content: `line-${i}`, container: 'app', severity: 'info',
+      })),
+    }
+    vi.mocked(logsApi.history).mockResolvedValue(page)
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    const next = w.findAll('button').find((b) => b.text().includes('下一页'))
+    expect(next, 'a full page should offer next').toBeTruthy()
+    await next!.trigger('click')
+    await flushPromises()
+    expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({ offset: 500 }))
+  })
+
+  it('「交给 AI 分析」把这一页结果开成粘贴片段目标', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 1, offset: 0, narrowed_from: '',
+      items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'boom', container: 'app', severity: 'error' }],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    const btn = w.findAll('button').find((b) => b.text().includes('交给 AI 分析'))
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    const ai = useAiStore()
+    expect(ai.pod?.kind).toBe('snippet')
+    expect(ai.pod?.logContent).toContain('boom')
   })
 })

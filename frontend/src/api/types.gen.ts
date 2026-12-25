@@ -513,6 +513,9 @@ export interface paths {
          *     `--previous` 的上一轮），而历史后端知道整个命名空间里所有 Pod 留下
          *     的所有行 —— 包括早就不在容器里的那些。
          *
+         *     `query` 与实时日志面板同一门查询语法；`offset` 用于分页；读者要的
+         *     时间窗比上限宽时 `narrowed_from` 会带上原始起点，不静默收窄。
+         *
          *     权限不变（`pods.logs`）：历史日志同样是日志。
          */
         get: operations["search_history_api_v1_logs_history_get"];
@@ -1788,6 +1791,16 @@ export interface components {
              * @default 0
              */
             total: number;
+            /**
+             * Offset
+             * @default 0
+             */
+            offset: number;
+            /**
+             * Narrowed From
+             * @default
+             */
+            narrowed_from: string;
             /**
              * Items
              * @default []
@@ -3275,7 +3288,10 @@ export interface operations {
                 /** @description ISO timestamp */
                 until?: string | null;
                 keyword?: string | null;
+                /** @description log query syntax: level:err container:app -healthz "phrase" */
+                query?: string | null;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;

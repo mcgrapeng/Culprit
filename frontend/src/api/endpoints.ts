@@ -198,7 +198,9 @@ export const logsApi = {
       since?: string | null
       until?: string | null
       keyword?: string | null
+      query?: string | null
       limit?: number
+      offset?: number
     },
   ) =>
     http.get<HistorySearchOut>('/logs/history', {
@@ -209,7 +211,9 @@ export const logsApi = {
         since: params?.since || undefined,
         until: params?.until || undefined,
         keyword: params?.keyword || undefined,
-        limit: params?.limit || 500,
+        query: params?.query || undefined,
+        limit: params?.limit ?? 500,
+        offset: params?.offset ? params.offset : undefined,
       },
     }).then((r) => r.data),
 

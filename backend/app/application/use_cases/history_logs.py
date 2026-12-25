@@ -29,6 +29,7 @@ from app.application.ports.historical_logs import (
 )
 from app.domain.services.log_classifier import get_classifier
 from app.domain.services.log_parser import strip_app_prefix
+from app.domain.services.log_window import narrow_window
 
 
 class HistoryUseCases:
@@ -50,7 +51,9 @@ class HistoryUseCases:
         since: str | None = None,
         until: str | None = None,
         keyword: str | None = None,
+        query: str | None = None,
         limit: int = 500,
+        offset: int = 0,
     ) -> HistorySearchOut:
         """检索历史日志。
 
@@ -70,17 +73,22 @@ class HistoryUseCases:
                 items=[],
             )
 
-        query = HistoryQuery(
+        query_obj = HistoryQuery(
             namespace=namespace,
             pod=pod or None,
             container=container or None,
             since=since or None,
             until=until or None,
             keyword=keyword or None,
+            query=query or None,
             limit=limit,
+            offset=max(0, offset),
         )
+        narrowed_from = narrow_window(
+            query_obj.since, query_obj.until,
+        )["narrowed_from"]
         try:
-            entries = await self._backend.search(query)
+            entries = await self._backend.search(query_obj)
         except HistoryBackendUnavailable as exc:
             # 读不到就说读不到。**不是**零条。
             return HistorySearchOut(
@@ -88,6 +96,7 @@ class HistoryUseCases:
                 available=False,
                 unavailable_reason=str(exc),
                 total=0,
+                offset=query_obj.offset,
                 items=[],
             )
 
@@ -107,5 +116,7 @@ class HistoryUseCases:
             available=True,
             unavailable_reason="",
             total=len(items),
+            offset=query_obj.offset,
+            narrowed_from=narrowed_from,
             items=items,
         )

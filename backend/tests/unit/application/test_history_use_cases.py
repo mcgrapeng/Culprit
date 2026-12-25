@@ -231,3 +231,50 @@ async def test_the_previous_flag_still_reaches_the_apiserver_path():
     )
     assert repo.previous_flags == [True]
 
+
+
+# ── query 语法 / 分页 / 收窄声明 ────────────────────────────────────────
+
+
+async def test_query_syntax_reaches_the_backend_and_blank_becomes_none():
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    await uc.search(namespace="prod", query="level:err -healthz", limit=10, offset=20)
+    q = backend.queries[0]
+    assert q.query == "level:err -healthz"
+    assert q.offset == 20
+
+    await uc.search(namespace="prod", query="")
+    assert backend.queries[1].query is None
+
+
+async def test_a_wide_window_is_reported_as_narrowed_not_silently():
+    """读者要 90 天、上限 30 天：报 `narrowed_from`，不静默。"""
+    from datetime import datetime, timedelta, timezone
+
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    start = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat().replace("+00:00", "Z")
+    out = await uc.search(namespace="prod", since=start)
+    assert out.narrowed_from == start
+
+
+async def test_a_wide_window_reaches_the_backend_as_the_same_query_object():
+    """用例报的收窄与适配器实际查的窗口是同一份逻辑。"""
+    from datetime import datetime, timedelta, timezone
+
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    start = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat().replace("+00:00", "Z")
+    await uc.search(namespace="prod", since=start)
+    assert backend.queries[0].since == start
+
+
+async def test_a_narrow_window_is_not_reported_as_narrowed():
+    from datetime import datetime, timedelta, timezone
+
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    start = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat().replace("+00:00", "Z")
+    out = await uc.search(namespace="prod", since=start)
+    assert out.narrowed_from == ""

@@ -1293,8 +1293,17 @@ export default {
     keywordPlaceholder: 'full-text match',
     since: 'Since',
     sincePlaceholder: 'e.g. 24h or 7d',
+    until: 'Until',
+    untilPlaceholder: 'e.g. 3h or ISO time',
+    query: 'Query syntax',
+    queryPlaceholder: 'level:err container:app -healthz "connection refused"',
     search: 'Search',
     searchFailed: 'The history search failed',
+    narrowed: 'The window exceeds the 30-day cap and was narrowed to the most recent part; original start: {from}',
+    pageOffset: 'skipped {offset} rows',
+    prevPage: 'Previous',
+    nextPage: 'Next',
+    analyzeWithAi: 'Analyze with AI',
     // **"Unavailable" and "zero rows" are different things.**
     //
     // "Unavailable" is about the link between us and the backend; "zero
