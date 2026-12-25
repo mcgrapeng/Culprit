@@ -276,7 +276,25 @@ let answerAbort: AbortController | null = null
  * 不该出「重试」）。写它的只有四处，全在本文件里。
  */
 const userStopped = ref(false)
+
+/**
+ * 总时长上限 —— 只管「一个字节都还没来」的阶段。
+ *
+ * 非流式那两条（节点 / 资源）整包拿回，没有字节可数，所以全程都按它掐。
+ *
+ * 流式那两条只掐**首帧之前**：后端在发第一帧前要遮蔽、降噪、裁预算、读
+ * provider，这些本地活儿不该让读者无限等下去。首帧一到就撤掉它，之后交给
+ * `readSSE` 的空闲看门狗 —— 几百行的分析跑过 90s 是常态，而那时答案正在
+ * 一个字一个字地写出来，按总时长掐它，屏幕上就是「答案完整 + 底下挂着超时
+ * 与重试」，而那句「模型没有在时限内返回」是关于这次请求的一句假话。
+ */
 const ASK_TIMEOUT_MS = 90_000
+
+/** 到点就 abort；返回撤销它的函数。 */
+function armDeadline(abort: () => void): () => void {
+  const id = setTimeout(abort, ASK_TIMEOUT_MS)
+  return () => clearTimeout(id)
+}
 
 /**
  * 发出去的日志片段有多大 —— 读者自己选。
@@ -662,7 +680,9 @@ async function runRequest(): Promise<void> {
   collapsed.value = []
   denoisedCount.value = 0
   budgetDropped.value = 0
-  const timer = setTimeout(() => controller.abort(), ASK_TIMEOUT_MS)
+  // 只有非流式那两条会 arm（见 ASK_TIMEOUT_MS）；流式的超时是空闲看门狗，
+  // 在 `readSSE` 里。
+  let disarmDeadline: (() => void) | null = null
   loading.value = true
   error.value = ''
   errorPermission.value = null
@@ -694,6 +714,7 @@ async function runRequest(): Promise<void> {
     // 前端拼的那份会与节点页看到的判定对不上 —— 而节点级提问的全部意义
     // 就是「模型看到的与读者看到的是同一件事」。
     if (isNodeTarget.value) {
+      disarmDeadline = armDeadline(() => controller.abort())
       const res = await submitNode({
         cluster: cluster.activeCluster,
         name: podReq.name,
@@ -716,6 +737,7 @@ async function runRequest(): Promise<void> {
         error.value = t('ai.analyzeFailed')
         return
       }
+      disarmDeadline = armDeadline(() => controller.abort())
       const res = await submitResource({
         cluster: cluster.activeCluster,
         namespace: podReq.namespace,
@@ -743,6 +765,8 @@ async function runRequest(): Promise<void> {
       budgetDropped: number
     }) => {
       if (mine !== answerSeq) return
+      // 首帧到了：流已经活着，总时长上限让位给空闲看门狗。
+      disarmDeadline?.()
       maskedLines.value = info.maskedLines
       redactedCount.value = info.redactedCount
       collapsed.value = info.collapsed ?? []
@@ -752,13 +776,16 @@ async function runRequest(): Promise<void> {
     const excerptLines = logExcerpt.value.text
       ? logExcerpt.value.text.split('\n')
       : []
+    // 首帧之前按总时长掐（后端一个字节都没发出来 = 它卡在组装证据或读
+    // provider 上），首帧一到就撤（见 evidenceCb / onDelta）。
+    disarmDeadline = armDeadline(() => controller.abort())
     if (isSnippetTarget.value) {
       await aiApi.analyzeSnippetStream(
         p.id,
         excerptLines,
         asked,
         effectiveScope.value,
-        (text) => onDelta(text, mine),
+        (text) => { disarmDeadline?.(); onDelta(text, mine) },
         controller.signal,
         podReq.context,
         podReq.contextIsUserSupplied ?? true,
@@ -776,7 +803,7 @@ async function runRequest(): Promise<void> {
         excerptLines,
         asked,
         effectiveScope.value,
-        (text) => onDelta(text, mine),
+        (text) => { disarmDeadline?.(); onDelta(text, mine) },
         controller.signal,
         podReq.context,
         podReq.contextIsUserSupplied ?? true,
@@ -813,6 +840,11 @@ async function runRequest(): Promise<void> {
         // （"Failed to fetch"）—— 中文界面不亮它，说「连不上后端」
         // （08-P2-2）。
         error.value = t('state.networkError')
+      } else if ((e as Error)?.name === 'StalledStreamError') {
+        // 连接还开着，但一个字节都不来了（空闲看门狗掐的）。答案同样可能只
+        // 写了一半 —— 与截断是同一种边界声明。
+        truncated.value = true
+        error.value = t('ai.streamStalled')
       } else if ((e as Error)?.name === 'TruncatedStreamError') {
         // 流被代理干净地掐断：答案可能只写了一半，而屏幕上看起来像完整的
         // —— 必须说出来（08-P2-1）。用 status 不用 alert：答案还在，这是
@@ -824,7 +856,7 @@ async function runRequest(): Promise<void> {
       }
     }
   } finally {
-    clearTimeout(timer)
+    disarmDeadline?.()
     if (mine === answerSeq) {
       loading.value = false
       answerAbort = null

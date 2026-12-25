@@ -1,5 +1,38 @@
-import { describe, expect, it } from 'vitest'
-import { readSSE } from '../sse'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readSSE, StalledStreamError } from '../sse'
+
+/**
+ * 一次读都**不**返回的 body：模拟「连接还开着，但一个字节都不来了」。
+ *
+ * `readSSE` 提前退出时 `finally` 里会 `cancel()`，所以 `cancel` 必须存在 ——
+ * 与真实的 fetch body 一致（否则它不是一条合法的流）。
+ */
+function silentResponse(): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start() { /* 一帧都不发，也不 close */ },
+  })
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+}
+
+/** 一条健康的长流：每 `gapMs` 发一帧，发完 close。 */
+function pacedResponse(frames: string[], gapMs: number): Response {
+  const encoder = new TextEncoder()
+  let i = 0
+  let stop = () => {}
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const timer = setInterval(() => {
+        if (i < frames.length) controller.enqueue(encoder.encode(frames[i++]))
+        else { clearInterval(timer); controller.close() }
+      }, gapMs)
+      stop = () => clearInterval(timer)
+    },
+    cancel() { stop() },
+  })
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+}
+
+afterEach(() => { vi.useRealTimers() })
 
 function sseResponse(chunks: string[]): Response {
   const encoder = new TextEncoder()
@@ -57,5 +90,82 @@ describe('readSSE', () => {
     for await (const f of readSSE(resp)) frames.push(f)
     expect(frames).toHaveLength(1)
     expect(frames[0]!.event).toBe('done')
+  })
+})
+
+/**
+ * 空闲看门狗（`idleMs`）。
+ *
+ * 一次几百行的分析跑几分钟是常态，而答案一直在往外写 —— 按总时长掐它，读
+ * 者看到的是「答案完整 + 底下挂着超时」。看门狗只在**一个字节都不来**时响，
+ * 所以一条健康的长流不管跑多久都不该被它掐掉。
+ */
+/** 把一条流跑到结束：每 `stepMs` 推进一次假时钟，直到它收场。 */
+async function drive(
+  run: Promise<void>, stepMs: number, maxMs = 500,
+): Promise<void> {
+  let settled = false
+  void run.then(() => { settled = true }, () => { settled = true })
+  for (let t = 0; t < maxMs && !settled; t += stepMs) {
+    await vi.advanceTimersByTimeAsync(stepMs)
+  }
+  await run
+}
+
+describe('readSSE 空闲看门狗', () => {
+  it('一个字节都不来时抛 StalledStreamError，而不是永远等下去', async () => {
+    vi.useFakeTimers()
+    const next = readSSE(silentResponse(), { idleMs: 25 }).next()
+    // 断言先挂上再推进时钟：反之 reject 发生的那一刻没人接，会被当成
+    // unhandled rejection（测试照样绿，但噪声会盖住真的问题）。
+    const assertion = expect(next).rejects.toBeInstanceOf(StalledStreamError)
+    await vi.advanceTimersByTimeAsync(30)
+    await assertion
+  })
+
+  it('健康的长流不被掐：每帧都在重置计时', async () => {
+    vi.useFakeTimers()
+    // 每 10ms 一帧、idle 上限 25ms：单次间隔远小于上限，而整条流（50ms）
+    // 远超它 —— 按总时长掐的话这里必然被掐。
+    const resp = pacedResponse(
+      [
+        'event: delta\ndata: {"text":"a"}\n\n',
+        ': ping - keepalive\n\n',
+        'event: delta\ndata: {"text":"b"}\n\n',
+        'event: done\ndata: [DONE]\n\n',
+      ],
+      10,
+    )
+    const events: string[] = []
+    await drive(
+      (async () => {
+        for await (const f of readSSE(resp, { idleMs: 25 })) events.push(f.event)
+      })(),
+      10,
+    )
+    expect(events).toEqual(['delta', 'delta', 'done'])
+  })
+
+  it('只带注释的 keepalive 帧也算「有字节」', async () => {
+    vi.useFakeTimers()
+    // sse-starlette 每 15s 发一帧 `: ping - …`：模型在思考时它就是唯一的字节。
+    // 它要是不能重置计时，一条慢但健康的流会被当成停住。
+    const resp = pacedResponse(
+      [': ping - keepalive\n\n', 'event: delta\ndata: {"text":"a"}\n\n', 'event: done\ndata: [DONE]\n\n'],
+      10,
+    )
+    const events: string[] = []
+    await drive(
+      (async () => {
+        for await (const f of readSSE(resp, { idleMs: 25 })) events.push(f.event)
+      })(),
+      10,
+    )
+    expect(events).toEqual(['delta', 'done'])
+  })
+
+  it('不给 idleMs 就是不设防（老行为不变）', async () => {
+    const frames = readSSE(sseResponse(['event: done\ndata: [DONE]\n\n']))
+    await expect(frames.next()).resolves.toMatchObject({ value: { event: 'done' } })
   })
 })
