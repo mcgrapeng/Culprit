@@ -25,7 +25,7 @@
   </a>
 </p>
 
-<sub>▶ **[Watch the 78-second demo](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)** — live logs, the query language, a cited AI answer, aggregated logs, checks.</sub>
+<sub>▶ **[Watch the 60-second demo](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)** — live logs, the query language, a cited AI answer, aggregated logs, checks.</sub>
 
 `kubectl` tells you what is happening. A dashboard tells you where it is. Culprit works out which pod is at fault, says what is wrong with it, and shows the log lines behind that claim.
 

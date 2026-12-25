@@ -25,7 +25,7 @@
   </a>
 </p>
 
-<sub>▶ **[看 78 秒演示视频](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)** —— 实时日志、查询语法、带引用的 AI 答案、聚合日志、检查器。</sub>
+<sub>▶ **[看 60 秒演示视频](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)** —— 实时日志、查询语法、带引用的 AI 答案、聚合日志、检查器。</sub>
 
 `kubectl` 告诉你正在发生什么，仪表盘告诉你它在哪里。Culprit 负责找出是哪个 Pod 出的问题、它坏在哪里，并把支撑这个结论的日志行摆出来。
 
