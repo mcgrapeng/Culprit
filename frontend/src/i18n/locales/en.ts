@@ -846,6 +846,11 @@ export default {
     // Carries the target — N buttons all reading 'Delete' are indistinguishable.
     delete: 'Delete {name}',
     deleteFailed: 'Could not delete it — the favorite is still there',
+    deleteTitle: 'Delete favorite?',
+    deleteDescription: "{name} will be deleted. Re-adding it means starring it again on the Pod's detail page. This cannot be undone.",
+    confirmDelete: 'Delete',
+    cancel: 'Cancel',
+    deleting: 'Deleting…',
   },
   // "Not allowed to read" is its own state, not "failed to load" and not
   // "this is empty". Three surfaces share this wording (pods / events / nodes).
