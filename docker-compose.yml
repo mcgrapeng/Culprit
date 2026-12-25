@@ -32,6 +32,12 @@ services:
     # 现场常把它 pin 到某个版本 —— 改 tag 就能回滚到上一个镜像。
     container_name: culprit
     restart: unless-stopped
+    # 根文件系统只读：唯一可写的是 data 卷（下面那个）与 /tmp（tmpfs）。
+    # 镜像里没有任何运行期需要改的东西 —— 代码、前端产物都在构建期定死。
+    # 写 `.env` 的前置准备也落到 data 卷（CULPRIT_ENV_FILE 指过去）。
+    read_only: true
+    tmpfs:
+      - /tmp
     ports:
       # 只绑本机。现场默认不对外暴露：客户集群的地址与拓扑不该
       # 直接可达公网。要对外走反向代理（见 DEPLOY.md）。
@@ -81,6 +87,9 @@ services:
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
       # ── 其它 ────────────────────────────────────────────────────
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # 登录页「一键前置准备」会把补的缺写进 `.env`。根文件系统只读，
+      # 所以那份 `.env` 落在 data 卷上（默认 cwd 下的 `.env` 写不了）。
+      CULPRIT_ENV_FILE: /app/backend/app/data/.env
       # 历史日志后端（可选）。默认关 —— 不配就是「只有当前实例日志」，
       # 与没装可选依赖的本地开发完全一致。
       HISTORY_LOG_BACKEND: ${HISTORY_LOG_BACKEND:-}

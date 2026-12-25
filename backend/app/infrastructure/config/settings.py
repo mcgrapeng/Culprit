@@ -1,10 +1,11 @@
 """Application settings (pydantic-settings)."""
+import os
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.infrastructure.config.env import sanitize_host_identity
+from app.infrastructure.config.env import ENV_FILE_ENV_VAR, sanitize_host_identity
 
 # BEFORE any Settings can exist: pydantic-settings reads the process
 # environment when a Settings is constructed, and get_settings() is
@@ -16,7 +17,9 @@ REMOVED_HOST_IDENTITY: list[str] = sanitize_host_identity()
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # Same source as env_file.py: the container points this at the data
+        # volume so preflight settings survive a read-only root filesystem.
+        env_file=os.environ.get(ENV_FILE_ENV_VAR) or ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",

@@ -73,6 +73,9 @@ def _isolate_env(monkeypatch, tmp_path):
     from app.infrastructure.config import env_file
 
     monkeypatch.setattr(env_file, "env_file_path", lambda: tmp_path / ".env")
+    # 容器里这个变量把 `.env` 指到数据卷；宿主 shell 里若残留它，测试会读/写
+    # 到别的文件而不是上面的 tmp_path。
+    monkeypatch.delenv("CULPRIT_ENV_FILE", raising=False)
     # 不让 `Settings` 读开发机的 backend/.env（见模块 docstring）：只清名单里的
     # 键不够，名单外的键（`AUTH_PROVIDERS` 就是这么漏的）会带着真值进测试。
     # 指向一个不存在的路径 = 「没配置」，而测试自己 setenv 的值照旧生效。
