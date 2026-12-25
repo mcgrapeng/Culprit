@@ -514,3 +514,53 @@ async def test_replay_of_real_ndjson_parses_filters_time_limit_and_levels():
     ]
     assert [i.severity for i in out.items] == ["info", "warn", "error"]
     assert [i.container for i in out.items] == ["app", "worker", "app"]
+
+
+# ── 查询语法（与前端同一门语言）与分页 ────────────────────────────────
+
+
+async def test_query_syntax_translates_level_and_negation_to_logsql():
+    """`level:err -healthz` 与实时面板同义：级别下限 + 排除项。"""
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(HistoryQuery(namespace="prod", query="level:err -healthz"))
+    logsql = _form(transport.requests[0])["query"]
+    assert '"kubernetes.namespace":="prod"' in logsql
+    # 级别下限翻成对常见级别字段/消息的 OR，且大小写不敏感。
+    assert '(?i)^(?:error|err' in logsql
+    assert '"_msg":~' in logsql
+    # 排除项包成 NOT (...)。
+    assert 'NOT (*"healthz"*)' in logsql
+
+
+async def test_query_syntax_translates_container_pod_trace_and_json_fields():
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(HistoryQuery(
+        namespace="prod",
+        query='container:app pod:"web-1" trace:9f2c11ab status=500 "connection refused"',
+    ))
+    logsql = _form(transport.requests[0])["query"]
+    assert '"kubernetes.container.name":="app"' in logsql
+    assert '"kubernetes.pod.name":="web-1"' in logsql
+    assert '*"9f2c11ab"*' in logsql
+    assert '"status":="500"' in logsql
+    assert '*"connection refused"*' in logsql
+
+
+async def test_unparseable_query_falls_back_to_substring_like_the_ui():
+    """悬空引号：整串按子串匹配 —— 与前端 legacy 语义一致。"""
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(HistoryQuery(namespace="prod", query='error "unterminated'))
+    logsql = _form(transport.requests[0])["query"]
+    assert '*"error \\"unterminated"*' in logsql
+
+
+async def test_offset_is_forwarded_only_when_non_zero():
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(HistoryQuery(namespace="prod", limit=50, offset=100))
+    form = _form(transport.requests[0])
+    assert form["offset"] == "100"
+    assert form["limit"] == "50"
+
+    adapter2, transport2 = _adapter(_ndjson())
+    await adapter2.search(HistoryQuery(namespace="prod", limit=50))
+    assert "offset" not in _form(transport2.requests[0])

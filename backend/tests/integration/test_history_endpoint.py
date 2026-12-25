@@ -143,3 +143,19 @@ def test_the_limit_is_bounded(client, backend):
     """上限在端点上也拦一道 —— 适配器自己还会再收一刀。"""
     r = client.get("/api/v1/logs/history?namespace=prod&limit=99999")
     assert r.status_code == 422
+
+
+def test_query_syntax_and_offset_reach_the_backend(client, backend):
+    r = client.get(
+        "/api/v1/logs/history",
+        params={"namespace": "prod", "query": "level:err -healthz", "offset": 100},
+    )
+    assert r.status_code == 200
+    q = backend.queries[0]
+    assert q.query == "level:err -healthz"
+    assert q.offset == 100
+
+
+def test_an_offset_beyond_the_bound_is_rejected(client):
+    r = client.get("/api/v1/logs/history?namespace=prod&offset=-1")
+    assert r.status_code == 422

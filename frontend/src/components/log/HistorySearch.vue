@@ -17,13 +17,14 @@
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Search, Loader2, History, AlertTriangle } from '@lucide/vue'
+import { Search, Loader2, History, AlertTriangle, Bot, ChevronLeft, ChevronRight } from '@lucide/vue'
 
 import { logsApi } from '@/api/endpoints'
 import type { HistorySearchOut, LogLineOut } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { isFetchNetworkError, readApiError } from '@/lib/apiError'
+import { useAiStore } from '@/stores/ai'
 
 const props = withDefaults(defineProps<{
   namespace: string
@@ -37,11 +38,17 @@ const props = withDefaults(defineProps<{
 })
 
 const { t } = useI18n()
+const ai = useAiStore()
 
 const podInput = ref(props.pod ?? '')
 const containerInput = ref(props.container ?? '')
 const keywordInput = ref('')
+const queryInput = ref('')
 const sinceInput = ref('')
+const untilInput = ref('')
+
+const PAGE_SIZE = 500
+const offset = ref(0)
 
 const loading = ref(false)
 const error = ref('')
@@ -52,18 +59,29 @@ const rows = computed<LogLineOut[]>(() => result.value?.items ?? [])
 /** 后端此刻通不通。null = 还没查过。 */
 const available = computed<boolean | null>(() => result.value?.available ?? null)
 
-async function search(): Promise<void> {
+/** 这一页是不是还有下一页（满页 = 可能还有）。 */
+const hasMore = computed(() => rows.value.length >= PAGE_SIZE)
+
+async function fetchPage(nextOffset: number): Promise<void> {
+  const mine = ++searchSeq
   loading.value = true
   error.value = ''
   try {
-    result.value = await logsApi.history(props.namespace, {
+    const out = await logsApi.history(props.namespace, {
       pod: podInput.value.trim() || null,
       container: containerInput.value.trim() || null,
       keyword: keywordInput.value.trim() || null,
+      query: queryInput.value.trim() || null,
       since: sinceInput.value.trim() || null,
-      limit: 500,
+      until: untilInput.value.trim() || null,
+      limit: PAGE_SIZE,
+      offset: nextOffset,
     })
+    if (mine !== searchSeq) return
+    result.value = out
+    offset.value = nextOffset
   } catch (e) {
+    if (mine !== searchSeq) return
     // 网络层失败给一句人话 —— 「Failed to fetch」在中文界面里既不像
     // 错误也不告诉读者查哪一层。
     const { message, status, network } = readApiError(e)
@@ -73,8 +91,37 @@ async function search(): Promise<void> {
         : t('history.searchFailed'))
     result.value = null
   } finally {
-    loading.value = false
+    if (mine === searchSeq) loading.value = false
   }
+}
+
+let searchSeq = 0
+
+async function search(): Promise<void> {
+  await fetchPage(0)
+}
+
+async function nextPage(): Promise<void> {
+  await fetchPage(offset.value + PAGE_SIZE)
+}
+
+async function prevPage(): Promise<void> {
+  await fetchPage(Math.max(0, offset.value - PAGE_SIZE))
+}
+
+/** 把这一页结果交给 AI 分析 —— 「分析任意日志片段」的其中一种来源。 */
+function analyzeWithAi(): void {
+  if (!rows.value.length) return
+  const lines = rows.value.map((r) => `${r.timestamp} [${(r.severity || '').toUpperCase()}] ${r.container ? `[${r.container}] ` : ''}${r.content}`)
+  ai.openSnippet({
+    logContent: lines.join('\n'),
+    scope: [
+      `source=history namespace=${props.namespace}`,
+      podInput.value.trim() ? `pod=${podInput.value.trim()}` : '',
+      queryInput.value.trim() ? `search=${queryInput.value.trim()}` : '',
+      `page=${rows.value.length}`,
+    ].filter(Boolean).join(' '),
+  })
 }
 </script>
 
@@ -142,11 +189,36 @@ async function search(): Promise<void> {
           class="w-28 font-mono"
         />
       </div>
+      <div class="flex flex-col gap-1">
+        <label for="history-until" class="text-xs text-muted-foreground">
+          {{ t('history.until') }}
+        </label>
+        <Input
+          id="history-until"
+          v-model="untilInput"
+          :placeholder="t('history.untilPlaceholder')"
+          class="w-28 font-mono"
+        />
+      </div>
       <Button :disabled="loading" @click="search">
         <Loader2 v-if="loading" :size="14" class="animate-spin" aria-hidden="true" />
         <Search v-else :size="14" aria-hidden="true" />
         {{ t('history.search') }}
       </Button>
+    </div>
+
+    <!-- 查询语法：与实时日志面板同一门语言 -->
+    <div class="flex flex-col gap-1">
+      <label for="history-query" class="text-xs text-muted-foreground">
+        {{ t('history.query') }}
+      </label>
+      <Input
+        id="history-query"
+        v-model="queryInput"
+        :placeholder="t('history.queryPlaceholder')"
+        class="font-mono"
+        @keydown.enter="search"
+      />
     </div>
 
     <!-- 失败：说清楚是「没查成」，不是「没有」。 -->
@@ -177,9 +249,19 @@ async function search(): Promise<void> {
       </span>
     </div>
 
+    <!-- 时间窗被收窄：不播报，读者会以为「这个范围里没有」。 -->
+    <p
+      v-if="available === true && result?.narrowed_from"
+      class="flex items-start gap-2 rounded-md border border-warning-border bg-warning-bg px-3 py-2 text-xs text-warning"
+      role="status"
+    >
+      <AlertTriangle :size="14" :stroke-width="1.75" class="mt-px shrink-0" aria-hidden="true" />
+      <span>{{ t('history.narrowed', { from: result.narrowed_from }) }}</span>
+    </p>
+
     <!-- 查过了，确实没有。 -->
     <div
-      v-else-if="available === true && rows.length === 0"
+      v-if="available === true && rows.length === 0"
       class="flex items-start gap-2 px-1 py-6 text-sm text-muted-foreground"
       role="status"
     >
@@ -189,9 +271,36 @@ async function search(): Promise<void> {
 
     <!-- 结果。 -->
     <div v-else-if="rows.length" class="min-h-0 overflow-auto">
-      <p class="mb-2 text-xs text-muted-foreground">
-        {{ t('history.resultCount', { count: rows.length, backend: result?.backend }) }}
-      </p>
+      <div class="mb-2 flex flex-wrap items-center gap-2">
+        <p class="text-xs text-muted-foreground">
+          {{ t('history.resultCount', { count: rows.length, backend: result?.backend }) }}
+          <span v-if="offset > 0"> · {{ t('history.pageOffset', { offset }) }}</span>
+        </p>
+        <div class="ml-auto flex items-center gap-1">
+          <Button
+            variant="outline"
+            size="xs"
+            :disabled="loading || offset === 0"
+            @click="prevPage"
+          >
+            <template #icon><ChevronLeft :size="13" :stroke-width="1.75" /></template>
+            {{ t('history.prevPage') }}
+          </Button>
+          <Button
+            variant="outline"
+            size="xs"
+            :disabled="loading || !hasMore"
+            @click="nextPage"
+          >
+            {{ t('history.nextPage') }}
+            <template #icon><ChevronRight :size="13" :stroke-width="1.75" /></template>
+          </Button>
+          <Button variant="outline" size="xs" @click="analyzeWithAi">
+            <template #icon><Bot :size="13" :stroke-width="1.75" /></template>
+            {{ t('history.analyzeWithAi') }}
+          </Button>
+        </div>
+      </div>
       <div class="font-mono text-xs leading-relaxed">
         <div
           v-for="(row, i) in rows"
