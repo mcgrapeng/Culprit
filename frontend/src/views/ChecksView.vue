@@ -315,7 +315,7 @@ function toggleRule(id: string) {
 
     <!-- 发现清单 -->
     <div v-if="items.length" class="rounded-md border border-border bg-card overflow-hidden">
-      <div class="max-h-[65dvh] overflow-auto">
+      <div class="max-h-[65dvh] overflow-auto" data-scroll-contain>
         <table class="w-full text-xs">
           <thead class="sticky top-0 z-10 bg-muted/80 backdrop-blur-sm text-muted-foreground">
             <tr>
@@ -407,7 +407,7 @@ function toggleRule(id: string) {
 
     <!-- 规则目录：全部 38 条，包括没触发的 -->
     <section v-if="!permissionDenied && rules.length" class="space-y-2">
-      <h2 class="text-sm font-medium text-foreground">
+      <h2 class="text-base font-medium text-foreground">
         {{ t('checks.catalogueTitle', { n: rulesTotal, scope: scopeTotal }) }}
       </h2>
       <ul class="rounded-md border border-border bg-card divide-y divide-border">
