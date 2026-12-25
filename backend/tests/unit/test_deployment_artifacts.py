@@ -104,6 +104,46 @@ def test_the_kubeconfig_path_in_the_container_is_fixed(compose):
     assert "KUBECONFIG_PATH: /app/kubeconfig" in compose
 
 
+def test_the_root_filesystem_is_read_only_with_a_tmpfs(compose):
+    """容器根文件系统只读（03-TEST-SUITE-AUDIT 遗留 2）。
+
+    可写层能藏东西：运行期任何一处忘了写卷的落盘都会悄悄成功、重启即失，
+    而攻击者拿到「代码 + 工具链可写」也更容易落地。只读根文件系统 + 数据卷
+    把「哪里能写」变成一份白名单。`/tmp` 是 tmpfs（tempfile 要它）。
+    """
+    assert len(re.findall(r"^\s*read_only:\s*true\s*$", compose, re.M)) >= 2, (
+        "compose 必须给 culprit 设 read_only: true（与 kubeconfig 挂载各一处）"
+    )
+    assert re.search(r"tmpfs:\s*\n\s*-\s*/tmp\b", compose), "tmpfs 必须挂 /tmp"
+
+
+def test_preflight_env_file_lands_on_the_data_volume(compose):
+    """根文件系统只读之后，前置准备写的 `.env` 必须有可写的地方。
+
+    `WORKDIR /app/backend` 下的 `.env` 落不到只读层里 —— 所以 compose 用
+    `CULPRIT_ENV_FILE` 把它指到 data 卷（与 SQLite 库同一个可写点）。
+    """
+    assert re.search(
+        r"CULPRIT_ENV_FILE:\s*/app/backend/app/data/\.env", compose
+    ), "compose 必须把 CULPRIT_ENV_FILE 指到 data 卷"
+
+
+def test_resolve_env_file_honours_the_override(monkeypatch, tmp_path):
+    """`env_file_path()` 与 Settings 读同一个环境变量（见 config/env.py）。
+
+    `env_file.env_file_path` 本身被 conftest 换成了临时路径（防止测试写开发机
+    的 backend/.env），所以这里测的是共享解析函数本身；而 `env_file_path`
+    只是它的一行委托。
+    """
+    from app.infrastructure.config.env import resolve_env_file
+
+    target = tmp_path / "custom.env"
+    monkeypatch.setenv("CULPRIT_ENV_FILE", str(target))
+    assert resolve_env_file() == target
+    monkeypatch.delenv("CULPRIT_ENV_FILE")
+    assert resolve_env_file() == Path.cwd() / ".env"
+
+
 def test_the_data_directory_is_a_volume_not_the_container_layer(compose):
     """SQLite 库在**卷**上，不在容器可写层里。
 

@@ -885,7 +885,7 @@ watch(groups, () => {
         arrivalKeys.has(g.key) && (g.type === 'Warning' ? 'event-arrive event-arrive--warning' : 'event-arrive'),
       )"
     >
-      <div class="flex items-start gap-3 px-3 py-2.5">
+      <div class="flex items-start gap-3 px-3 py-2">
         <!--
           ponytail: 严重度只有一个指示器 —— 一枚实心格子 + 旁边的词。
 

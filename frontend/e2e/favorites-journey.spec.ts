@@ -45,9 +45,14 @@ test('a deleted favorite disappears from the list', async ({ page }) => {
   await expect(page.getByText('webapp-001').first()).toBeVisible()
   await expect(page.getByText('node-1').first()).toBeVisible()
 
-  // The mock's array order is the render order, so the first 删除 button
-  // belongs to the webapp-001 card; the assertions below self-check that.
-  await page.getByRole('button', { name: '删除' }).first().click()
+  // The mock's array order is the render order, so the webapp-001 card's
+  // delete button is the one named after it. Deleting is irreversible, so
+  // the first click only opens the confirmation dialog.
+  await page.getByRole('button', { name: '删除 webapp-001' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('删除收藏？')
+  await dialog.getByRole('button', { name: '删除', exact: true }).click()
 
   // Delete confirmed, gone from the view, the other favorite untouched.
   await expect(page.getByText('已删除收藏')).toBeVisible()

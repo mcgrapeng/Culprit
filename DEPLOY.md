@@ -198,8 +198,8 @@ TRUSTED_PROXY_IPS=10.0.0.0/8,192.168.0.0/16
 | | |
 |---|---|
 | **非 root** | uid/gid 10001（固定值，volume 属主对得上） |
-| **只读** | kubeconfig `:ro` 挂载 —— 连「万一有代码写了」都不可能 |
-| **可写点** | 只有 `/app/backend/app/data`（volume） |
+| **只读** | kubeconfig `:ro` 挂载；根文件系统 `read_only: true`（`/tmp` 是 tmpfs） |
+| **可写点** | 只有 `/app/backend/app/data`（volume）：SQLite 库、`.secret_key`、会话目录、前置准备写的 `.env` |
 | **健康检查** | `curl -fsS /healthz`，30s 一次，失败 3 次判不健康 |
 | **优雅停机** | `tini` 当 PID 1 转发 SIGTERM → uvicorn 走完 lifespan |
 | **资源上限** | 2 CPU / 1G 内存（别把客户的节点吃满） |

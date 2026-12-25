@@ -864,6 +864,11 @@ export default {
     // 带目标：一屏 N 个「删除」读屏用户分不出删谁（05-P3-1）。
     delete: '删除 {name}',
     deleteFailed: '删除失败，收藏还在',
+    deleteTitle: '删除收藏？',
+    deleteDescription: '将删除 {name}。重加需要回到 Pod 详情再点星标，此操作不可撤销。',
+    confirmDelete: '删除',
+    cancel: '取消',
+    deleting: '删除中…',
   },
   // 「没权限读」是它自己的一种状态，不是「加载失败」，也不是「这里是空的」。
   // 三个界面共用这一套说法（Pod 列表 / 事件 / 节点）。

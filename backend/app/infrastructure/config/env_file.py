@@ -20,6 +20,7 @@ import stat
 import tempfile
 from pathlib import Path
 
+from app.infrastructure.config.env import resolve_env_file
 from app.infrastructure.logging import get_logger
 
 log = get_logger("config.env_file")
@@ -37,8 +38,9 @@ ALLOWED_KEYS: frozenset[str] = frozenset({
 
 
 def env_file_path() -> Path:
-    """与 pydantic-settings 的 `env_file=".env"` 同一解析方式：进程 cwd 下的 .env。"""
-    return Path.cwd() / ".env"
+    """`.env` 的位置：默认 cwd 下的 `.env`，容器里由 `CULPRIT_ENV_FILE` 指到
+    可写的数据卷（根文件系统只读时，前置准备写的设置要有地方落）。"""
+    return resolve_env_file()
 
 
 def persist_setting(key: str, value: str) -> None:
