@@ -254,3 +254,22 @@ def test_a_healthy_node_says_it_has_no_issue():
     ctx = build_node_context([_node()], cluster="prod")
     prompt = render_node_context(ctx)
     assert "verdict: success / none" in prompt
+
+
+# ── 采样时刻与点名截断（08-P3-2 / 08-P3-3）───────────────────────────────
+
+
+def test_node_context_states_when_it_was_read():
+    ctx = build_node_context([_node()], cluster="prod", as_of="2026-12-25T08:00:00.000Z")
+    assert "# As of: 2026-12-25T08:00:00.000Z" in render_node_context(ctx)
+
+
+def test_named_nodes_are_marked_when_truncated():
+    """超过点名上限（不健康 12 + 健康 3）时说清只列了多少。"""
+    nodes = [_node(f"worker-{i}") for i in range(MAX_NAMED_NODES + MAX_HEALTHY_NODES + 5)]
+    ctx = build_node_context(nodes, cluster="prod")
+    prompt = render_node_context(ctx)
+    assert f"## Nodes (showing {len(ctx.nodes)} of {len(nodes)})" in prompt
+    # 没超编就不加。
+    few = build_node_context([_node("a"), _node("b")], cluster="prod")
+    assert "## Nodes\n" in render_node_context(few)

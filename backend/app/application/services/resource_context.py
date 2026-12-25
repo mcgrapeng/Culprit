@@ -36,6 +36,7 @@ from app.domain.services.access_verdict import (
     ingress_verdict,
     pvc_verdict,
 )
+from app.domain.services.log_parser import now_iso
 from app.domain.services.pod_verdict import pod_verdict_rank, pod_verdict_tone
 from app.domain.services.service_verdict import has_selector, service_verdict
 from app.domain.services.workload_verdict import workload_verdict
@@ -258,8 +259,13 @@ async def _related_pods(repo, cluster, namespace, selector, empty_message):
     unhealthy = sum(1 for p in pods if pod_verdict_tone(p) is not None)
     # 坏的在前（error/warning 优先），同档按名字 —— 与节点上下文同一策略。
     ordered = sorted(pods, key=lambda p: (-pod_verdict_rank(p), p.name))
+    heading = "## Related pods (selector match)"
+    if len(pods) > MAX_RELATED_PODS:
+        # 只列前 MAX_RELATED_PODS 个时必须说清总数，否则模型把「列出的 12 个」
+        # 当成「一共 12 个」（08-P3-2）。
+        heading += f" (showing {MAX_RELATED_PODS} of {len(pods)})"
     lines = [
-        "## Related pods (selector match)",
+        heading,
         f"- matched: {len(pods)}, unhealthy: {unhealthy}",
     ]
     for p in ordered[:MAX_RELATED_PODS]:
@@ -284,6 +290,12 @@ async def _events(repo, cluster, namespace, name):
     lines = ["## Events"]
     if not events:
         lines.append("- none")
+    elif len(events) >= EVENT_LIMIT:
+        # 仓储按 limit 截断且不报总数 —— 只能诚实说明「只取了最近 N 条」，
+        # 不猜总数（08-P3-2）。
+        lines.append(
+            f"- note: capped at the {EVENT_LIMIT} most recent events; older events may exist"
+        )
     for e in events:
         lines.append(
             f"- {_one_line(e.type)} {_one_line(e.reason)} count={e.count} "
@@ -318,7 +330,8 @@ async def _backend_services(repo, cluster, namespace, backends):
 
 def _prompt(kind, namespace, name, cluster,
             verdict: tuple[str, Optional[str]] | None,
-            unavailable: list[str], sections: list[list[str]]) -> str:
+            unavailable: list[str], sections: list[list[str]],
+            *, as_of: str | None = None) -> str:
     parts = [
         f"# Resource: {_one_line(kind)} {_one_line(namespace)}/{_one_line(name)}",
         f"# Cluster: {_one_line(cluster or 'default')}",
@@ -326,6 +339,7 @@ def _prompt(kind, namespace, name, cluster,
     if verdict is not None:
         tone, issue = verdict
         parts.append(f"# Verdict: {tone} / {issue or 'none'}")
+    parts.append(f"# As of: {_one_line(as_of or now_iso())}")
     if unavailable:
         parts.append("# Could not read: " + ", ".join(_one_line(u) for u in unavailable))
     for sec in sections:
@@ -353,6 +367,7 @@ async def _find_target(repo, kind, cluster, namespace, name):
 
 async def build_resource_context(
     repo, kind: str, namespace: str, name: str, *, cluster: str = "",
+    as_of: str | None = None,
 ) -> ResourceContext:
     """读一个资源并组装成给模型的事实清单。
 
@@ -366,12 +381,14 @@ async def build_resource_context(
         raise ValueError(f"unsupported resource kind: {kind}")
 
     target = await _find_target(repo, kind, cluster, namespace, name)
+    sampled_at = as_of or now_iso()
     if target is None:
         note = f"not found in namespace '{namespace}'"
         return ResourceContext(
             kind=kind, namespace=namespace, name=name, cluster=cluster,
             found=False, unavailable=[note],
-            prompt=_prompt(kind, namespace, name, cluster, None, [note], []),
+            prompt=_prompt(kind, namespace, name, cluster, None, [note], [],
+                           as_of=sampled_at),
         )
     events_task = asyncio.create_task(_events(repo, cluster, namespace, name))
 
@@ -432,5 +449,5 @@ async def build_resource_context(
         found=True, verdict_tone=tone, verdict_issue=issue,
         unavailable=unavailable,
         prompt=_prompt(kind, namespace, name, cluster, (tone, issue),
-                       unavailable, sections),
+                       unavailable, sections, as_of=sampled_at),
     )

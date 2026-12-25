@@ -26,6 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from app.domain.entities.resources import Node
+from app.domain.services.log_parser import now_iso
 from app.domain.services.node_verdict import (
     NodeIssueKind,
     NodeTone,
@@ -68,6 +69,9 @@ class NodeContext:
     #: True when the requested focus node is absent from the successfully read
     #: node list (typo / deleted node) — callers should refuse to answer.
     focus_missing: bool = False
+    #: 取样时刻（UTC ISO）。面板停着半小时再问，读者与模型都要知道这份
+    #: 事实是什么时候读的（08-P3-3）。
+    as_of: str = ""
 
     @property
     def has_data(self) -> bool:
@@ -185,6 +189,7 @@ def build_node_context(
     not_ready: int | None = None,
     unavailable_summary: list[str] | None = None,
     focus: str | None = None,
+    as_of: str | None = None,
 ) -> NodeContext:
     """组装节点上下文。
 
@@ -252,6 +257,7 @@ def build_node_context(
         unavailable=unavailable,
         unavailable_summary=summary,
         focus_missing=focus_missing,
+        as_of=as_of or now_iso(),
     )
 
 
@@ -262,6 +268,7 @@ def render_node_context(ctx: NodeContext) -> str:
     以为那些维度是正常的。
     """
     parts: list[str] = [f"# Cluster: {ctx.cluster or 'default'}"]
+    parts.append(f"# As of: {ctx.as_of or now_iso()}")
     parts.append(f"# Nodes: {ctx.total if ctx.total is not None else 'unreadable'}")
     parts.append(
         f"# Ready nodes: {ctx.ready if ctx.ready is not None else 'unreadable'}"
@@ -274,7 +281,12 @@ def render_node_context(ctx: NodeContext) -> str:
             "# Could not read: " + ", ".join(ctx.unavailable_summary)
         )
     if ctx.nodes:
-        parts.append("## Nodes")
+        # 点名列表被 MAX_NAMED_NODES + MAX_HEALTHY_NODES 截断时要说清只列了
+        # 多少（08-P3-2）：「20 个坏节点只看到 12 个」不能被当成全部在着火。
+        heading = "## Nodes"
+        if ctx.total is not None and ctx.total > len(ctx.nodes):
+            heading += f" (showing {len(ctx.nodes)} of {ctx.total})"
+        parts.append(heading)
         parts.extend(_node_line(n) for n in ctx.nodes)
     return "\n".join(parts)
 

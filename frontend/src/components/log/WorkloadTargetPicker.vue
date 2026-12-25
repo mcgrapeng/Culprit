@@ -61,7 +61,7 @@ async function load(): Promise<void> {
 <template>
   <div class="rounded-card border border-border bg-card p-4 space-y-3">
     <div class="space-y-1">
-      <h2 class="text-sm font-semibold text-foreground">{{ t('aggregatedLogs.pickerTitle') }}</h2>
+      <h2 class="text-base font-semibold text-foreground">{{ t('aggregatedLogs.pickerTitle') }}</h2>
       <p class="text-xs text-muted-foreground">{{ t('aggregatedLogs.pickerDescription') }}</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">

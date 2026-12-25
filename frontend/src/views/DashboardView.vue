@@ -447,30 +447,31 @@ const actionItems = computed<Array<{
   const attention = verdict.value.warning
   if (attention.length > 0) {
     const worst = Math.max(...attention.map(p => restartCountOf(p)))
+    // 这一行数的是**整个 warning 判定桶**（容器没就绪 或 重启多）。
+    // 主位数字与链接方向必须跟着真正说了话的那条轴走：worst === 0 时
+    // 桶里全是「在跑但没就绪」，显示「0 次重启 · 最高」+ 按重启倒序
+    // 是一句关于这组 Pod 的假话（05-P2-1：就绪探针挂了 62 天、重启 0 次）。
+    const readinessAxis = worst === 0
+    const notReadyContainers = readinessAxis
+      ? attention.reduce(
+          (n, p) => n + (p.containers ?? []).filter(c => !c.ready).length, 0)
+      : 0
     items.push({
       severity: 'warning',
       label: t('dashboard.actionNeedsAttention', { count: attention.length }),
-      // 副行不另加说明：点名已经把这一行说完了（几个 = 标题，谁 = 点名，
-      // 多少 = 主位的 284）。
-      //
-      // 原来这句是「按重启次数倒序，罪魁在前」，而点名之后它变成废话 ——
-      // 罪魁就在前面写着。而链接本来就带 sort=restarts&dir=desc，列表打开
-      // 时已经是罪魁在前，不必在界面上再说一遍。
-      detail: '',
-      // ponytail: 链接把「只看待处理」和「按重启倒序」一起打开。
-      //
-      // 之前是 { sort: 'restarts', dir: 'desc' } —— 287 个 Pod 按重启排，
-      // 罪魁在第一行但 286 个健康的也在里面。现在两个条件一起给，读者
-      // 落地看到的就是这 N 个。
-      link: { name: 'pods', query: { attention: '1', sort: 'restarts', dir: 'desc' } },
-      // 284 是这一屏里最刺眼的数字，之前它躺在右下角 16px 的表里。
-      // 主位应该放数字，不是放一句短语。
-      //
-      // 但它说的是**单个 Pod 的最高值**，不是这 N 个的总和 —— 单位里标
-      // 出「最高」，否则一行里是两种度量语义。
-      metric: { value: formatNumber(worst), unit: t('dashboard.unitRestarts'), raw: worst },
-      // 点名最该看的那个。284 这个数字说的是**一个** Pod 的重启次数，
-      // 而这一行没有任何地方说这是谁的 —— 读者会读成「284 个 Pod」。
+      detail: readinessAxis ? t('dashboard.actionNeedsAttentionReadyDetail') : '',
+      link: readinessAxis
+        ? { name: 'pods', query: { attention: '1', sort: 'containers', dir: 'asc' } }
+        : { name: 'pods', query: { attention: '1', sort: 'restarts', dir: 'desc' } },
+      // 重启轴主位是单个 Pod 的最高重启次数（单位标「最高」）；就绪轴
+      // 主位是未就绪容器总数，单位说清是什么计数。
+      metric: readinessAxis
+        ? {
+            value: formatNumber(notReadyContainers),
+            unit: t('dashboard.unitNotReadyContainers'),
+            raw: notReadyContainers,
+          }
+        : { value: formatNumber(worst), unit: t('dashboard.unitRestarts'), raw: worst },
       culprit: culpritOf(attention),
     })
   }

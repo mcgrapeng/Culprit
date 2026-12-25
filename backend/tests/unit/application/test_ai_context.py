@@ -193,3 +193,50 @@ def test_a_failing_pod_list_fails_the_whole_snapshot():
 
     with pytest.raises(PermissionError):
         _build(_Failing())
+
+
+# ── 快照要不要交代「只看到了一部分」和「什么时候读的」（08-P3-2 / 08-P3-3）──
+
+
+def test_the_snapshot_states_when_it_was_read():
+    """采样时刻写进提示头：面板停半小时再问，事实已经是半小时前的。"""
+    ctx = asyncio.run(
+        ClusterContextBuilder(_Repo(pods=[_pod("p")])).build(
+            "c1", "ns", "pods", as_of="2026-12-25T08:00:00.000Z",
+        )
+    )
+    assert "# As of: 2026-12-25T08:00:00.000Z" in ctx.to_prompt()
+    assert ctx.as_of == "2026-12-25T08:00:00.000Z"
+
+
+def test_named_pods_are_marked_when_truncated():
+    """点名的 Pod 被 MAX_NAMED_PODS 截断时必须写 `showing N of M`。
+
+    否则「列了 8 个坏的」会被模型当成「一共就坏了 8 个」。健康 Pod
+    不点名、也不该算进这个总数。
+    """
+    from app.application.services.ai_context import MAX_NAMED_PODS
+
+    noisy = [_pod(f"noisy-{i}", restarts=50) for i in range(MAX_NAMED_PODS + 4)]
+    ctx = asyncio.run(
+        ClusterContextBuilder(_Repo(pods=noisy + [_pod("calm")])).build("c1", "ns", "pods")
+    )
+    prompt = ctx.to_prompt()
+    assert ctx.attention_total == MAX_NAMED_PODS + 4
+    assert f"## Pods that need attention (showing {MAX_NAMED_PODS} of {MAX_NAMED_PODS + 4})" in prompt
+
+
+def test_warning_events_are_marked_when_truncated():
+    from app.application.services.ai_context import MAX_EVENTS
+
+    events = [_event(name=f"p{i}") for i in range(MAX_EVENTS + 3)]
+    ctx = asyncio.run(
+        ClusterContextBuilder(_Repo(pods=[_pod("p")], events=events)).build("c1", "ns", "pods")
+    )
+    prompt = ctx.to_prompt()
+    assert f"## Recent warning events (showing {MAX_EVENTS} of {MAX_EVENTS + 3})" in prompt
+    # 没有截断时不加后缀 —— 否则每个集群快照都挂一句废话。
+    short = asyncio.run(
+        ClusterContextBuilder(_Repo(pods=[_pod("p")], events=[_event()])).build("c1", "ns", "pods")
+    )
+    assert "## Recent warning events\n" in short.to_prompt()

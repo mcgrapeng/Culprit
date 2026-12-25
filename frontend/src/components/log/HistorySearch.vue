@@ -262,7 +262,7 @@ function analyzeWithAi(): void {
     <!-- 查过了，确实没有。 -->
     <div
       v-if="available === true && rows.length === 0"
-      class="flex items-start gap-2 px-1 py-6 text-sm text-muted-foreground"
+      class="flex items-start gap-2 px-1 py-6 text-base text-muted-foreground"
       role="status"
     >
       <History :size="16" :stroke-width="1.75" class="mt-px shrink-0" aria-hidden="true" />
