@@ -108,6 +108,14 @@ export interface AiPodRequest {
    */
   contextIsUserSupplied?: boolean
   /**
+   * 这份 context 是什么时候取的（UTC ISO）。
+   *
+   * 面板停着半小时再问，读者和模型看到的都是旧事实：答案开头的 `# As of:`
+   * 由后端快照写上（节点/资源），前端带的（事件原文）在这里盖一次时间戳，
+   * 界面把它摆出来（08-P3-3）。
+   */
+  contextTakenAt?: string
+  /**
    * 节点级提问时**不要**日志片段控件。
    *
    * 节点的事实是结构化的，没有「发多少行」这个决定要做 —— 显示一个空的
@@ -212,7 +220,10 @@ export const useAiStore = defineStore('ai', () => {
    * 模型的原文分开：摘要是给读者的一句话，原文是模型的证据。
    */
   function openAnalyze(request: AiPodRequest, opts?: { instant?: boolean }) {
-    pod.value = request
+    // 带 context 的请求补一个取样时刻（已有就沿用，例如后端快照的 as_of）。
+    pod.value = request.context && !request.contextTakenAt
+      ? { ...request, contextTakenAt: new Date().toISOString() }
+      : request
     // 预填判定问出来的那个问题，读者可以改（AIPanel 把它放进提问框然后
     // 清掉）。
     prefill.value = request.question?.trim() ? request.question.trim() : null

@@ -177,3 +177,42 @@ describe('ai store — 工作负载目标与 Pod 目标不串台', () => {
     expect(ai.pod?.workloadKind).toBe('StatefulSet')
   })
 })
+
+describe('AI 上下文取样时刻（08-P3-3）', () => {
+  it('带 context 的请求自动盖取样时刻，不带 context 的不盖', () => {
+    const ai = useAiStore()
+    ai.openAnalyze({
+      namespace: 'default', name: 'p', logContent: '',
+      context: 'RAW EVENTS', contextSummary: 'x',
+    })
+    expect(ai.pod?.contextTakenAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+
+    ai.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a' })
+    expect(ai.pod?.contextTakenAt).toBeUndefined()
+  })
+
+  it('上一次的取样时刻不串到下一次打开', () => {
+    const ai = useAiStore()
+    ai.openAnalyze({
+      namespace: 'default', name: 'p', logContent: '',
+      context: 'SNAPSHOT',
+      contextTakenAt: '2026-12-25T08:00:00.000Z',
+    })
+    ai.openAnalyze({
+      namespace: 'default', name: 'p', logContent: '',
+      context: 'RAW EVENTS', contextSummary: 'y',
+    })
+    expect(ai.pod?.contextTakenAt).not.toBe('2026-12-25T08:00:00.000Z')
+    expect(ai.pod?.contextTakenAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+  })
+
+  it('已带的取样时刻不被覆盖（后端快照的 as_of 优先）', () => {
+    const ai = useAiStore()
+    ai.openAnalyze({
+      namespace: 'default', name: 'p', logContent: '',
+      context: 'SNAPSHOT',
+      contextTakenAt: '2026-12-25T08:00:00.000Z',
+    })
+    expect(ai.pod?.contextTakenAt).toBe('2026-12-25T08:00:00.000Z')
+  })
+})

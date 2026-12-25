@@ -405,3 +405,45 @@ async def test_related_pods_are_filtered_by_selector_even_if_repo_returns_unfilt
     assert "checkout-oom" not in ctx.prompt, "其它 app 的 OOM Pod 被当成目标 Service 的关联证据"
     assert "api-other-ns" not in ctx.prompt, "其它命名空间的同名 Pod 泄漏进证据"
     assert "matched: 1" in ctx.prompt
+
+
+# ── 采样时刻与截断标记（08-P3-2 / 08-P3-3）───────────────────────────────
+
+
+async def test_resource_context_states_when_it_was_read():
+    repo = _FakeRepo(services=[_service()], pods=[_pod()], events=[_event()])
+    ctx = await build_resource_context(
+        repo, "Service", "web", "web", cluster="prod",
+        as_of="2026-12-25T08:00:00.000Z",
+    )
+    assert "# As of: 2026-12-25T08:00:00.000Z" in ctx.prompt
+    # 前两行仍是 Resource / Cluster，Verdict 还在第 3 行（集成测试按索引取）。
+    lines = ctx.prompt.splitlines()
+    assert lines[0].startswith("# Resource:")
+    assert lines[2].startswith("# Verdict:")
+
+
+async def test_related_pods_are_marked_when_truncated():
+    from app.application.services.resource_context import MAX_RELATED_PODS
+
+    pods = [_pod(f"web-{i:02d}") for i in range(MAX_RELATED_PODS + 3)]
+    repo = _FakeRepo(services=[_service()], pods=pods, events=[])
+    ctx = await build_resource_context(repo, "Service", "web", "web", cluster="prod")
+    assert (
+        f"## Related pods (selector match) (showing {MAX_RELATED_PODS} of {MAX_RELATED_PODS + 3})"
+        in ctx.prompt
+    )
+
+
+async def test_events_capped_note_when_hit_the_limit():
+    from app.application.services.resource_context import EVENT_LIMIT
+
+    events = [_event(name=f"e{i}") for i in range(EVENT_LIMIT)]
+    repo = _FakeRepo(services=[_service()], pods=[], events=events)
+    ctx = await build_resource_context(repo, "Service", "web", "web", cluster="prod")
+    assert f"- note: capped at the {EVENT_LIMIT} most recent events" in ctx.prompt
+    # 不足上限时不多写一句关于截断的话。
+    short = _FakeRepo(services=[_service()], pods=[], events=[_event()])
+    assert "capped at" not in (
+        await build_resource_context(short, "Service", "web", "web", cluster="prod")
+    ).prompt

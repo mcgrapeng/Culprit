@@ -27,6 +27,7 @@ from dataclasses import dataclass
 
 from app.application.ports.outbound import K8sRepositoryPort
 from app.domain.entities.resources import K8sEvent, Node, Pod
+from app.domain.services.log_parser import now_iso
 from app.domain.services.pod_verdict import (
     VerdictTone,
     pod_needs_attention,
@@ -40,8 +41,13 @@ from app.domain.value_objects.primitives import LabelSelector
 MAX_NAMED_PODS = 8
 # 告警事件取几条。
 MAX_EVENTS = 5
-# 重启最多的 Pod 取几个。
-MAX_RESTART_TOP = 5
+
+
+def _showing_suffix(shown: int, total: int | None) -> str:
+    """截断时说清「共多少、只列了前几」—— 模型不能把收到的当全部。"""
+    if total is not None and total > shown:
+        return f" (showing {shown} of {total})"
+    return ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +78,12 @@ class ClusterContext:
     events: tuple[tuple[str, str, str, str], ...] = ()
     unavailable: tuple[str, ...] = ()
     extra: str = ""
+    #: 取样时刻（UTC ISO）。面板停着半小时再问，模型和读者都要知道这份
+    #: 事实是什么时候读的（08-P3-3）。
+    as_of: str = ""
+    #: 值得点名的 Pod 总数（点名的 list 被 MAX_NAMED_PODS 截断，模型要知道
+    #: 自己只看到了一部分 —— 08-P3-2）。
+    attention_total: int = 0
 
     def to_prompt(self) -> str:
         """给模型看的那份。
@@ -84,6 +96,7 @@ class ClusterContext:
         lines: list[str] = [
             f"# Cluster: {self.cluster or 'default'}",
             f"# Namespace: {self.namespace}",
+            f"# As of: {self.as_of or now_iso()}",
             f"# View: {self.view}",
             "",
             "## Pod phases",
@@ -103,10 +116,16 @@ class ClusterContext:
             str(self.warning_events if self.warning_events is not None else "unavailable"),
         ]
         if self.pods:
-            lines += ["", "## Pods that need attention"]
+            heading = "## Pods that need attention" + _showing_suffix(
+                len(self.pods), self.attention_total,
+            )
+            lines += ["", heading]
             lines += [f"- {_one_line(p)}" for p in self.pods]
         if self.events:
-            lines += ["", "## Recent warning events"]
+            heading = "## Recent warning events" + _showing_suffix(
+                len(self.events), self.warning_events,
+            )
+            lines += ["", heading]
             lines += [
                 f"- [{_one_line(reason)}] {_one_line(kind)}/{_one_line(name)}: {_one_line(msg)}"
                 for reason, kind, name, msg in self.events
@@ -146,6 +165,8 @@ class ClusterContextBuilder:
         namespace: str | None,
         view: str = "unknown",
         extra: str = "",
+        *,
+        as_of: str | None = None,
     ) -> ClusterContext:
         from app.application.ports.outbound import LabelSelector
 
@@ -191,6 +212,9 @@ class ClusterContextBuilder:
 
         named = self._named_pods(pods)
         events_out = self._recent_warnings(events or [])
+        attention_total = sum(
+            1 for pod in pods if pod_needs_attention(pod) or pod.restart_count > 0
+        )
 
         return ClusterContext(
             cluster=cluster or "",
@@ -212,6 +236,8 @@ class ClusterContextBuilder:
             events=tuple(events_out),
             unavailable=tuple(unavailable),
             extra=extra,
+            as_of=as_of or now_iso(),
+            attention_total=attention_total,
         )
 
     def _named_pods(self, pods: list[Pod]) -> list[str]:
