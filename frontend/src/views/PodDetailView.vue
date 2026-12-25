@@ -281,7 +281,7 @@ async function exportEvidence() {
   }
 }
 
-function openAIAnalyzer() {
+function openAIAnalyzer(overrideQuestion?: string) {
   // 选中了行就分析选中行 —— 「我就想问这几行」是最直接的分析范围。
   const selection = selectedLogsForAI.value
   const useSelection = selection.length > 0
@@ -295,7 +295,8 @@ function openAIAnalyzer() {
   ai.openAnalyze({
     namespace: namespace.value,
     name: name.value,
-    question: why ? t('dashboard.askAiQuestionWhy', { topic: `${name.value} ${why}` }) : undefined,
+    question: overrideQuestion
+      ?? (why ? t('dashboard.askAiQuestionWhy', { topic: `${name.value} ${why}` }) : undefined),
     // 日志数组是最新在前；AI 面板按「最后 N 行」取片段，prompt 也告诉模型
     // most recent last —— 所以这里反转成时间正序。
     logContent: [...source].reverse().map((l) => l.content).join('\n'),
@@ -401,6 +402,19 @@ function loadEarlierLogs() {
 const filteredLogsForAI = ref<readonly LogLineOut[]>([])
 const logScope = ref('')
 const selectedLogsForAI = ref<readonly LogLineOut[]>([])
+
+/**
+ * 分析当前 trace 筛选下的日志 —— 「某个 trace 内的日志」的专属入口。
+ *
+ * 用同一个 `openAIAnalyzer`（会带着当前筛选后的行与范围），只预填一个
+ * 针对 trace 的问题。不复制证据收集逻辑，否则两个入口会漂。
+ */
+function analyzeTrace(traceId: string): void {
+  const q = traceId
+    ? t('pod.traceAiQuestion', { traceId })
+    : t('pod.traceAiQuestionAny')
+  openAIAnalyzer(q)
+}
 
 /**
  * 事件的 AI 通路：把当前 Pod 的事件原文当上下文问 ask。
@@ -975,6 +989,7 @@ function searchByName() {
                 @update:filtered="filteredLogsForAI = $event"
                 @update:scope="logScope = $event"
                 @update:selected-lines="selectedLogsForAI = $event"
+                @analyze-trace="analyzeTrace"
                 @load-earlier="loadEarlierLogs"
                 @clear="logLines = []"
                 @consume-unread="logUnread = 0"
