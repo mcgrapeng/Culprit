@@ -191,7 +191,7 @@ function absolute(at: string): string {
         <li
           v-for="(f, idx) in items"
           :key="`${f.kind}:${f.at}:${f.subject_name}:${idx}`"
-          class="flex items-start gap-3 px-3 py-2.5"
+          class="flex items-start gap-3 px-3 py-2"
         >
           <span
             class="acuity-cell mt-1.5 shrink-0"
