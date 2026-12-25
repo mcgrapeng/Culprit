@@ -470,6 +470,27 @@ describe('usePodLogs — no flash on the pod page', () => {
     expect(api.error.value).not.toBeNull()    // and the user is told
   })
 
+  it('stops and reports a permission denial instead of reconnecting', async () => {
+    // The cluster refused the log read after the SSE stream had opened. The
+    // backend sends `denied` then `end`; treating that as a disconnect would
+    // send the reader to check the network and the browser would reconnect
+    // forever. It must become the denied state with no retry.
+    vi.spyOn(podsApi, 'historyLogs').mockResolvedValue(lines(2, 'A'))
+    const streaming = ref(true)
+    const { api } = mountLogs(ref('prod'), ref('ns'), ref('a'), streaming)
+    await new Promise((r) => setTimeout(r, 10))
+    const es = FakeES.instances.at(-1)!
+
+    es.emit('denied', { code: 'forbidden', message: '集群拒绝了读取该 Pod 日志的请求' })
+
+    expect(api.streaming.value).toBe(false)
+    expect(streaming.value).toBe(false)
+    expect(api.errorPermission.value).toBe('cluster')
+    expect(api.errorStatus.value).toBe(403)
+    expect(api.error.value).toContain('拒绝了')
+    expect(es.closed).toBe(true)
+  })
+
   // 实测：拦掉 stream 端点后重载，两个请求都 net::ERR_FAILED，而面板底部
   // 写着一颗绿的「实时」，正文没有任何错误、也没有「重试」。
   //

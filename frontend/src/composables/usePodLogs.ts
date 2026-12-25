@@ -308,7 +308,12 @@ export function usePodLogs(opts: UsePodLogsOptions) {
     unreadCount.value = deferred.reduce((n, b) => n + b.length, 0)
     // 重连尝试不清错误：「已断开」要留到连接真的确认（ping / 首条 log）
     // 才改口 —— 手动重试是读者自己按的，立刻改口才诚实（见 scheduleRestart）。
-    if (!startOpts?.reconnect) error.value = null
+    if (!startOpts?.reconnect) {
+      error.value = null
+      errorStatus.value = null
+      errorPermission.value = null
+      noPreviousInstance.value = false
+    }
 
     // Dedup the SSE backlog against what the panel already shows.
     //
@@ -403,7 +408,10 @@ export function usePodLogs(opts: UsePodLogsOptions) {
       // （{code, permission, message}）——直接塞进界面会渲染出 JSON。
       const { status, message, permission, code, network } = readApiError(e)
       errorStatus.value = status
-      errorPermission.value = permission
+      // 后端对 403 只回一句人话（detail 字符串，没有 permission 字段）。
+      // 日志面板的 denied 态靠 errorPermission 判断，所以这里把 403 归一成
+      // 一个非空标记；其余错误保持原样。
+      errorPermission.value = permission ?? (status === 403 ? 'cluster' : null)
       // 「没有上一轮」有自己的说法：不是「读失败了」，而是「它没崩过」。
       // 后端给的这句话是中文，而界面要支持英文 —— 所以这里用代码去本地化，
       // 后端那句中文只在没有对应本地化文案时兜底。
@@ -425,6 +433,15 @@ export function usePodLogs(opts: UsePodLogsOptions) {
     // 不会再来。这比不跟更糟：读者以为还在看着一个活着的实例的日志。
     // 所以这个模式只回填，不开流。
     if (previousMode) {
+      if (opts.streaming) opts.streaming.value = false
+      streaming.value = false
+      connected.value = false
+      return
+    }
+
+    // 历史回填已经被集群拒绝（403）：开流只会拿到同一个拒绝，还会让浏览器
+    // 对 SSE 端点无限重连。直接停在权限错误态，等读者重试（403 不给重试按钮）。
+    if (errorPermission.value) {
       if (opts.streaming) opts.streaming.value = false
       streaming.value = false
       connected.value = false
@@ -572,6 +589,25 @@ export function usePodLogs(opts: UsePodLogsOptions) {
       // ——方向错了。已经说清楚是权限问题，就别覆盖它。
       if (errorPermission.value) return
       error.value = t('pod.logsDisconnected')
+    })
+    es.addEventListener('denied', (e) => {
+      // The cluster refused the log read after the stream had already opened.
+      // This is a permission decision, not a network failure — retrying will
+      // not change it, so stop and say so instead of letting the browser
+      // reconnect forever.
+      if (!alive || myGen !== gen) return
+      closeStream()
+      if (opts.streaming) opts.streaming.value = false
+      streaming.value = false
+      connected.value = false
+      let message: string | null = null
+      try {
+        const data = JSON.parse((e as MessageEvent).data)
+        message = typeof data?.message === 'string' ? data.message : null
+      } catch { /* fall through to the localized default */ }
+      errorPermission.value = 'cluster'
+      errorStatus.value = 403
+      error.value = message ?? t('log.denied')
     })
     es.addEventListener('error', () => {
       if (!alive || myGen !== gen) return

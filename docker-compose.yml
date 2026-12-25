@@ -54,7 +54,7 @@ services:
         read_only: true
       # ── 数据（可写） ────────────────────────────────────────────
       #
-      # SQLite 库（用户、角色、收藏夹、AI provider 配置）。容器一
+      # SQLite 库（收藏夹、AI provider 配置）。容器一
       # 重启它必须还在 —— 所以它是一个卷，不在容器可写层里。
       - type: volume
         source: culprit-data
@@ -66,9 +66,10 @@ services:
       # = 开放模式），而这个服务能看到客户集群的全部 Pod 名、镜像名、
       # 环境变量与日志 —— 那是一次数据泄露。
       #
-      # 用 token 插件（API_TOKEN）：现场接入不需要每个用户走一次
-      # Teleport 登录。
-      AUTH_PROVIDER: ${AUTH_PROVIDER:-token}
+      # 浏览器登录用集群凭据（`credentials`）：粘贴 kubeconfig 或填 API Server
+      # + Token / 账号密码。`API_TOKEN` 是脚本/接口的 Bearer 访问闸，不是浏览器
+      # 登录方式。`token` 插件早已移除，留它会让登录页 503。
+      AUTH_PROVIDER: ${AUTH_PROVIDER:-credentials}
       API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env — an open API would expose the cluster}
       # ── kubeconfig ──────────────────────────────────────────────
       KUBECONFIG_PATH: /app/kubeconfig
