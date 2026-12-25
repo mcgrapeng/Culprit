@@ -9,8 +9,9 @@ import {
   useCommand, useCommandGroup,
 } from '@/components/ui/command'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import PasteSnippetDialog from '@/components/ai/PasteSnippetDialog.vue'
 import {
-  Box, RefreshCw, Keyboard,
+  Box, RefreshCw, Keyboard, ClipboardPaste,
 } from '@lucide/vue'
 import { isComposingEvent, isTypingTarget, keyboardRegionClaimed } from '@/composables/useKeyboardShortcuts'
 import { useDebouncer } from '@/composables/useDebouncer'
@@ -25,6 +26,7 @@ const router = useRouter()
 const cluster = useClusterStore()
 const open = ref(false)
 const shortcutsOpen = ref(false)
+const pasteOpen = ref(false)
 /**
  * 这一次打开是不是键盘唤起的 —— 键盘唤起时不播进场动画。
  *
@@ -99,6 +101,13 @@ const actions = computed(() => [
     icon: Keyboard,
     action: () => { shortcutsOpen.value = true },
     keywords: ['shortcuts', 'hotkeys', '快捷键', '?'],
+  },
+  {
+    id: 'paste-logs',
+    label: t('palette.actions.pasteLogs'),
+    icon: ClipboardPaste,
+    action: () => { pasteOpen.value = true },
+    keywords: ['paste', 'snippet', 'ai', '日志', '粘贴', '分析'],
   },
 ])
 
@@ -354,6 +363,8 @@ defineExpose({
       <span class="ml-auto"><kbd class="font-mono">?</kbd> {{ t('palette.footer.allShortcuts') }}</span>
     </div>
   </CommandDialog>
+
+  <PasteSnippetDialog v-model:open="pasteOpen" />
 
   <!-- 全局快捷键面板（reka Dialog：焦点陷阱 / Esc / 遮罩关闭） -->
   <Dialog :open="shortcutsOpen" @update:open="(v) => (shortcutsOpen = v)">

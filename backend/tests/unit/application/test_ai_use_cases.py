@@ -740,3 +740,37 @@ async def test_history_is_bounded_and_redacted_and_denoise_count_is_disclosed(uc
     assert "***" in req.history[-1][1]
     assert req.denoised_count == 1
     assert req.log_lines == ["dup  (x2)"]
+
+
+async def test_a_character_budget_trims_the_tail_and_discloses_it(uc):
+    """500 行 × 长行超预算：从前面裁掉并写进范围声明，模型不会把尾部当成完整证据。"""
+    from app.application.use_cases.ai import AIUseCases
+    from app.domain.services.log_budget import fit_lines_budget
+
+    small = AIUseCases(uc._repo, evidence_budget_chars=1_000)
+    saved = await small.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    lines = ["x" * 200 for _ in range(20)]
+    out = await small.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        lines, "?",
+    )
+    _, req = small._repo.analysis_calls[-1]
+    kept, dropped = fit_lines_budget(lines, 1_000)
+    assert out.budget_dropped == dropped > 0
+    assert len(req.log_lines) <= len(kept)
+    assert f"budget=last:{len(kept)}/{len(lines)}" in req.scope
+
+
+async def test_under_budget_reports_zero_dropped(uc):
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    out = await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        ["a", "b"], "?",
+    )
+    assert out.budget_dropped == 0

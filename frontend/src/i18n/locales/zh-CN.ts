@@ -1195,6 +1195,16 @@ export default {
     // 一定是真凭据。
     redactedNotice: '已遮蔽 {count} 处疑似凭据',
     denoisedNotice: '已折叠 {count} 行重复日志',
+    budgetNotice: '已按证据预算裁掉前面 {count} 行',
+    snippetTitle: 'AI 粘贴片段分析',
+    snippetDescription: '分析一段粘贴进来的日志或文本 —— 它不属于任何 Pod，也不来自本集群',
+    snippetQuestionHint: '留空则默认分析根因、异常点与建议。也可以就这段文本提问——某个时间段、某个错误、某个 trace。',
+    sendsSnippetTo: '这会把这段粘贴的日志片段发给',
+    pasteEntry: '分析粘贴的日志',
+    pasteEntryHint: '把一段日志或文本粘贴进来直接交给 AI 分析 —— 不需要先找到它对应的 Pod；发给模型前同样会遮蔽疑似凭据。',
+    pastePlaceholder: '把日志片段粘贴到这里…',
+    pasteSubmit: '分析这段',
+    pasteLines: '{count} 行',
     answerCopy: '复制',
     answerCopied: '已复制',
     // 读者自己往上滚了之后，跟随断开了 —— 内容继续长但不再抢他的位置。
@@ -1634,6 +1644,7 @@ export default {
       refresh: '刷新当前页面',
       jumpToPod: '跳到 Pod',
       shortcuts: '显示快捷键面板',
+      pasteLogs: '分析粘贴的日志…',
     },
   },
 }
