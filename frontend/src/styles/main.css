@@ -1867,19 +1867,69 @@
 }
 
 /*
- * ── Tab 焦点不被 sticky 顶栏吃掉 ─────────────────────────────────────────
+ * ── Tab 焦点不被 sticky 顶栏 / 表头吃掉 ─────────────────────────────────
  *
- * 浏览器把 Tab 目标滚进视口时不感知 sticky 遮挡：Events 页滚到中部按 Tab，
- * 焦点落上顶栏盖住的那行时浏览器认为它「已可见」，不再滚动 —— 焦点环上
- * 半截藏在顶栏后面（WCAG 2.4.11；2026-12-12 八维度审查 03-P2-2 / 07-P2-1）。
- * skip link 的落点 `#main-content` 同理。
+ * 浏览器把 Tab 目标滚进视口时不感知 sticky 遮挡：焦点落上被表头盖住的那
+ * 一行时浏览器认为它「已可见」，不再滚动 —— 焦点环藏在表头后面
+ * （WCAG 2.4.11；2026-12-12 八维度审查 03-P2-2 / 07-P2-1）。
  *
- * `scroll-padding-top` 给浏览器一个「滚动时预留多少顶部空间」的提示，一行
- * 覆盖所有 window 滚动页。注意 a11y.spec 里那句「wcag22aa 带上
- * 2.4.11」是假门禁：axe 没有这条规则，真正的保障就是这一行加键盘实测。
+ * **真实滚动容器不是 window。** 外壳锁在一屏（`.shell-root h-dvh
+ * overflow-hidden`），滚动落在 `main.shell-main`（`overflow-y-auto`）上，
+ * 而 `AppHeader` 是它的 flex 兄弟、不覆盖 main。所以：
+ *
+ *   - `.shell-main` 自己预留一点滚动留白（焦点环不被视口边缘切掉）；
+ *   - 表格 / 聚合日志的内层滚动容器带 `sticky top-0` 表头 —— 焦点从下往上
+ *     走时目标会顶到表头底下，那才是真正会遮住焦点环的层。留出最高一档
+ *     表头（loose 密度 44px）+ 8px 呼吸；
+ *   - `html` 上这一行留给文档滚动兜底页与 skip link 的 `#main-content` 落点。
+ *
+ * 注意 a11y.spec 里 axe 的 `wcag22aa` 标签**没有** 2.4.11 规则（axe-core
+ * 4.13 无 `focus-not-obscured`），真正的保障是这些留白加键盘实测。
  */
 html {
   scroll-padding-top: calc(var(--app-header-h) + 0.5rem);
+}
+.shell-main {
+  scroll-padding-top: 0.5rem;
+  scroll-padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+}
+.scroll-x-hint,
+[data-scroll-contain],
+.log-scroll {
+  scroll-padding-top: 3.25rem;
+}
+
+/*
+ * ── 移动端安全区（刘海 / 底部指示条）────────────────────────────────────
+ *
+ * `index.html` 的 viewport 带 `viewport-fit=cover` 后，页面会铺进刘海与
+ * 圆角安全区（07-P3-3）。铺进去是前提，内容留在安全区里是这一步：
+ * 外壳顶栏让开顶部状态栏，侧栏 / 抽屉让开横屏时的左右刘海，主滚动区
+ * 让开底部 Home 指示条，裸路由（登录页）四边都让。
+ *
+ * 用 `env(..., 0px)` 兜底：不支持安全区的浏览器按 0 算，桌面一个像素不动。
+ */
+.shell-root {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.shell-glass-header {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.shell-glass-drawer {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+.shell-main {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.login-safe {
+  padding:
+    max(1.5rem, env(safe-area-inset-top, 0px))
+    max(1rem, env(safe-area-inset-right, 0px))
+    max(1.5rem, env(safe-area-inset-bottom, 0px))
+    max(1rem, env(safe-area-inset-left, 0px));
 }
 
 /*

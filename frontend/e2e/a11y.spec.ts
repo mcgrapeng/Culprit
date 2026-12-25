@@ -120,14 +120,18 @@ for (const p of pages) {
       }
 
       const results = await new AxeBuilder({ page })
-        // wcag22aa 带上 2.5.8 target-size（24×24 的命中区）和 2.4.11
-        // focus-not-obscured。
+        // wcag22aa 带上 2.5.8 target-size（24×24 的命中区）。
         //
         // axe-core 的规则表里 `target-size` 写的是 `enabled: false` —— 那是
         // “默认不开”，而 `withTags(['wcag22aa'])` 会把它激活（实测：对一个
         // 4×24 的按钮，两个标签下都报出 target-size）。所以这一行就是 P0-2 /
         // P0-3 那批命中区修复的回归闸门：有人把 trace 竖条改回 `w-1`、或者
         // 把「加载更早」压回 `h-5`，CI 会红。
+        //
+        // **wcag22aa 里没有 2.4.11 focus-not-obscured 的规则**（axe-core
+        // 4.13 未实现该规则），所以这一行**不**守焦点被 sticky 遮挡 ——
+        // 那条门禁是 main.css 的 scroll-padding 留白加
+        // `focus-not-obscured.spec.ts` 的键盘实测。
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
         .analyze()
 
