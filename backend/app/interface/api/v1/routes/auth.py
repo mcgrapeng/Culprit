@@ -123,6 +123,45 @@ def _clear_failures(ip: str) -> None:
         _failures.pop(ip, None)
 
 
+# ── Preflight rate limiting (in-memory, per client IP, counts ATTEMPTS) ───
+#
+# `/auth/preflight*` 在登录之前就能调，而一次调用可能让服务端解析一段
+# YAML、解析一个域名、连一个端口（`probe_tcp`，最长 3s）。登录那个限流器
+# 数的是**失败**，前置检查没有「失败」这回事 —— 所以它一条也挡不住这里。
+#
+# 额度按面板自己的行为定：`PreflightPanel` 是 500ms 的**尾部**防抖（连续
+# 敲键盘不发请求，停下来才发一次），所以真人一次交互只有几次调用；60/分钟
+# 远高于它，又远低于扫描一个网段需要的量。被限流时面板只是不显示，登录表单
+# 照常可用 —— 误伤的面很窄。
+_PF_WINDOW = 60.0
+_PF_MAX = 60
+_pf_calls: dict[str, list[float]] = {}
+_pf_lock = Lock()
+
+
+def _preflight_rate_limited(ip: str) -> bool:
+    """Whether this IP is over its preflight budget. Counts every call."""
+    now = time.monotonic()
+    with _pf_lock:
+        kept = [t for t in _pf_calls.get(ip, []) if now - t < _PF_WINDOW]
+        if not kept:
+            # Same reason as `_prune_failures`: an IP that never comes back
+            # must not leave an entry behind for the life of the process.
+            _pf_calls.pop(ip, None)
+        if len(kept) >= _PF_MAX:
+            _pf_calls[ip] = kept
+            return True
+        kept.append(now)
+        _pf_calls[ip] = kept
+        return False
+
+
+def _limit_preflight(request: Request) -> None:
+    """Dependency: refuse a preflight call when the caller is over budget."""
+    if _preflight_rate_limited(client_ip(request)):
+        raise HTTPException(status_code=429, detail="检查过于频繁，请稍后再试")
+
+
 def _issue_cookie(response: Response, request: Request, token: str, ttl: int) -> None:
     response.set_cookie(
         session_store.COOKIE_NAME,
@@ -242,8 +281,9 @@ def _provider_info(plugin) -> ProviderInfoOut:
 # 只补缺、不覆盖运维已经配好的值。**但 prepare 会写服务端 .env**，因此额外
 # 限制为仅 loopback 或已认证调用方（见 preflight_prepare 的访问闸）。
 
-#: 请求体里单个参数的大小上限（kubeconfig 正常几 KB；挡一下拿大文本耗 CPU 的）。
-_MAX_PREFLIGHT_PARAM = 262_144
+#: 请求体里单个参数的大小上限 —— 由 `PreflightIn` 的 DTO 契约管（逐值
+#: `max_length`），整体请求体由 `BodyLimitMiddleware` 在**读进内存之前**拒掉
+#: （256 KiB）。路由层不再重复检查：能走到这里来的请求体已经不可能超过它。
 
 
 def _preflight_plugin(provider: str | None):
@@ -296,14 +336,51 @@ def _preflight_out(plugin, checks) -> PreflightOut:
     )
 
 
-def _check_params(payload: PreflightIn) -> dict[str, str]:
-    if any(len(v) > _MAX_PREFLIGHT_PARAM for v in payload.params.values()):
-        raise HTTPException(status_code=413, detail="参数过长")
-    return payload.params
+#: 转发代理会加的头。它们在场就说明 TCP 对端是**代理**，不是调用方。
+_FORWARDED_HEADERS = (
+    "x-forwarded-for",
+    "x-forwarded-proto",
+    "x-forwarded-host",
+    "x-real-ip",
+    "forwarded",
+)
+
+
+def _has_forwarded_headers(request: Request) -> bool:
+    return any(name in request.headers for name in _FORWARDED_HEADERS)
 
 
 def _client_is_loopback(request: Request) -> bool:
-    """The peer is this machine (direct localhost, SSH tunnel, sidecar)."""
+    """The caller is on this machine — as far as this request can tell.
+
+    `request.client.host` is the TCP peer, unless uvicorn was told which
+    proxies to trust (`TRUSTED_PROXY_IPS`), in which case uvicorn resolved the
+    real client from `X-Forwarded-For` first (see `client_ip`).
+
+    A loopback peer therefore means one of two things, and **the application
+    cannot tell them apart**: a browser or an SSH tunnel on this machine (the
+    intended case), or a reverse proxy on this machine forwarding whoever
+    reached it (not intended). nginx / Ingress / cloud LBs all set
+    `X-Forwarded-*` by default, so a forwarding header is the one observable
+    signal that the peer is a proxy — and then "loopback" says nothing about
+    the caller. Refuse whenever one is present: the endpoint this gates
+    rewrites the server's `.env`.
+
+    `TRUSTED_PROXY_IPS` does not lift that refusal, and the reason is worth
+    stating: the documented example is `10.0.0.0/8`, which does not include
+    127.0.0.1 — so with a same-host nginx uvicorn never rewrites the client at
+    all, and `request.client.host` is the proxy's loopback address either way.
+    "Trusted list is set" is not evidence that the caller is local. Operators
+    who run such a proxy use the SSH tunnel or an authenticated session
+    instead; both are already accepted by `preflight_prepare`.
+
+    The one case no header reveals is a same-host proxy configured to send no
+    forwarding headers at all. Nothing in the request distinguishes it from a
+    local browser, so it is taken at face value — that is what
+    `TRUSTED_PROXY_IPS` exists to make explicit.
+    """
+    if _has_forwarded_headers(request):
+        return False
     host = client_ip(request)
     if host == "localhost":
         return True
@@ -331,7 +408,11 @@ def _caller_is_authenticated(request: Request) -> bool:
     return session_store.get_session(token) is not None
 
 
-@router.get("/auth/preflight", response_model=PreflightOut)
+@router.get(
+    "/auth/preflight",
+    response_model=PreflightOut,
+    dependencies=[Depends(_limit_preflight)],
+)
 async def preflight(provider: str | None = None) -> PreflightOut:
     """登录前的前置检查（登录页在表单上方展示）。
 
@@ -345,7 +426,11 @@ async def preflight(provider: str | None = None) -> PreflightOut:
     return _preflight_out(plugin, checks)
 
 
-@router.post("/auth/preflight/check", response_model=PreflightOut)
+@router.post(
+    "/auth/preflight/check",
+    response_model=PreflightOut,
+    dependencies=[Depends(_limit_preflight)],
+)
 async def preflight_check(payload: PreflightIn) -> PreflightOut:
     """带表单上下文的前置检查（不修改服务端状态）。
 
@@ -353,11 +438,15 @@ async def preflight_check(payload: PreflightIn) -> PreflightOut:
     地址能不能到、明文 http 允不允许、kubeconfig 的 exec 插件在不在。
     """
     plugin = _preflight_plugin(payload.provider)
-    checks = await _run_preflight(plugin, _check_params(payload))
+    checks = await _run_preflight(plugin, payload.params)
     return _preflight_out(plugin, checks)
 
 
-@router.post("/auth/preflight/prepare", response_model=PreflightOut)
+@router.post(
+    "/auth/preflight/prepare",
+    response_model=PreflightOut,
+    dependencies=[Depends(_limit_preflight)],
+)
 async def preflight_prepare(payload: PreflightIn, request: Request) -> PreflightOut:
     """一键完成前置准备：插件把能自动补的项补上，再返回重新检查的结果。
 
@@ -369,17 +458,28 @@ async def preflight_prepare(payload: PreflightIn, request: Request) -> Preflight
     明文 http / 私网 / exec 白名单这类安全开关）。所以只允许本机（loopback，
     即现场通过 localhost 或 SSH 隧道打开登录页）或已带会话 / API_TOKEN 的
     调用者使用；远程匿名请求一律 403，即使部署处于开放模式也一样。
+
+    「本机」按 `_client_is_loopback` 的口径：请求带着转发头（`X-Forwarded-*`
+    / `Forwarded` / `X-Real-IP`）就说明对端是一台反向代理，loopback 不算数
+    （见那里的说明）。
     """
     if not (_client_is_loopback(request) or _caller_is_authenticated(request)):
+        proxied = _has_forwarded_headers(request)
         raise HTTPException(
             status_code=403,
             detail={
                 "code": "local_only",
-                "message": "一键完成前置准备会修改服务端配置，只允许在本机（loopback）或已登录的会话中使用",
+                "message": (
+                    "请求经过了反向代理，服务端无法确认调用方在本机。一键完成"
+                    "前置准备会修改服务端配置：请通过 SSH 隧道在服务器上直接"
+                    "打开登录页，或先登录后再执行。"
+                    if proxied else
+                    "一键完成前置准备会修改服务端配置，只允许在本机（loopback）或已登录的会话中使用"
+                ),
             },
         )
     plugin = _preflight_plugin(payload.provider)
-    params = _check_params(payload)
+    params = payload.params
     fn = getattr(plugin, "prepare", None)
     try:
         if callable(fn):
