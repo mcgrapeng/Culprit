@@ -959,3 +959,144 @@ describe('AIPanel 还原上一条答案的边界', () => {
     expect(document.body.textContent).toContain('这是上一次提问的答案')
   })
 })
+
+/**
+ * 超时的口径：流式只认**空闲**，非流式才认总时长。
+ *
+ * 原来面板对所有路径都从提交起算 90s。几百行的分析跑过 90s 是常态，而那时
+ * 答案正在一个字一个字地写出来 —— 于是屏幕上出现「答案完整 + 底下挂着
+ * 『请求超时，模型没有在时限内返回』+ 重试」（真实截图）：那句话关于这次
+ * 请求是假的，而重试会再花一次钱。
+ *
+ * 首帧**之前**仍按总时长掐：那时一个字节都没有，后端卡在组装证据或读
+ * provider 上，不该让读者无限等。
+ */
+describe('AIPanel 超时的口径', () => {
+  /** 被 abort 时才失败的 in-flight 请求（与真实 fetch 一致）。 */
+  function abortError(): Error {
+    return Object.assign(new Error('aborted'), { name: 'AbortError' })
+  }
+
+  it('流式答案跑过总时长也不被掐', async () => {
+    const store = useAiStore()
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    let aborted = false
+    vi.mocked(aiApi.analyzeStream).mockReset()
+    vi.mocked(aiApi.analyzeStream).mockImplementation(
+      async (_c, _ns, _n, _id, _lines, _q, _s, onDelta, signal) => {
+        onDelta('已经写出来的半截')
+        await Promise.race([
+          gate,
+          new Promise<void>((_, reject) => {
+            signal?.addEventListener('abort', () => { aborted = true; reject(abortError()) })
+          }),
+        ])
+      },
+    )
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    vi.useFakeTimers()
+    try {
+      analyzeButton().click()
+      await vi.advanceTimersByTimeAsync(0)
+      // 远超原来的 90s 总时长上限 —— 流一直在出字，所以不该被掐。
+      await vi.advanceTimersByTimeAsync(200_000)
+      expect(aborted, '流被总时长掐掉了').toBe(false)
+      expect(document.body.textContent).not.toContain('请求超时')
+    } finally {
+      release()
+      vi.useRealTimers()
+    }
+    await flushPromises()
+    await frame()
+    expect(document.body.textContent).toContain('已经写出来的半截')
+    expect(document.body.textContent).not.toContain('请求超时')
+  })
+
+  it('非流式的节点提问仍按总时长掐', async () => {
+    const store = useAiStore()
+    let aborted = false
+    vi.mocked(aiApi.analyzeNode).mockReset()
+    vi.mocked(aiApi.analyzeNode).mockImplementation(
+      (_c, _n, _id, _q, signal) => new Promise<never>((_, reject) => {
+        signal?.addEventListener('abort', () => { aborted = true; reject(abortError()) })
+      }),
+    )
+    mountPanel()
+    await flushPromises()
+    store.openNode({
+      kind: 'node', namespace: '', name: 'worker-07', question: '这个节点怎么了？',
+      logContent: '', context: '# Nodes: 1', contextIsUserSupplied: false,
+      contextSummary: '1 个节点',
+    })
+    await flushPromises()
+    vi.useFakeTimers()
+    try {
+      analyzeButton().click()
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(90_000)
+      expect(aborted, '节点这条没有总时长上限了').toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+    await flushPromises()
+    expect(document.body.textContent).toContain('请求超时')
+  })
+
+  it('流式首帧一直没来：按总时长掐（不是无限等）', async () => {
+    // 首帧之前一个字节都没有 —— 后端卡在组装证据或读 provider 上。撤掉上限
+    // 的话读者会对着一个永远转的面板。
+    const store = useAiStore()
+    let aborted = false
+    vi.mocked(aiApi.analyzeStream).mockReset()
+    vi.mocked(aiApi.analyzeStream).mockImplementation(
+      (_c, _ns, _n, _id, _lines, _q, _s, _onDelta, signal) => new Promise<never>((_, reject) => {
+        signal?.addEventListener('abort', () => { aborted = true; reject(abortError()) })
+      }),
+    )
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    vi.useFakeTimers()
+    try {
+      analyzeButton().click()
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(89_000)
+      expect(aborted, '首帧没来却没掐').toBe(false)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(aborted, '首帧没来却没掐').toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+    await flushPromises()
+    expect(document.body.textContent).toContain('请求超时')
+  })
+
+  it('流停住（一个字节都不来）时说「可能不完整」，半截答案留在屏上', async () => {
+    const store = useAiStore()
+    vi.mocked(aiApi.analyzeStream).mockReset()
+    vi.mocked(aiApi.analyzeStream).mockImplementation(
+      async (_c, _ns, _n, _id, _lines, _q, _s, onDelta) => {
+        onDelta('这是写了一半的')
+        const err = new Error('no bytes for 90000ms')
+        err.name = 'StalledStreamError'
+        throw err
+      },
+    )
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+    await frame()
+
+    expect(document.body.textContent).toContain('模型停止返回数据')
+    expect(document.body.textContent).toContain('这是写了一半的')
+    // 边界声明是 status，不是 alert：答案还在屏上。
+    const notice = document.querySelector('[role="status"]')
+    expect(notice?.textContent).toContain('可能不完整')
+    expect(document.body.textContent).toContain('重试')
+  })
+})

@@ -30,6 +30,69 @@ export class TruncatedStreamError extends Error {
   override name = 'TruncatedStreamError'
 }
 
+/**
+ * 连接还开着，但**一个字节都不来了**。
+ *
+ * 与 `TruncatedStreamError` 是两件事：那是「结束了但没等到 done」（被干净地
+ * 掐断），这是「既没结束也没有任何字节」。中间的代理把连接挂住、或上游卡死
+ * 之后既不发东西也不关连接时，`reader.read()` 会一直等下去 —— 读者看到的是
+ * 一个永远转的面板。
+ *
+ * 同样用 `name` 识别。
+ */
+export class StalledStreamError extends Error {
+  override name = 'StalledStreamError'
+  constructor(idleMs: number) {
+    super(`no bytes for ${idleMs}ms`)
+  }
+}
+
+export interface ReadSSEOptions {
+  /**
+   * 空闲上限（毫秒）：两次读之间一个字节都不来的时长。
+   *
+   * 给了它就等于装一只看门狗：每次读到**任何**字节都重新计时 —— 包括只带
+   * 注释的 keepalive ping（sse-starlette 每 15s 一帧），所以一条健康的长流
+   * 永远不会被掐，只有真的停住不动才会。不给 = 不设防。
+   */
+  idleMs?: number
+}
+
+/**
+ * 读一个 chunk，带可选的空闲上限。
+ *
+ * 到点不是 reject 一个竞争用的 promise，而是**取消流**：规范保证取消会让
+ * pending 的 `read()` 以 `done` 结算，于是下面那个 await 立刻返回，再由
+ * `stalled` 把它变成 `StalledStreamError`。少一个 promise，也没有「race 输掉
+ * 的那个 read 之后才 reject」这种要照看的地方。
+ *
+ * 取消本身失败（body 已经出错）时 pending 的 read 会以**那个**错误 reject ——
+ * 但看门狗已经响过了，所以那也是「停住」，同样报 `StalledStreamError`。
+ */
+async function readChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>, idleMs?: number,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (idleMs === undefined) return reader.read()
+  let stalled = false
+  const timer = setTimeout(() => {
+    stalled = true
+    try { void reader.cancel().catch(() => {}) } catch { /* 假 reader 没有 cancel */ }
+  }, idleMs)
+  try {
+    let result: ReadableStreamReadResult<Uint8Array>
+    try {
+      result = await reader.read()
+    } catch (e) {
+      if (!stalled) throw e
+      result = { done: true, value: undefined }
+    }
+    if (stalled) throw new StalledStreamError(idleMs)
+    return result
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function parseFrame(raw: string): SSEFrame | null {
   let event = 'message'
   const data: string[] = []
@@ -41,14 +104,16 @@ function parseFrame(raw: string): SSEFrame | null {
   return { event, data: data.join('\n') }
 }
 
-export async function* readSSE(response: Response): AsyncGenerator<SSEFrame> {
+export async function* readSSE(
+  response: Response, options: ReadSSEOptions = {},
+): AsyncGenerator<SSEFrame> {
   const reader = response.body?.getReader()
   if (!reader) return
   const decoder = new TextDecoder()
   let buf = ''
   try {
     while (true) {
-      const { done, value } = await reader.read()
+      const { done, value } = await readChunk(reader, options.idleMs)
       if (done) break
       buf += decoder.decode(value, { stream: true })
       buf = buf.replace(/\r\n/g, '\n')
@@ -61,6 +126,10 @@ export async function* readSSE(response: Response): AsyncGenerator<SSEFrame> {
       }
     }
   } finally {
+    // 消费方提前退出（抛错 / break）时把 body 取消掉：只 `releaseLock` 不会
+    // 结束请求，上游会继续跑到它自己超时。测试里的假 reader 没有 `cancel`，
+    // 也没有真的 body 可取消 —— 两种都只是失败，不是错。
+    try { await reader.cancel() } catch { /* body 已经结束 */ }
     reader.releaseLock()
   }
 }
