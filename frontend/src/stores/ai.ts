@@ -34,7 +34,7 @@ import { ref } from 'vue'
  * 而 Pod 那一档是同一个进程的输出 —— 后端据此选提示头（`# Workload:` vs
  * `# Pod:`），所以这里是三个取值，不是一个加布尔标志的 Pod。
  */
-export type AiTargetKind = 'pod' | 'node' | 'workload' | 'resource'
+export type AiTargetKind = 'pod' | 'node' | 'workload' | 'resource' | 'snippet'
 
 export interface AiPodRequest {
   /**
@@ -255,6 +255,8 @@ export const useAiStore = defineStore('ai', () => {
     // 与日志完全不同 —— 把日志塞进去会让模型按日志的读法去读结构化事实。
     // 节点与资源的事实都由后端实时组装，不能被日志面板的刷新覆盖。
     if (p.kind === 'node' || p.kind === 'resource') return
+    // 粘贴片段不属于任何 Pod：日志面板的刷新不该把它覆盖掉。
+    if (p.kind === 'snippet') return
     // 事件那条路也不能被日志覆盖。
     //
     // 事件提问的证据是**事件原文**（context），不是日志行。日志筛选一变
@@ -282,6 +284,29 @@ export const useAiStore = defineStore('ai', () => {
     openAnalyze({ ...request, kind: 'node' }, opts)
   }
 
+  /**
+   * 打开面板，分析一段**粘贴**进来的日志 / 文本 —— 不挂在任何 Pod 上。
+   *
+   * 读者从工单、聊天记录、或历史检索的结果里拷来一段内容，想直接分析。
+   * 与 Pod 分析走同一条遮蔽 / 降噪 / 预算链路，只是 prompt 头说清来源是
+   * 粘贴的（不是集群里某个 Pod 的输出）。
+   */
+  function openSnippet(request: {
+    logContent: string
+    question?: string
+    scope?: string
+    name?: string
+  }, opts?: { instant?: boolean }) {
+    openAnalyze({
+      kind: 'snippet',
+      namespace: '',
+      name: request.name ?? 'snippet',
+      logContent: request.logContent,
+      question: request.question,
+      scope: request.scope,
+    }, opts)
+  }
+
   function close() {
     open.value = false
     // The excerpt can be hundreds of lines; it does not outlive the panel.
@@ -295,6 +320,6 @@ export const useAiStore = defineStore('ai', () => {
     open, pod, requestId, prefill, instant,
     lastAnswer, lastAnswerModel, setLastAnswer,
     citeLine, citeSeq, requestCite, clearCite,
-    openAnalyze, openNode, close, refreshAnalyzeSource,
+    openAnalyze, openNode, openSnippet, close, refreshAnalyzeSource,
   }
 })

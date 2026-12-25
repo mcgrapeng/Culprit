@@ -1185,6 +1185,16 @@ export default {
     // mask". The number is the thing they can check on the spot.
     redactedNotice: '{count} suspected credentials masked',
     denoisedNotice: '{count} repeated log lines folded',
+    budgetNotice: '{count} earlier lines trimmed by the evidence budget',
+    snippetTitle: 'AI pasted-snippet analysis',
+    snippetDescription: 'Analyse a pasted log or text snippet — it belongs to no Pod and is not from this cluster',
+    snippetQuestionHint: 'Leave empty to analyse root cause, anomalies and next steps. Or ask about this text — a time span, an error, a trace.',
+    sendsSnippetTo: 'This sends the pasted log snippet to',
+    pasteEntry: 'Analyse pasted logs',
+    pasteEntryHint: 'Paste a log or text snippet and send it straight to AI analysis — no need to find a matching Pod first; suspected credentials are masked before sending just like Pod logs.',
+    pastePlaceholder: 'Paste a log snippet here…',
+    pasteSubmit: 'Analyse this',
+    pasteLines: '{count} lines',
     answerCopy: 'Copy',
     answerCopied: 'Copied',
     // The exit for a reader who scrolled up: the follow is broken, so the
@@ -1628,6 +1638,7 @@ export default {
       refresh: 'Refresh the current page',
       jumpToPod: 'Jump to a pod',
       shortcuts: 'Show the shortcuts panel',
+      pasteLogs: 'Analyse pasted logs…',
     },
   },
 }

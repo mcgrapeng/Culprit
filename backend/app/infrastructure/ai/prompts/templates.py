@@ -170,7 +170,15 @@ def build_user_prompt(
         )
     count_line = denoise_line + count_line if denoise_line else count_line
     count_line += window_note + "\n"
-    if pod_ref.kind in WORKLOAD_KINDS:
+    if pod_ref.kind == "Snippet":
+        head = (
+            "# Pasted log snippet\n"
+            "# Cluster: (none — the reader pasted this text from outside Culprit)\n"
+            f"{scope_line}"
+            f"{evidence_line}"
+            f"{count_line}"
+        )
+    elif pod_ref.kind in WORKLOAD_KINDS:
         head = (
             f"# Workload: {pod_ref.kind} {_one_line(pod_ref.namespace)}/{_one_line(pod_ref.name)}\n"
             f"# Cluster: {_one_line(pod_ref.cluster or 'default')}\n"

@@ -148,6 +148,14 @@ const { isResource: isResourceTarget, submitResource } = useResourceTarget(() =>
 const isWorkloadTarget = computed(() => ai.pod?.kind === 'workload')
 
 /**
+ * 粘贴片段目标：读者自己带来的一段文本，不挂在任何 Pod 上。
+ *
+ * 与 Pod 日志同样发 `log_lines`（摘录档位 / 范围 / 引用角标都适用），
+ * 但标题与披露不能说是「这个 Pod 的日志」—— 它没有 Pod。
+ */
+const isSnippetTarget = computed(() => ai.pod?.kind === 'snippet')
+
+/**
  * 工作负载这条路的 `target_kind` —— 后端据此把 prompt 头写成
  * `# Workload:` 而不是 `# Pod:`。不是工作负载时给 undefined（= 一个 Pod）。
  */
@@ -220,7 +228,9 @@ const questionHint = computed(() =>
       ? t('ai.resourceQuestionHint')
       : (isEventTarget.value
         ? t('ai.eventsQuestionHint')
-        : t('ai.analyzeQuestionHint')),
+        : (isSnippetTarget.value
+          ? t('ai.snippetQuestionHint')
+          : t('ai.analyzeQuestionHint'))),
 )
 
 /**
@@ -233,7 +243,8 @@ const questionHint = computed(() =>
 const scopeKey = computed(() => cluster.activeCluster)
 const scopeStale = ref(false)
 watch(scopeKey, () => {
-  if (ai.open) scopeStale.value = true
+  // 粘贴片段不属于任何集群，换集群不该让它过期。
+  if (ai.open && !isSnippetTarget.value) scopeStale.value = true
 })
 
 const canSubmit = computed(() => {
@@ -351,6 +362,8 @@ const redactedCount = ref(0)
  */
 const collapsed = ref<[number, number][]>([])
 const denoisedCount = ref(0)
+/** 本次因字符预算从前面裁掉了几行。0 = 全量发出去了（与遮蔽/降噪同一个可核对数）。 */
+const budgetDropped = ref(0)
 
 /**
  * 读不到 provider 有两种成因：「还没配」和「没权限读」。
@@ -411,7 +424,9 @@ const currentTargetKey = computed(() => {
   const p = ai.pod
   if (!p) return ''
   return [p.kind ?? 'pod', p.workloadKind ?? '', p.resourceKind ?? '',
-    cluster.activeCluster ?? '', p.namespace ?? '', p.name ?? ''].join('|')
+    cluster.activeCluster ?? '', p.namespace ?? '', p.name ?? '',
+    p.kind === 'snippet' ? `${p.logContent.length}:${p.logContent.slice(0, 32)}` : '',
+  ].join('|')
 })
 /** The target the currently displayed answer was produced for. */
 const answerTargetKey = ref('')
@@ -646,6 +661,7 @@ async function runRequest(): Promise<void> {
   redactedCount.value = 0
   collapsed.value = []
   denoisedCount.value = 0
+  budgetDropped.value = 0
   const timer = setTimeout(() => controller.abort(), ASK_TIMEOUT_MS)
   loading.value = true
   error.value = ''
@@ -719,33 +735,59 @@ async function runRequest(): Promise<void> {
       ai.setLastAnswer(result.value, answerModel.value)
       return
     }
-    await aiApi.analyzeStream(
-      cluster.activeCluster,
-      podReq.namespace,
-      podReq.name,
-      p.id,
-      // 空日志时不能发 `['']` —— 那是给模型的一句「有一行日志，内容是空
-      // 的」。事件提问的证据在 context 里，log_lines 要真的为空。
-      logExcerpt.value.text ? logExcerpt.value.text.split('\n') : [],
-      asked,
-      effectiveScope.value,
-      (text) => onDelta(text, mine),
-      controller.signal,
-      podReq.context,
-      podReq.contextIsUserSupplied ?? true,
-      (info) => {
-        if (mine !== answerSeq) return
-        maskedLines.value = info.maskedLines
-        redactedCount.value = info.redactedCount
-        collapsed.value = info.collapsed ?? []
-        denoisedCount.value = info.denoisedCount ?? 0
-      },
-      // 工作负载的聚合行 —— 不传就是 Pod 那一档，prompt 头会说成同一个
-      // 进程的输出。
-      targetKind.value,
-      podReq.evidenceWindow ?? '',
-      historyPayload,
-    )
+    const evidenceCb = (info: {
+      redactedCount: number
+      maskedLines: Record<string, string>
+      denoisedCount: number
+      collapsed: [number, number][]
+      budgetDropped: number
+    }) => {
+      if (mine !== answerSeq) return
+      maskedLines.value = info.maskedLines
+      redactedCount.value = info.redactedCount
+      collapsed.value = info.collapsed ?? []
+      denoisedCount.value = info.denoisedCount ?? 0
+      budgetDropped.value = info.budgetDropped ?? 0
+    }
+    const excerptLines = logExcerpt.value.text
+      ? logExcerpt.value.text.split('\n')
+      : []
+    if (isSnippetTarget.value) {
+      await aiApi.analyzeSnippetStream(
+        p.id,
+        excerptLines,
+        asked,
+        effectiveScope.value,
+        (text) => onDelta(text, mine),
+        controller.signal,
+        podReq.context,
+        podReq.contextIsUserSupplied ?? true,
+        evidenceCb,
+        historyPayload,
+      )
+    } else {
+      await aiApi.analyzeStream(
+        cluster.activeCluster,
+        podReq.namespace,
+        podReq.name,
+        p.id,
+        // 空日志时不能发 `['']` —— 那是给模型的一句「有一行日志，内容是空
+        // 的」。事件提问的证据在 context 里，log_lines 要真的为空。
+        excerptLines,
+        asked,
+        effectiveScope.value,
+        (text) => onDelta(text, mine),
+        controller.signal,
+        podReq.context,
+        podReq.contextIsUserSupplied ?? true,
+        evidenceCb,
+        // 工作负载的聚合行 —— 不传就是 Pod 那一档，prompt 头会说成同一个
+        // 进程的输出。
+        targetKind.value,
+        podReq.evidenceWindow ?? '',
+        historyPayload,
+      )
+    }
     // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。
     flushDeltas(mine)
     if (mine !== answerSeq) return
@@ -914,6 +956,8 @@ const linkablePods = computed<string[]>(() => {
  */
 const citedExcerpt = computed<string>(() => {
   if (restored.value) return ''
+  // 粘贴片段没有日志面板可以跳 —— 给了角标也点不到，还可能在 Pod 页上错跳。
+  if (isSnippetTarget.value) return ''
   const text = sentExcerpt.value
   const keys = Object.keys(maskedLines.value)
   // 模型看到的是**遮蔽后**的那份。不把遮蔽过的行换成它看到的样子，
@@ -987,22 +1031,26 @@ function originalLineFor(text: string): string {
             ? t('ai.nodeAnalysisTitle')
             : isResourceTarget
               ? t('ai.resourceAnalysisTitle')
-              : (isWorkloadTarget
-                ? t('ai.workloadAnalysisTitle')
-                : (ai.pod?.context && !ai.pod?.logContent
-                  ? t('ai.eventsTitle')
-                  : t('ai.logAnalysisTitle'))) }}
+              : (isSnippetTarget
+                ? t('ai.snippetTitle')
+                : (isWorkloadTarget
+                  ? t('ai.workloadAnalysisTitle')
+                  : (ai.pod?.context && !ai.pod?.logContent
+                    ? t('ai.eventsTitle')
+                    : t('ai.logAnalysisTitle')))) }}
         </SheetTitle>
         <SheetDescription>
           {{ isNodeTarget
             ? t('ai.nodeAnalysisDescription')
             : isResourceTarget
               ? t('ai.resourceAnalysisDescription')
-              : (isWorkloadTarget
-                ? t('ai.workloadAnalysisDescription')
-                : (ai.pod?.context && !ai.pod?.logContent
-                  ? t('ai.eventsDescription')
-                  : t('ai.logAnalysisDescription'))) }}
+              : (isSnippetTarget
+                ? t('ai.snippetDescription')
+                : (isWorkloadTarget
+                  ? t('ai.workloadAnalysisDescription')
+                  : (ai.pod?.context && !ai.pod?.logContent
+                    ? t('ai.eventsDescription')
+                    : t('ai.logAnalysisDescription')))) }}
         </SheetDescription>
       </SheetHeader>
 
@@ -1033,6 +1081,7 @@ function originalLineFor(text: string): string {
           <template v-else-if="isResourceTarget">{{ t('ai.sendsResourceFactsTo') }}</template>
           <template v-else-if="sendsBothKinds">{{ t('ai.sendsBothTo') }}</template>
           <template v-else-if="sendsEventContent">{{ t('ai.sendsEventsTo') }}</template>
+          <template v-else-if="isSnippetTarget">{{ t('ai.sendsSnippetTo') }}</template>
           <template v-else-if="sendsRawContent && isWorkloadTarget">{{ t('ai.sendsWorkloadLogsTo') }}</template>
           <template v-else-if="sendsRawContent">{{ t('ai.sendsLogsTo') }}</template>
           <template v-else>{{ t('ai.sendsContextTo') }}</template>
@@ -1336,6 +1385,10 @@ function originalLineFor(text: string): string {
               v-if="denoisedCount > 0"
               class="text-xs text-muted-foreground tabular-nums"
             >{{ t('ai.denoisedNotice', { count: denoisedCount }) }}</span>
+            <span
+              v-if="budgetDropped > 0"
+              class="text-xs text-muted-foreground tabular-nums"
+            >{{ t('ai.budgetNotice', { count: budgetDropped }) }}</span>
             <Button
               variant="ghost"
               size="xs"

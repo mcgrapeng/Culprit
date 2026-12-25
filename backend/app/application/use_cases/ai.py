@@ -50,6 +50,7 @@ class AIUseCases:
         *,
         allow_insecure_api_base: bool = False,
         address_checker: Callable[[str], None] | None = None,
+        evidence_budget_chars: int = 32_000,
     ):
         self._repo = repo
         # An operator's explicit opt-in for a model with no TLS listener. The
@@ -63,6 +64,7 @@ class AIUseCases:
         # reach into the network — the composition root passes the
         # implementation that does the resolving.
         self._address_checker = address_checker
+        self._evidence_budget_chars = max(1_000, int(evidence_budget_chars))
 
     def _check_address(self, api_base: str | None) -> None:
         """Run the address gate on an api_base, when one is set."""
@@ -183,7 +185,10 @@ class AIUseCases:
         # that the reader decides what leaves their machine. Keep the largest
         # preset; the DTO's 2000-line ceiling still guards the transport.
         scope = self._with_window_scope(log_lines, scope)
-        evidence = self.prepare_evidence(self._bounded(log_lines), context)
+        bounded = self._bounded(log_lines)
+        kept, budget_dropped = self.fit_budget(bounded)
+        scope = self.with_budget_scope(scope, len(kept), len(bounded))
+        evidence = self.prepare_evidence(kept, context)
         req = AIAnalysisRequest(
             provider_id=provider_id, pod_ref=ref, log_lines=evidence.log_lines,
             question=question, scope=scope,
@@ -202,6 +207,7 @@ class AIUseCases:
             output_tokens=result.output_tokens,
             redacted_count=evidence.redacted_count,
             denoised_count=evidence.denoised_count,
+            budget_dropped=budget_dropped,
         )
 
     async def test_provider(self, provider_id: int) -> AIAnalyzeOut:
@@ -238,6 +244,30 @@ class AIUseCases:
     @staticmethod
     def _bounded(log_lines: list[str]) -> list[str]:
         return log_lines[-500:]
+
+    def fit_budget(self, log_lines: list[str]) -> tuple[list[str], int]:
+        """把（已经限过行数的）日志裁到字符预算内。
+
+        返回 `(保留的行, 从前面裁掉的行数)`。预算足够时原样返回。
+        """
+        from app.domain.services.log_budget import fit_lines_budget
+
+        return fit_lines_budget(log_lines, self._evidence_budget_chars)
+
+    @staticmethod
+    def with_budget_scope(scope: str, kept: int, total: int) -> str:
+        """把字符预算裁掉的量写进范围声明 —— 不声明，模型会把截取后的
+        尾部当成完整证据。"""
+        if total <= kept or "budget=last:" in scope:
+            return scope
+        token = f"budget=last:{kept}/{total}"
+        if not scope:
+            return token
+        budget = 500 - len(token) - 1
+        if budget <= 0:
+            return token
+        trimmed = scope[:budget].rstrip()
+        return f"{trimmed} {token}" if trimmed else token
 
     @staticmethod
     def _with_window_scope(log_lines: list[str], scope: str) -> str:
@@ -309,7 +339,10 @@ class AIUseCases:
         """
         cfg = await self._require_enabled_provider(provider_id)
         scope = self._with_window_scope(log_lines, scope)
-        evidence = self.prepare_evidence(self._bounded(log_lines), context)
+        bounded = self._bounded(log_lines)
+        kept, _dropped = self.fit_budget(bounded)
+        scope = self.with_budget_scope(scope, len(kept), len(bounded))
+        evidence = self.prepare_evidence(kept, context)
         req = AIAnalysisRequest(
             provider_id=provider_id, pod_ref=ref, log_lines=evidence.log_lines,
             question=question, scope=scope,
