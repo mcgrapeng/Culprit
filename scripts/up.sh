@@ -178,7 +178,7 @@ done
 case "$status" in
   healthy)
     say "起来了 —— http://127.0.0.1:${HOST_PORT}"
-    note "用 .env 里的 API_TOKEN 登录；ADMIN_USERS 里那个用户名是第一管理员"
+    note "浏览器打开后用集群凭据登录（AUTH_PROVIDER）；.env 里的 API_TOKEN 是脚本用的 Bearer 闸"
     if [ "$ENV_CREATED" = "1" ]; then
       note "本次新建了 .env（里面是刚生成的令牌，记下来）"
     fi
