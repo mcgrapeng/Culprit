@@ -145,7 +145,7 @@ onBeforeUnmount(() => {
   >
     <!-- 全部通过：一行，安静。检查项本身不再展开，把位置留给表单。 -->
     <div v-if="ready" class="flex items-center justify-between gap-2">
-      <p class="flex items-center gap-2 min-w-0 text-sm font-medium text-foreground">
+      <p class="flex items-center gap-2 min-w-0 text-base font-medium text-foreground">
         <CheckCircle2 :size="15" :stroke-width="1.75" class="shrink-0 text-success" aria-hidden="true" />
         <span class="truncate">{{ t('login.preflight.ready') }}</span>
       </p>
@@ -165,7 +165,7 @@ onBeforeUnmount(() => {
       <!-- 标题说「还剩几项」，不写长句；右侧重新检查 shrink-0 + nowrap，
            标题自己折行 —— 之前两边一起折，按钮折成「重新检 / 查」很难看。 -->
       <div class="flex items-start justify-between gap-2">
-        <p class="flex items-start gap-2 min-w-0 text-sm font-medium leading-5 text-warning">
+        <p class="flex items-start gap-2 min-w-0 text-base font-medium leading-5 text-warning">
           <TriangleAlert :size="15" :stroke-width="1.75" class="mt-0.5 shrink-0" aria-hidden="true" />
           <span>{{ t('login.preflight.blockedCount', { n: failing.length }) }}</span>
         </p>

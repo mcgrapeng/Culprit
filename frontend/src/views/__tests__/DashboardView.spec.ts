@@ -192,6 +192,38 @@ describe('DashboardView hero', () => {
     expect(track).toBe('bg-muted')
   })
 
+  it('on a readiness-only warning bucket, the hero metric and link follow the readiness axis (05-P2-1)', async () => {
+    // 全桶都是「在跑但没就绪」、重启 0 次：主位不能再写「0 次重启 · 最高」、
+    // 链接也不能按 restarts 倒序（那是关于这组 Pod 的一句假话）。
+    vi.mocked(podsApi.stats).mockResolvedValue({ ...stats, restart_top: [], warning_events: 0 })
+    const notReady = (name: string) => ({
+      ...podOf(name, 0),
+      phase: 'Running',
+      containers: [{ name: 'app', image: 'app:1', ready: false, state: 'running', restart_count: 0, reason: null }],
+    })
+    vi.mocked(podsApi.list).mockResolvedValue({
+      total: 2,
+      scope_total: 2,
+      facets: { status: { all: 2, error: 0, warning: 0, ok: 2 }, attention: 0 },
+      items: [notReady('probe-a'), notReady('probe-b')],
+    })
+    const wrapper = mountDashboard()
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('2 个 Pod 需要人看一眼')
+    expect(text).not.toContain('0 次重启')
+    expect(text).toContain('2')
+    expect(text).toContain('未就绪容器')
+    const heroLink = wrapper.findAllComponents(RouterLinkStub).find((l) => {
+      const to = l.props('to') as { name?: string; query?: Record<string, string> } | undefined
+      return to?.name === 'pods' && to?.query?.attention === '1'
+    })
+    expect(heroLink, 'the hero row should link to the filtered pods list').toBeTruthy()
+    const to = heroLink!.props('to') as { query?: Record<string, string> }
+    expect(to.query).toMatchObject({ sort: 'containers' })
+  })
+
   it('says how loud the alert is, not only how many there are', async () => {
     // "1 Warning event" answers "how many things are wrong". It does not
     // answer "how loud" — and the real cluster has one alert that has
@@ -217,7 +249,7 @@ describe('DashboardView hero', () => {
 
   it('folds duplicate recent warnings into one row', async () => {
     const warn = (name: string) => ({
-      name, namespace: 'lumen-pg', type: 'Warning', reason: 'FindingPod',
+      name, namespace: 'app-pg', type: 'Warning', reason: 'FindingPod',
       message: "Couldn't find target pod pg-main-2", involved_kind: 'Backup',
       involved_name: name, count: 10, first_seen: '2026-12-20T10:00:00Z',
       last_seen: '2026-12-20T10:01:00Z',
