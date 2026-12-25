@@ -39,7 +39,7 @@ const value = computed({
 <template>
   <div class="space-y-1.5">
     <template v-if="field.type === 'checkbox'">
-      <label class="flex items-center gap-2 min-h-6 cursor-pointer" :class="small ? 'text-xs text-muted-foreground' : 'text-sm text-foreground'" :for="`login-${field.name}`">
+      <label class="flex items-center gap-2 min-h-6 cursor-pointer" :class="small ? 'text-xs text-muted-foreground' : 'text-base text-foreground'" :for="`login-${field.name}`">
         <input
           :id="`login-${field.name}`"
           v-model="value"
@@ -54,7 +54,7 @@ const value = computed({
     </template>
 
     <template v-else-if="field.type === 'textarea'">
-      <label class="font-medium block" :class="small ? 'text-xs' : 'text-sm'" :for="`login-${field.name}`">{{ label }}</label>
+      <label class="font-medium block" :class="small ? 'text-xs' : 'text-base'" :for="`login-${field.name}`">{{ label }}</label>
       <textarea
         :id="`login-${field.name}`"
         v-model="value"
@@ -67,7 +67,7 @@ const value = computed({
     </template>
 
     <template v-else>
-      <label class="font-medium block" :class="small ? 'text-xs' : 'text-sm'" :for="`login-${field.name}`">{{ label }}</label>
+      <label class="font-medium block" :class="small ? 'text-xs' : 'text-base'" :for="`login-${field.name}`">{{ label }}</label>
       <Input
         :id="`login-${field.name}`"
         v-model="value"
