@@ -178,10 +178,16 @@ test.describe('修复项回归（真实集群）', () => {
     await expect(scroller).toBeVisible()
     await expect(scroller).toHaveAttribute('tabindex', '0')
 
+    // 日志行是异步流进来的：scroller 可见 ≠ 已有可滚动的内容。之前直接设
+    // scrollTop 再读，赶上还没渲染完时 scrollTop 被夹回 0 —— 实测偶发。
+    await expect
+      .poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight), { timeout: 15_000 })
+      .toBeGreaterThan(0)
+
     // 先滚到中间（到底之后按 ↑ 才有意义）。
     await scroller.evaluate((el) => { el.scrollTop = Math.floor((el.scrollHeight - el.clientHeight) / 2) })
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
     const mid = await scroller.evaluate((el) => el.scrollTop)
-    expect(mid).toBeGreaterThan(0)
 
     // 焦点在 body：j / k 是滚动，不改状态 —— 放行。
     await page.keyboard.press('k')
@@ -357,11 +363,25 @@ test.describe('修复项回归（真实集群）', () => {
         if (b.width === 0 || b.height === 0) continue
         if (b.right <= innerWidth + 1 && b.left >= -1) continue
         if (getComputedStyle(el).position === 'fixed') continue
+        // 被祖先 overflow:hidden/clip 裁掉的装饰元素不算溢出 —— 它不产生
+        // 横向滚动，读者也看不到（例如玻璃外壳的 `.glass-ambient__glow`
+        // 光晕，父层是 overflow:hidden 且铺满视口）。
+        let clipped = false
+        for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+          const o = getComputedStyle(a)
+          if (o.overflowX === 'hidden' || o.overflowX === 'clip') {
+            const ab = a.getBoundingClientRect()
+            if (ab.left >= -1 && ab.right <= innerWidth + 1) { clipped = true; break }
+          }
+        }
+        if (clipped) continue
         bad.push(`${el.tagName.toLowerCase()}.${String(el.className).slice(0, 40)} right=${Math.round(b.right)}`)
       }
       return bad
     })
     expect(overflow, '320px 上有元素伸出视口').toEqual([])
+    const docOverflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+    expect(docOverflow, '320px 上页面产生了横向滚动').toBeLessThanOrEqual(1)
 
     const evidence = page.locator('span', { hasText: /当前实例/ }).first()
     if (await evidence.count()) {
@@ -389,7 +409,9 @@ test.describe('修复项回归（真实集群）', () => {
       await page.goto(href)
       await expect(page.locator('#culprit-log-scroll')).toBeVisible({ timeout: 20_000 })
 
-      const small = await page.evaluate(() => {
+      // 入场动画（布局缩放）进行中量出来的是 43.958px 这种亚像素值 ——
+      // 静止后是精确 44。用轮询等它收敛，不要在一次采样上判定。
+      const measure = () => page.evaluate(() => {
         const out: string[] = []
         for (const el of document.querySelectorAll<HTMLElement>('.touch-target, .touch-target-y, .touch-target-x')) {
           const cs = getComputedStyle(el)
@@ -408,23 +430,36 @@ test.describe('修复项回归（真实集群）', () => {
         }
         return out
       })
-      expect(small, '有触屏命中区不足 44×44').toEqual([])
+      await expect
+        .poll(measure, { timeout: 5_000, message: '有触屏命中区不足 44×44' })
+        .toEqual([])
     } finally {
       await ctx.close()
     }
   })
 
-  // ── Card 无阴影 ───────────────────────────────────────────────────────
+  // ── Card 无投影 ───────────────────────────────────────────────────────
   //
   // 修之前 Card 带 shadow-sm，而 DESIGN.md 的 Flat-By-Default Rule 写着
-  // 「静止的卡片没有阴影」。
-  test('静止的 Card 没有阴影', async ({ page }) => {
+  // 「静止的卡片没有投影」。现在设置页是玻璃卡（glass-card）：玻璃不投影，
+  // 只用 `inset 0 1px 0` 的高光描边 —— 那是玻璃的边反光，不是离开页面的
+  // 深度。断言的是**没有向外的投影**：none，或只含 inset 的阴影。
+  test('静止的 Card 没有向外投影', async ({ page }) => {
     await page.goto('/settings')
+    // 设置页的卡片是异步数据到货后渲染的；直接 evaluate 可能读到 0 张。
+    await expect(page.locator('.rounded-card').first()).toBeVisible({ timeout: 10_000 })
     const shadows = await page.locator('.rounded-card').evaluateAll((els) =>
       els.map((el) => getComputedStyle(el).boxShadow),
     )
     expect(shadows.length).toBeGreaterThan(0)
-    for (const s of shadows) expect(s, '静止的卡片不该有阴影').toBe('none')
+    for (const s of shadows) {
+      if (s === 'none') continue
+      // 只允许 inset 阴影；任何非 inset 的投影都算失败。
+      const parts = s.split(/,(?![^(]*\))/).map((p) => p.trim())
+      for (const p of parts) {
+        expect(p, `静止的卡片不该有向外投影（${s}）`).toContain('inset')
+      }
+    }
   })
 
   // ── FindingPod 有解释 ─────────────────────────────────────────────────
