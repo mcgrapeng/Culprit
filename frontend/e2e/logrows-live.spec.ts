@@ -265,33 +265,33 @@ test.describe('日志行内交互与键盘（真实集群）', () => {
     const counter = page.locator('[role="status"][aria-label]').first()
     if (await counter.count() === 0) test.skip(true, '没有命中（词只出现在被过滤掉的行里）')
 
-    /** 「命中 6/29」→ 6。 */
-    const hitNo = async (): Promise<number> => {
+    /** 「命中 6/29」→ { n, total }。 */
+    const hitNo = async (): Promise<{ n: number; total: number }> => {
       const label = (await counter.getAttribute('aria-label')) ?? ''
       const m = label.match(/(\d+)\s*\/\s*(\d+)/)
       if (!m) throw new Error(`计数器读不出编号：${label}`)
-      return Number(m[1])
+      return { n: Number(m[1]), total: Number(m[2]) }
     }
 
     // 未选中态是 0 —— 它**不是「第 1 处命中」**，而是没有选中任何一处。
     const before = await hitNo()
-    expect(before, '刚搜完还没有选中任何一处').toBe(0)
+    expect(before.n, '刚搜完还没有选中任何一处').toBe(0)
 
     await page.keyboard.press('n')
     await page.waitForTimeout(700)
     const afterN = await hitNo()
-    expect(afterN, `按 n 之后应当跳到某一处命中（之前 ${before}）`).toBeGreaterThan(before)
+    expect(afterN.n, `按 n 之后应当跳到某一处命中（之前 ${before.n}）`).toBeGreaterThan(before.n)
 
     await page.keyboard.press('Shift+N')
     await page.waitForTimeout(700)
     const afterShiftN = await hitNo()
     // `N` 是**上一处**：退回到恰好一处之前 —— 不是回到「未选中」。
     //
-    // 之前这条断言写的是「回到 before」，而 before 是 0（未选中态）。那个
-    // 期望在产品语义上不成立：`n` 从未选中态跳到**当前视口下方第一处**
-    // 命中（不一定是第 1 处 —— 面板可能已经滚到中间），`N` 从那里退回
-    // **一处**。要退到未选中态得连按 N，而 wrap 之后又会绕回末尾。
-    expect(afterShiftN, `按 N 之后应当退回一处（n 之后是 ${afterN}）`).toBe(afterN - 1)
+    // 唯一例外是第一处：`jumpToHit` 到头环绕，从第 1 处再按 N 会落到最后
+    // 一处（`(0 - 1 + total) % total`）。`n` 从未选中态起跳的位置取决于
+    // 当前视口（视口上方是否还有命中），所以两条分支都要认。
+    const expected = afterN.n > 1 ? afterN.n - 1 : afterN.total
+    expect(afterShiftN.n, `按 N 之后应当退回一处（n 之后是 ${afterN.n}/${afterN.total}）`).toBe(expected)
 
     expect(errs, `页面报错：${errs.join(' / ')}`).toEqual([])
   })
