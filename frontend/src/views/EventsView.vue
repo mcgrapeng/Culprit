@@ -972,7 +972,7 @@ watch(groups, () => {
             :ref="setMsgEl(g.key)"
             :data-msg-key="g.key"
             :class="cn(
-              'relative z-10 mt-2 text-base leading-snug',
+              'relative z-10 mt-2 text-lg leading-snug',
               expanded.has(g.key) ? '' : 'line-clamp-3',
               // 层级靠字重，不靠透明度（DESIGN.md：Don't 用 opacity 做文字层级）。
               // Warning 行是这一页真正要读的，抬到 font-medium；Normal 行保持

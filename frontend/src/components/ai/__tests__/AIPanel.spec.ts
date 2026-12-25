@@ -1100,3 +1100,30 @@ describe('AIPanel 超时的口径', () => {
     expect(document.body.textContent).toContain('重试')
   })
 })
+
+describe('AIPanel 上下文取样时刻（08-P3-3）', () => {
+  it('带 context 的证据块显示读到的时刻，而不是让读者以为那是刚取的', async () => {
+    const store = useAiStore()
+    mountPanel()
+    store.openAnalyze({
+      namespace: 'default', name: 'web-0', logContent: '',
+      context: 'RAW EVENTS',
+      contextSummary: 'default/web-0 · 6 events',
+      contextIsUserSupplied: true,
+      contextTakenAt: '2026-12-25T08:00:00.000Z',
+    })
+    await flushPromises()
+    const text = document.body.textContent || ''
+    // 时刻在本地时区显示 —— 只断言前缀与格式，不锁死机器时区。
+    expect(text).toContain('事实读于')
+    expect(text).toMatch(/\d{2}:\d{2}:\d{2}/)
+  })
+
+  it('纯日志分析没有「事实读于」那一行', async () => {
+    const store = useAiStore()
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    expect(document.body.textContent).not.toContain('事实读于')
+  })
+})

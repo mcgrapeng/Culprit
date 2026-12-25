@@ -1043,7 +1043,7 @@ function searchByName() {
                       class="font-mono text-foreground"
                     />
                   </div>
-                  <p class="text-base text-muted-foreground mt-1">{{ ev.message }}</p>
+                  <p class="text-lg text-muted-foreground mt-1">{{ ev.message }}</p>
                   <div class="text-xs text-muted-foreground mt-1 flex gap-3">
                     <span :title="ev.last_seen ?? undefined">
                       <Clock :size="12" class="inline -mt-0.5" :stroke-width="1.75" />

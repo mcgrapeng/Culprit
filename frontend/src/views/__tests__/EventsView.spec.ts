@@ -221,6 +221,15 @@ describe('EventsView event cards', () => {
     expect(msg!.classes().join(' ')).toContain('z-10')
   })
 
+  it('renders the event message at the contract size (16px, text-lg)', async () => {
+    // DESIGN.md: 事件原文 16px —— 值班时真正要读的内容，比正文大一档。
+    const wrapper = mountEvents()
+    await flushPromises()
+    const msg = wrapper.findAll('p').find((p) => p.text().includes('Back-off restarting'))
+    expect(msg).toBeTruthy()
+    expect(msg!.classes().join(' ')).toContain('text-lg')
+  })
+
   it('does not dim the repeat count below the contrast floor', async () => {
     // opacity-60 的次要文字在暗色下是 3.2:1，低于 AA 的 4.5:1。
     // 层级改由颜色承担：数字用 foreground，单位用 muted-foreground。
