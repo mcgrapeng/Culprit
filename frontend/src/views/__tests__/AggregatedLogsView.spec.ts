@@ -540,6 +540,33 @@ describe('AggregatedLogsView · 截止时间 until', () => {
     expect(w.text()).toContain('latest-line')
   })
 
+  it('原生日历里点日期（弹层外 pointerdown）不会把截止时间弹层关掉', async () => {
+    const w = await mountView()
+    await openUntilMenu(w)
+    // reka 的 usePointerDownOutside 用 setTimeout(0) 注册 document 监听。
+    // （TS 的 lib 目标是 es2022，没有 Promise.withResolvers；与 AIPanelDock.spec 的 tick() 同作法。）
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    outside.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
+    await w.vm.$nextTick()
+
+    // 真实浏览器里原生日期选择器不在 DOM 中：它上面的点击落到弹层外，
+    // 若不拦掉 interact-outside，弹层会在选定前卸载（输入框和值一起消失）。
+    const still = Array.from(document.body.querySelectorAll<HTMLElement>('[role="dialog"]'))
+      .some((el) => el.textContent?.includes('只读到这个时间为止') ?? false)
+    expect(still, '弹层被外部 pointerdown 关掉了').toBe(true)
+
+    outside.remove()
+    // 用「至今」关掉弹层，把状态收干净。
+    const latest = Array.from(document.body.querySelectorAll('button'))
+      .find((b) => (b.textContent ?? '').trim() === '至今')
+    latest?.click()
+    await flushPromises()
+  })
+
   it('上界写进 AI 范围声明，并且面板开着时换上界会刷新证据', async () => {
     aggregate.mockResolvedValue(payload([line({ content: 'fresh-line', pod: 'web-1' })]))
     const w = await mountView()
