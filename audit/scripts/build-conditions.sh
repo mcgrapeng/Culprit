@@ -22,7 +22,7 @@
 # 预登记所在的那个仓库。
 set -euo pipefail
 
-REPO=/repo
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 SRC_WT=$REPO/audit                       # 探针 + 守卫所在的源树
 BASE=$1                              # base commit sha（探针已在基线上验证为红）
 DEST=${2:-/tmp}

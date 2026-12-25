@@ -5,7 +5,7 @@
 # 并行度 3：每个条件一条线。单次 ~13–21 分钟，6 次串行 = ~2 小时。
 set -uo pipefail
 
-REPO=/repo
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 OUT=/tmp/ablation-results
 mkdir -p "$OUT/logs"
 
