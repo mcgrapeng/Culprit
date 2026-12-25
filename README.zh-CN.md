@@ -19,11 +19,19 @@
 
 **一个自托管的 Kubernetes 控制台：指名道姓，并告诉你为什么。**
 
+<p align="center">
+  <a href="https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4">
+    <img src="assets/video/culprit-demo-poster.jpg" width="100%" alt="演示视频：左边是一个 Pod 的实时日志流，右边是一份引用了日志行的 AI 答案。">
+  </a>
+</p>
+
+<sub>▶ **[看 78 秒演示视频](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)** —— 实时日志、查询语法、带引用的 AI 答案、聚合日志、检查器。</sub>
+
 `kubectl` 告诉你正在发生什么，仪表盘告诉你它在哪里。Culprit 负责找出是哪个 Pod 出的问题、它坏在哪里，并把支撑这个结论的日志行摆出来。
 
 它跑在你自己的机器上，读的是 `kubectl` 已经在用的那份 kubeconfig：集群里不部署任何组件，本机也不用装桌面客户端。它只读：不重启、不扩缩容、不删除。没有 SaaS、没有账号、没有遥测。
 
-[快速开始](#快速开始) · [界面](#界面) · [它要解决的问题](#它要解决的问题) · [AI](#ai-端到端) · [横向对比](#横向对比) · [安全](#安全) · [部署](DEPLOY.md) · [MCP](MCP.md) · [参与贡献](CONTRIBUTING.md)
+[安装](#安装) · [快速开始](#快速开始) · [界面](#界面) · [它要解决的问题](#它要解决的问题) · [AI](#ai-端到端) · [横向对比](#横向对比) · [安全](#安全) · [部署](DEPLOY.md) · [MCP](MCP.md) · [参与贡献](CONTRIBUTING.md)
 
 > **日志分析会把日志文本发给你配置的模型**，而那个端点可能是公网 API。发送之前，面板会写明模型和端点；服务端会先把疑似凭据替换成 `***`。没有配置模型时，Culprit 就是一个普通的只读控制台。
 
@@ -33,14 +41,15 @@
 
 ## 动态
 
+- **[未发布]** 历史检索接上了查询语法、分页和窗口上限（收窄时会说清是从哪里收窄的）；AI 新增证据预算、粘贴片段分析，以及日志面板里按 trace 提问的入口。
+- **[未发布]** 登录前置检查改成一张清单，并且能自动补好它有权补的项；JumpServer 做完之前在登录页置灰。
+- **[2026.12.21]** v3.3.2 让徽标动起来，把登录指引收进弹层，并修掉 Teleport 插件在 Windows 上的一处 Unix-only 导入。
+- **[2026.12.21]** v3.3.1 修掉说错话的登录徽标，以及被顶栏切掉的飘带。
+- **[2026.12.21]** v3.3.0 带来玻璃外壳、看得见的动效反馈、加固过的 Teleport 与会话范围流程，以及 CI 里扫全历史的密钥扫描。
 - **[2026.12.20]** 登录限流改为只数**失败**，不再数尝试：正常登录不再占用额度，一次成功登录会把之前的失败一笔勾销，被拒的那次尝试也不会把锁定期往后推。
 - **[2026.12.20]** 登出再登录不再丢集群信息了：范围会重新载入，而且是为**刚登录的这个人**载入，不是为上一个用这台电脑的人。
-- **[2026.12.20]** 会话现在会带着它持有的东西一起死：kubeconfig 目录、Kubernetes 客户端池条目、缓存读。第二次登录会撤销第一次。
-- **[2026.12.18]** v3.2.8 修掉了对 3.2.7 做全量点击验收时发现的问题：命令面板在有真实结果时仍显示「没有匹配」，并且有六个页面不在面板里。
 - **[2026.12.18]** v3.2.7 新增只读 MCP 端点（13 个工具）、变更时间线、整个工作负载的聚合日志、证据去重和证据包导出。
-- **[2026.12.17]** v3.2.6 在内容发给模型之前遮蔽疑似凭据，并新增一条命令完成部署的 `scripts/up.sh`。
 - **[2026.12.16]** v3.2.0 让每份 AI 答案都带上证据，给节点加上判定，并提供同时包含 API 与前端的单个 Docker 镜像。
-- **[2026.12.09]** v2.4.0 引入带引用的 AI 答案，并把许可从 MIT 改为 Apache-2.0。
 
 ## 安装
 
@@ -82,7 +91,7 @@ cp .env.example .env      # 填 API_TOKEN 与 KUBECONFIG_HOST_PATH
 docker compose up -d
 ```
 
-`bash scripts/up.sh ~/deploy/kubeconfig` 把同样的事收成一条命令：`.env` 里没有令牌时生成 `API_TOKEN`，端口被占用就拒绝启动，并等到容器健康。现场步骤见 [DEPLOY.md](DEPLOY.md)，其中包括要在集群里创建的只读 ServiceAccount。
+`bash scripts/up.sh ~/deploy/kubeconfig` 把同样的事收成一条命令：`.env` 里没有令牌时生成 `API_TOKEN`，端口被占用就拒绝启动，并等到容器健康。容器只绑 `127.0.0.1`，只读挂载 kubeconfig，并丢弃全部 Linux capabilities。现场步骤见 [DEPLOY.md](DEPLOY.md)，其中包括要在集群里创建的只读 ServiceAccount。
 
 ## 快速开始
 
@@ -131,15 +140,17 @@ docker compose up -d
 <details>
 <summary>中文界面</summary>
 
+中文界面不是英文界面的翻译：侧栏标签是中文，于是回落宋体；命名读的是「它指向的东西」，不是 API 里的字段名。
+
 <p align="center">
   <img src="assets/screenshots/dashboard-zh-dark.jpeg" width="100%" alt="暗色主题的中文总览页：287 个 Pod，3 个节点全部就绪，25 条告警事件；Pod 阶段分布为 258 运行中、17 等待中、12 已完成；当前运行的两个 Pod；以及重启最多的三个 Pod，次数为 21,320、21,320 和 21,302。侧栏是一条 52px 的轨，悬停展开，底部有语言切换按钮。">
 </p>
 
 <sub>中文界面：侧栏那一列标签是中文，于是回落宋体；`:lang(zh) .font-menu` 那条规则让**整列**用这一副脸。</sub>
 
-<img src="assets/screenshots/palette-zh-dark.jpeg" width="100%" alt="总览页上打开的命令面板，中文界面：列出总览、容器组、节点、服务、工作负载、入口与容量、检查器、变更时间线、事件、收藏夹、AI 模型和设置 —— 一列标签一种命名法，都是它指向的那个资源。">
+<img src="assets/screenshots/palette-zh-dark.jpeg" width="100%" alt="总览页上打开的命令面板，中文界面：每一项都是一个中文标签，写的是它指向的东西，而不是 API 里的名字。">
 
-<sub>同一份清单，两种语言。英文那一列是资源名（Pods、Ingress、Changes），中文这一列是它们指的东西（容器组、入口与容量、变更时间线）。</sub>
+<sub>同一份清单，两种语言。英文那一列是资源名（Pods、Ingress、Changes），中文这一列是它们指的东西。</sub>
 
 <img src="assets/screenshots/diagnosis-zh-dark.jpeg" width="100%" alt="中文界面下的 AI 日志分析面板：左侧是 8 行日志，右侧的回答分根因、证据和建议三段，证据里的三行（connection refused、retry failed、giving up）标着 L3、L4、L5 的行号引用。">
 
@@ -154,15 +165,6 @@ docker compose up -d
 <img src="assets/screenshots/checks-zh-dark.jpeg" width="100%" alt="中文界面的检查器页面：检查了 12 个对象，0 个错误、1 个警告、0 个提示；一条发现属于容器 app，内容是「镜像 nginx:latest 没有固定标签」；规则目录列出 38 条规则。">
 
 <img src="assets/screenshots/aggregate-logs-zh-dark.jpeg" width="100%" alt="中文界面的聚合日志页面：webapp Deployment 的 2 个 Pod 都有日志，两行日志在同一条时间轴上，各自标出所属的 Pod 和容器。">
-
-</details>
-
-<details>
-<summary>侧栏改了什么</summary>
-
-<img src="assets/screenshots/sidebar-before-after.jpeg" width="100%" alt="侧栏改动前后的四格对比。上排是英文，下排是中文；左列是改动前，右列是改动后。改动前英文标签是无衬线体，读作「Ingress &amp; Storage」和「What changed」；改动后换成 didone，读作「Ingress」和「Changes」。改动前中文那一列在中文标签之间混着拉丁文的「Pod」和「Service」；改动后整列都是同一副脸，读作「容器组」和「服务」。每格底部是侧栏的下段：改动前没有语言切换；改动后有一个，英文行显示 EN，中文行显示「中」。">
-
-<sub>两处改动一起做的。标签从无衬线换成 didone，语言切换进了轨。中文那一行两处都能看出来：改动前，这一列在中文标签之间夹着 `Pod` 和 `Service` —— 两种文字、两种字体、一个列表。</sub>
 
 </details>
 
@@ -190,21 +192,22 @@ Culprit 从容器状态、状态原因和重启次数算出一个判定，并在
 |---|---|
 | 分诊 | 总览页点名重启最多的 Pod、告警数量和阶段分布。表格行密度三档。 |
 | 判定 | 一个函数决定 Pod 是坏了、需要人看一眼，还是没什么可说。节点、Service、工作负载、Ingress、PVC、HPA 各有一个针对自己那个问题的判定。 |
-| 日志 | 一个 Pod 全部容器的实时 SSE 流，包含 init 容器；保留 ANSI 颜色；重复行折叠；可下载；时间窗口从 5 分钟到 24 小时，或不限。 |
+| 日志 | 一个 Pod 全部容器的实时 SSE 流，包含 init 容器；保留 ANSI 颜色；重复行折叠；可下载；时间窗口从 5 分钟到 24 小时，或不限。每个会话 4 条流，每 15 秒一次心跳。 |
 | 找一行 | 过滤框里的查询语言（`level:err container:app -healthz "connection refused"`）、正则与区分大小写开关、逐个走命中的 n/N 计数器、trace 面板和严重度分布条。 |
+| 历史检索 | 同一门查询语法对着你已有的日志后端查，支持分页。时间窗超过 30 天会被收窄，响应里会写明是从哪里收窄的。没配后端显示的是「不可用」，而不是 0 行。 |
 | 检查器 | 38 条确定性规则跑在一份集群快照上：没有探针、`latest` 标签、单副本且没有 PDB、选择器什么都没匹配到、仍在提供已弃用的 API。不经过模型。 |
 | 变更时间线 | 事件、发布版本和容器启动在同一条时间轴上。 |
-| 聚合日志 | 一个工作负载的 Pod 放在一条时间轴上，每行标出所属的 Pod 和容器；虚拟化渲染最多 5000 行，支持 `pod:`、`trace:`（跨行共享 UUID）、级别与 JSON 字段查询、时间窗 `since`、trace 色轨与链路列表、多选行一键交给 AI。 |
+| 聚合日志 | 一个工作负载的 Pod 放在一条时间轴上，每行标出所属的 Pod 和容器；窗口化渲染最多 5000 行、40 个 Pod，支持 `pod:`、`trace:`（跨行共享 UUID）、级别与 JSON 字段查询、时间窗 `since`、trace 色轨与链路列表、多选行一键交给 AI。 |
 | 证据包 | 一次排查导出成一个可离线打开的 HTML 文件。 |
-| AI | 通过 LiteLLM 接入模型（含自定义 OpenAI 兼容网关），分析 Pod 日志/事件、聚合日志与选中片段，也能分析节点以及 Service、Ingress、工作负载副本、PVC、HPA（这些资源由后端实时读取集群组装证据）；答案带行号引用，发送前有告知，遮蔽和去重都在服务端完成。 |
+| AI | 通过 LiteLLM 接入模型（含自定义 OpenAI 兼容网关），分析 Pod 日志/事件、聚合日志与选中片段、粘贴的片段，也能分析节点以及 Service、Ingress、工作负载副本、PVC、HPA（这些资源由后端实时读取集群组装证据）；答案带行号引用，发送前有告知，遮蔽、去重和预算都在服务端完成。 |
 | MCP | `POST /mcp` 提供 13 个只读工具，能读到什么由集群自己决定。 |
-| 权限 | 没有自己的权限系统：能读什么由集群的 kubeconfig / Teleport 角色决定。五种鉴权方式。 |
+| 权限 | 没有自己的权限系统：能读什么由集群的 kubeconfig / Teleport 角色决定。三种登录方式。 |
 | 语言 | 界面跟随浏览器，可选英文或中文，侧栏轨里就能切。41 个 K8s 术语在界面上带解释，两种语言都有。 |
-| 无障碍 | axe-core 扫描 7 个页面，明暗两种主题，桌面与移动两种视口；任何 `critical` 或 `serious` 违规让构建失败。 |
+| 无障碍 | axe-core 扫描 7 个页面，明暗两种主题，桌面与移动两种视口；任何 `critical` 或 `serious` 违规让构建失败。另有一条规格用真实键盘实测焦点不会被吸顶表头盖住。 |
 
 ### 两种语言，以及由此而来的一件事
 
-英文和中文在这里是平等的，不是谁翻译谁。界面跟着你选的语言走 —— **数字和日期也是**。中文界面里是 `12月9日` 和 `21,320`；英文界面里是 `December 9` 和 `21,320`（分隔符按英文的规矩）。两者都**不跟**这台机器的 locale 设置走。
+英文和中文在这里是平等的，不是谁翻译谁。界面跟着你选的语言走 —— **数字和日期也是**。中文界面把同一个日期渲染成中文的月和日、同一批计数用中文的分隔符；英文界面按它自己的规矩渲染。两者都**不跟**这台机器的 locale 设置走。
 
 切语言会把词、数字和日期一起换掉：日志按天分的分隔条、日志表里的时间戳、界面上每一个计数，都是用界面当前的语言渲染的。这是有意的 —— 整个界面是同一个声音 —— 而且是立刻生效，不用刷新。
 
@@ -231,15 +234,17 @@ Culprit 从容器状态、状态原因和重启次数算出一个判定，并在
 - Pod 的日志：最后 100、200 或 500 行，发多少由你选。
 - Pod 的事件：原因、消息、次数和时间，按事件而不是按日志行发送。
 - 节点：它的事实，包括状态、为什么没就绪、资源压力、CPU 和内存余量、Pod 密度。后端用的是节点页显示的同一个判定。
+- 粘贴进来的片段 —— 当这段文本不属于任何 Pod 时。提示词会写明这一点，免得模型去猜它是哪个 Pod 的输出。
 
-发出去的内容是你打开面板时的那份筛选结果。筛选条件变了，片段跟着变；选中了行，就只发选中的行。问题留空就是默认的根因分析，也可以问某个时间窗口、某条错误、某个 trace。
+发出去的内容是你打开面板时的那份筛选结果。筛选条件变了，片段跟着变；选中了行，就只发选中的行；筛到某一条 trace，面板会问要不要分析这条 trace。问题留空就是默认的根因分析，也可以问某个时间窗口、某条错误、某个 trace。
 
-请求离开之前，服务端对片段做两件事，并把两个计数都报给读者：
+请求离开之前，服务端对片段做三件事，并把计数都报给读者：
 
 1. 遮蔽。已知前缀的凭据、JWT、URL 里的口令、`password=` / `token=` 这样的键值对和 PEM 块会被替换成 `***`。规则刻意收得很窄：一次误判会把整行变成 `***`，模型就再也说不出这一行的事。
 2. 去重。相邻的重复行折叠成一行并带上次数。在一个真实集群上，这把 518 行变成了 197 行。
+3. 预算。把片段从前面裁到字符预算之内（默认 32,000），保留最新的行，面板会说明裁掉了多少行。一行本身就超预算时，截断并留下可见标记，而不是整行丢掉。
 
-答案边生成边流式显示。模型逐字引用的每一行日志都会变成角标（`L42`），点一下日志面板就跳到那一行。匹配是精确的：被引用的行要么在片段里，要么就不是角标。答案下方会写明模型和耗时。
+答案边生成边流式显示，面板按「有没有动静」判断流是否超时，而不是按总时长 —— 一次几百行的分析只要还在写，就不算超时。模型逐字引用的每一行日志都会变成角标（`L42`），点一下日志面板就跳到那一行。匹配是精确的：被引用的行要么在片段里，要么就不是角标。答案下方会写明模型、耗时，以及这份上下文是什么时候采样的。
 
 ## 横向对比
 
@@ -263,11 +268,19 @@ Kubernetes Dashboard 已于 2026 年 1 月归档，Kubernetes 项目发布了迁
 |---|---|---|
 | 集群原生凭据 | `AUTH_PROVIDER=credentials` | 用集群自己认的凭据登录：粘贴 kubeconfig（证书 / Token / exec 凭据插件 / 账号密码都行），或填 API Server + Bearer Token、API Server + 账号密码。按会话隔离，不写日志，也不会回落到运维自己的 kubeconfig。 |
 | Teleport | `TELEPORT_PROXY`、`TELEPORT_AUTH`、`AUTH_PROVIDER=teleport` | 每个浏览器会话自己跑一次 `tsh login`，拿到自己的 kubeconfig。真正的按用户 RBAC。 |
-| JumpServer | `AUTH_PROVIDER=jumpserver` | 插件包 [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver)：账号密码（+ 一次性码）登录 JumpServer，用**连接令牌**经 KoKo 进入该 k8s 资产的会话，ServiceAccount token 不出 JumpServer。只读，桥只放行 GET。 |
+| JumpServer | `AUTH_PROVIDER=jumpserver` | 插件包 [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver)：账号密码（+ 一次性码）登录 JumpServer，用**连接令牌**经 KoKo 进入该 k8s 资产的会话，ServiceAccount token 不出 JumpServer。只读，桥只放行 GET。**还有别的登录方式可用时，它在登录页置灰标「敬请期待」** —— 插件在仓库里、装得上，但还没做完。 |
 
 两种部署形态不算登录方式：**开放模式**（`AUTH_PROVIDER` 与 `API_TOKEN` 都留空，不登录，读服务端 kubeconfig）与 **`API_TOKEN`**（脚本用的 `Authorization: Bearer` 访问闸，它决定谁能进来，不决定谁能看到什么）。开放模式和服务端 kubeconfig 是同一个 Kubernetes 身份；需要按用户区分 RBAC 时，用上面三种之一。
 
 要接自己的认证方式，写一个实现 `AuthPlugin` 的文件，或声明 `culprit.auth` 入口点的 pip 包：示例见 [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)。
+
+### 登录前置检查
+
+登录之前，登录页会检查你选的那种方式并说清缺什么：API Server 能不能到、明文 http 允不允许、kubeconfig 里用到的 exec 凭据插件在不在服务端。没通过的那一项写清事实和下一步，通过的折叠成一行灰字。
+
+服务端能自己补的项，面板会问要不要补：Teleport 补上缺的代理地址或 `tsh` 路径，绝不覆盖运维已经设过的值；集群凭据打开私网与明文 http 开关，并放行一个**已经存在**的 exec 插件目录。只有白名单里的键写得进去，凭据类永远写不进去。
+
+`POST /auth/preflight/prepare` 在登录之前就能调用，而它会改服务端配置，所以只对本机（loopback）或已登录的调用者放行。请求经过反向代理时一律 403，并说明原因。
 
 ### JumpServer 插件（`AUTH_PROVIDER=jumpserver`）
 
@@ -327,11 +340,12 @@ pip install ../plugins/culprit-auth-jumpserver     # 或在插件目录里 pip i
 ## 安全
 
 - 只读。`backend/app` 里没有任何一条路径调用会改动集群的 Kubernetes API，出现一条测试就会让构建失败。另一条测试扫描 MCP 工具清单里的写动词。收藏夹和设置写在 Culprit 自己的 SQLite 文件里。
-- 没有遥测。出站流量去向：kubeconfig 里的 API Server、kubeconfig 指明的凭据插件、堡垒机模式下的跳板机、你配置的模型，以及你设置的历史日志后端。Culprit 自己的代码不发出其它请求：字体自托管，没有 CDN、没有分析统计、没有更新检查。
+- 没有遥测。出站流量去向：kubeconfig 里的 API Server、kubeconfig 指明的凭据插件、你配置的模型，以及你设置的历史日志后端。Culprit 自己的代码不发出其它请求：字体自托管，没有 CDN、没有分析统计、没有更新检查。
 - 模型端点。模型的 Base URL 必须是 HTTPS。明文 HTTP 只接受回环地址，除非运维显式设置 `AI_ALLOW_INSECURE_API_BASE`。元数据地址和链路本地地址一律拒绝。
+- 请求体。请求体在 ASGI 层就限流，在路由开始读之前：登录前就能调的 `/api/v1/auth/*` 是 256 KiB，其余是 128 MiB。请求体从不解压，所以不存在解压炸弹。
 - 会话。Cookie 是 `HttpOnly` 和 `SameSite=Strict`，请求是 HTTPS 时带 `Secure`。每个会话的凭据放在 `0700` 目录里，不写数据库、不写日志，退出登录时删除。会话持有的一切都随它一起走：那个目录、它在 Kubernetes 客户端池里的条目、它的缓存读 —— 无论是登出、TTL 过期（12 小时），还是会话数达到 `MAX_SESSIONS`（256）时被挤出去。
 - 登录限流。每个客户端 IP 五分钟内 10 次**失败**。登录成功不计入额度，并且会把之前的失败一笔勾销。放在反向代理后面时，把 `TRUSTED_PROXY_IPS` 设成代理的地址，否则所有用户共用一个桶。绝不要写 `*`：那样任何客户端都能伪造 `X-Forwarded-For`。
-- 镜像。以非 root 用户运行，只读挂载 kubeconfig，SQLite 放在卷上，声明了健康检查，收到 SIGTERM 时正常退出。没有 `API_TOKEN` 时 Compose 拒绝启动。
+- 镜像。以非 root 用户运行，根文件系统只读，只读挂载 kubeconfig，SQLite 放在卷上，声明了健康检查，收到 SIGTERM 时正常退出。唯一可写的是那个卷和 tmpfs 的 `/tmp`。Compose 绑 `127.0.0.1`、丢弃全部 Linux capabilities，没有 `API_TOKEN` 时拒绝启动。
 
 报告漏洞请看 [SECURITY.md](SECURITY.md)。
 
@@ -399,13 +413,13 @@ pnpm install
 pnpm test
 ```
 
-每次推送和每个 Pull Request 都会跑三个任务：
+每次推送和每个 Pull Request 都会跑四个任务：
 
 | 任务 | 命令 | 闸门 |
 |---|---|---|
 | 后端测试 | `pytest -q --cov=app` | Python 3.13 和 3.14 |
-| 前端单元测试 | `pnpm exec vitest run --coverage` | 覆盖率阈值（68/71/57/55） |
-| 前端类型检查 | `pnpm exec vue-tsc --noEmit` | 无错误 |
+| 前端 | `pnpm exec vitest run --coverage`，再 `pnpm exec vue-tsc --noEmit` | 覆盖率阈值（68/71/57/55），类型无错误 |
+| 密钥扫描 | `gitleaks git` 扫全历史 | 白名单（测试夹具）之外不许有 |
 | 端到端 | `pnpm exec playwright test` | Chromium 对着真实后端和两个假 API Server；生成的 OpenAPI 类型必须与运行中的规范一致 |
 
 这份 README 里的截图是**生成**的，不是手拍的：`cd frontend && pnpm build && pnpm exec playwright test --config=playwright.shot.config.ts` 用 e2e 那套 mock 数据拍出来（用 `pnpm preview` serve 构建产物，再用 `SHOOT_BASE` 指过去），然后 `sips -Z 1440 -s format jpeg -s formatOptions 80` 转成 `assets/screenshots/` 里的 JPEG。它两种语言都拍；`SHOT_LOCALES=en-US` 可以只拍一种。界面改了就跑一次，否则 README 会开始描述一个已经不存在的产品。
@@ -432,7 +446,7 @@ Culprit/
 │   │   ├── i18n/              en-US · zh-CN
 │   │   └── api/               axios 端点 + 生成的 OpenAPI 类型
 │   └── e2e/                   Playwright —— mock 界面的规格 + 真实后端的规格
-├── assets/                    品牌 SVG（生成）· 品牌字体 · README 截图
+├── assets/                    品牌 SVG（生成）· 品牌字体 · README 截图 · 演示视频
 ├── scripts/                   start.sh · up.sh · gen-brand-assets.py
 ├── Dockerfile · docker-compose.yml · DEPLOY.md
 ├── DESIGN.md · PRODUCT.md     设计系统与产品定位
