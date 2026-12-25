@@ -56,6 +56,7 @@ from app.application.dto.ai import (
     AIProviderIn,
     AIProviderOut,
     AIResourceContextOut,
+    AISnippetIn,
 )
 from app.application.dto.timeline import TimelineFactOut, TimelineOut
 from app.application.dto.aggregate_logs import AggregatedLineOut, AggregatedLogsOut
@@ -76,6 +77,7 @@ __all__ = [
     "FavoriteCreate",
     "FavoriteOut",
     "AIAnalyzeIn",
+    "AISnippetIn",
     "AIAnalyzeOut",
     "AIContextOut",
     "AINodeContextOut",
