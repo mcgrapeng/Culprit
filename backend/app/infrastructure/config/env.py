@@ -1,4 +1,4 @@
-"""Process-level guard: the host's Teleport session identity must not leak in.
+"""Process-level configuration helpers: host identity guard and .env location.
 
 The server is often started from a shell that already holds a Teleport
 session, and `tsh login` exports session identity variables into that shell.
@@ -14,10 +14,28 @@ setting (`Settings.teleport_cluster`), and clearing it made environment-based
 configuration (Docker / systemd / Kubernetes) silently fall back to the proxy
 hostname or a stale `.env` value. The plugin's per-session child env explicitly
 sets both variables to "" so a host shell export still cannot affect `tsh`.
+
+This module also owns ``resolve_env_file()``: both Settings and the preflight
+writer (`env_file.py`) must agree on where `.env` lives. In the container the
+root filesystem is read-only, so `CULPRIT_ENV_FILE` points it at the data
+volume. Lives here (importing nothing from the app) to avoid the
+settings → env_file → logging → settings import cycle.
 """
 from __future__ import annotations
 
 import os
+from pathlib import Path
+
+#: The .env file can be moved onto a writable volume (the container's data
+#: volume, when the root filesystem is read-only). Default stays the cwd's
+#: .env, which is what local development and `scripts/start.sh` use.
+ENV_FILE_ENV_VAR = "CULPRIT_ENV_FILE"
+
+
+def resolve_env_file() -> Path:
+    """The `.env` path shared by Settings and the preflight writer."""
+    override = os.environ.get(ENV_FILE_ENV_VAR, "").strip()
+    return Path(override) if override else Path.cwd() / ".env"
 
 #: Teleport identity variables inherited from the host shell that are not
 #: deployment settings. TELEPORT_CLUSTER is intentionally absent: it is read
