@@ -46,6 +46,13 @@ from typing import Protocol, runtime_checkable
 
 from app.domain.entities.resources import LogEntry
 
+#: 适配器自己的硬上限 —— `HistoryQuery.limit` 是**读者的请求**，这个是
+#: **我们能承受的**。两者取小。
+#:
+#: 没有它，一个 `limit=100000` 的请求会把后端的内存吃光，而它是
+#: **读**操作 —— 一个只读界面也能把别人的服务打挂。
+MAX_HISTORY_LINES = 5000
+
 
 @dataclass(frozen=True, slots=True)
 class HistoryQuery:
@@ -67,8 +74,13 @@ class HistoryQuery:
     until: str | None = None
     #: 全文关键词（子串匹配，大小写不敏感）。
     keyword: str | None = None
+    #: 查询语法（`level:err container:app -healthz "connection refused"`）。
+    #: 解析由 `domain/services/log_query.py` 负责；适配器按自己的能力翻译。
+    query: str | None = None
     #: 最多返回多少行。适配器必须**再收一刀**（硬上限），不能只信这个。
     limit: int = 500
+    #: 跳过多少行（分页）。
+    offset: int = 0
 
 
 class HistoryBackendUnavailable(Exception):

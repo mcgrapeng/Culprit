@@ -1060,6 +1060,8 @@ export default {
     containers: 'Containers ({count})',
     containerLogs: 'Container logs',
     aiAnalyze: 'AI analysis',
+    traceAiQuestion: 'Analyze the logs in this trace ({traceId}): what happened in this request, where did it stall, what to check next',
+    traceAiQuestionAny: 'Analyze the logs under this trace filter: what happened in this request, where did it stall, what to check next',
     aiAnalyzeSelected: 'Analyze {count} selected lines',
     askAiEvents: 'Ask AI about these events',
     eventsAiQuestion: 'What do these events say? Give the root cause, the impact, and what to do next.',
@@ -1185,6 +1187,16 @@ export default {
     // mask". The number is the thing they can check on the spot.
     redactedNotice: '{count} suspected credentials masked',
     denoisedNotice: '{count} repeated log lines folded',
+    budgetNotice: '{count} earlier lines trimmed by the evidence budget',
+    snippetTitle: 'AI pasted-snippet analysis',
+    snippetDescription: 'Analyse a pasted log or text snippet — it belongs to no Pod and is not from this cluster',
+    snippetQuestionHint: 'Leave empty to analyse root cause, anomalies and next steps. Or ask about this text — a time span, an error, a trace.',
+    sendsSnippetTo: 'This sends the pasted log snippet to',
+    pasteEntry: 'Analyse pasted logs',
+    pasteEntryHint: 'Paste a log or text snippet and send it straight to AI analysis — no need to find a matching Pod first; suspected credentials are masked before sending just like Pod logs.',
+    pastePlaceholder: 'Paste a log snippet here…',
+    pasteSubmit: 'Analyse this',
+    pasteLines: '{count} lines',
     answerCopy: 'Copy',
     answerCopied: 'Copied',
     // The exit for a reader who scrolled up: the follow is broken, so the
@@ -1283,8 +1295,17 @@ export default {
     keywordPlaceholder: 'full-text match',
     since: 'Since',
     sincePlaceholder: 'e.g. 24h or 7d',
+    until: 'Until',
+    untilPlaceholder: 'e.g. 3h or ISO time',
+    query: 'Query syntax',
+    queryPlaceholder: 'level:err container:app -healthz "connection refused"',
     search: 'Search',
     searchFailed: 'The history search failed',
+    narrowed: 'The window exceeds the 30-day cap and was narrowed to the most recent part; original start: {from}',
+    pageOffset: 'skipped {offset} rows',
+    prevPage: 'Previous',
+    nextPage: 'Next',
+    analyzeWithAi: 'Analyze with AI',
     // **"Unavailable" and "zero rows" are different things.**
     //
     // "Unavailable" is about the link between us and the backend; "zero
@@ -1473,6 +1494,8 @@ export default {
     // Visible indicator for the trace filter (the raw `trace:<uuid>` is not self-explanatory).
     traceFilterActive: 'This trace only',
     traceFilterTitle: 'Click to clear the trace filter',
+    traceAi: 'Analyze trace',
+    traceAiTitle: 'Send this trace\'s logs to AI analysis',
     // See the zh-CN note: the quoted line has rolled out of the buffer.
     citeLineGone: 'That line is no longer in the current log',
     // ponytail: the container row is a filter, not a tab list. It used
@@ -1628,6 +1651,7 @@ export default {
       refresh: 'Refresh the current page',
       jumpToPod: 'Jump to a pod',
       shortcuts: 'Show the shortcuts panel',
+      pasteLogs: 'Analyse pasted logs…',
     },
   },
 }

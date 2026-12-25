@@ -1077,6 +1077,8 @@ export default {
     containers: '容器 ({count})',
     containerLogs: '容器日志',
     aiAnalyze: 'AI 分析',
+    traceAiQuestion: '分析这条 trace（{traceId}）里的日志：这次请求发生了什么、卡在哪、下一步查什么',
+    traceAiQuestionAny: '分析这个 trace 过滤下的日志：这次请求发生了什么、卡在哪、下一步查什么',
     aiAnalyzeSelected: '分析选中 {count} 行',
     askAiEvents: '问 AI：这些事件',
     eventsAiQuestion: '这些事件说明了什么？请给出根因、影响和下一步建议。',
@@ -1195,6 +1197,16 @@ export default {
     // 一定是真凭据。
     redactedNotice: '已遮蔽 {count} 处疑似凭据',
     denoisedNotice: '已折叠 {count} 行重复日志',
+    budgetNotice: '已按证据预算裁掉前面 {count} 行',
+    snippetTitle: 'AI 粘贴片段分析',
+    snippetDescription: '分析一段粘贴进来的日志或文本 —— 它不属于任何 Pod，也不来自本集群',
+    snippetQuestionHint: '留空则默认分析根因、异常点与建议。也可以就这段文本提问——某个时间段、某个错误、某个 trace。',
+    sendsSnippetTo: '这会把这段粘贴的日志片段发给',
+    pasteEntry: '分析粘贴的日志',
+    pasteEntryHint: '把一段日志或文本粘贴进来直接交给 AI 分析 —— 不需要先找到它对应的 Pod；发给模型前同样会遮蔽疑似凭据。',
+    pastePlaceholder: '把日志片段粘贴到这里…',
+    pasteSubmit: '分析这段',
+    pasteLines: '{count} 行',
     answerCopy: '复制',
     answerCopied: '已复制',
     // 读者自己往上滚了之后，跟随断开了 —— 内容继续长但不再抢他的位置。
@@ -1284,8 +1296,17 @@ export default {
     keywordPlaceholder: '全文匹配',
     since: '起始时间',
     sincePlaceholder: '如 24h 或 7d',
+    until: '截止时间',
+    untilPlaceholder: '如 3h 或 ISO 时间',
+    query: '查询语法',
+    queryPlaceholder: 'level:err container:app -healthz "connection refused"',
     search: '检索',
     searchFailed: '历史检索失败',
+    narrowed: '时间窗超过上限（30 天），已收窄到最近一段；原始起点：{from}',
+    pageOffset: '已跳过 {offset} 行',
+    prevPage: '上一页',
+    nextPage: '下一页',
+    analyzeWithAi: '交给 AI 分析',
     // **「不可用」与「零条」是两件事。**
     //
     // 「不可用」说的是我们与后端之间那条链路；「零条」说的是集群。后端没
@@ -1478,6 +1499,8 @@ export default {
     // trace 筛选生效时的可见指示（搜索框里那串 `trace:<uuid>` 不是自解释的）。
     traceFilterActive: '只看这条 trace',
     traceFilterTitle: '点一下清除 trace 筛选',
+    traceAi: '分析这条 trace',
+    traceAiTitle: '把这条 trace 的日志发给 AI 分析',
     // 引用跳转找不到那一行时说的话。它可能已经从缓冲里滚出去了（超出
     // 10000 行的上限），也可能已经不在了 —— 两种都是「你点的那一行不在这
     // 里」，而读者需要知道自己的引用不是假的。
@@ -1634,6 +1657,7 @@ export default {
       refresh: '刷新当前页面',
       jumpToPod: '跳到 Pod',
       shortcuts: '显示快捷键面板',
+      pasteLogs: '分析粘贴的日志…',
     },
   },
 }

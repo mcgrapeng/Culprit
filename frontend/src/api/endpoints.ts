@@ -198,7 +198,9 @@ export const logsApi = {
       since?: string | null
       until?: string | null
       keyword?: string | null
+      query?: string | null
       limit?: number
+      offset?: number
     },
   ) =>
     http.get<HistorySearchOut>('/logs/history', {
@@ -209,7 +211,9 @@ export const logsApi = {
         since: params?.since || undefined,
         until: params?.until || undefined,
         keyword: params?.keyword || undefined,
-        limit: params?.limit || 500,
+        query: params?.query || undefined,
+        limit: params?.limit ?? 500,
+        offset: params?.offset ? params.offset : undefined,
       },
     }).then((r) => r.data),
 
@@ -624,6 +628,7 @@ export const aiApi = {
       maskedLines: Record<string, string>
       denoisedCount: number
       collapsed: [number, number][]
+      budgetDropped: number
     }) => void,
     /**
      * 证据的归属：空 = 一个 Pod，工作负载类型 = 该工作负载的多个 Pod 的行
@@ -654,45 +659,103 @@ export const aiApi = {
         signal,
       },
     )
-    if (!resp.ok) {
-      if (resp.status === 401) {
-        const { useAuthStore } = await import('@/stores/auth')
-        useAuthStore().requireLogin()
-      }
-      const body = await resp.json().catch(() => null)
-      // 抛成 axios 的形状，readApiError 才读得出权限名与人话。
-      throw Object.assign(new Error(`HTTP ${resp.status}`), {
-        response: { status: resp.status, data: body },
-      })
-    }
-    // `done` 是后端在 delta 循环收尾处发的终止帧：「结束了但没有 done」= 中间
-    // 的代理把流干净地掐断了 —— 答案可能写了一半，而客户端看到的和正常结束
-    // 一模一样（08-P2-1）。
-    let sawDone = false
-    for await (const frame of readSSE(resp)) {
-      if (frame.event === 'delta') {
-        const { text } = JSON.parse(frame.data) as { text: string }
-        if (text) onDelta(text)
-      } else if (frame.event === 'evidence') {
-        const info = JSON.parse(frame.data) as {
-          redacted_count?: number
-          masked_lines?: Record<string, string>
-          denoised_count?: number
-          collapsed?: [number, number][]
-        }
-        onEvidence?.({
-          redactedCount: info.redacted_count ?? 0,
-          maskedLines: info.masked_lines ?? {},
-          denoisedCount: info.denoised_count ?? 0,
-          collapsed: info.collapsed ?? [],
-        })
-      } else if (frame.event === 'error') {
-        const { detail } = JSON.parse(frame.data) as { detail: string }
-        throw new Error(detail)
-      } else if (frame.event === 'done') {
-        sawDone = true
-      }
-    }
-    if (!sawDone) throw new TruncatedStreamError()
+    await consumeAnalyzeStream(resp, onDelta, onEvidence)
   },
+
+  /**
+   * 粘贴片段（不属于任何 Pod）的流式分析。协议与 `analyzeStream` 一致，
+   * 只是路径不同 —— 片段没有 namespace/name。
+   */
+  analyzeSnippetStream: async (
+    providerId: number, logLines: string[], question: string, scope: string,
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+    context?: string,
+    contextIsUserSupplied = false,
+    onEvidence?: (info: {
+      redactedCount: number
+      maskedLines: Record<string, string>
+      denoisedCount: number
+      collapsed: [number, number][]
+      budgetDropped: number
+    }) => void,
+    history?: AIHistoryTurn[],
+  ): Promise<void> => {
+    const resp = await fetch('/api/v1/ai/analyze-snippet/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        provider_id: providerId, question,
+        log_lines: logLines,
+        scope: scope || undefined,
+        context: context || undefined,
+        context_is_user_supplied: contextIsUserSupplied,
+        history: history?.length ? history : undefined,
+      }),
+      signal,
+    })
+    await consumeAnalyzeStream(resp, onDelta, onEvidence)
+  },
+}
+
+/**
+ * 消费分析流的 SSE 帧。`analyzeStream` 与 `analyzeSnippetStream` 共用。
+ *
+ * 抽出来因为两件事只该有一份：`done` 终止帧的检查（缺 done = 被代理干净
+ * 掐断）与 `evidence` 帧的坐标字段（遮蔽 / 降噪 / 预算）。
+ */
+async function consumeAnalyzeStream(
+  resp: Response,
+  onDelta: (text: string) => void,
+  onEvidence?: (info: {
+    redactedCount: number
+    maskedLines: Record<string, string>
+    denoisedCount: number
+    collapsed: [number, number][]
+    budgetDropped: number
+  }) => void,
+): Promise<void> {
+  if (!resp.ok) {
+    if (resp.status === 401) {
+      const { useAuthStore } = await import('@/stores/auth')
+      useAuthStore().requireLogin()
+    }
+    const body = await resp.json().catch(() => null)
+    // 抛成 axios 的形状，readApiError 才读得出权限名与人话。
+    throw Object.assign(new Error(`HTTP ${resp.status}`), {
+      response: { status: resp.status, data: body },
+    })
+  }
+  // `done` 是后端在 delta 循环收尾处发的终止帧：「结束了但没有 done」= 中间
+  // 的代理把流干净地掐断了 —— 答案可能写了一半，而客户端看到的和正常结束
+  // 一模一样（08-P2-1）。
+  let sawDone = false
+  for await (const frame of readSSE(resp)) {
+    if (frame.event === 'delta') {
+      const { text } = JSON.parse(frame.data) as { text: string }
+      if (text) onDelta(text)
+    } else if (frame.event === 'evidence') {
+      const info = JSON.parse(frame.data) as {
+        redacted_count?: number
+        masked_lines?: Record<string, string>
+        denoised_count?: number
+        collapsed?: [number, number][]
+        budget_dropped?: number
+      }
+      onEvidence?.({
+        redactedCount: info.redacted_count ?? 0,
+        maskedLines: info.masked_lines ?? {},
+        denoisedCount: info.denoised_count ?? 0,
+        collapsed: info.collapsed ?? [],
+        budgetDropped: info.budget_dropped ?? 0,
+      })
+    } else if (frame.event === 'error') {
+      const { detail } = JSON.parse(frame.data) as { detail: string }
+      throw new Error(detail)
+    } else if (frame.event === 'done') {
+      sawDone = true
+    }
+  }
+  if (!sawDone) throw new TruncatedStreamError()
 }
