@@ -18,9 +18,18 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
-export const FAKE_PROD_PORT = 18081
-export const FAKE_STAGING_PORT = 18082
-export const BACKEND_PORT = 18080
+// Env overrides exist only so a parallel stack (another checkout's dev server
+// on 18080, a second e2e run) can pick a disjoint block without editing code.
+// Unset, every port keeps its historical default.
+const port = (name: string, fallback: number): number => {
+  const raw = process.env[name]
+  const n = raw ? Number(raw) : NaN
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : fallback
+}
+
+export const FAKE_PROD_PORT = port('E2E_FAKE_PROD_PORT', 18081)
+export const FAKE_STAGING_PORT = port('E2E_FAKE_STAGING_PORT', 18082)
+export const BACKEND_PORT = port('E2E_BACKEND_PORT', 18080)
 /**
  * The fake model server.
  *
@@ -29,7 +38,7 @@ export const BACKEND_PORT = 18080
  * 真有一个能用的模型：一个说 OpenAI 协议的 HTTP 服务，LiteLLM 用真 TCP
  * 连它。
  */
-export const FAKE_MODEL_PORT = 18083
+export const FAKE_MODEL_PORT = port('E2E_FAKE_MODEL_PORT', 18083)
 
 export const PROD_CONTEXT = 'prod-cluster'
 export const STAGING_CONTEXT = 'staging-cluster'
