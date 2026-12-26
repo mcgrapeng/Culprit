@@ -221,7 +221,7 @@ def parse_log_query(input: str) -> ParsedQuery:
                 if v and _TRACE_RE.match(v):
                     terms.append(LogTerm(TermField.TRACE, exclude=exclude, value=v))
                     continue
-            elif scope_key == "level" and scope_payload.lower() == "unknown":
+            elif scope_key in ("level", "severity") and scope_payload.lower() == "unknown":
                 terms.append(LogTerm(
                     TermField.LEVEL, exclude=exclude, unknown_only=True,
                 ))

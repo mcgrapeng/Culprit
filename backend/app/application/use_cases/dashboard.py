@@ -120,6 +120,10 @@ class DashboardUseCases:
                 e for e in warnings
                 if _within_window(e.last_seen, _ACTIVITY_WINDOW, now)
             ][:8]
+            recent_warns_out = (
+                None if events_ok is None else
+                [EventOut.model_validate(e) for e in recent_warns]
+            )
             return DashboardOut(
                 total_pods=len(pods),
                 running=phase_counter.get("Running", 0),
@@ -136,6 +140,6 @@ class DashboardUseCases:
                 ),
                 namespaces_count=None if ns_ok is None else len(namespaces),
                 restart_top=[{"pod": k, "restarts": v} for k, v in restart_top],
-                recent_warns=[EventOut.model_validate(e) for e in recent_warns],
+                recent_warns=recent_warns_out,
             )
         return await cache.get_or_load(_load)

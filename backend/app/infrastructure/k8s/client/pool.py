@@ -84,16 +84,31 @@ def _has_credentials(cfg: client.Configuration) -> bool:
     return bool(cfg.api_key) or bool(cfg.username) or bool(cfg.cert_file)
 
 
-def _host_kubeconfig_exists() -> bool:
-    """Whether the SDK would find a kubeconfig at all.
+def _host_kubeconfig() -> str:
+    """Where the host kubeconfig lives, resolved at call time.
 
-    KUBECONFIG may be a `:`-separated list, which is legal but not the common
-    case — check each entry rather than treating the whole string as a path.
+    The SDK computes `KUBE_CONFIG_DEFAULT_LOCATION` once at import time from
+    `os.environ["KUBECONFIG"]`. That freezes the value: an environment change
+    after import (a preflight write, a test's monkeypatch, a supervisor
+    restarting with a new value) is silently ignored and the SDK keeps reading
+    the old path. Resolving on every call keeps one source of truth — the
+    current environment — and still falls back to `~/.kube/config`, which the
+    SDK only expands lazily.
+
+    `KUBECONFIG` may be a `:`-separated list, which is legal and handled by
+    the SDK's own merger.
     """
     env = os.environ.get("KUBECONFIG", "").strip()
     if env:
-        return any(os.path.exists(p) for p in env.split(os.pathsep) if p.strip())
-    return os.path.exists(os.path.join(os.path.expanduser("~"), ".kube", "config"))
+        return env
+    return os.path.join(os.path.expanduser("~"), ".kube", "config")
+
+
+def _host_kubeconfig_exists() -> bool:
+    """Whether the SDK would find a kubeconfig at all."""
+    return any(
+        os.path.exists(p) for p in _host_kubeconfig().split(os.pathsep) if p.strip()
+    )
 
 
 class KubernetesClientPool:
@@ -157,7 +172,10 @@ class KubernetesClientPool:
                 )
         else:
             try:
-                config.load_kube_config(context=context, client_configuration=cfg)
+                config.load_kube_config(
+                    config_file=_host_kubeconfig(), context=context,
+                    client_configuration=cfg,
+                )
             except config.ConfigException as e:
                 # Two unrelated failures arrive here, and telling them apart is
                 # the whole job: either there is no kubeconfig at all (in-cluster
@@ -249,7 +267,7 @@ class KubernetesClientPool:
         with self._lock:
             try:
                 _, current = config.list_kube_config_contexts(
-                    config_file=kubeconfig_path
+                    config_file=kubeconfig_path or _host_kubeconfig()
                 )
                 return current.get("name") if current else None
             except Exception:
@@ -258,7 +276,7 @@ class KubernetesClientPool:
     def list_contexts(self, kubeconfig_path: Optional[str]) -> list[dict]:
         with self._lock:
             contexts, current = config.list_kube_config_contexts(
-                config_file=kubeconfig_path
+                config_file=kubeconfig_path or _host_kubeconfig()
             )
         current_name = current.get("name", "") if current else ""
         return [

@@ -161,4 +161,11 @@ def plugin_for(provider_id: str | None) -> AuthPlugin | None:
     if not pid:
         avail = available_plugins()
         return avail[0] if len(avail) == 1 else None
+    if pid not in configured_provider_ids():
+        # A built-in plugin is registered even when the operator did not
+        # enable it. Resolving any known id here let an unauthenticated caller
+        # pick a login method the deployment explicitly did not offer (e.g.
+        # `credentials` on a Teleport-only install). Unknown and unconfigured
+        # ids both fail the same way.
+        raise ValueError(f"auth provider not configured: {pid!r}")
     return get_plugin(pid)

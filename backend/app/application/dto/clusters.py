@@ -93,4 +93,7 @@ class DashboardOut(BaseModel):
     restart_top: list[RestartTopItem]
     # Inlined from /events?limit=500 — the dashboard's "recent activity"
     # list previously triggered a second K8s API call.
-    recent_warns: list[EventOut] = Field(default_factory=list)
+    # None = events could not be read (not "there were none"), mirroring
+    # `warning_events` above. An empty list means the read succeeded and
+    # nothing matched the window.
+    recent_warns: list[EventOut] | None = None
