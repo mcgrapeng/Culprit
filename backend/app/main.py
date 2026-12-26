@@ -214,9 +214,10 @@ async def lifespan(_: FastAPI):
     # at startup. The local backup table it falls back to anyway is what we
     # want — this console talks to a self-hosted model, so per-token prices
     # from a public table are noise.
-    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    from app.infrastructure.ai.providers.litellm_provider import import_litellm
+
     try:
-        import litellm  # noqa: F401
+        import_litellm()
         log.info("ai.litellm.warm")
     except Exception as e:  # noqa: BLE001 — an import failure is one outcome
         log.warning("ai.litellm.unavailable", error=str(e)[:200])

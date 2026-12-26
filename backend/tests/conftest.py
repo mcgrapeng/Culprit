@@ -95,6 +95,13 @@ def _isolate_env(monkeypatch, tmp_path):
         monkeypatch.delenv(var, raising=False)
     for var in _PROXY_LEAK_VARS:
         monkeypatch.delenv(var, raising=False)
+    # The developer's own ~/.kube/config must not leak into tests either: the
+    # cluster-list route reads the host kubeconfig, and on a machine where that
+    # file is unreadable (sandbox, restricted home) every test that builds the
+    # app fails with PermissionError instead of the "no cluster configured"
+    # answer it was written for. A nonexistent path = unconfigured; tests that
+    # need a kubeconfig set KUBECONFIG themselves.
+    monkeypatch.setenv("KUBECONFIG", str(tmp_path / "no-such-kubeconfig.yaml"))
     monkeypatch.delenv("TELEPORT_AUTOLOGIN_PASSWORD", raising=False)
     get_settings.cache_clear()
     sess._sessions.clear()

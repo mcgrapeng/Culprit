@@ -31,6 +31,7 @@ import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { useDebouncer } from '@/composables/useDebouncer'
 import { ansiToHtml, getAnsiFor } from '@/utils/ansiToHtml'
 import { stripAnsi } from '@/domain/services/logFormat'
+import { downloadTextFile } from '@/lib/download'
 import { canRetry, logStreamState } from '@/domain/services/logStreamState'
 import { haptic } from '@/domain/services/haptics'
 import {
@@ -1566,6 +1567,10 @@ watch(filterStorageKey, () => {
   selectedContainer.value = null
   caseSensitive.value = false
   regexMode.value = false
+  // Selected line objects belong to the previous pod's buffer. Carrying them
+  // into a new pod left `selectedLogsForAI` holding pod A's lines while the
+  // panel header/request named pod B.
+  clearSelection()
   restoreFilters()
 })
 // 列表变了也重新校验：恢复的值可能在这个 Pod 上成立、但容器在它运行期间被
@@ -1741,11 +1746,31 @@ watch(displayedLines, (v) => {
 // of rows, and a polite region would read all of them out). This is the
 // half that matters: how many lines arrived.
 const liveMessage = ref('')
-let lastLineCount = 0
+let lastLineCount = props.lines.length
+let liveBaselineReady = props.lines.length > 0
 watch(() => props.lines.length, (n) => {
+  // The first populated load (history backfill) is the existing log, not
+  // "new lines arrived". Announce only growth measured from an established
+  // baseline.
+  if (!liveBaselineReady) {
+    if (n > 0) {
+      liveBaselineReady = true
+      lastLineCount = n
+    } else {
+      lastLineCount = 0
+    }
+    return
+  }
   const grew = n - lastLineCount
   lastLineCount = n
   if (grew > 0) liveMessage.value = t('log.newLines', { count: grew })
+})
+watch(filterStorageKey, () => {
+  liveMessage.value = ''
+  // The next populated load is the new pod's history backfill — the usual
+  // 0→N transition — not "new lines arrived".
+  lastLineCount = 0
+  liveBaselineReady = false
 })
 
 function onScroll() {
@@ -3153,23 +3178,21 @@ function toggleTraceFilter(tid: string | null) {
 function downloadLogs() {
   // Chronological, like the clipboard copy: the file you attach to an
   // issue starts with the first line, not the last.
-  const source = (props.downloadScope === 'all' ? props.lines : filtered.value).slice().reverse()
+  // `visible` means exactly that: the rows after search, severity AND the
+  // selected container chip — matching copyAll. Using `filtered` here dropped
+  // the container filter from the downloaded file.
+  const rows = props.downloadScope === 'all'
+    ? props.lines
+    : displayedLines.value.map((d) => d.raw)
+  const source = rows.slice().reverse()
   const text = source.map((l) => stripAnsi(l.content)).join('\n') + '\n'
-  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
   const podPart = props.podName
     ? `pod-${props.namespace ? `${props.namespace}-` : ''}${props.podName}.log`
     : (props.namespace ? `pod-${props.namespace}.log` : 'pod.log')
-  a.href = url
-  a.download = podPart
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  // ponytail: revoke on next tick so the click can complete before the URL
-  // becomes invalid. Calling revokeObjectURL synchronously after .click() works
-  // in Chrome but Safari sometimes races; deferring is the documented pattern.
-  setTimeout(() => URL.revokeObjectURL(url), 0)
+  // Shared helper owns the Blob URL lifecycle. A 0ms revoke (what this used
+  // to do) cancels the download in Chromium before the browser has read the
+  // URL — Playwright reports that as "download.createReadStream: canceled".
+  downloadTextFile(podPart, text, 'text/plain;charset=utf-8')
   toast.success(t('toast.logsDownloaded', { count: source.length }))
 }
 

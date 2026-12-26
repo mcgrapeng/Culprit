@@ -1575,7 +1575,7 @@ export interface components {
             /** Restart Top */
             restart_top: components["schemas"]["RestartTopItem"][];
             /** Recent Warns */
-            recent_warns?: components["schemas"]["EventOut"][];
+            recent_warns?: components["schemas"]["EventOut"][] | null;
         };
         /** EventOut */
         EventOut: {

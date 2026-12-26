@@ -15,7 +15,7 @@
  * `available` 与 `total` 分开报。后端挂了 → `available: false` 且带一句
  * 人话原因；查过了确实没有 → `available: true, total: 0`。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search, Loader2, History, AlertTriangle, Bot, ChevronLeft, ChevronRight } from '@lucide/vue'
 
@@ -61,6 +61,19 @@ const available = computed<boolean | null>(() => result.value?.available ?? null
 
 /** 这一页是不是还有下一页（满页 = 可能还有）。 */
 const hasMore = computed(() => rows.value.length >= PAGE_SIZE)
+
+// PodDetailView is reused across /pods/ns/a -> /pods/ns/b navigation, so the
+// props change without remounting. Initializing once left the search pinned
+// to the previous pod while the page named the new one.
+watch(() => [props.pod, props.container], ([pod, container]) => {
+  podInput.value = pod ?? ''
+  containerInput.value = container ?? ''
+  result.value = null
+  offset.value = 0
+  error.value = ''
+  loading.value = false
+  ++searchSeq
+})
 
 async function fetchPage(nextOffset: number): Promise<void> {
   const mine = ++searchSeq
@@ -261,7 +274,7 @@ function analyzeWithAi(): void {
 
     <!-- 查过了，确实没有。 -->
     <div
-      v-if="available === true && rows.length === 0"
+      v-if="available === true && rows.length === 0 && offset === 0"
       class="flex items-start gap-2 px-1 py-6 text-base text-muted-foreground"
       role="status"
     >
@@ -269,8 +282,8 @@ function analyzeWithAi(): void {
       <span>{{ t('history.empty') }}</span>
     </div>
 
-    <!-- 结果。 -->
-    <div v-else-if="rows.length" class="min-h-0 overflow-auto">
+    <!-- 结果。offset > 0 的空页也要保留翻页器，否则翻过最后一页就回不来了。 -->
+    <div v-else-if="rows.length || offset > 0" class="min-h-0 overflow-auto">
       <div class="mb-2 flex flex-wrap items-center gap-2">
         <p class="text-xs text-muted-foreground">
           {{ t('history.resultCount', { count: rows.length, backend: result?.backend }) }}

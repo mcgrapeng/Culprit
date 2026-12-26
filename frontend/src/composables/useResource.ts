@@ -181,7 +181,14 @@ export function useResource<T>(fetcher: () => Promise<T>, opts: Options<T> = {})
   // where the request takes ~1s, that is a visible flash.
   // 换了一个范围：旧时间戳不属于新范围（「更新于 3 分钟前」说的是上一份数据）。
   if (opts.watch) {
-    watch(opts.watch, () => { stale.reset(); void load() }, { immediate: true })
+    watch(opts.watch, () => {
+      // The previous scope's data must not sit under the new scope's heading
+      // while the new fetch is in flight — or forever, if that fetch fails.
+      // `load()` hydrates the new scope's snapshot immediately when present.
+      data.value = null
+      stale.reset()
+      void load()
+    }, { immediate: true })
   } else {
     stale.reset()
     onMounted(load)

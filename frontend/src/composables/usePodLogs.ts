@@ -329,7 +329,10 @@ export function usePodLogs(opts: UsePodLogsOptions) {
     // fixed point for anything.
     const seenCap = Math.max(2048, tail * 4)
     const seen = new Set<string>()
-    const sigOf = (t: string, c: string) => `${t}\u0000${c}`
+    // Container is part of the identity: two containers can print the exact
+    // same line at the same timestamp, and the backend stream dedups on
+    // (ts, container, line). Omitting it here silently dropped one of them.
+    const sigOf = (t: string, ctr: string, c: string) => `${t}\u0000${ctr}\u0000${c}`
     const remember = (sig: string) => {
       // Set preserves insertion order, so the first key it yields is the
       // oldest — correct eviction without a second data structure.
@@ -346,7 +349,7 @@ export function usePodLogs(opts: UsePodLogsOptions) {
     // came back as new and was prepended a second time.
     const seed = (ls: LogLineOut[]) => {
       for (let i = ls.length - 1; i >= 0; i--) {
-        remember(sigOf(ls[i].timestamp, ls[i].content))
+        remember(sigOf(ls[i].timestamp, ls[i].container || '—', ls[i].content))
       }
     }
     if (sameTarget) {
@@ -390,6 +393,12 @@ export function usePodLogs(opts: UsePodLogsOptions) {
           }
         }
         flat.reverse()
+        // The history snapshot replaces the panel wholesale. A deferred
+        // backlog from before the refetch (loadEarlier / since switch while
+        // scrolled away) may overlap it; keeping it would prepend duplicates
+        // when auto-follow resumes.
+        deferred.length = 0
+        unreadCount.value = 0
         lines.value = flat
         seed(flat)
         historyLoaded = true
@@ -553,7 +562,7 @@ export function usePodLogs(opts: UsePodLogsOptions) {
           const container = raw.container || '—'
           const severity = raw.severity || 'info'
           for (const content of splitLogLines(raw.content)) {
-            const sig = sigOf(raw.timestamp, content)
+            const sig = sigOf(raw.timestamp, container, content)
             if (seen.has(sig)) continue
             remember(sig)
             pending.push({ timestamp: raw.timestamp, content, container, severity })

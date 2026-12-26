@@ -156,6 +156,26 @@ describe('useResource', () => {
     expect(api.error.value).toBe('HTTP 500')
   })
 
+  it('clears the previous scope data when the watch source changes', async () => {
+    // EventsView waits on the new scope's fetch; the old cluster's events
+    // must not sit under the new cluster's heading — or forever if it fails.
+    const dep = ref('a')
+    let releaseB!: (v: string) => void
+    const fetcher = vi.fn((d: string) =>
+      d === 'a' ? Promise.resolve('A') : new Promise<string>((r) => { releaseB = r }))
+    const api = host(() => fetcher(dep.value), { watch: () => dep.value })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(api.data.value).toBe('A')
+
+    dep.value = 'b'
+    await nextTick()
+    expect(api.data.value).toBeNull()
+
+    releaseB('B')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(api.data.value).toBe('B')
+  })
+
   it('skipping settles loading instead of stranding it', async () => {
     // Every view gates its spinner on `loading`; a skipped load that leaves it
     // true with nothing in flight to clear it means a permanent spinner.

@@ -36,10 +36,11 @@ SPA 的 `/{full_path:path}` 回退碰不到它。
 """
 from __future__ import annotations
 
+import inspect
 import re
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, params
 from fastapi.responses import JSONResponse
 from kubernetes.client.exceptions import ApiException
 from urllib3.exceptions import RequestError
@@ -152,20 +153,46 @@ def _toolbox(
     )
 
 
+def _resolve_dependency(fn, request: Request):
+    """Resolve a FastAPI dependency function outside the signature.
+
+    The MCP route cannot declare `Depends(pod_uc)` etc. in its signature:
+    FastAPI would resolve them BEFORE the handler runs, so `initialize`,
+    `tools/list` and `ping` would fail with a plain HTTP 409 whenever no
+    cluster is selected, and auth failures would bypass the JSON-RPC error
+    envelope. Resolving lazily here keeps the handshake cluster-free while
+    still honouring `app.dependency_overrides` in tests.
+    """
+    target = request.app.dependency_overrides.get(fn, fn)
+    sig = inspect.signature(target)
+    kwargs: dict[str, Any] = {}
+    for name, p in sig.parameters.items():
+        if isinstance(p.default, params.Depends):
+            kwargs[name] = _resolve_dependency(p.default.dependency, request)
+        elif name == "request":
+            kwargs[name] = request
+        else:
+            raise RuntimeError(f"cannot resolve MCP dependency parameter {name!r}")
+    return target(**kwargs)
+
+
+def _toolbox_for(request: Request) -> McpToolbox:
+    return _toolbox(
+        _resolve_dependency(pod_uc, request),
+        _resolve_dependency(service_uc, request),
+        _resolve_dependency(workload_uc, request),
+        _resolve_dependency(access_uc, request),
+        _resolve_dependency(checks_uc, request),
+        _resolve_dependency(event_uc, request),
+        _resolve_dependency(node_uc, request),
+        _resolve_dependency(namespace_uc, request),
+        _resolve_dependency(log_uc, request),
+        _resolve_dependency(dashboard_uc, request),
+    )
+
+
 @router.post("/mcp", include_in_schema=False)
-async def mcp_endpoint(
-    request: Request,
-    pods: PodUseCases = Depends(pod_uc),
-    services: ServiceUseCases = Depends(service_uc),
-    workloads: WorkloadUseCases = Depends(workload_uc),
-    access: AccessUseCases = Depends(access_uc),
-    checks: ChecksUseCases = Depends(checks_uc),
-    events: EventUseCases = Depends(event_uc),
-    nodes: NodeUseCases = Depends(node_uc),
-    namespaces: NamespaceUseCases = Depends(namespace_uc),
-    logs: LogUseCases = Depends(log_uc),
-    dashboard: DashboardUseCases = Depends(dashboard_uc),
-):
+async def mcp_endpoint(request: Request):
     if not _origin_allowed(request):
         return _jsonrpc(
             protocol.error_response(
@@ -243,11 +270,8 @@ async def mcp_endpoint(
                 msg_id, protocol.INVALID_PARAMS, f"unknown tool: {name}",
             ))
 
-        toolbox = _toolbox(
-            pods, services, workloads, access, checks, events, nodes,
-            namespaces, logs, dashboard,
-        )
         try:
+            toolbox = _toolbox_for(request)
             structured = await tool.handler(toolbox, arguments)
         except ValueError as e:
             return _jsonrpc(protocol.result_response(msg_id, protocol.tool_error(

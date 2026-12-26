@@ -614,7 +614,10 @@ class KubernetesAdapter(K8sRepositoryPort):
         #
         # 前端早就按「多容器合并 + 每行带容器名」设计（容器页签、按容器
         # 过滤、containerCounts），后端只是从来没实现它。
-        targets = [container] if container else _container_names(api, ref, self._timeout)
+        targets = (
+            [container] if container
+            else await run_in_threadpool(_container_names, api, ref, self._timeout)
+        )
         if not targets:
             return []
         entries: list[LogEntry] = []

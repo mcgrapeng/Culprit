@@ -8,6 +8,10 @@ from app.application.dto import DashboardOut, PodListOut, PodOut
 from app.application.use_cases.dashboard import DashboardUseCases
 from app.application.use_cases.pods import MAX_LIMIT, PodUseCases
 from app.domain.value_objects.primitives import ResourceRef
+from app.infrastructure.k8s.client.pool import (
+    CredentialUnavailableError,
+    UnknownContextError,
+)
 from app.infrastructure.logging import get_logger
 from app.interface.api.v1.dependencies import (
     dashboard_uc,
@@ -91,6 +95,11 @@ async def get_pod(
             raise HTTPException(status_code=403, detail="无权访问该 Pod") from e
         log.warning("api.pods.get.failed", status=e.status, detail=e.reason)
         raise HTTPException(status_code=502, detail="K8s API 请求失败") from e
+    except (UnknownContextError, CredentialUnavailableError):
+        # Session-level failures have global handlers (409 re-sync / 503
+        # re-login). Swallowing them into a generic 502 leaves the browser
+        # stuck on a stale cluster or dead credentials.
+        raise
     except Exception:
         log.exception("api.pods.get.error", pod=f"{namespace}/{name}")
         raise HTTPException(status_code=502, detail="查询 Pod 失败") from None

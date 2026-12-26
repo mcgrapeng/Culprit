@@ -599,9 +599,17 @@ const podNs = computed(() => pod.value?.namespace ?? namespace.value)
 const {
   data: podEventsRaw,
   loading: podEventsLoading,
+  error: podEventsError,
+  stale: podEventsStale,
+  reload: podEventsReload,
 } = useResource<EventOut[]>(
   () => eventsApi.list({
     cluster: cluster.activeCluster, namespace: podNs.value, limit: 200,
+    // Filter server-side by the pod name; the API's `involved` matches
+    // involved_name. Previously the whole namespace's 200 latest events were
+    // fetched and filtered locally, so a busy namespace pushed the pod's real
+    // events past the limit and they silently disappeared.
+    involved: pod.value?.name,
   }).then((all) => all.filter(e =>
     e.involved_kind === 'Pod' && e.involved_name === pod.value?.name,
   )),
@@ -998,7 +1006,22 @@ function searchByName() {
           </TabsContent>
 
           <TabsContent value="events" class="flex-1 min-h-0 overflow-y-auto">
-            <LoadingState v-if="podEventsLoading && podEvents.length === 0" :message="t('pod.loadingEvents')" />
+            <span
+              v-if="podEventsStale.visible()"
+              class="block mb-2 text-xs text-warning"
+              role="status"
+              aria-live="polite"
+            >{{ podEventsStale.failure() }} · {{ podEventsStale.age() }}</span>
+            <!--
+              A failed read is not "no events": saying the pod has none when
+              we could not read them is a false fact about the cluster.
+            -->
+            <ErrorState
+              v-if="podEventsError && podEvents.length === 0"
+              :message="podEventsError"
+              @retry="podEventsReload"
+            />
+            <LoadingState v-else-if="podEventsLoading && podEvents.length === 0" :message="t('pod.loadingEvents')" />
             <EmptyState
               v-else-if="!podEventsLoading && podEvents.length === 0"
               :title="t('pod.noEventsTitle')"

@@ -450,6 +450,30 @@ describe('usePodLogs — no flash on the pod page', () => {
     expect(api.lines.value.map((l) => l.content)).toEqual(['newest', 'new', 'mid', 'older'])
   })
 
+  it('keeps two containers printing the same line at the same timestamp', async () => {
+    // The dedup signature used to be (timestamp, content). Two containers can
+    // log identical text on the same second; the second one was silently
+    // dropped as a "duplicate".
+    const history = {
+      total: 1,
+      items: [{
+        timestamp: '2026-01-01T00:00:00Z', content: 'ready',
+        container: 'app', severity: 'INFO',
+      }],
+    }
+    vi.spyOn(podsApi, 'historyLogs').mockResolvedValue(history)
+    const { api } = mountLogs(ref('prod'), ref('ns'), ref('a'))
+    await new Promise((r) => setTimeout(r, 10))
+    expect(api.lines.value).toHaveLength(1)
+
+    FakeES.instances.at(-1)!.emit('log', [{
+      timestamp: '2026-01-01T00:00:00Z', content: 'ready',
+      container: 'sidecar', severity: 'INFO',
+    }])
+    await new Promise((r) => setTimeout(r, 180))
+    expect(api.lines.value.map((l) => l.container)).toEqual(['sidecar', 'app'])
+  })
+
   it('stops the stream when the backend ends it', async () => {
     // The backend sends `event: end` when the pod or its only container is
     // gone. The native EventSource sees EOF and auto-reconnects every ~3s
@@ -633,6 +657,37 @@ describe('usePodLogs — 时间窗口', () => {
     expect(contents).toHaveLength(2)           // 新窗口的行整体替换
     expect(contents.every((c) => c.startsWith('B'))).toBe(true)
     expect(history).toHaveBeenCalledTimes(2)
+  })
+
+  it('换时间窗口时丢掉旧窗口攒下的 deferred 与未读计数', async () => {
+    // Scrolled away, a streamed line parks in `deferred`. Switching the
+    // window refetches and replaces `lines` wholesale — keeping the old
+    // backlog would prepend the previous window's line on top of the new one.
+    const history = vi.spyOn(podsApi, 'historyLogs')
+      .mockResolvedValueOnce(lines(3, 'A'))
+      .mockResolvedValueOnce(lines(2, 'B'))
+    const since = ref<string | null>(null)
+    const { api, autoFollow } = mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, since)
+    await new Promise((r) => setTimeout(r, 10))
+
+    autoFollow.value = false
+    await nextTick()
+    FakeES.instances.at(-1)!.emit('log', [{
+      timestamp: '2026-01-02T00:00:00Z', content: 'OLD-WINDOW',
+      container: 'c', severity: 'INFO',
+    }])
+    await new Promise((r) => setTimeout(r, 180))
+    expect(api.unreadCount.value).toBe(1)
+
+    since.value = '15m'
+    await new Promise((r) => setTimeout(r, 10))
+    expect(api.unreadCount.value).toBe(0)
+
+    autoFollow.value = true
+    await nextTick()
+    const contents = api.lines.value.map((l) => l.content)
+    expect(contents.every((c) => c.startsWith('B'))).toBe(true)
+    expect(contents).not.toContain('OLD-WINDOW')
   })
 })
 

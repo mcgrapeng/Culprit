@@ -196,6 +196,50 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({ offset: 500 }))
   })
 
+  it('换 Pod（props 变化）时同步输入并清掉上一个 Pod 的结果', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 1, offset: 0, narrowed_from: '',
+      items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'old-pod-line', container: 'app', severity: 'error' }],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('old-pod-line')
+
+    await w.setProps({ namespace: 'prod', pod: 'web-1', container: 'sidecar' })
+    await flushPromises()
+    expect((w.find('#history-pod').element as HTMLInputElement).value).toBe('web-1')
+    expect((w.find('#history-container').element as HTMLInputElement).value).toBe('sidecar')
+    expect(w.text()).not.toContain('old-pod-line')
+  })
+
+  it('翻过最后一页拿到空页时仍保留「上一页」，读者能退回来', async () => {
+    const page = (offset: number, items: Array<{ timestamp: string; content: string; container: string; severity: string }>) => ({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 500, offset, narrowed_from: '', items,
+    })
+    const full = Array.from({ length: 500 }, (_, i) => ({
+      timestamp: '2026-12-12T10:00:00.000Z', content: `line-${i}`, container: 'app', severity: 'info',
+    }))
+    vi.mocked(logsApi.history)
+      .mockResolvedValueOnce(page(0, full))
+      .mockResolvedValueOnce(page(500, []))
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    const next = w.findAll('button').find((b) => b.text().includes('下一页'))
+    await next!.trigger('click')
+    await flushPromises()
+
+    const prev = w.findAll('button').find((b) => b.text().includes('上一页'))
+    expect(prev, 'an empty page past offset 0 must keep the pager').toBeTruthy()
+    await prev!.trigger('click')
+    await flushPromises()
+    expect(logsApi.history).toHaveBeenLastCalledWith('prod', expect.objectContaining({ offset: 0 }))
+  })
+
   it('「交给 AI 分析」把这一页结果开成粘贴片段目标', async () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
