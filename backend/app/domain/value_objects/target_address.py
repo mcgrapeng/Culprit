@@ -193,10 +193,13 @@ def is_private_ip(ip: ipaddress._BaseAddress) -> bool:
         if ip.is_site_local:
             return True
         # fc00::/7 — unique local addresses.
-        if int(ip) >> 7 == (0xFC00 << 7):
+        if ip in ipaddress.ip_network("fc00::/7"):
             return True
         return ip.is_loopback
-    return bool(ip.is_private or ip.is_loopback or ip.is_link_local)
+    return bool(
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip in ipaddress.ip_network("100.64.0.0/10")  # CGNAT
+    )
 
 
 def check_literal(url: str, *, policy: TargetPolicy) -> str:
@@ -214,12 +217,14 @@ def check_literal(url: str, *, policy: TargetPolicy) -> str:
     The DNS half — "does this name point at a link-local address?" — is in
     `app.infrastructure.net.target_guard`, because it does I/O.
     """
-    parsed = urlparse(url)
-    scheme = (parsed.scheme or "").lower()
+    try:
+        parsed = urlparse(url)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").strip()
+    except ValueError:
+        raise UnsafeTargetError(f"{policy.label} is not a valid URL") from None
     if scheme not in ("http", "https"):
         raise UnsafeTargetError(f"{policy.label} must be an http(s) URL")
-
-    host = (parsed.hostname or "").strip()
     if not host:
         raise UnsafeTargetError(f"{policy.label} is missing a host")
 

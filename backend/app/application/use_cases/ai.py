@@ -88,6 +88,11 @@ class AIUseCases:
             # to happen before validate(), which would otherwise reject the
             # edit outright ("api_key required").
             stored = await self._repo.get_provider(cfg.id)
+            if stored is None:
+                # Verify the target exists BEFORE disabling the currently
+                # active provider: otherwise a PUT against a stale/deleted id
+                # answers 404 after silently switching every model off.
+                raise LookupError(f"ai provider {cfg.id} not found")
             # "Keep the stored key" is an EMPTY key or the MASKED one the
             # API handed out (sk-a***b3cd) — a client that round-trips the
             # masked value would otherwise overwrite the secret with the

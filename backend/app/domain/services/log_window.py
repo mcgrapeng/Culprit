@@ -22,8 +22,15 @@ def parse_history_timestamp(raw: str | None, *, now: datetime | None = None) -> 
     text = raw.strip()
     now = now or datetime.now(timezone.utc)
     if len(text) >= 2 and text[-1] in _SHORT_UNITS and text[:-1].isdigit():
-        amount = int(text[:-1])
-        return now - timedelta(seconds=amount * _SHORT_UNITS[text[-1]])
+        try:
+            amount = int(text[:-1])
+            return now - timedelta(seconds=amount * _SHORT_UNITS[text[-1]])
+        except (OverflowError, ValueError):
+            # A syntactically valid but astronomically large offset
+            # (`999999999999d`, or thousands of digits past Python's int
+            # string-conversion limit) cannot be represented as a datetime.
+            # Treat it as unparseable rather than letting it become a 500.
+            return None
     try:
         moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:

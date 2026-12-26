@@ -147,7 +147,10 @@ def map_service(
             node_port=getattr(p, "node_port", None),
         ))
     ext = getattr(spec, "external_ips", None) or []
-    cip = getattr(spec, "cluster_ip", None) or None
+    cip = getattr(spec, "cluster_ip", None)
+    if cip is not None and str(cip).strip().lower() == "none":
+        cip = None
+    cip = cip or None
     # `clusterIP: None` 是 headless Service —— 合法且常见。它没有可连的 VIP，
     # 但这个词本身不是问题；拿 None 表示「没有 cluster IP」就行。
     return Service(

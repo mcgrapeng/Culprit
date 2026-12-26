@@ -7,6 +7,7 @@ pydantic v2 settings cannot introspect).
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from typing import TYPE_CHECKING, AsyncIterator
 
@@ -26,6 +27,30 @@ if TYPE_CHECKING:
     pass  # litellm is never imported here at type-check time
 
 log = get_logger("ai.litellm")
+
+
+def import_litellm():
+    """Import litellm with Culprit's environment pinned before the import.
+
+    Two settings have to be in place before litellm's package ``__init__`` runs:
+
+    - ``LITELLM_LOCAL_MODEL_COST_MAP``: without it litellm fetches its price
+      table from GitHub on import and, when that fetch fails, spawns a retry
+      thread that re-enters its own half-initialised import.
+    - ``LITELLM_MODE``: litellm defaults this to ``DEV``, and in DEV mode its
+      import calls ``dotenv.load_dotenv()`` — which walks up from the package
+      and loads ANY ``.env`` it finds (a developer's home ``~/.env`` included)
+      into the process environment. Culprit owns its own settings file; an
+      unrelated unreadable file must not break the model path, and an
+      unrelated readable one must not inject settings behind its back.
+
+    ``setdefault`` keeps an operator's explicit choice authoritative.
+    """
+    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
+    import litellm  # type: ignore
+
+    return litellm
 
 # The browser gives up on the request at 90s (/ai/analyze and the
 # streaming panel). Without an explicit timeout litellm keeps its own
@@ -141,7 +166,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
 
     async def analyze(self, cfg: AIProviderConfig, req: AIAnalysisRequest) -> AIAnalysisResult:
         # Lazy import — litellm module surface is heavy and not pydantic-v2-clean.
-        import litellm  # type: ignore
+        litellm = import_litellm()
 
         messages = self._build_messages(req)
         kwargs = self._build_call_kwargs(cfg, messages)
@@ -191,7 +216,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
         to chunks with `choices[0].delta.content`, and the role-only first
         chunk carries no text.
         """
-        import litellm  # type: ignore
+        litellm = import_litellm()
 
         messages = self._build_messages(req)
         kwargs = self._build_call_kwargs(cfg, messages)

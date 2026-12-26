@@ -191,6 +191,7 @@ export default {
     recentActivity: '最近活动',
     recentActivityWindow: '最近 1h',
     recentActivityEmpty: '安静 — 1 小时内没有事件',
+    recentActivityUnreadable: '事件不可读 — 没有权限或读取失败',
     frequentRestarts: '频繁重启',
     // 和左边卡同一款安静语：空态是一行，不是一个大空盒（左卡注释里批评过
     // 共享 EmptyState 的 py-16 大块，这里以前漏改）。

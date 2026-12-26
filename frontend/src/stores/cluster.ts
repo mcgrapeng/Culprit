@@ -259,11 +259,17 @@ export const useClusterStore = defineStore('cluster', () => {
     ttlMs: 5 * 60_000,
   })
 
+  let nsLoadSeq = 0
   async function loadNamespaces() {
     if (!activeCluster.value) return
+    const mine = ++nsLoadSeq
     nsFetch.rekey(`namespaces:${owner.value ?? 'open'}:${activeCluster.value}`)
     try {
       const v = await nsFetch.loadOrHydrate()
+      // A newer load (cluster switched again while this one was in flight)
+      // owns the state; a superseded failure must not flip the new cluster to
+      // "unavailable" after the new load already succeeded.
+      if (mine !== nsLoadSeq) return
       if (Array.isArray(v)) {
         namespaces.value = v
         namespacesUnavailable.value = false
@@ -273,6 +279,7 @@ export const useClusterStore = defineStore('cluster', () => {
         namespacesUnavailable.value = true
       }
     } catch {
+      if (mine !== nsLoadSeq) return
       namespacesUnavailable.value = true
     }
   }

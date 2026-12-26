@@ -123,6 +123,22 @@ describe('MarkdownAnswer — Pod 名链接化', () => {
     const w = render('<img src=x onerror="alert(1)"> default/nginx', ['default/nginx'])
     expect(w.find('img').exists()).toBe(false)
   })
+
+  it('does not link a pod name inside a longer identifier', () => {
+    // Bare `web` used to match inside `web-2` and `myweb`, producing a link
+    // to the wrong pod.
+    const w = render('web-2 与 myweb 都在运行，web 也在', ['default/web'])
+    const links = w.findAllComponents(RouterLinkStub)
+    expect(links).toHaveLength(1)
+    expect(links[0]!.text()).toBe('web')
+  })
+
+  it('does not link a bare name that is the suffix of another namespace ref', () => {
+    const w = render('other/web 与 web', ['default/web'])
+    const links = w.findAllComponents(RouterLinkStub)
+    expect(links).toHaveLength(1)
+    expect(links[0]!.text()).toBe('web')
+  })
 })
 
 /**

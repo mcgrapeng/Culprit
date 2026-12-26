@@ -78,7 +78,11 @@ def _check_http_allowed(url: str) -> None:
     password crosses the wire in cleartext either way, and the paste path used
     to skip this check while only the form had it.
     """
-    if urlparse(url).scheme.lower() == "http" and not get_settings().credentials_allow_http:
+    try:
+        scheme = urlparse(url).scheme.lower()
+    except ValueError:
+        raise AuthError("invalid_credentials", "地址格式不对（端口或主机名无法解析）") from None
+    if scheme == "http" and not get_settings().credentials_allow_http:
         raise AuthError("invalid_credentials", "服务端不允许明文 http，请改用 https")
 
 
@@ -160,7 +164,7 @@ def _validate_server(raw: str, *, allow_private: bool | None = None) -> str:
                 label="API Server 地址",
             ),
         )
-    except UnsafeTargetError as e:
+    except (UnsafeTargetError, ValueError) as e:
         raise AuthError("invalid_credentials", str(e)) from None
     return url.rstrip("/")
 
@@ -184,6 +188,8 @@ def _check_kubeconfig_url(url: str, *, label: str) -> None:
         )
     except UnsafeTargetError as e:
         raise AuthError("invalid_credentials", str(e)) from None
+    except ValueError:
+        raise AuthError("invalid_credentials", "kubeconfig 里的地址格式不对（端口或主机名无法解析）") from None
 
 
 def _validate_kubeconfig_servers(kubeconfig_text: str) -> None:
@@ -251,6 +257,66 @@ def _validate_kubeconfig_servers(kubeconfig_text: str) -> None:
 
     for url, label in targets:
         _check_kubeconfig_url(url, label=label)
+    _reject_kubeconfig_file_refs(doc)
+
+
+#: File-reference keys whose content the SDK reads from the SERVER's filesystem
+#: and uses as a credential — `tokenFile` is sent as the Bearer token,
+#: `client-certificate` / `client-key` are loaded as TLS material,
+#: `certificate-authority` / `idp-certificate-authority` are read as CA files.
+#: A pasted kubeconfig comes from an unauthenticated browser form: pointing one
+#: of these at `/etc/passwd` (or any readable secret) and `server:` at an
+#: attacker's host turns the login probe into an arbitrary file read whose
+#: content is sent to the attacker. Inline `*-data` fields carry the same
+#: credential without touching the server's disk and are the supported form.
+_FILE_REF_FIELDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("user", "tokenFile", ("token",)),
+    ("user", "client-certificate", ("client-certificate-data",)),
+    ("user", "client-key", ("client-key-data",)),
+    ("cluster", "certificate-authority", ("certificate-authority-data",)),
+    ("auth-provider", "idp-certificate-authority", ("idp-certificate-authority-data",)),
+)
+
+
+def _reject_kubeconfig_file_refs(doc: dict) -> None:
+    """Refuse pasted kubeconfigs that reference files on the server.
+
+    `None` data fields are not enough to skip: the SDK's `FileOrData` prefers
+    `<key>-data` when present, so a file path is only a risk when the inline
+    alternative is absent. Reject the reference with a reader-facing message
+    that names the inline field to use instead.
+    """
+    def check(block: dict, kind: str) -> None:
+        for scope, key, data_keys in _FILE_REF_FIELDS:
+            if scope != kind:
+                continue
+            if key not in block or block.get(key) in (None, ""):
+                continue
+            if any(isinstance(block.get(d), str) and block.get(d).strip() for d in data_keys):
+                continue
+            raise AuthError(
+                "invalid_credentials",
+                f"kubeconfig 里 {key} 会读取服务端本地文件，已拒绝；"
+                f"请改用内联的 {data_keys[0]} 字段",
+            )
+
+    for user in doc.get("users") or []:
+        if not isinstance(user, dict):
+            continue
+        block = user.get("user")
+        if not isinstance(block, dict):
+            continue
+        check(block, "user")
+        provider = block.get("auth-provider")
+        if isinstance(provider, dict) and isinstance(provider.get("config"), dict):
+            check(provider["config"], "auth-provider")
+
+    for cluster in doc.get("clusters") or []:
+        if not isinstance(cluster, dict):
+            continue
+        body = cluster.get("cluster")
+        if isinstance(body, dict):
+            check(body, "cluster")
 
 
 def _synth_kubeconfig(
@@ -554,7 +620,10 @@ class CredentialsPlugin:
                 fix="检查 API Server 地址（示例 https://10.0.0.5:6443），再重新检查",
             ))
         elif url:
-            scheme = urlparse(url).scheme.lower()
+            try:
+                scheme = urlparse(url).scheme.lower()
+            except ValueError:
+                scheme = ""
             if scheme == "http":
                 http_ok = s.credentials_allow_http
                 checks.append(Check(
@@ -578,7 +647,7 @@ class CredentialsPlugin:
                         label="API Server 地址",
                     ),
                 )
-            except UnsafeTargetError as e:
+            except (UnsafeTargetError, ValueError) as e:
                 policy_ok, policy_msg = False, str(e)
 
             if not policy_ok or (scheme == "http" and not s.credentials_allow_http):
@@ -684,9 +753,12 @@ async def _probe_api_server(url: str, *, timeout: float = 3.0) -> tuple[bool, st
     Returns ``(ok, detail, fix)``; the strings never carry the address. The
     resolve/connect work is shared with the Teleport proxy probe.
     """
-    parsed = urlparse(url)
-    host = parsed.hostname or ""
-    if not host:
-        return False, "地址里没有主机名", "检查 API Server 地址是否写完整（含主机名）"
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        if not host:
+            return False, "地址里没有主机名", "检查 API Server 地址是否写完整（含主机名）"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return False, "地址格式不对（端口或主机名无法解析）", "检查 API Server 地址（示例 https://10.0.0.5:6443）"
     return await probe_tcp(host, port, timeout=timeout)
