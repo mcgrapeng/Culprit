@@ -1178,6 +1178,36 @@ describe('LogViewer — 筛选持久化', () => {
     expect(w.text()).toContain('still-here')
     w.unmount()
   })
+
+  it('「下载可见」只下载当前容器筛选下的行', async () => {
+    const createObjectURL = vi.fn(() => 'blob:mock')
+    const origCreate = URL.createObjectURL
+    URL.createObjectURL = createObjectURL as unknown as typeof URL.createObjectURL
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const w = mountWith(
+      [line('error', 'web-only-line', 'web'), line('error', 'sidecar-only-line', 'sidecar')],
+      { containers: ['web', 'sidecar'], podName: 'p', namespace: 'ns', cluster: 'c' },
+    )
+    const sidecar = w.findAll('[role="group"] button').find((b) => b.text().includes('sidecar'))
+    await sidecar!.trigger('click')
+    await w.vm.$nextTick()
+
+    const menuBtn = w.findAll('button').find((b) => b.attributes('aria-label') === '更多')!
+    await menuBtn.trigger('click')
+    await w.vm.$nextTick()
+    await flushPromises()
+    const item = Array.from(document.body.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('下载日志')) as HTMLButtonElement
+    item.click()
+    await w.vm.$nextTick()
+
+    const blob = (createObjectURL.mock.calls[0] as unknown[])[0] as Blob
+    const text = await blob.text()
+    expect(text).toContain('sidecar-only-line')
+    expect(text).not.toContain('web-only-line')
+    URL.createObjectURL = origCreate
+    w.unmount()
+  })
 })
 
 describe('LogViewer 行多选', () => {
@@ -1217,6 +1247,19 @@ describe('LogViewer 行多选', () => {
     const w = mountLines()
     await w.findAll('.severity-row')[0].trigger('click')
     expect(w.emitted('update:selectedLines')?.at(-1)?.[0] ?? []).toHaveLength(0)
+  })
+
+  it('切到另一个 Pod 时清掉上一个 Pod 的选中行', async () => {
+    const w = mount(LogViewer, {
+      props: { lines: makeLines(4), unreadCount: 0, podName: 'a', namespace: 'default', cluster: 'c' },
+      global: { plugins: [i18n] },
+    })
+    await w.findAll('.severity-row')[0].trigger('click', { ctrlKey: true })
+    expect(w.emitted('update:selectedLines')!.at(-1)![0] as LogLineOut[]).toHaveLength(1)
+
+    await w.setProps({ podName: 'b' })
+    await w.vm.$nextTick()
+    expect(w.emitted('update:selectedLines')!.at(-1)![0] as LogLineOut[]).toHaveLength(0)
   })
 
   it('选中条说清选了几行，并能一键清除', async () => {

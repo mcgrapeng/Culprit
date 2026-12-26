@@ -158,7 +158,14 @@ function linkify(value: string): VNode[] {
   if (linkable.value.size === 0 || !value) return [h('span', value)]
   const keys = [...linkable.value.keys()].sort((a, b) => b.length - a.length)
   const escaped = keys.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  const re = new RegExp(`(${escaped.join('|')})`, 'g')
+  // Word boundaries on both sides: without them `web` matched inside
+  // `web-2` / `myweb`, and a bare `web` matched the tail of `other/web`.
+  // K8s names use [a-z0-9.-], and qualified refs add `/`, so anything in
+  // that set adjacent to the match means it is part of a longer identifier.
+  const re = new RegExp(
+    `(?<![A-Za-z0-9./_-])(?:${escaped.join('|')})(?![A-Za-z0-9./_-])`,
+    'g',
+  )
   const out: VNode[] = []
   let last = 0
   let m: RegExpExecArray | null

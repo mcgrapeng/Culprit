@@ -948,6 +948,10 @@ watch(
   () => ai.open,
   (open) => {
     if (open) return
+    // `ai.close()` is called directly from App.vue / PodDetailView /
+    // AggregatedLogsView (not through the sheet's X/Esc handler), so saving
+    // the current answer here keeps it across every close path.
+    rememberExchange()
     answerSeq++
     answerAbort?.abort()
     answerAbort = null

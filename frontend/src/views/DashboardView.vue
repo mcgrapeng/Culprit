@@ -552,6 +552,8 @@ const compactStats = computed(() => {
   })
 })
 
+const eventsUnreadable = computed(() => stats.value?.recent_warns === null)
+
 const recentActivity = computed(() => {
   // 同一件事发生在多个对象上只占一行（与 EventsView 的折叠键一致）。
   // 真实集群里一条 FindingPod 会在 8 个 backup 上来一遍；逐条列出同一句话
@@ -858,7 +860,14 @@ const recentActivity = computed(() => {
                居中大块，在「没有事件」时占了整个下半屏的四成面积，说的却只是
                没有事件。真正的信号（重启次数）在右边的条形图里。 -->
           <div
-            v-if="recentActivity.length === 0"
+            v-if="eventsUnreadable"
+            class="flex items-center gap-2 py-3 text-base text-muted-foreground"
+          >
+            <AlertTriangle :size="16" :stroke-width="1.75" aria-hidden="true" />
+            {{ t('dashboard.recentActivityUnreadable') }}
+          </div>
+          <div
+            v-else-if="recentActivity.length === 0"
             class="flex items-center gap-2 py-3 text-base text-muted-foreground"
           >
             <Inbox :size="16" :stroke-width="1.75" aria-hidden="true" />

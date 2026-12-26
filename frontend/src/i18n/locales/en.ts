@@ -181,6 +181,7 @@ export default {
     recentActivity: 'Recent activity',
     recentActivityWindow: 'Last 1h',
     recentActivityEmpty: 'Quiet — no events in the last hour',
+    recentActivityUnreadable: 'Events not readable — no permission or the read failed',
     frequentRestarts: 'Frequent restarts',
     // Same quiet line as the left card: the empty state is one line, not a
     // big empty box.
