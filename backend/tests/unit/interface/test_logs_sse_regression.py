@@ -149,7 +149,13 @@ def test_stream_response_that_is_never_iterated_still_releases():
                 return True
 
         resp = asyncio.run(mod.stream(
-            FakeRequest(), "ns", "pod", None, None, 200, 15, FakeUC(), FakeSession(),
+            FakeRequest(), "ns", "pod",
+            # Keyword args from here on: the signature gained `since` / `until`
+            # after `keepalive_seconds`, and a positional call would silently
+            # shift `uc` and `s` onto the wrong parameters.
+            container=None, context=None, tail_lines=200, keepalive_seconds=15,
+            since=None, until=None,
+            uc=FakeUC(), s=FakeSession(),
         ))
         # The generator never ran (nobody consumed it), so only the background
         # task can have released.
@@ -190,7 +196,10 @@ def test_drain_puts_batches_and_flushes_the_tail():
     stop = threading.Event()
 
     class UC:
-        def stream(self, ref, container, tail, stop_event=None):
+        def stream(self, ref, container, tail, stop_event=None, **_kw):
+        # `**_kw`: the route now passes since/until (the window bounds). The
+        # fake does not care about them; it must not reject the call.
+
             for i in range(250):
                 yield _entry(i)
 
@@ -221,7 +230,10 @@ def test_drain_respects_backpressure_and_loses_nothing():
     stop = threading.Event()
 
     class UC:
-        def stream(self, ref, container, tail, stop_event=None):
+        def stream(self, ref, container, tail, stop_event=None, **_kw):
+        # `**_kw`: the route now passes since/until (the window bounds). The
+        # fake does not care about them; it must not reject the call.
+
             for i in range(50):
                 yield _entry(i)
 
@@ -256,7 +268,10 @@ def test_drain_returns_early_when_stop_is_set():
     produced = 0
 
     class UC:
-        def stream(self, ref, container, tail, stop_event=None):
+        def stream(self, ref, container, tail, stop_event=None, **_kw):
+        # `**_kw`: the route now passes since/until (the window bounds). The
+        # fake does not care about them; it must not reject the call.
+
             nonlocal produced
             for i in range(1000):
                 produced += 1

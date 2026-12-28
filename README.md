@@ -42,7 +42,7 @@ It runs on your own machine and reads the kubeconfig `kubectl` already uses, so 
 ## News
 
 - **[Unreleased]** Log search gets a query language, pagination and a time-window cap that says when it narrowed the window; AI gets an evidence budget, pasted-snippet analysis and a trace-scoped entry in the log viewer.
-- **[Unreleased]** A login preflight that reads as a checklist and can repair what it is allowed to repair, with JumpServer greyed out until it is finished.
+- **[Unreleased]** A login preflight that reads as a checklist and can repair what it is allowed to repair, with every configured sign-in method selectable, including JumpServer.
 - **[2026.12.21]** v3.3.2 animates the mark, moves the sign-in guide into a dialog, and guards a Unix-only import in the Teleport plugin on Windows.
 - **[2026.12.21]** v3.3.1 fixes a sign-in badge that said the wrong thing and ribbons sliced by the header.
 - **[2026.12.21]** v3.3.0 brings the glass shell, visible motion feedback, a hardened Teleport and session-scope flow, and a secret scan over the whole history in CI.
@@ -275,7 +275,7 @@ Three sign-in methods are supported:
 |---|---|---|
 | Cluster-native credentials | `AUTH_PROVIDER=credentials` | Sign in with what the cluster itself accepts: paste a kubeconfig (certs / token / exec credential plugin / account + password), or give an API server with a bearer token, or with an account and password. Per session, never logged, never falling back to the operator's kubeconfig. |
 | Teleport | `TELEPORT_PROXY`, `TELEPORT_AUTH`, `AUTH_PROVIDER=teleport` | Each browser session runs its own `tsh login` and gets its own kubeconfig. Real per-user RBAC. |
-| JumpServer | `AUTH_PROVIDER=jumpserver` | Plugin package [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver): sign in with your JumpServer account (plus a one-time code when MFA is on), then a **connection token** takes you into that k8s asset's KoKo session. The ServiceAccount token never leaves JumpServer. Read-only: the bridge only forwards GET. **Greyed out as "coming soon" on the sign-in page while another method is available** — the plugin is in the repository and installs, but it is not finished. |
+| JumpServer | `AUTH_PROVIDER=jumpserver` | Plugin package [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver): sign in with your JumpServer account (plus a one-time code when MFA is on), then a **connection token** takes you into that k8s asset's KoKo session. The ServiceAccount token never leaves JumpServer. Read-only: the bridge only forwards GET. Selectable on the sign-in page alongside the other configured methods. |
 
 Two deployment forms are not sign-in methods: **open mode** (leave `AUTH_PROVIDER` and `API_TOKEN` empty — no login, reads the server's kubeconfig) and **`API_TOKEN`** (an `Authorization: Bearer` gate for scripts; it decides who may enter, not what they may see). Open mode and the server's kubeconfig share one Kubernetes identity; for per-user RBAC use one of the three methods above.
 

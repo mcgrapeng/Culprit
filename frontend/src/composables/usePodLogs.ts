@@ -480,6 +480,8 @@ export function usePodLogs(opts: UsePodLogsOptions) {
       ns0,
       name0,
       null, tail,
+      opts.since?.value ?? undefined,
+      opts.until?.value ?? undefined,
     )
     // 特性检测（04-P3-5）：构造器缺失 / 被企业策略禁用时 `new EventSource`
     // 抛 ReferenceError —— unhandled rejection 弹一句 toast，而

@@ -128,7 +128,8 @@ def test_the_filters_reach_the_backend(client, backend):
         "/api/v1/logs/history",
         params={
             "namespace": "prod", "pod": "web-0", "container": "app",
-            "since": "1h", "until": "2h", "keyword": "boom", "limit": 42,
+            # since 比 until 早（短格式是从现在往前推，所以 2h 比 1h 早）。
+            "since": "2h", "until": "1h", "keyword": "boom", "limit": 42,
         },
     )
     assert r.status_code == 200
@@ -136,10 +137,25 @@ def test_the_filters_reach_the_backend(client, backend):
     assert q.namespace == "prod"
     assert q.pod == "web-0"
     assert q.container == "app"
-    assert q.since == "1h"
-    assert q.until == "2h"
+    assert q.since == "2h"
+    assert q.until == "1h"
     assert q.keyword == "boom"
     assert q.limit == 42
+
+
+def test_a_bad_time_window_is_400_before_the_backend_is_touched(client, backend):
+    """坏时间窗是 400（输入错误），不是 200 + available:false（后端不可用）。
+
+    读者按「后端不可用」去修连接，而真正要改的是自己填的时间。
+    """
+    for params in (
+        {"namespace": "prod", "since": "not-a-time"},
+        {"namespace": "prod", "until": "not-a-time"},
+        {"namespace": "prod", "since": "1h", "until": "2h"},
+    ):
+        r = client.get("/api/v1/logs/history", params=params)
+        assert r.status_code == 400, (params, r.text)
+    assert backend.queries == []
 
 
 def test_the_namespace_is_required(client):

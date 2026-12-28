@@ -72,7 +72,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.infrastructure.auth.plugins.base import AuthError, Check
+from app.infrastructure.auth.contracts import AuthError, Check
 
 #: Credential plugins this console knows how to talk about. The value is the
 #: product-facing name shown in the error message.

@@ -29,6 +29,8 @@ const pages = [
   // 容器组详情 hosts the LogViewer (v-html ANSI spans, dense rows) — the
   // layer where the warn-yellow 2.94:1 contrast bug lived undetected.
   { path: '/pods/default/webapp-001', name: '容器组详情' },
+  // 聚合日志舞台：多列（Pod / 严重度格 / ANSI / 命中高亮），此前从未进过门禁。
+  { path: '/logs/aggregate', name: '聚合日志' },
 ] as const
 
 /**

@@ -13,10 +13,6 @@ export default {
       credentials: '集群凭据',
       jumpserver: 'JumpServer',
     },
-    // 还没做好的登录方式：标签置灰 + 「敬请期待」（见 LoginView 的
-    // COMING_SOON_PROVIDER_IDS）。
-    providerComingSoon: '敬请期待',
-    providerComingSoonHint: 'JumpServer 登录还在开发中，先用其它方式登录',
     preflight: {
       ready: '登录前置检查通过',
       blockedCount: '还有 {n} 项前置准备未完成',
@@ -1127,6 +1123,8 @@ export default {
     fieldModel: '模型',
     fieldApiKey: 'API 密钥',
     fieldBaseUrl: 'Base URL（可选）',
+    customProvider: '自定义服务商（任意 LiteLLM provider 名）',
+    customProviderHint: '选不到的服务商在这里填 LiteLLM 的 provider 前缀，例如 openrouter / groq / bedrock / mistral。',
     customOpenaiCompat: '自定义 OpenAI 兼容端点（企业网关 / vLLM / LiteLLM Proxy）',
     customOpenaiCompatHint: '勾选后以 OpenAI 兼容协议（provider=openai）连接你的网关，Base URL 必填，模型名原样发送。',
     formSetDefault: '设为默认 provider',
@@ -1265,6 +1263,7 @@ export default {
     streamTruncated: '连接在答案写完之前断开 —— 下面的答案可能不完整',
     // 连接还开着，但一个字节都不来了（空闲看门狗掐的）：答案同样只写了一半。
     streamStalled: '模型停止返回数据 —— 下面的答案可能不完整',
+    streamTruncatedByLength: '答案在输出长度上限处被截断 —— 下面的结论并不完整',
     // 读者自己按了「停止」：不是故障，但答案同样只写了一半。
     // 与 streamTruncated 是同一种边界声明 —— 差别只在成因（他按的 / 工具断的），
     // 而读者此刻要判断的是同一件事：下面这段是不是完整的。
@@ -1338,6 +1337,10 @@ export default {
     query: '查询语法',
     queryPlaceholder: 'level:err container:app -healthz "connection refused"',
     search: '检索',
+    sort: '排序',
+    sortDesc: '最新在前',
+    sortAsc: '最早在前',
+    traceMessageFallback: '当前未配置 trace 字段：trace 查询按日志正文子串匹配，而不是精确字段匹配',
     searchFailed: '历史检索失败',
     narrowed: '时间窗超过上限（30 天），已收窄到最近一段；原始起点：{from}',
     pageOffset: '已跳过 {offset} 行',

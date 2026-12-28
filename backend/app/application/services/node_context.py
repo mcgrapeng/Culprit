@@ -305,9 +305,13 @@ async def build_node_context_for_ai(
     """
     try:
         nodes = await repo.list_nodes(cluster or None)
-    except Exception as exc:  # noqa: BLE001
+    except Exception:  # noqa: BLE001
         # 读不到就说读不到。**不返回空列表** —— 「零个节点」是关于集群的
         # 假事实，而真相是「我们没读到节点列表」。
+        #
+        # 不把异常原文拼进 `unavailable_summary`：那是要被原样送进模型
+        # 提示词的文本，`ApiException` 的 str 会带 apiserver 地址、用户名、
+        # 响应体片段 —— 模型会复述给读者，而这条链路通常还连着外部 API。
         return NodeContext(
             cluster=cluster,
             total=None,
@@ -315,7 +319,7 @@ async def build_node_context_for_ai(
             not_ready=None,
             nodes=[],
             unavailable={},
-            unavailable_summary=[f"node list: {exc}"],
+            unavailable_summary=["node list: unreadable (permission or API error)"],
         )
     # A successful read of an empty list is a fact (0 nodes), not unreadable.
     return build_node_context(

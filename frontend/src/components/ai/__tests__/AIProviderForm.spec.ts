@@ -33,6 +33,39 @@ describe('AIProviderForm — 自定义 OpenAI 兼容端点', () => {
     w.unmount()
   })
 
+  it('允许填写任何 LiteLLM provider 名（不只 6 个预设）', async () => {
+    const i18n = getI18n()
+    i18n.global.locale.value = 'zh-CN'
+    const w = mount(AIProviderForm, {
+      props: { open: true },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const toggle = document.querySelector('#custom-provider') as HTMLInputElement
+    expect(toggle, '表单应允许自定义服务商').toBeTruthy()
+    toggle.click()
+    await w.vm.$nextTick()
+    const input = document.querySelector('#provider-provider-custom') as HTMLInputElement
+    expect(input).toBeTruthy()
+    input.value = 'openrouter'
+    input.dispatchEvent(new Event('input'))
+    await w.vm.$nextTick()
+    const name = document.querySelector('#provider-name') as HTMLInputElement
+    name.value = 'OpenRouter'
+    name.dispatchEvent(new Event('input'))
+    const model = document.querySelector('#provider-model') as HTMLInputElement
+    model.value = 'openai/gpt-4o-mini'
+    model.dispatchEvent(new Event('input'))
+    await w.vm.$nextTick()
+    const formEl = document.querySelector('form') as HTMLFormElement
+    formEl.dispatchEvent(new Event('submit', { cancelable: true }))
+    await w.vm.$nextTick()
+    const saved = w.emitted('save')?.[0]?.[0] as Record<string, unknown>
+    expect(saved.provider).toBe('openrouter')
+    w.unmount()
+  })
+
   it('edit form exposes temperature and max_tokens as numbers', async () => {
     const i18n = getI18n()
     i18n.global.locale.value = 'zh-CN'

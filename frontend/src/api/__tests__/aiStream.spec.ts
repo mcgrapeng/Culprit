@@ -119,6 +119,53 @@ describe('usage 帧与 Pod 事实通路', () => {
     expect(onUsage).not.toHaveBeenCalled()
   })
 
+  // `truncated` 帧与「没见到 done」是两种不同的截断，成因不同、给读者的话也
+  // 不同：前者是 provider 在 max_tokens 处正常停下（连接完好，答案写完了但被
+  // 砍短），后者是中间的代理把流掐断。这里守前者的判定。
+  it('truncated 帧：答案在 max_tokens 处被截断，回调被调用且不抛', async () => {
+    stubFetch([
+      DELTA,
+      'event: truncated\ndata: {"truncated":true,"reason":"max_tokens"}\n\n',
+      DONE,
+    ])
+    const onTruncated = vi.fn()
+    const onDelta = vi.fn()
+    await aiApi.analyzeStream(
+      'c', 'ns', 'pod', 1, ['l1'], 'q', '', onDelta,
+      undefined, undefined, false, undefined, undefined, undefined, undefined, undefined,
+      onTruncated,
+    )
+    expect(onTruncated).toHaveBeenCalledTimes(1)
+    // 这不是故障：delta 照旧交付，done 照旧收场 —— 不能抛 TruncatedStreamError，
+    // 否则「模型答完了但被砍短」会被显示成「连接断了」。
+    expect(onDelta).toHaveBeenCalledWith('半截答案')
+  })
+
+  it('答案完整（没有 truncated 帧）：回调根本不被调用', async () => {
+    stubFetch([DELTA, DONE])
+    const onTruncated = vi.fn()
+    await aiApi.analyzeStream(
+      'c', 'ns', 'pod', 1, ['l1'], 'q', '', vi.fn(),
+      undefined, undefined, false, undefined, undefined, undefined, undefined, undefined,
+      onTruncated,
+    )
+    expect(onTruncated).not.toHaveBeenCalled()
+  })
+
+  it('Pod 事实通路同样认 truncated 帧', async () => {
+    stubFetch([
+      DELTA,
+      'event: truncated\ndata: {"truncated":true,"reason":"max_tokens"}\n\n',
+      DONE,
+    ])
+    const onTruncated = vi.fn()
+    await aiApi.analyzePodStream(
+      'c', 'prod', 'api-7', 1, '为什么一直在重启？', '', vi.fn(),
+      undefined, undefined, undefined, undefined, onTruncated,
+    )
+    expect(onTruncated).toHaveBeenCalledTimes(1)
+  })
+
   it('Pod 事实通路走 /ai/pods/.../stream，body 里一个字节的证据都不带', async () => {
     const fetchMock = vi.fn(async () => sseResponse([DELTA, DONE]) as unknown as Response)
     vi.stubGlobal('fetch', fetchMock)

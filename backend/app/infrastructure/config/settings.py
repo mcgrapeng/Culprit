@@ -100,6 +100,9 @@ class Settings(BaseSettings):
     # 等于接受「API key 和日志原文明文过网」—— 只在模型前面确实没有 TLS 监听
     # 的实验环境用。
     ai_allow_insecure_api_base: bool = False
+    # 单次模型调用的读超时（秒）。默认 45s 要在浏览器 90s 放弃之前先返回。
+    # 推理型模型首字延迟长，可调大；它同时是第一帧之前的总时长上限。
+    ai_llm_timeout_seconds: int = 45
 
     # Database
     #
@@ -147,6 +150,10 @@ class Settings(BaseSettings):
     history_log_namespace_field: str = "kubernetes.namespace"
     history_log_pod_field: str = "kubernetes.pod.name"
     history_log_container_field: str = "kubernetes.container.name"
+    # trace id 所在的独立字段（OTel 集群常把 trace id 放独立字段，正文里
+    # 没有）。留空 = 不猜，`trace:` 回落正文子串并由 `trace_match` 如实
+    # 报出；填了就走精确字段匹配。
+    history_log_trace_field: str = ""
 
     # Cache TTLs (seconds). 0 disables.
     cache_ttl_pods: int = 5
@@ -163,8 +170,19 @@ class Settings(BaseSettings):
 
     @property
     def trusted_proxy_list(self) -> list[str]:
-        """For `ProxyHeadersMiddleware.forwarded_allow_ips`."""
-        return [o.strip() for o in self.trusted_proxy_ips.split(",") if o.strip()]
+        """For `ProxyHeadersMiddleware.forwarded_allow_ips`.
+
+        `*` is dropped rather than forwarded: uvicorn treats it as "trust
+        every peer", which lets any caller spoof `X-Forwarded-For` and makes
+        the loopback check in the auth preflight gate meaningless.
+        """
+        out = []
+        for entry in self.trusted_proxy_ips.split(","):
+            item = entry.strip()
+            if not item or item == "*":
+                continue
+            out.append(item)
+        return out
 
     @property
     def credentials_exec_bin_dir_list(self) -> list[str]:

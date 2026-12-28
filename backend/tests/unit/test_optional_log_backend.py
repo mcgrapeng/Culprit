@@ -148,6 +148,11 @@ def test_the_configured_field_names_reach_the_adapter():
 
     不然「客户改了摄取标签名，配了一下」就静默不生效 —— 而症状是
     「永远查不到」（字段名对不上），不报错。
+
+    `history_log_trace_field` 是同一份契约的第四个字段：OTel 集群常把
+    trace id 放独立字段、正文里没有，留空则 `trace:` 回落正文子串并由
+    `trace_match` 如实报出。它漏在这个夹具里时 `dependencies.history_uc()`
+    直接 `AttributeError` —— 这条测试守的就是「配了的东西真的到了」。
     """
     from app.interface.api.v1 import dependencies as deps
 
@@ -158,6 +163,7 @@ def test_the_configured_field_names_reach_the_adapter():
         history_log_namespace_field = "k8s.ns.name"
         history_log_pod_field = "k8s.pod"
         history_log_container_field = "k8s.container"
+        history_log_trace_field = "k8s.trace_id"
 
     import app.interface.api.v1.dependencies as dep_mod
 
@@ -173,3 +179,34 @@ def test_the_configured_field_names_reach_the_adapter():
     assert backend._namespace_field == "k8s.ns.name"
     assert backend._pod_field == "k8s.pod"
     assert backend._container_field == "k8s.container"
+    assert backend._trace_field == "k8s.trace_id"
+
+
+def test_an_unset_trace_field_reaches_the_adapter_as_empty():
+    """留空 = 不猜：适配器拿到空串，`trace:` 回落正文子串。
+
+    默认安装没有配这个字段。如果适配器拿到 `None` 之外的任何东西，
+    `trace:` 会去匹配一个不存在的字段并静默查不到。
+    """
+    from app.interface.api.v1 import dependencies as deps
+
+    class _FakeSettings:
+        history_log_configured = True
+        history_log_backend = "victorialogs"
+        history_log_url = "http://vl:9428"
+        history_log_namespace_field = "kubernetes.namespace"
+        history_log_pod_field = "kubernetes.pod.name"
+        history_log_container_field = "kubernetes.container.name"
+        history_log_trace_field = ""
+
+    import app.interface.api.v1.dependencies as dep_mod
+
+    original = dep_mod.get_settings
+    dep_mod.get_settings = lambda: _FakeSettings()
+    try:
+        uc = deps.history_uc()
+    finally:
+        dep_mod.get_settings = original
+
+    assert uc._backend is not None
+    assert uc._backend._trace_field == ""

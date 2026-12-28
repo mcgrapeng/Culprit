@@ -72,6 +72,10 @@ class AIUseCases:
         #: start of every `analyze_stream` — a stale value from a previous
         #: request must never be reported as this one's usage.
         self.last_stream_usage: tuple[int | None, int | None] | None = None
+        #: Whether the last finished stream hit the output limit
+        #: (`finish_reason == "length"`). Reset at the start of every
+        #: `analyze_stream` for the same reason as the usage tuple.
+        self.last_stream_truncated: bool = False
 
     def _check_address(self, api_base: str | None) -> None:
         """Run the address gate on an api_base, when one is set."""
@@ -220,6 +224,7 @@ class AIUseCases:
             redacted_count=evidence.redacted_count,
             denoised_count=evidence.denoised_count,
             budget_dropped=budget_dropped,
+            truncated=result.finish_reason == "length",
         )
 
     async def test_provider(self, provider_id: int) -> AIAnalyzeOut:
@@ -357,6 +362,7 @@ class AIUseCases:
         不存在）压根没产生用量，而上一轮留下的那个数不能被当成这一次的。
         """
         self.last_stream_usage = None
+        self.last_stream_truncated = False
         cfg = await self._require_enabled_provider(provider_id)
         scope = self._with_window_scope(log_lines, scope)
         bounded = self._bounded(log_lines)
@@ -378,6 +384,9 @@ class AIUseCases:
         # on itself. Read it once the stream is done — never mid-stream, where
         # a partial value would be reported as the whole call's usage.
         self.last_stream_usage = getattr(self._repo, "last_stream_usage", None)
+        self.last_stream_truncated = (
+            getattr(self._repo, "last_stream_finish_reason", "") == "length"
+        )
 
     async def _require_enabled_provider(self, provider_id: int) -> AIProviderConfig:
         cfg = await self._repo.get_provider(provider_id)

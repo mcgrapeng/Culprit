@@ -89,27 +89,16 @@ const providers = computed(() => {
 })
 
 /**
- * 还没做好的登录方式：标签置灰 + 「敬请期待」，选不中。
- *
- * 只在还有别的登录方式可用时才置灰 —— 如果这台部署只配了它，
- * 把它锁死等于把人关在门外，那种情况退回正常表单。
+ * 登录方式全部可选 —— 插件声明了字段、提供登录与取集群能力，登录页就按
+ * `/auth/status` 如实展示。以前这里硬编码把 `jumpserver` 标成「敬请期待」，
+ * 插件装好了也点不动；那是一个写在界面里的过期事实，不是产品契约。
  */
-const COMING_SOON_PROVIDER_IDS = new Set(['jumpserver'])
-const comingSoonIds = computed(() => {
-  const list = providers.value
-  if (list.length <= 1) return new Set<string>()
-  return new Set(list.filter((p) => COMING_SOON_PROVIDER_IDS.has(p.id)).map((p) => p.id))
-})
-function isComingSoon(id: string) {
-  return comingSoonIds.value.has(id)
-}
-
 const activeProvider = computed(() => {
-  if (chosenProviderId.value && !isComingSoon(chosenProviderId.value)) {
+  if (chosenProviderId.value) {
     const found = providers.value.find((p) => p.id === chosenProviderId.value)
     if (found) return found
   }
-  return providers.value.find((p) => !isComingSoon(p.id)) ?? providers.value[0] ?? null
+  return providers.value[0] ?? null
 })
 const activeProviderId = computed(() => activeProvider.value?.id ?? '')
 
@@ -176,7 +165,6 @@ const advancedWideFields = computed(() =>
 
 function chooseProvider(id: string) {
   if (chosenProviderId.value === id) return
-  if (isComingSoon(id)) return
   chosenProviderId.value = id
   username.value = ''
   for (const key of Object.keys(fieldValues)) fieldValues[key] = ''
@@ -480,30 +468,17 @@ async function onRetryClusters() {
                 :key="p.id"
                 type="button"
                 :data-provider="p.id"
-                :data-coming-soon="isComingSoon(p.id) ? 'true' : undefined"
-                :aria-pressed="isComingSoon(p.id) ? false : activeProviderId === p.id"
-                :disabled="isComingSoon(p.id)"
-                :title="isComingSoon(p.id) ? t('login.providerComingSoonHint') : undefined"
+                :aria-pressed="activeProviderId === p.id"
                 :class="[
-                  'min-h-9 px-2 rounded-sm text-xs font-medium transition-colors ease-app',
+                  'min-h-9 px-2 rounded-sm text-xs font-medium transition-colors ease-app truncate',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  isComingSoon(p.id)
-                    ? 'flex flex-col items-center justify-center gap-px py-1 text-muted-foreground cursor-not-allowed'
-                    : [
-                        'truncate',
-                        activeProviderId === p.id
-                          ? 'bg-foreground text-background ring-1 ring-foreground/20 dark:bg-accent dark:text-accent-foreground dark:ring-foreground/35'
-                          : 'text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05]',
-                      ],
+                  activeProviderId === p.id
+                    ? 'bg-foreground text-background ring-1 ring-foreground/20 dark:bg-accent dark:text-accent-foreground dark:ring-foreground/35'
+                    : 'text-muted-foreground hover:text-foreground hover:bg-foreground/[0.05]',
                 ]"
                 @click="chooseProvider(p.id)"
               >
-                <span :class="['max-w-full truncate', isComingSoon(p.id) ? 'line-through decoration-1' : '']">
-                  {{ providerTabLabel(p) }}
-                </span>
-                <span v-if="isComingSoon(p.id)" class="max-w-full truncate">
-                  {{ t('login.providerComingSoon') }}
-                </span>
+                {{ providerTabLabel(p) }}
               </button>
             </div>
 

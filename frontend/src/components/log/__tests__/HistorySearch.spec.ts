@@ -271,4 +271,51 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     expect(ai.pod?.kind).toBe('snippet')
     expect(ai.pod?.logContent).toContain('boom')
   })
+
+  it('分页按钮读后端 has_more：满页但 has_more=false 不给下一页', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 500, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
+      items: Array.from({ length: 500 }, (_, i) => ({
+        timestamp: '2026-12-12T10:00:00.000Z', content: `line-${i}`, container: 'app', severity: 'info',
+      })),
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+    const next = w.findAll('button').find((b) => b.text().includes('下一页'))
+    expect(next?.attributes('disabled')).toBeDefined()
+  })
+
+  it('结果行显示 Pod 归属，并把排序方向交给后端', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 1, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
+      items: [{
+        timestamp: '2026-12-12T10:00:00.000Z', content: 'boom', container: 'app',
+        severity: 'error', pod: 'web-2',
+      }],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('web-2')
+    expect(w.text()).toContain('ERROR')
+    expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({ sort: 'desc' }))
+  })
+
+  it('未配置 trace 字段时把「按正文匹配」如实说出来', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: 0, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: 'message',
+      items: [],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('正文子串匹配')
+  })
 })

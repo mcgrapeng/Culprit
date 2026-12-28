@@ -60,6 +60,23 @@ def import_litellm():
 LLM_CALL_TIMEOUT_SECONDS = 45
 
 
+def _call_timeout() -> int:
+    """Per-call model timeout: a deployment setting with a safe default.
+
+    Slow reasoning models (long first-token latency) need a longer budget
+    than the 45s default; this is read lazily so an operator override takes
+    effect without a restart, and a broken/absent settings layer falls back
+    to the constant.
+    """
+    try:
+        from app.infrastructure.config.settings import get_settings
+
+        value = int(get_settings().ai_llm_timeout_seconds)
+        return value if value > 0 else LLM_CALL_TIMEOUT_SECONDS
+    except Exception:  # noqa: BLE001 — settings must never break the model path
+        return LLM_CALL_TIMEOUT_SECONDS
+
+
 class LLMTimeoutError(RuntimeError):
     """The model did not answer within the call timeout.
 
@@ -182,6 +199,10 @@ class LiteLLMAIRepository(AIRepositoryPort):
         #: only, so the use case reads the usage from here after the stream
         #: ends (see `AIUseCases.analyze_stream`).
         self.last_stream_usage: tuple[int | None, int | None] | None = None
+        #: The streaming finish reason of the last call ("stop" / "length" /
+        #: …), or "" when the provider reported none. `length` means the
+        #: answer was cut off at `max_tokens`.
+        self.last_stream_finish_reason: str = ""
 
     async def list_providers(self) -> list[AIProviderConfig]:
         return await self._providers.list()
@@ -225,7 +246,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
         kwargs = self._build_call_kwargs(cfg, messages)
         # After the extra dict, so a stored passthrough cannot widen the
         # guard.
-        kwargs["timeout"] = LLM_CALL_TIMEOUT_SECONDS
+        kwargs["timeout"] = _call_timeout()
         started = time.perf_counter()
         try:
             response = await litellm.acompletion(**kwargs)
@@ -236,7 +257,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
             )
             if _is_timeout_error(e, litellm):
                 raise LLMTimeoutError(
-                    f"模型响应超时（{LLM_CALL_TIMEOUT_SECONDS}s）"
+                    f"模型响应超时（{_call_timeout()}s）"
                 ) from e
             classified = _classify_provider_error(e)
             if classified is not None:
@@ -245,10 +266,12 @@ class LiteLLMAIRepository(AIRepositoryPort):
         latency_ms = int((time.perf_counter() - started) * 1000)
         choices = getattr(response, "choices", None) or []
         answer = ""
+        finish_reason = ""
         if choices:
             msg = getattr(choices[0], "message", None)
             if msg is not None:
                 answer = getattr(msg, "content", "") or ""
+            finish_reason = str(getattr(choices[0], "finish_reason", "") or "")
         usage = getattr(response, "usage", None) or {}
         return AIAnalysisResult(
             answer=answer,
@@ -257,6 +280,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
             output_tokens=getattr(usage, "completion_tokens", None),
             latency_ms=latency_ms,
             raw={"id": getattr(response, "id", "") or ""},
+            finish_reason=finish_reason,
         )
 
     async def stream_analyze(
@@ -290,10 +314,11 @@ class LiteLLMAIRepository(AIRepositoryPort):
         # that never answers holds the request — and the operator's money —
         # open indefinitely; the browser giving up does not cancel the
         # provider's work.
-        kwargs["timeout"] = LLM_CALL_TIMEOUT_SECONDS
+        kwargs["timeout"] = _call_timeout()
         # 同样在 extra 之后：存进来的透传项不能把「要 usage」改成不要。
         kwargs["stream_options"] = {"include_usage": True}
         self.last_stream_usage = None
+        self.last_stream_finish_reason = ""
         stream = None
         try:
             try:
@@ -318,6 +343,9 @@ class LiteLLMAIRepository(AIRepositoryPort):
                     # `include_usage` 的最后一块就是「没有 choices、只有
                     # usage」—— 它不是答案的一部分。
                     continue
+                reason = getattr(choices[0], "finish_reason", None)
+                if reason:
+                    self.last_stream_finish_reason = str(reason)
                 delta = getattr(choices[0], "delta", None)
                 text = getattr(delta, "content", None) if delta is not None else None
                 if text:
@@ -333,7 +361,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
             )
             if _is_timeout_error(e, litellm):
                 raise LLMTimeoutError(
-                    f"模型响应超时（{LLM_CALL_TIMEOUT_SECONDS}s）"
+                    f"模型响应超时（{_call_timeout()}s）"
                 ) from e
             classified = _classify_provider_error(e)
             if classified is not None:

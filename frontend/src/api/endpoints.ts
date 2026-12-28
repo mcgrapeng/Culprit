@@ -205,6 +205,7 @@ export const logsApi = {
       until?: string | null
       keyword?: string | null
       query?: string | null
+      sort?: 'asc' | 'desc'
       limit?: number
       offset?: number
     },
@@ -218,6 +219,7 @@ export const logsApi = {
         until: params?.until || undefined,
         keyword: params?.keyword || undefined,
         query: params?.query || undefined,
+        sort: params?.sort || undefined,
         limit: params?.limit ?? 500,
         offset: params?.offset ? params.offset : undefined,
       },
@@ -226,11 +228,14 @@ export const logsApi = {
   streamUrl: (
     cluster: string | null | undefined, namespace: string, name: string,
     container?: string | null, tail = 200,
+    since?: string | null, until?: string | null,
   ) => {
     const qs = new URLSearchParams()
     if (cluster) qs.set('context', cluster)
     if (container) qs.set('container', container)
     qs.set('tail_lines', String(tail))
+    if (since) qs.set('since', since)
+    if (until) qs.set('until', until)
     return `/api/v1/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs/stream?${qs.toString()}`
   },
 
@@ -638,6 +643,7 @@ export const aiApi = {
     onEvidence?: (info: AnalyzeEvidence) => void,
     history?: AIHistoryTurn[],
     onUsage?: (usage: StreamUsage) => void,
+    onTruncated?: () => void,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -654,7 +660,7 @@ export const aiApi = {
         signal,
       },
     )
-    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage)
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage, onTruncated)
   },
 
   analyzeStream: async (
@@ -679,6 +685,8 @@ export const aiApi = {
     history?: AIHistoryTurn[],
     /** 流结束前的 `usage` 帧；provider 不报就不发（整帧缺席）。 */
     onUsage?: (usage: StreamUsage) => void,
+    /** `truncated` 帧：答案在 max_tokens 处被截断。 */
+    onTruncated?: () => void,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -700,7 +708,7 @@ export const aiApi = {
         signal,
       },
     )
-    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage)
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage, onTruncated)
   },
 
   /**
@@ -716,6 +724,7 @@ export const aiApi = {
     onEvidence?: (info: AnalyzeEvidence) => void,
     history?: AIHistoryTurn[],
     onUsage?: (usage: StreamUsage) => void,
+    onTruncated?: () => void,
   ): Promise<void> => {
     const resp = await fetch('/api/v1/ai/analyze-snippet/stream', {
       method: 'POST',
@@ -731,7 +740,7 @@ export const aiApi = {
       }),
       signal,
     })
-    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage)
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage, onTruncated)
   },
 }
 
@@ -787,6 +796,7 @@ async function consumeAnalyzeStream(
   onDelta: (text: string) => void,
   onEvidence?: (info: AnalyzeEvidence) => void,
   onUsage?: (usage: StreamUsage) => void,
+  onTruncated?: () => void,
 ): Promise<void> {
   if (!resp.ok) {
     if (resp.status === 401) {
@@ -833,6 +843,10 @@ async function consumeAnalyzeStream(
         inputTokens: typeof info.input_tokens === 'number' ? info.input_tokens : null,
         outputTokens: typeof info.output_tokens === 'number' ? info.output_tokens : null,
       })
+    } else if (frame.event === 'truncated') {
+      // provider 报告 finish_reason=length：答案在 max_tokens 处被截断。
+      // 不是故障，但必须让读者知道下面这段不是完整结论。
+      onTruncated?.()
     } else if (frame.event === 'error') {
       const { detail } = JSON.parse(frame.data) as { detail: string }
       throw new Error(detail)

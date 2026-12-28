@@ -329,7 +329,10 @@ describe('LoginView 默认就一张简单表单', () => {
     expect(w.find('#login-password').exists()).toBe(true)
   })
 
-  it('JumpServer 还没做好：多方式并存时标签置灰 + 敬请期待，点不动也不被默认选中', async () => {
+  it('JumpServer 是可选的登录方式：多方式并存时可直接切换并使用', async () => {
+    vi.mocked(authApi.login).mockResolvedValue({
+      ok: true, kube_clusters: [], message: 'ok', clusters_error: null,
+    })
     const w = await mountWith({
       configured: true, provider: null,
       providers: [
@@ -340,22 +343,11 @@ describe('LoginView 默认就一张简单表单', () => {
       auth_required: true, client_session: false, session: null,
     })
     const tab = w.find('[data-provider="jumpserver"]')
-    expect(tab.attributes('disabled')).toBeDefined()
-    expect(tab.attributes('data-coming-soon')).toBe('true')
-    expect(tab.text()).toContain('敬请期待')
+    expect(tab.attributes('disabled')).toBeUndefined()
+    expect(tab.text()).toContain('JumpServer')
     await tab.trigger('click')
-    expect(w.find('#login-jumpserver_url').exists()).toBe(false)
-    expect(w.find('[data-provider="teleport"]').attributes('aria-pressed')).toBe('true')
-  })
-
-  it('第一种方式就是敬请期待时，默认选下一种可用的', async () => {
-    const w = await mountWith({
-      configured: true, provider: null,
-      providers: [jumpserverProvider, { ...teleportStatus.provider }],
-      auth_required: true, client_session: false, session: null,
-    })
-    expect(w.find('#login-jumpserver_url').exists()).toBe(false)
-    expect(w.find('#login-user').exists()).toBe(true)
+    expect(w.find('#login-jumpserver_url').exists()).toBe(true)
+    expect(tab.attributes('aria-pressed')).toBe('true')
   })
 
   it('集群凭据也有前置检查，并把它填的 API Server 地址带给检查', async () => {

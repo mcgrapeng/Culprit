@@ -13,10 +13,6 @@ export default {
       credentials: 'Cluster credentials',
       jumpserver: 'JumpServer',
     },
-    // Login methods that are not ready yet: greyed tab + "Coming soon"
-    // (see COMING_SOON_PROVIDER_IDS in LoginView).
-    providerComingSoon: 'Coming soon',
-    providerComingSoonHint: 'JumpServer sign-in is still being built — use another method for now',
     preflight: {
       ready: 'Preconditions look good',
       blockedCount: '{n} preparation item(s) left',
@@ -1110,6 +1106,8 @@ export default {
     fieldModel: 'Model',
     fieldApiKey: 'API key',
     fieldBaseUrl: 'Base URL (optional)',
+    customProvider: 'Custom provider (any LiteLLM provider name)',
+    customProviderHint: 'Type the LiteLLM provider prefix when it is not listed — e.g. openrouter / groq / bedrock / mistral.',
     customOpenaiCompat: 'Custom OpenAI-compatible endpoint (gateway / vLLM / LiteLLM proxy)',
     customOpenaiCompatHint: 'Sends via the OpenAI protocol (provider=openai) to your gateway. Base URL is required; model name is passed through verbatim.',
     formSetDefault: 'Set as the default provider',
@@ -1265,6 +1263,7 @@ export default {
     // The connection is still open but not a single byte arrives (the idle
     // watchdog cut it): the answer is just as half-written.
     streamStalled: 'The model stopped sending data — what is below may be incomplete',
+    streamTruncatedByLength: 'The answer was cut off at the output length limit — the conclusion below is incomplete',
     // The reader pressed "stop" themselves: not a failure, but the answer is
     // just as half-written. Same boundary statement as streamTruncated — only
     // the cause differs (they pressed it / the tool dropped it), while what the
@@ -1342,6 +1341,10 @@ export default {
     query: 'Query syntax',
     queryPlaceholder: 'level:err container:app -healthz "connection refused"',
     search: 'Search',
+    sort: 'Order',
+    sortDesc: 'Newest first',
+    sortAsc: 'Oldest first',
+    traceMessageFallback: 'No trace field is configured: trace queries match the message text, not an exact field',
     searchFailed: 'The history search failed',
     narrowed: 'The window exceeds the 30-day cap and was narrowed to the most recent part; original start: {from}',
     pageOffset: 'skipped {offset} rows',

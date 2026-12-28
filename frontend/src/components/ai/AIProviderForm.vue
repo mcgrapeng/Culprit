@@ -94,6 +94,22 @@ const providerOptions = [
   { value: 'deepseek',  label: 'DeepSeek' },
 ]
 
+/**
+ * 任意 LiteLLM provider 名（openrouter / groq / bedrock / mistral / …）。
+ *
+ * 后端只校验 `^[a-zA-Z][a-zA-Z0-9_-]{0,39}$`，而表单此前只有 6 个预设 ——
+ * 「可配置任意模型」的卖点被一个下拉框挡住了。勾选后用自由输入框填名字。
+ */
+const customProvider = ref(false)
+watch(
+  [() => props.open, () => props.initial],
+  () => {
+    customProvider.value = !!form.value.provider
+      && !providerOptions.some((o) => o.value === form.value.provider)
+  },
+  { immediate: true },
+)
+
 function onSubmit() {
   emit('save', { ...form.value })
   emit('update:open', false)
@@ -123,13 +139,30 @@ function close() {
         <div class="grid gap-1.5">
           <label class="text-base font-medium" for="provider-provider">{{ t('ai.fieldProvider') }}</label>
           <AppSelect
+            v-if="!customProvider"
             id="provider-provider"
             v-model="form.provider"
             :options="providerOptions"
             class="w-full"
             :disabled="customCompat"
           />
+          <Input
+            v-else
+            id="provider-provider-custom"
+            v-model="form.provider"
+            class="w-full font-mono"
+            placeholder="openrouter / groq / bedrock / mistral"
+            required
+          />
         </div>
+
+        <label class="flex items-start gap-2 text-xs text-muted-foreground -mt-1 cursor-pointer">
+          <input id="custom-provider" v-model="customProvider" type="checkbox" class="mt-0.5 h-4 w-4 rounded-sm border-input" />
+          <span>
+            <span class="block text-foreground font-medium">{{ t('ai.customProvider') }}</span>
+            {{ t('ai.customProviderHint') }}
+          </span>
+        </label>
 
         <label class="flex items-start gap-2 text-xs text-muted-foreground -mt-1 cursor-pointer">
           <input id="custom-openai-compatible" v-model="customCompat" type="checkbox" class="mt-0.5 h-4 w-4 rounded-sm border-input" />

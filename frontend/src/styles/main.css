@@ -122,6 +122,9 @@
 
   :root {
     color-scheme: light;
+    /* trace 竖条/色块的亮度档（lib/traceList.ts 只算色相）。亮色 33% / 暗色 64%
+       各自对 background / card / muted 三个表面 ≥3:1（WCAG 1.4.11）。 */
+    --trace-l: 33%;
     /* === Surface === */
     --background: 0 0% 98%;                /* #FAFAFA */
     --foreground: 240 6% 10%;              /* #18181B */
@@ -344,6 +347,7 @@
    * 在 #131316 上不够，提到 55% 亮度后重新过 4.5:1。
    */
   .dark {
+    --trace-l: 64%;
     /* 分诊板世界的暗色取值：墨底 #0B0E13、板面 #151A23 —— 比原来的中性灰
        多一层冷蓝，表面的层级差因此读得出来（原来底与卡只差 3% 亮度）。
 

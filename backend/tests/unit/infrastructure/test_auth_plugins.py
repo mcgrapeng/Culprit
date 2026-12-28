@@ -91,6 +91,38 @@ def test_entry_point_plugin_is_discovered(monkeypatch):
     assert create_plugin("corp_sso").id == "corp_sso"
 
 
+def test_an_entry_point_whose_name_differs_from_the_class_id_still_resolves(monkeypatch):
+    """entry point 名与类 `id` 可以不同：/auth/status 给出类 id，登录提交它。
+
+    以前只用 entry point 名当键，于是 `/auth/status` 展示的 id 提交回来
+    被 `plugin_for` 判成「未配置」→ 400，登录页永远进不去。
+    """
+    import types
+
+    from app.infrastructure.auth.plugins import plugin_for
+
+    class Demo:
+        id = "corp_sso"
+        label = "企业 SSO"
+
+    ep = types.SimpleNamespace(name="corp_entry", load=lambda: Demo)
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins._discover_entry_points",
+        lambda: {ep.name: ep.load()},
+    )
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins.configured_provider_ids",
+        lambda: ["corp_entry"],
+    )
+    monkeypatch.setattr(
+        "app.infrastructure.auth.plugins._construct_or_none",
+        lambda pid: Demo() if pid in ("corp_entry", "corp_sso") else None,
+    )
+    assert create_plugin("corp_sso").id == "corp_sso"
+    assert create_plugin("corp_entry").id == "corp_sso"
+    assert plugin_for("corp_sso") is not None
+
+
 def test_entry_point_discovery_runs_only_once(monkeypatch):
     """entry point 扫描只做一次，不因未知 provider 的 create_plugin 重复扫。"""
     import importlib.metadata as md

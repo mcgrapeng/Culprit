@@ -44,6 +44,11 @@ export interface paths {
          *
          *     集群凭据靠它把「当前填的 API Server 地址 / 粘贴的 kubeconfig」带上来：
          *     地址能不能到、明文 http 允不允许、kubeconfig 的 exec 插件在不在。
+         *
+         *     **访问限制**：这个端点未认证且会对提交的地址发起 TCP 探测 —— 不限的话
+         *     它就是一个内网端口扫描器。与 prepare 同一个闸：只允许本机（loopback，
+         *     即现场通过 localhost 或 SSH 隧道打开登录页）或已带会话 / API_TOKEN 的
+         *     调用者；远程匿名请求 403。
          */
         post: operations["preflight_check_api_v1_auth_preflight_check_post"];
         delete?: never;
@@ -1236,6 +1241,11 @@ export interface components {
              * @default 0
              */
             budget_dropped: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /**
          * AIContextOut
@@ -3424,6 +3434,8 @@ export interface operations {
                 container?: string | null;
                 tail_lines?: number;
                 keepalive_seconds?: number;
+                since?: string | null;
+                until?: string | null;
             };
             header?: never;
             path: {

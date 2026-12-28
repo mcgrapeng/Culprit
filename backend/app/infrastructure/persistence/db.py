@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.infrastructure.config.settings import get_settings
@@ -139,7 +139,26 @@ def get_engine():
     if _engine is None:
         settings = get_settings()
         _ensure_sqlite_dir(settings.database_url)
-        _engine = create_async_engine(settings.database_url, echo=False, future=True)
+        is_sqlite = settings.database_url.startswith("sqlite")
+        _engine = create_async_engine(
+            settings.database_url, echo=False, future=True,
+            # SQLite: wait for a concurrent writer instead of failing instantly
+            # with "database is locked" (AI provider saves + favorites writes
+            # can overlap).
+            connect_args={"timeout": 10} if is_sqlite else {},
+        )
+        if is_sqlite:
+            @event.listens_for(_engine.sync_engine, "connect")
+            def _sqlite_pragmas(dbapi_conn, _conn_record):
+                cur = dbapi_conn.cursor()
+                try:
+                    # WAL lets readers proceed while a writer commits (the
+                    # SSE log follow reads don't block favorite/provider saves).
+                    cur.execute("PRAGMA journal_mode=WAL")
+                    cur.execute("PRAGMA busy_timeout=5000")
+                    cur.execute("PRAGMA synchronous=NORMAL")
+                finally:
+                    cur.close()
         _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)
     return _engine
 
