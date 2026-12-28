@@ -29,7 +29,7 @@ from app.application.ports.historical_logs import (
 )
 from app.domain.services.log_classifier import get_classifier
 from app.domain.services.log_parser import strip_app_prefix
-from app.domain.services.log_window import narrow_window
+from app.domain.services.log_window import narrow_window, parse_history_timestamp
 
 
 class HistoryUseCases:
@@ -81,6 +81,28 @@ class HistoryUseCases:
                 total=0,
                 items=[],
             )
+
+        # 非法时间窗（认不出的 since / until、或 until 早于 since）是**输入
+        # 错误**，不是「后端不可用」。以前它会一路传到 VictoriaLogs 拿回
+        # 400，再被翻成「历史检索不可用」—— 读者按提示去修后端连接，而真正
+        # 要改的是自己填的时间。单 Pod 与聚合两条路都在任何读取之前就 400。
+        if since and since.strip():
+            if parse_history_timestamp(since) is None:
+                raise ValueError(
+                    "since 无法解析，或用了一个不存在的窗口："
+                    "示例 5m / 2h / 24h / 2026-01-01T00:00:00Z"
+                )
+        if until and until.strip():
+            until_dt = parse_history_timestamp(until)
+            if until_dt is None:
+                raise ValueError(
+                    "until 无法解析，或用了一个不存在的窗口："
+                    "示例 5m / 2h / 24h / 2026-01-01T00:00:00Z"
+                )
+            if since and since.strip():
+                since_dt = parse_history_timestamp(since)
+                if since_dt is not None and until_dt <= since_dt:
+                    raise ValueError("until 必须晚于 since —— 时间窗的结束早于起点")
 
         query_obj = HistoryQuery(
             namespace=namespace,

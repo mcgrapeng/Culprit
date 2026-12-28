@@ -131,6 +131,11 @@ class AIAnalysisResult:
     output_tokens: int | None = None
     latency_ms: int | None = None
     raw: dict = field(default_factory=dict)
+    #: The provider's finish reason ("stop" | "length" | …). Empty when the
+    #: provider did not report one. `length` means the answer was cut off at
+    #: `max_tokens` — the caller must say so instead of presenting a truncated
+    #: root cause as a complete conclusion.
+    finish_reason: str = ""
 
 
 # Avoid circular import at module load

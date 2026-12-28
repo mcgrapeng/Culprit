@@ -91,6 +91,39 @@ def _usage_frame(uc) -> dict | None:
     }
 
 
+def _truncated_frame(uc) -> dict | None:
+    """The optional `truncated` frame: the answer hit `max_tokens`.
+
+    Emitted only when the provider reported `finish_reason == "length"` —
+    a truncated root cause must not look like a complete conclusion.
+    """
+    if not getattr(uc, "last_stream_truncated", False):
+        return None
+    return {
+        "event": "truncated",
+        "data": json.dumps(
+            {"truncated": True, "reason": "max_tokens"}, ensure_ascii=False,
+        ),
+    }
+
+
+def _tail_frames(uc) -> list[dict]:
+    """The frames every streaming route emits after the delta loop.
+
+    One place so the three streaming routes cannot drift on what a client
+    needs in order to know whether the answer is complete.
+    """
+    frames: list[dict] = []
+    trunc = _truncated_frame(uc)
+    if trunc is not None:
+        frames.append(trunc)
+    usage = _usage_frame(uc)
+    if usage is not None:
+        frames.append(usage)
+    frames.append({"event": "done", "data": "[DONE]"})
+    return frames
+
+
 # sqlite INTEGER is int64 — a path id beyond it overflows the driver and
 # turned into a 500 (found by API fuzzing). Out-of-range ids are a 422.
 _MAX_SQL_ID = 2**63 - 1
@@ -601,6 +634,7 @@ async def analyze_node(
         # 同样过了遮蔽那道门，而「本次遮蔽了几处」是读者唯一能当场核对的数。
         # 漏掉它等于让这条路上的遮蔽变成不可验证的承诺。
         redacted_count=result.redacted_count,
+        truncated=result.truncated,
     )
 
 
@@ -702,6 +736,7 @@ async def analyze_resource(
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         redacted_count=result.redacted_count,
         denoised_count=result.denoised_count,
+        truncated=result.truncated,
     )
 
 
@@ -762,6 +797,7 @@ async def analyze_pod(
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         redacted_count=result.redacted_count,
         denoised_count=result.denoised_count,
+        truncated=result.truncated,
     )
 
 
@@ -836,10 +872,8 @@ async def analyze_pod_stream(
                 "event": "error",
                 "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
             }
-        usage_frame = _usage_frame(uc)
-        if usage_frame is not None:
-            yield usage_frame
-        yield {"event": "done", "data": "[DONE]"}
+        for frame in _tail_frames(uc):
+            yield frame
 
     return EventSourceResponse(event_gen())
 
@@ -872,7 +906,7 @@ async def analyze_snippet(
     try:
         result = await uc.analyze_logs(
             payload.provider_id, ref, payload.log_lines, payload.question,
-            payload.scope, payload.context, payload.context_is_user_supplied,
+            payload.scope, payload.context, True,
             history=[(t.question, t.answer) for t in payload.history],
         )
     except LLMTimeoutError as e:
@@ -890,6 +924,7 @@ async def analyze_snippet(
         redacted_count=result.redacted_count,
         denoised_count=result.denoised_count,
         budget_dropped=result.budget_dropped,
+        truncated=result.truncated,
     )
 
 
@@ -945,7 +980,7 @@ async def analyze_snippet_stream(
             async for text in uc.analyze_stream(
                 payload.provider_id, ref, payload.log_lines,
                 payload.question, payload.scope,
-                payload.context, payload.context_is_user_supplied,
+                payload.context, True,
                 "",
                 [(t.question, t.answer) for t in payload.history],
             ):
@@ -966,10 +1001,8 @@ async def analyze_snippet_stream(
                 "event": "error",
                 "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
             }
-        usage_frame = _usage_frame(uc)
-        if usage_frame is not None:
-            yield usage_frame
-        yield {"event": "done", "data": "[DONE]"}
+        for frame in _tail_frames(uc):
+            yield frame
 
     return EventSourceResponse(event_gen())
 
@@ -1007,7 +1040,7 @@ async def analyze_logs(
     try:
         result = await uc.analyze_logs(
             payload.provider_id, ref, payload.log_lines, payload.question,
-            payload.scope, payload.context, payload.context_is_user_supplied,
+            payload.scope, payload.context, True,
             payload.evidence_window,
             [(t.question, t.answer) for t in payload.history],
         )
@@ -1026,6 +1059,7 @@ async def analyze_logs(
         redacted_count=result.redacted_count,
         denoised_count=result.denoised_count,
         budget_dropped=result.budget_dropped,
+        truncated=result.truncated,
     )
 
 
@@ -1114,7 +1148,7 @@ async def analyze_stream(
             async for text in uc.analyze_stream(
                 payload.provider_id, ref, payload.log_lines,
                 payload.question, payload.scope,
-                payload.context, payload.context_is_user_supplied,
+                payload.context, True,
                 payload.evidence_window,
                 [(t.question, t.answer) for t in payload.history],
             ):
@@ -1137,9 +1171,7 @@ async def analyze_stream(
                 "event": "error",
                 "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
             }
-        usage_frame = _usage_frame(uc)
-        if usage_frame is not None:
-            yield usage_frame
-        yield {"event": "done", "data": "[DONE]"}
+        for frame in _tail_frames(uc):
+            yield frame
 
     return EventSourceResponse(event_gen())
