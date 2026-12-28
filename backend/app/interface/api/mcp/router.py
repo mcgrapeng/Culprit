@@ -120,10 +120,8 @@ def _origin_allowed(request: Request) -> bool:
 def _authenticated(request: Request) -> bool:
     """Mirror of `require_auth`: Bearer token, session cookie, or open mode."""
     s = get_settings()
-    import secrets
-
     header = request.headers.get("authorization", "")
-    if s.api_token and secrets.compare_digest(header, f"Bearer {s.api_token}"):
+    if session_store.bearer_matches(header, s.api_token):
         return True
     if session_store.get_session(request.cookies.get(session_store.COOKIE_NAME)) is not None:
         return True

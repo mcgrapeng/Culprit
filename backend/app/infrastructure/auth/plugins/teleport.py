@@ -503,7 +503,7 @@ async def _list_kube_clusters(env: dict[str, str]) -> list[str]:
     """
     s = get_settings()
     if not tsh_available(s.tsh_binary):
-        raise AuthError("unavailable", f"'{s.tsh_binary}' 不在 PATH")
+        raise AuthError("unavailable", "服务端没有可用的 Teleport 客户端（tsh）")
     rc, out, err = await _run(
         [s.tsh_binary, "kube", "ls", "-f", "json"],
         env=env,
@@ -616,7 +616,9 @@ class TeleportPlugin:
         if not s.teleport_proxy:
             raise AuthError("unavailable", "服务端未配置 Teleport")
         if not tsh_available(s.tsh_binary):
-            raise AuthError("unavailable", f"'{s.tsh_binary}' 不在 PATH")
+            # 不回显 TSH_BINARY：它是运维的服务端配置，而这条消息会回到
+            # 未认证的登录调用方。
+            raise AuthError("unavailable", "服务端没有可用的 Teleport 客户端（tsh）")
         password = fields.get("password", "")
         otp = fields.get("otp", "")
         # Culprit drives `tsh login --auth=<TELEPORT_AUTH>` with a password (and
@@ -729,7 +731,7 @@ class TeleportPlugin:
             label="服务端已安装 tsh",
             detail="" if tsh_ok else (
                 "tsh 不在服务进程的 PATH 里" if tsh_found
-                else f"找不到 {s.tsh_binary}"
+                else "服务端找不到 tsh"
             ),
             fix="" if tsh_ok else (
                 "一键把 TSH_BINARY 指向服务器上已找到的 tsh" if tsh_found

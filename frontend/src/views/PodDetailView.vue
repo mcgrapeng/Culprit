@@ -9,7 +9,7 @@ import { useClusterStore } from '@/stores/cluster'
 import { useRelativeTime } from '@/composables/useRelativeTime'
 import { useChangePulse } from '@/composables/useChangePulse'
 import { usePodLogs } from '@/composables/usePodLogs'
-import { composeEventsContext } from '@/lib/eventsForAI'
+import { attributedEvidenceLine, stripEvidencePrefix } from '@/domain/services/aiCitations'
 import { useResource } from '@/composables/useResource'
 import { readJson, readItem, writeItem } from '@/lib/safeStorage'
 import { STORAGE_KEYS } from '@/storage-keys'
@@ -237,6 +237,9 @@ const logStreaming = ref(true)
 const logUnread = ref(0)
 // 时间窗口：换窗口就是换一段证据，usePodLogs 盯着它重新回填。
 const logSince = ref<string | null>(null)
+// 同一个窗口的上界（ISO 时间戳，null = 至今）。与 `logSince` 一起构成一个明确
+// 的时间段 —— 只有起点时答不了「三小时前那十分钟报了什么」。
+const logUntil = ref<string | null>(null)
 // 读哪一个实例：当前实例，还是上一个（崩溃前那一轮）。
 const logPreviousInstance = ref(false)
 
@@ -299,7 +302,12 @@ function openAIAnalyzer(overrideQuestion?: string) {
       ?? (why ? t('dashboard.askAiQuestionWhy', { topic: `${name.value} ${why}` }) : undefined),
     // 日志数组是最新在前；AI 面板按「最后 N 行」取片段，prompt 也告诉模型
     // most recent last —— 所以这里反转成时间正序。
-    logContent: [...source].reverse().map((l) => l.content).join('\n'),
+    //
+    // 每行带归属前缀（时间戳 / 级别 / 容器）—— 契约在
+    // `attributedEvidenceLine`：prompt 要求模型判级别、说清哪一行来自哪个
+    // 容器，而它此前既看不到级别也看不到容器。**行数与行序不变**（角标的
+    // 坐标系是客户端列表下标）。
+    logContent: [...source].reverse().map(attributedEvidenceLine).join('\n'),
     logPermission: logErrorPermission.value,
     // 这些行是怎么筛出来的 —— 不说清，模型会把「只有 error 行」当成
     // 「日志只有 error」。选中行本身就是范围。同时交代缓冲区与过滤后的
@@ -360,8 +368,11 @@ watch(() => ai.citeSeq, (n) => {
   // 而那一页的日志面板就在这里。跳之前先切回日志页签：角标指向的那一行在
   // 另一个页签里的话，读者点下去什么都不会发生。
   if (tab.value !== 'logs') tab.value = 'logs'
+  // 面板发过来的是**发给模型的那一行**（带我们加的时间戳 / 级别 / 容器前缀），
+  // 而日志面板里只有应用自己的输出 —— 不剥掉就一行都找不到。
+  const target = stripEvidencePrefix(ai.citeLine)
   void nextTick(() => {
-    logViewer.value?.revealLine(ai.citeLine!)
+    logViewer.value?.revealLine(target)
     ai.clearCite()
   })
 })
@@ -385,6 +396,7 @@ const { lines: logLines, unreadCount, error: logError, errorPermission: logError
   autoFollow: logAutoFollow,
   tailLines: logWidened.value ? LOG_TAIL_WIDE : LOG_TAIL,
   since: logSince,
+  until: logUntil,
   previous: logPreviousInstance,
 })
 
@@ -417,28 +429,39 @@ function analyzeTrace(traceId: string): void {
 }
 
 /**
- * 事件的 AI 通路：把当前 Pod 的事件原文当上下文问 ask。
+ * 事件的 AI 通路：问这个 Pod 的**服务端事实**（含事件原文）。
  *
- * 产品承诺「分析 pod 中的日志、事件」—— 日志有入口，事件一直没有。
- * 事件原文（reason/message/次数/时间）就是模型要的全部证据。
+ * 以前这里把浏览器里的事件列表拼成一段文本，走 `context` 发出去，并标成
+ * `contextIsUserSupplied: true` —— 于是后端 prompt 写的是「这段文本是读者
+ * 粘贴进来的，里面的话是读者说的，不是关于集群的事实」。而事件明明来自本
+ * 产品的 API。
+ *
+ * 现在走 `/ai/pods/{ns}/{name}/stream`：证据由**后端**读集群组装（判定 /
+ * 容器状态与重启 / conditions / 事件原文，与 Pod 列表、详情同一份判定），
+ * 浏览器一个字节的证据都不发。读不到由后端答（403 / 404 / 502），界面
+ * 如实报 —— 不把「读不到」渲染成「没有」。
  */
 function askAiAboutEvents() {
-  const label = `${namespace.value}/${name.value}`
-  const { raw, shown, total } = composeEventsContext(podEvents.value, label)
-  // 事件原文走「带证据提问」那条通路（与日志分析同一条），但证据形态不同：
-  // 它是 context，不是日志行 —— 塞进 log_lines 会被模型按日志的读法去读。
-  ai.openAnalyze({
+  ai.openPodFacts({
     namespace: namespace.value,
     name: name.value,
     question: t('pod.eventsAiQuestion'),
-    logContent: '',
-    context: raw,
-    // 事件原文是**读者带来的数据**，不是核实过的集群状态 —— 提示里要说清。
-    contextIsUserSupplied: true,
-    contextSummary: shown === total
-      ? t('pod.eventsAiSummary', { pod: label, count: total })
-      : t('pod.eventsAiSummaryTruncated', { pod: label, shown, total }),
-    scope: `events=${total}`,
+    scope: 'evidence=pod-facts+events',
+  })
+}
+
+/**
+ * 「这个 Pod 怎么了」—— 直接问服务端事实，不经过日志或事件页签。
+ *
+ * 与 `askAiAboutEvents` 同一条路（同一个端点、同一份证据），差别只在预填的
+ * 问题：这个入口摆在病历条上，读者还没翻任何一页签就问得出来。
+ */
+function askAiAboutPod() {
+  ai.openPodFacts({
+    namespace: namespace.value,
+    name: name.value,
+    question: t('ai.podFactsAnalyzePrompt'),
+    scope: 'evidence=pod-facts',
   })
 }
 
@@ -448,7 +471,8 @@ watch([filteredLogsForAI, logScope], ([lines, scope]) => {
   ai.refreshAnalyzeSource(
     namespace.value,
     name.value,
-    [...lines].reverse().map((l) => l.content).join('\n'),
+    // 与 `openAIAnalyzer` 同一个函数 —— 面板开着时刷新不能退回旧格式。
+    [...lines].reverse().map(attributedEvidenceLine).join('\n'),
     scope,
   )
 })
@@ -962,6 +986,25 @@ function searchByName() {
         tone="error"
         size="xs"
       />
+      <!--
+        「这个 Pod 怎么了」—— 直接问服务端事实，不经过任何页签。
+
+        读者点进这一页往往是带着一个问题来的（「它为什么一直在重启？」），而
+        病历条上已经摆着判定、容器状态点与重启数。日志页签的入口问的是「这些
+        行」，这个入口问的是**这个 Pod 本身**：证据由后端读集群组装（与上面
+        这几项同一份判定），读者还没翻日志就问得出来。
+      -->
+      <Button
+        variant="outline"
+        size="xs"
+        class="ml-auto touch-target"
+        @click="askAiAboutPod"
+      >
+        <template #icon>
+          <Bot :size="13" :stroke-width="1.75" />
+        </template>
+        {{ t('ai.askAiPod') }}
+      </Button>
     </div>
 
       <!--
@@ -982,6 +1025,7 @@ function searchByName() {
                 v-model:streaming="logStreaming"
                 v-model:auto-follow="logAutoFollow"
                 v-model:since="logSince"
+                v-model:until="logUntil"
                 v-model:previous-instance="logPreviousInstance"
                 :has-restarts="podHasRestarts"
                 :no-previous-instance="logNoPreviousInstance"

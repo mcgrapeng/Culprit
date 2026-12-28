@@ -38,6 +38,14 @@ class Pod:
     containers: list[Container] = field(default_factory=list)
     owner: OwnerReference | None = None
     cluster: str = ""
+    #: `status.conditions[]` —— Pod 自己的结构化判定（`Ready` /
+    #: `ContainersReady` / `PodScheduled` / `Initialized`）。空元组 = 读到
+    #: 但没有条件；`map_pod` 读不到时留 `None`（见 `conditions_readable`），
+    #: 「没有条件」与「没读到」是两件事。
+    conditions: tuple[WorkloadCondition, ...] = ()
+    #: 是否读到了 conditions。False = apiserver 没给这个字段（或 SDK 版本
+    #: 不认），**不是**「这个 Pod 没有条件」—— 后者是关于 Pod 的事实。
+    conditions_readable: bool = True
 
     @property
     def restart_count(self) -> int:
@@ -421,9 +429,18 @@ class Cluster:
 
 @dataclass(frozen=True, slots=True)
 class LogEntry:
-    """A single log line, classified."""
+    """A single log line, classified.
+
+    `pod` is the attribution: which Pod this line came from. It is `None` on
+    the apiserver path (that read is scoped to one Pod by construction — the
+    Pod is in the request), and filled by the historical backend, whose whole
+    point is that a line can come from any replica, including one that no
+    longer exists. Without it a cross-Pod search returns a wall of lines and
+    no way to tell which replica printed the error.
+    """
 
     timestamp: str
     content: str
     container: str
     severity: str = "unknown"  # LogSeverity value
+    pod: str | None = None

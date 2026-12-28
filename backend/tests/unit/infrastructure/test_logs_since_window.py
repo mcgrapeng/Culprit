@@ -112,3 +112,31 @@ def test_until_excludes_a_line_one_millisecond_after_the_upper_bound() -> None:
     entries = asyncio.run(_repo(api).read_logs(
         REF, "app", 100, None, until="2026-10-21T10:00:03Z"))
     assert [e.content for e in entries] == ["before", "boundary"]
+
+
+# ── 切行：只认 `\n`，`\r` 的覆盖写是内容 ─────────────────────────────
+
+
+def test_a_progress_bar_is_one_line_not_a_pile_of_unstamped_fragments() -> None:
+    """`10%\\r20%\\r30%` 是**一行**（覆盖写），不是三行。
+
+    按 `\\r` 切开时：片段各自没有时间戳 → `parse_log_line` 回落到 `now`
+    → 流式去重键每轮都变 → 同一片段每 2 秒重复上屏。前端 `logFormat.ts`
+    只按 `\\n` 切，两端必须一致。
+    """
+    api = _Api(logs=(
+        "2026-10-21T10:00:01.000Z downloading 10%\r20%\r30%\n"
+        "2026-10-21T10:00:02.000Z done\n"
+    ))
+    entries = asyncio.run(_repo(api).read_logs(REF, "app", 100, None))
+    assert len(entries) == 2
+    assert entries[0].content == "downloading 10%\r20%\r30%"
+    # 时间戳属于这一行 —— 不是回落到「读它的那一刻」。
+    assert entries[0].timestamp == "2026-10-21T10:00:01.000Z"
+    assert entries[1].content == "done"
+
+
+def test_a_form_feed_inside_a_line_does_not_split_it() -> None:
+    api = _Api(logs="2026-10-21T10:00:01.000Z a\x0cb\x85c\u2028d\n")
+    entries = asyncio.run(_repo(api).read_logs(REF, "app", 100, None))
+    assert [e.content for e in entries] == ["a\x0cb\x85c\u2028d"]

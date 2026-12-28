@@ -71,6 +71,19 @@ _LOG_TIME_KEY = re.compile(rf'(?P<k>\b(?:time|ts|timestamp)=")(?:{_ISO})(?P<q>")
 _LEAD_ISO = re.compile(rf'^\s*(?:{_ISO})(?=\s)')
 #: JSON 里的时间字段（`"at":"…"` / `"ts":"…"` / `"time":"…"`）。
 _JSON_TIME = re.compile(rf'(?P<k>"(?:at|ts|time)"\s*:\s*")(?:{_ISO})(?P<q>")')
+#: 归属前缀后面紧跟的**第二个**时间戳。
+#:
+#: AI 日志证据的每一行都带归属前缀（`<ISO> [<LEVEL>] [<container 或
+#: pod/container>] <内容>`），而 `_LEAD_ISO` 只能抹**行首**那一个。应用自己
+#: 在内容开头又写了一个时间戳时（`2026-12-02T10:08:31Z [error] [app]
+#: 2026-12-02T10:08:30Z boom`），两个时间戳都变 —— 只抹前面那个的话，「同一
+#: 句话说了 400 遍」逐字比较仍然不相等，降噪对带前缀的行**完全失效**。
+#:
+#: 只认「归属前缀紧跟的那个」：前缀之后的内容属于应用，它的其它可变字段
+#: （端口号、计数、requestId）一律不抹 —— 与文件顶部那条纪律一致。
+_ATTR_HEAD = re.compile(
+    rf'^(?P<head>\s*(?:{_ISO})\s+\[[^\]\n]*\]\s+\[[^\]\n]*\]\s+)(?:{_ISO})(?=\s)'
+)
 
 
 def fold_key(line: str) -> str:
@@ -86,6 +99,7 @@ def fold_key(line: str) -> str:
         return s
     s = _LOG_TIME_KEY.sub(lambda m: m.group("k") + "<ts>" + m.group("q"), s)
     s = _JSON_TIME.sub(lambda m: m.group("k") + "<ts>" + m.group("q"), s)
+    s = _ATTR_HEAD.sub(lambda m: m.group("head") + "<ts>", s)
     s = _LEAD_ISO.sub("<ts>", s)
     return s
 

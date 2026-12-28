@@ -23,6 +23,7 @@ import { useLogCitationReveal } from '@/composables/useLogCitationReveal'
 import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { useAiStore } from '@/stores/ai'
 import { buildAggregatedScope } from '@/lib/aggregatedLogScope'
+import { attributedEvidenceLine } from '@/domain/services/aiCitations'
 import { timeRangeLabelKey } from '@/lib/timeRanges'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { formatNumber } from '@/lib/utils'
@@ -315,12 +316,21 @@ function back() {
 /**
  * 一行在轴上归属于谁 —— 就是这个前缀让模型能分清哪个副本在说话。
  *
- * 格式 `[pod/container] content` 与后端 prompt 头里说的那个前缀（`built_user_prompt`
- * 的工作负载那一档）一致。两处必须同时变：后端告诉模型「行可能带这个前缀」，
- * 这里就是那个前缀。
+ * 格式 `<ISO 时间戳> [<LEVEL>] [<pod>/<container>] <原始内容>`，与后端 prompt
+ * 头里说的那个前缀（`built_user_prompt` 的工作负载那一档）一致。两处必须
+ * 同时变：后端告诉模型「行可能带这个前缀」，这里就是那个前缀。
+ *
+ * 以前只发了 `[pod/container] content` —— 没有时间戳也没有级别，而 prompt
+ * 要求模型判级别。**行数与行序不变**（角标的坐标系是客户端列表下标）。
  */
-function attributedLine(l: { pod: string; container: string; content: string }): string {
-  return `[${l.pod}/${l.container}] ${l.content}`
+function attributedLine(l: {
+  timestamp: string
+  pod: string
+  container: string
+  content: string
+  severity?: string | null
+}): string {
+  return attributedEvidenceLine(l)
 }
 
 /**

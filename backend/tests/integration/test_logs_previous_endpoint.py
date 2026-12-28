@@ -29,6 +29,9 @@ class _FakeK8s:
 
     def __init__(self) -> None:
         self.last_previous: bool | None = None
+        self.last_until: str | None = None
+        self.until_keys: list[bool] = []
+        self.reads = 0
         self.no_previous = False
 
     async def list_clusters(self):
@@ -52,8 +55,14 @@ class _FakeK8s:
     async def list_nodes(self, cluster):
         return []
 
-    async def read_logs(self, ref, container, tail_lines, since, previous=False):
+    async def read_logs(self, ref, container, tail_lines, since, previous=False, **kw):
         self.last_previous = previous
+        self.reads += 1
+        # `until` is forwarded ONLY when the reader asked for one: a fake that
+        # always accepted it would hide a missing-vs-empty distinction, so we
+        # record whether the key was even passed.
+        self.until_keys.append("until" in kw)
+        self.last_until = kw.get("until")
         if previous and self.no_previous:
             raise NoPreviousInstanceError(container)
         return []
@@ -105,3 +114,62 @@ def test_a_container_that_never_restarted_is_not_reported_as_missing(fake, clien
     # 不能说「不存在」—— 那会让读者去找一个根本没被删掉的 Pod。
     assert "不存在" not in detail["message"]
     assert "没有上一个实例" in detail["message"]
+
+
+# ── `until`：单 Pod 也要能看「某一段时间」的日志 ──────────────────────
+#
+# 以前只有 `since`，读者想看「故障那 5 分钟」必须把整个尾部拉回来。
+# use case 与适配器早就支持 `until`，缺的是端点把它接进来。
+
+
+def test_until_reaches_the_read_path(fake, client):
+    """端点不能把 `until` 吃掉 —— 否则「分析某时间段的日志」在单 Pod 页做不到。"""
+    r = client.get(
+        "/api/v1/pods/default/p1/logs",
+        params={"until": "2026-01-01T00:00:00Z"},
+    )
+    assert r.status_code == 200
+    assert fake.until_keys == [True]
+    assert fake.last_until == "2026-01-01T00:00:00Z"
+
+
+def test_a_read_without_until_does_not_pass_the_key(fake, client):
+    """没给上界时**不传**这个键 —— 「没传」才证明上界真的由读者控制。"""
+    r = client.get("/api/v1/pods/default/p1/logs")
+    assert r.status_code == 200
+    assert fake.until_keys == [False]
+
+
+def test_an_unparseable_until_is_a_400_before_any_cluster_call(fake, client):
+    """坏输入是 400，而且发生在读任何容器之前。
+
+    放进读取路径就会被记成「读不到日志」—— 把「你输入错了」说成集群事实。
+    """
+    r = client.get("/api/v1/pods/default/p1/logs", params={"until": "not-a-time"})
+    assert r.status_code == 400
+    assert "until" in r.json()["detail"]
+    assert fake.reads == 0
+
+
+def test_an_until_earlier_than_since_is_a_400(fake, client):
+    """上界早于起点 = 一个不可能的时间窗，不是「零行」。"""
+    r = client.get(
+        "/api/v1/pods/default/p1/logs",
+        params={
+            "since": "2026-01-01T00:00:00Z",
+            "until": "2025-12-31T00:00:00Z",
+        },
+    )
+    assert r.status_code == 400
+    assert fake.reads == 0
+
+
+def test_until_works_together_with_previous(fake, client):
+    """崩溃前那一轮的**某一段时间** —— 两个条件要能同时用。"""
+    r = client.get(
+        "/api/v1/pods/default/p1/logs",
+        params={"previous": "true", "until": "2026-01-01T00:00:00Z"},
+    )
+    assert r.status_code == 200
+    assert fake.last_previous is True
+    assert fake.last_until == "2026-01-01T00:00:00Z"

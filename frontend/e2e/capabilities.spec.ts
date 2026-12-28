@@ -128,13 +128,38 @@ test.describe('行多选与 AI', () => {
     // 预填问题在 Textarea 的 value 里（不是 textContent）——用 inputValue 断言。
     await expect(page.locator('textarea').first()).toHaveValue(/这些事件说明了什么/)
 
-    // 集群级提问下线后，事件提问走的是「带证据提问」那条路（与日志分析
-    // 同一条）：面板的标题说「事件分析」，证据栏里是事件原文。
-    await expect(dialog.getByRole('heading', { name: 'AI 事件分析' })).toBeVisible()
-    await expect(dialog.getByText('证据')).toBeVisible()
-    // 事件证据不是日志行：不能凭空显示一个「日志片段（最近 1 行 / 0 字符）」
-    // 的空日志框，那会让读者以为还要发一份空日志。
+    // 事件提问现在走 **Pod 事实**那条路（`POST /ai/pods/{ns}/{name}/stream`）：
+    // 证据由后端读集群组装（判定、容器状态、conditions、事件原文），浏览器不再
+    // 拼事件原文、也不再把它标成「读者粘贴的文本」—— 那个标法会让 prompt 把
+    // 集群事实当成读者的陈述。面板的标题与证据栏跟着换了。
+    await expect(dialog.getByRole('heading', { name: 'AI Pod 状态诊断' })).toBeVisible()
+    await expect(dialog.getByText('Pod 事实（提交时由后端实时读取）')).toBeVisible()
+    // 证据不是日志行，也不是浏览器拼的快照：面板必须如实说「这里没有可预览的
+    // 快照」，而不是凭空显示一个「日志片段（最近 1 行 / 0 字符）」的空日志框。
+    await expect(dialog.getByText(/没有可预览的快照/)).toBeVisible()
     await expect(dialog.getByText(/日志片段/)).toHaveCount(0)
+
+    // **面板能打开 ≠ 证据来自后端。** 真正提交一次，盯请求打到哪个端点、body 里
+    // 有没有浏览器拼的证据 —— 这是这次改动的全部意义，不能只测到「面板开了」。
+    await page.route(/\/api\/v1\/ai\/pods\/.*\/stream/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        body: 'event: delta\ndata: {"text":"ok"}\n\nevent: done\ndata: [DONE]\n\n',
+      }),
+    )
+    // 等待器必须在点击**之前**注册 —— 请求在点击那一刻就发出去了。
+    const sent = page.waitForRequest(
+      (r) => r.url().includes('/api/v1/ai/pods/') && r.url().includes('/stream'),
+      { timeout: 10_000 },
+    )
+    await dialog.getByRole('button', { name: '分析', exact: true }).click()
+    const body = JSON.parse((await sent).postData() ?? '{}')
+    // 后端只用 provider_id / question / scope / history；log_lines 与 context 一个
+    // 字节都不进提示词。body 里有它们 = 浏览器又在拼证据了。
+    expect(body, 'body 不该带浏览器拼的日志行').not.toHaveProperty('log_lines')
+    expect(body, 'body 不该带浏览器拼的上下文').not.toHaveProperty('context')
+    expect(body, 'body 不该把证据标成读者粘贴的').not.toHaveProperty('context_is_user_supplied')
   })
 
   test('答案的排版结构真的渲染出来了：章节是标题，子项连成一个列表', async ({ page }) => {

@@ -130,6 +130,72 @@ class TestFoldKey:
         b = '{"at":"2026-12-02T10:08:31.542Z","requestId":"xyz"}'
         assert fold_key(a) != fold_key(b)
 
+    # ── 归属前缀（`<ISO> [<LEVEL>] [<归属>] <内容>`）──────────────────────
+    #
+    # AI 日志证据的每一行都带这个前缀。前缀里的时间戳本来就抹得掉（行首），
+    # 真正会打穿降噪的是**应用自己在内容开头又写了一个时间戳**：两个都变，
+    # 只抹前面那个就一行都折不了。
+
+    def test_an_attributed_line_folds_on_its_own_timestamp(self):
+        from app.domain.services.log_denoise import fold_key
+
+        a = "2026-12-28T10:00:00.000Z [error] [web-0/app] boom"
+        b = "2026-12-28T10:00:07.250Z [error] [web-0/app] boom"
+        assert fold_key(a) == fold_key(b)
+
+    def test_the_second_timestamp_after_the_prefix_is_masked_too(self):
+        """前缀之后紧跟的时间戳也只变时间 —— 抹掉它，否则降噪全失效。"""
+        from app.domain.services.log_denoise import fold_key
+
+        a = "2026-12-28T10:00:00.000Z [info] [app] 2026-12-28T09:59:00Z boom"
+        b = "2026-12-28T10:00:07.250Z [info] [app] 2026-12-28T09:59:30Z boom"
+        assert fold_key(a) == fold_key(b)
+
+    def test_an_attributed_run_really_folds(self):
+        """端到端：不只是键相等 —— `denoise_lines` 真的要折。"""
+        from app.domain.services.log_denoise import denoise_lines
+
+        lines = [
+            f"2026-12-28T10:00:{i:02d}.000Z [error] [web-0/app] "
+            f"2026-12-28T09:59:{i:02d}Z connection refused"
+            for i in range(5)
+        ]
+        out = denoise_lines(lines)
+        assert out.dropped == 4
+        assert len(out.lines) == 1
+        assert out.lines[0].endswith("(x5)")
+
+    def test_a_different_attribution_is_not_the_same_line(self):
+        """归属不同就是两个容器的事 —— 前缀里的归属不抹。"""
+        from app.domain.services.log_denoise import fold_key
+
+        a = "2026-12-28T10:00:00.000Z [error] [web-0/app] boom"
+        b = "2026-12-28T10:00:00.000Z [error] [web-1/app] boom"
+        assert fold_key(a) != fold_key(b)
+
+    def test_a_different_level_is_not_the_same_line(self):
+        """级别是分类器给的 —— 同一个内容在两个级别下不是同一件事。"""
+        from app.domain.services.log_denoise import fold_key
+
+        a = "2026-12-28T10:00:00.000Z [error] [app] boom"
+        b = "2026-12-28T10:00:00.000Z [warn] [app] boom"
+        assert fold_key(a) != fold_key(b)
+
+    def test_a_body_difference_after_the_prefix_is_not_masked(self):
+        """前缀只抹紧跟它的那个时间戳 —— 正文里的可变字段一律不动。"""
+        from app.domain.services.log_denoise import fold_key
+
+        a = "2026-12-28T10:00:00.000Z [error] [app] dial tcp 10.0.0.1:8080"
+        b = "2026-12-28T10:00:00.000Z [error] [app] dial tcp 10.0.0.1:8081"
+        assert fold_key(a) != fold_key(b)
+
+    def test_a_bare_line_without_a_prefix_is_unaffected(self):
+        """没有前缀的行照旧 —— 第二个时间戳那条规则不误伤裸行。"""
+        from app.domain.services.log_denoise import fold_key
+
+        a = "dial tcp 10.0.0.1:8080: connection refused"
+        assert fold_key(a) == a.strip()
+
     def test_iso_timestamps_in_a_realistic_run_fold(self):
         """按真实集群的形态：每行只差时间戳。"""
         from app.domain.services.log_denoise import denoise_lines

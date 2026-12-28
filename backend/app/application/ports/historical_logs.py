@@ -22,7 +22,8 @@ apiserver，不依赖任何外部组件。这条路**永远可用**，不许被�
 
 所以端口只有两个方法：
 
-- `search(...)` —— 一次历史检索，返回按时间正序的行。
+- `search(...)` —— 一次历史检索，返回一页行（方向与「后面还有没有」都由
+  `HistoryPage` 说清）。
 - `available()` —— 这个后端此刻能不能用。
 
 `available()` 是关键：后端配了但**连不上**（容器停了、网络断了、
@@ -51,6 +52,10 @@ from app.domain.entities.resources import LogEntry
 #:
 #: 没有它，一个 `limit=100000` 的请求会把后端的内存吃光，而它是
 #: **读**操作 —— 一个只读界面也能把别人的服务打挂。
+#:
+#: 适配器会向后再端**多要一行**（`limit + 1`）来如实回答「本页之外还有
+#: 没有行」。那一行不返回给读者，所以读者拿到的仍然至多 `MAX_HISTORY_LINES`
+#: 行；后端那一侧多扫一行，对一个被 limit 兜住的查询来说不是成本。
 MAX_HISTORY_LINES = 5000
 
 
@@ -63,6 +68,9 @@ class HistoryQuery:
     `since` 用 ISO 时间戳（`2026-12-12T10:00:00Z`）或相对形式
     （`5m` / `1h` / `7d`）—— 与 `GET /pods/{ns}/{name}/logs` 的 `since`
     参数同一种形状，读者学一次就够。
+
+    `pod` / `container` 是**精确等值**（不是前缀、不是正则）：读者要的是
+    「这个副本」，猜错一个字符就是另一个副本的日志。
     """
 
     namespace: str
@@ -72,7 +80,8 @@ class HistoryQuery:
     since: str | None = None
     #: 结束时刻（不含）。`None` = 到现在。
     until: str | None = None
-    #: 全文关键词（子串匹配，大小写不敏感）。
+    #: 全文关键词（子串匹配，**大小写不敏感** —— 与实时面板同一个口径；
+    #: 实时面默认不敏感，历史面以前敏感，同一个词在两个面板里命中不同）。
     keyword: str | None = None
     #: 查询语法（`level:err container:app -healthz "connection refused"`）。
     #: 解析由 `domain/services/log_query.py` 负责；适配器按自己的能力翻译。
@@ -81,6 +90,33 @@ class HistoryQuery:
     limit: int = 500
     #: 跳过多少行（分页）。
     offset: int = 0
+    #: 排序方向：`asc`（默认，最早在前 —— 与 apiserver 那条路同约定）或
+    #: `desc`（最新在前）。值班时最想看的是「最近那段」，正序把它放在
+    #: 最后一页。认不出的值按 `asc` 处理（不猜读者的意图）。
+    sort: str = "asc"
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryPage:
+    """一次检索的一页结果。
+
+    `entries` 至多 `query.limit` 行，按 `query.sort` 的方向排好。
+
+    `has_more` 是**事实**，不是猜测：适配器向后端多要一行，拿到就说明本页
+    之外确实还有行。响应里的 `total` 因此是**本页行数**，不是总数 ——
+    LogsQL 的 `/select/logsql/query` 不给总数，把「不知道」说成「总数为 N」
+    会让读者以为翻完这一页就翻完了。
+
+    `trace_match` 说明 `trace:` 条件实际走的是哪条路：`"field"`（后端把
+    trace id 存在独立字段里，精确匹配那个字段）、`"message"`（没配字段，
+    回落在正文里做子串匹配）、`""`（这次查询没有 `trace:` 条件）。回落的
+    语义与精确匹配不同（OTel 集群把 trace 放在独立字段，正文里根本没有），
+    所以如实报出去，不静默变语义。
+    """
+
+    entries: tuple[LogEntry, ...] = ()
+    has_more: bool = False
+    trace_match: str = ""
 
 
 class HistoryBackendUnavailable(Exception):
@@ -114,10 +150,13 @@ class HistoricalLogPort(Protocol):
         """
         ...
 
-    async def search(self, query: HistoryQuery) -> list[LogEntry]:
-        """按时间**正序**返回匹配的行。
+    async def search(self, query: HistoryQuery) -> HistoryPage:
+        """按 `query.sort` 的方向返回匹配的一页行。
 
         抛 `HistoryBackendUnavailable` 表示「没查到 / 连不上」；
-        返回空列表表示「查到了，确实没有」。
+        返回空页表示「查到了，确实没有」。
+
+        方向是**契约**的一部分：适配器不能因为后端返回的顺序就改它 ——
+        前端按 `sort` 渲染，方向翻了读者看到的时间轴就是反的。
         """
         ...

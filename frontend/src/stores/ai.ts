@@ -14,6 +14,11 @@
  *
  * 两者不能混：事件记录不是日志行，让模型按日志的读法去读它，它会把
  * `Warning OOMKilled` 当成一行应用输出。
+ *
+ * 第三种形态是 `podFacts`：**服务端读出来的 Pod 事实**（判定 / 容器状态 /
+ * conditions / 事件原文）。它与 `context` 里浏览器拼的那份事件原文的差别
+ * 不只是来源：服务端那份是核实过的集群状态（`contextIsUserSupplied:
+ * false`），而浏览器拼的那份在后端 prompt 里被写成「读者粘贴的文本」。
  */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
@@ -34,7 +39,7 @@ import { ref } from 'vue'
  * 而 Pod 那一档是同一个进程的输出 —— 后端据此选提示头（`# Workload:` vs
  * `# Pod:`），所以这里是三个取值，不是一个加布尔标志的 Pod。
  */
-export type AiTargetKind = 'pod' | 'node' | 'workload' | 'resource' | 'snippet'
+export type AiTargetKind = 'pod' | 'node' | 'workload' | 'resource' | 'snippet' | 'podFacts'
 
 export interface AiPodRequest {
   /**
@@ -265,7 +270,7 @@ export const useAiStore = defineStore('ai', () => {
     // **节点那条路不能被日志覆盖。** 节点的事实是后端组装的，证据形态
     // 与日志完全不同 —— 把日志塞进去会让模型按日志的读法去读结构化事实。
     // 节点与资源的事实都由后端实时组装，不能被日志面板的刷新覆盖。
-    if (p.kind === 'node' || p.kind === 'resource') return
+    if (p.kind === 'node' || p.kind === 'resource' || p.kind === 'podFacts') return
     // 粘贴片段不属于任何 Pod：日志面板的刷新不该把它覆盖掉。
     if (p.kind === 'snippet') return
     // 事件那条路也不能被日志覆盖。
@@ -293,6 +298,34 @@ export const useAiStore = defineStore('ai', () => {
    */
   function openNode(request: AiPodRequest, opts?: { instant?: boolean }) {
     openAnalyze({ ...request, kind: 'node' }, opts)
+  }
+
+  /**
+   * 打开面板，就一个 Pod 的**服务端事实**提问。
+   *
+   * 证据（判定 / 容器状态与重启 / conditions / 事件原文）由后端在**提交那一刻**
+   * 读集群组装 —— 与 `/ai/nodes/{name}`、`/ai/resources/…` 同一条纪律。所以
+   * 这里不带 `context`：浏览器拼的那份事件原文在后端 prompt 里被写成「读者
+   * 粘贴的文本」，而事件明明来自本产品的 API。
+   *
+   * 面板上这条路的证据形态是**结构化事实**（与日志行、事件记录都不同），所以
+   * 它不显示日志摘录控件，也没有可摆的预览 —— 见 `usePodFactsTarget`。
+   */
+  function openPodFacts(request: {
+    namespace: string
+    name: string
+    question?: string
+    scope?: string
+  }, opts?: { instant?: boolean }) {
+    openAnalyze({
+      kind: 'podFacts',
+      namespace: request.namespace,
+      name: request.name,
+      logContent: '',
+      question: request.question,
+      scope: request.scope,
+      contextIsUserSupplied: false,
+    }, opts)
   }
 
   /**
@@ -331,6 +364,6 @@ export const useAiStore = defineStore('ai', () => {
     open, pod, requestId, prefill, instant,
     lastAnswer, lastAnswerModel, setLastAnswer,
     citeLine, citeSeq, requestCite, clearCite,
-    openAnalyze, openNode, openSnippet, close, refreshAnalyzeSource,
+    openAnalyze, openNode, openPodFacts, openSnippet, close, refreshAnalyzeSource,
   }
 })

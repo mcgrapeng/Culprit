@@ -30,11 +30,12 @@ from app.domain.entities.resources import K8sEvent, Node, Pod
 from app.domain.services.log_parser import now_iso
 from app.domain.services.pod_verdict import (
     VerdictTone,
+    container_tone,
     pod_needs_attention,
     pod_verdict_kind,
     pod_verdict_tone,
 )
-from app.domain.value_objects.primitives import LabelSelector
+from app.domain.value_objects.primitives import LabelSelector, ResourceRef
 
 # 快照里点名多少个 Pod。模型不需要全部 —— 全集群 300 个 Pod 的清单会撑爆
 # 上下文，而且真正值得看的永远是「坏了的」和「吵的」那几个。
@@ -274,3 +275,184 @@ class ClusterContextBuilder:
             (e.reason or "", e.involved_kind or "", e.involved_name or "", e.message or "")
             for e in warnings[:MAX_EVENTS]
         ]
+
+
+# ── Pod 级事实（`POST /ai/pods/{ns}/{name}` 的证据）──────────────────────
+#
+# 与 `resource_context.py` / `node_context.py` 同一条纪律：**每一项要么是读到
+# 的事实，要么明写 `unreadable`**。这里多一条 Pod 特有的：
+#
+# * **空容器列表是「读不到」，不是「没有容器」。** `pod_verdict.pod_tone` 已经
+#   这么写了（空列表返回 None —— 读不到，不是「没事」），这里照同一口径渲染，
+#   否则模型会说「这个 Pod 没有任何容器」。
+# * **conditions 是三态**：`conditions_readable=False` 是 apiserver 没给这个
+#   字段；`True` 且为空才是「确实没有条件」。两者不能互相冒充。
+# * **事件读不到只降级那一段**，不拖垮整次组装 —— 与资源上下文同法。
+#
+# 判定复用 `pod_verdict`（Pod 列表 / 详情用的同一份），容器那一行用同文件的
+# `container_tone` —— 这里不自写任何判定。
+
+#: 每个 Pod 取几条事件。与 Pod 详情页的事件窗口同一个过滤口径（`involved`
+#: 精确匹配），只是给模型的量更小 —— 事件堆多了会把真正的那条埋掉。
+POD_EVENT_LIMIT = 10
+
+
+def _one_line(text: object) -> str:
+    """把外部文本压成单行：防止换行伪造 `verdict:` / `# Verdict:` 等提示头。"""
+    return " ".join(str(text).split())
+
+
+@dataclass(frozen=True, slots=True)
+class PodContext:
+    """一次 Pod 上下文组装的结果。
+
+    只有 `prompt` —— 它就是原样进提示词的那段文本。判定、读不到的维度都在
+    文本里（`# Verdict:` / `# Could not read:`），没有第二个消费者要读它们
+    的结构化形态，所以这里不多带一份会漂的副本。
+    """
+
+    prompt: str = ""
+
+
+def _pod_section(pod: Pod) -> tuple[list[str], list[str]]:
+    """Pod 自己的字段。返回 (行, 读不到的维度)。"""
+    # `Pod.restart_count` 是**容器重启数之和** —— 容器状态读不到时它算出来是
+    # 0，而那是「读不到」，不是「一次都没重启过」。写成 0 就是一句关于集群的
+    # 假话，而模型会照着它说。
+    restarts = str(pod.restart_count) if pod.containers else "unreadable"
+    lines = [
+        "## Pod",
+        f"- name: {_one_line(pod.name)}",
+        f"  namespace: {_one_line(pod.namespace)}",
+        f"  phase: {_one_line(pod.phase)}",
+        f"  node: {_one_line(pod.node or 'unset')}",
+        f"  pod_ip: {_one_line(pod.pod_ip or 'unset')}",
+        f"  age: {pod.age or 'unreadable'}",
+        f"  reason: {_one_line(pod.reason or 'none')}",
+        f"  message: {_one_line(pod.message or 'none')}",
+        f"  owner: {_one_line(f'{pod.owner_kind}/{pod.owner_name}') if pod.owner else 'none'}",
+        f"  restart_count: {restarts}",
+    ]
+    return lines, ([] if pod.age_seconds is not None else ["age"])
+
+
+def _container_sections(pod: Pod) -> tuple[list[str], list[str]]:
+    """每个容器的状态。空列表 = 读不到容器状态，**不是**「没有容器」。"""
+    if not pod.containers:
+        return ["## Containers", "- containers: unreadable"], ["containers"]
+    lines = ["## Containers"]
+    for c in pod.containers:
+        tone = container_tone(c)
+        lines += [
+            f"- {_one_line(c.name)}",
+            f"  image: {_one_line(c.image)}",
+            f"  state: {_one_line(c.state)}",
+            f"  ready: {str(c.ready).lower()}",
+            f"  reason: {_one_line(c.reason or 'none')}",
+            f"  message: {_one_line(c.message or 'none')}",
+            f"  restart_count: {c.restart_count}",
+            f"  started_at: {_one_line(c.started_at or 'none')}",
+            f"  verdict: {tone.value}",
+        ]
+    return lines, []
+
+
+def _condition_section(pod: Pod) -> tuple[list[str], list[str]]:
+    """Pod conditions —— 三态：读不到 / 读到但没有 / 逐条。"""
+    if not getattr(pod, "conditions_readable", True):
+        return ["## Conditions", "- conditions: unreadable"], ["conditions"]
+    conditions = tuple(getattr(pod, "conditions", ()) or ())
+    if not conditions:
+        return ["## Conditions", "- none"], []
+    lines = ["## Conditions"]
+    for c in conditions:
+        lines.append(
+            f"- {_one_line(c.type)} status={_one_line(c.status)} "
+            f"reason={_one_line(c.reason or 'none')} message={_one_line(c.message or 'none')}"
+        )
+    return lines, []
+
+
+def _pod_event_section(events, name: str) -> tuple[list[str], list[str]]:
+    """这个 Pod 的事件原文（reason / message / 次数 / 时间）。
+
+    过滤与 Pod 详情页事件页签**同口径**：`involved_kind == "Pod"` **且**
+    `involved_name` 精确等于这个 Pod。仓储只按 `involved_name` 过滤，而同名
+    的非 Pod 对象（一个叫同样名字的 Job）的事件不是这个 Pod 的事 —— 算进来
+    就是把别的对象的事说成这个 Pod 的。
+    """
+    own = [
+        e for e in events
+        if getattr(e, "involved_kind", "") == "Pod"
+        and getattr(e, "involved_name", "") == name
+    ]
+    lines = ["## Events"]
+    if not own:
+        lines.append("- none")
+    for e in own:
+        lines.append(
+            f"- {_one_line(e.type)} {_one_line(e.reason)} count={e.count} "
+            f"last_seen={_one_line(e.last_seen or 'unknown')} message={_one_line(e.message)}"
+        )
+    return lines, []
+
+
+async def build_pod_context(
+    repo, events, namespace: str, name: str, *,
+    cluster: str = "", as_of: str | None = None,
+) -> PodContext:
+    """读一个 Pod 并组装成给模型的事实清单。
+
+    `repo` 是 `K8sRepositoryPort`（鸭子类型，与 `node_context.py` 同法）；
+    `events` 是**既有的 events 用例**（同一形状的 `list_events`）—— 事件走
+    它自己的缓存与排序，这里不另开一条读法。
+
+    **顶层 Pod 读取失败不吞**：异常冒泡给路由层 `k8s_call`，由它映射成
+    403/404/502 —— 「没权限」与「没有这个 Pod」是两件事。事件读不到只降级
+    那一段。
+    """
+    ref = ResourceRef(cluster=cluster, namespace=namespace, kind="Pod", name=name)
+    pod = await repo.get_pod(ref)
+    sampled_at = as_of or now_iso()
+
+    try:
+        raw_events = await events.list_events(
+            cluster or None, namespace, name, POD_EVENT_LIMIT,
+        )
+        event_lines, event_missing = _pod_event_section(raw_events, name)
+    except Exception:  # noqa: BLE001 —— 事件读不到只降级这一段
+        event_lines, event_missing = ["## Events", "- events: unreadable"], ["events"]
+
+    sections: list[list[str]] = []
+    unavailable: list[str] = []
+    for section, missing in (
+        _pod_section(pod),
+        _container_sections(pod),
+        _condition_section(pod),
+        (event_lines, event_missing),
+    ):
+        sections.append(section)
+        unavailable.extend(missing)
+
+    tone = pod_verdict_tone(pod)
+    kind = pod_verdict_kind(pod)
+    tone_text = tone.value if tone is not None else "none"
+    parts = [
+        f"# Pod: {_one_line(namespace)}/{_one_line(name)}",
+        f"# Cluster: {_one_line(cluster or 'default')}",
+        f"# Verdict: {tone_text} / {kind or 'none'}",
+        f"# As of: {_one_line(sampled_at)}",
+    ]
+    if not pod.containers:
+        # 判定是容器轴 + 重启轴的折叠（`pod_verdict`）。容器状态读不到时它
+        # 返回「没话可说」—— 那不是「这个 Pod 没问题」，是「判定没有依据」。
+        # 不说明的话，模型会把 `# Verdict: none` 读成健康。
+        parts.append(
+            "# Verdict basis: unreadable (container statuses could not be read)"
+        )
+    if unavailable:
+        parts.append("# Could not read: " + ", ".join(unavailable))
+    for sec in sections:
+        parts.extend(sec)
+
+    return PodContext(prompt="\n".join(parts))

@@ -375,6 +375,27 @@ def test_map_event_falls_back_to_the_series_observed_time_for_new_style_events()
     assert map_event(ev).last_seen == str(datetime(2026, 1, 3, tzinfo=timezone.utc))
 
 
+def test_map_event_falls_back_to_the_series_count_when_the_top_level_is_unset():
+    """events.k8s.io/v1 events fold repeats into `series.count`.
+
+    The top-level `count` is unset on such an event; reading only that field
+    showed a Warning that fired 42 times as "happened 0 times" — a fact we do
+    not have. `count` is the apiserver's own number when it gives one.
+    """
+    ev = _event()
+    ev.count = None
+    ev.series = NS(count=42, last_observed_time=None)
+    assert map_event(ev).count == 42
+
+
+def test_map_event_prefers_the_top_level_count_over_the_series():
+    """`count` is the apiserver's own number — the series is the fallback."""
+    ev = _event()
+    ev.count = 3
+    ev.series = NS(count=42, last_observed_time=None)
+    assert map_event(ev).count == 3
+
+
 def test_map_event_with_no_times_or_object_maps_nulls_and_defaults():
     ev = _event()
     ev.last_timestamp = None

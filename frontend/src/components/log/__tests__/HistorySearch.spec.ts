@@ -41,6 +41,7 @@ describe('HistorySearch', () => {
       available: false,
       unavailable_reason: '没有配置历史日志后端 —— 只能读当前实例的日志。',
       total: 0, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
       items: [],
     })
     const w = mountSearch()
@@ -60,6 +61,7 @@ describe('HistorySearch', () => {
       available: true,
       unavailable_reason: '',
       total: 0, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
       items: [],
     })
     const w = mountSearch()
@@ -77,6 +79,7 @@ describe('HistorySearch', () => {
       available: false,
       unavailable_reason: 'connection refused',
       total: 0, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
       items: [],
     })
     const w = mountSearch()
@@ -101,6 +104,7 @@ describe('HistorySearch', () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 0, offset: 0, narrowed_from: '', items: [],
+      has_more: false, trace_match: '',
     })
     const w = mountSearch()
     await w.find('#history-keyword').setValue('OOMKilled')
@@ -119,6 +123,7 @@ describe('HistorySearch', () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 0, offset: 0, narrowed_from: '', items: [],
+      has_more: false, trace_match: '',
     })
     const w = mountSearch()
     const ns = w.find('#history-ns')
@@ -129,6 +134,7 @@ describe('HistorySearch', () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 2, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
       items: [
         { timestamp: '2026-12-12T10:00:00.000Z', content: 'first line', container: 'app', severity: 'info' },
         { timestamp: '2026-12-12T10:00:01.000Z', content: 'second line', container: 'app', severity: 'error' },
@@ -149,6 +155,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 0, offset: 0, narrowed_from: '', items: [],
+      has_more: false, trace_match: '',
     })
     const w = mountSearch()
     await w.find('#history-query').setValue('level:err -healthz')
@@ -167,6 +174,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 1, offset: 0, narrowed_from: '2026-09-01T00:00:00Z',
+      has_more: false, trace_match: '',
       items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'boom', container: 'app', severity: 'error' }],
     })
     const w = mountSearch()
@@ -180,6 +188,9 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     const page = {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 500, offset: 0, narrowed_from: '',
+      // 满页 = 后面可能还有；组件按「满页」判断有没有下一页，但夹具不该
+      // 在交回 500 行的同时说 has_more: false —— 真后端不会这样回答。
+      has_more: true, trace_match: '',
       items: Array.from({ length: 500 }, (_, i) => ({
         timestamp: '2026-12-12T10:00:00.000Z', content: `line-${i}`, container: 'app', severity: 'info',
       })),
@@ -200,6 +211,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 1, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
       items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'old-pod-line', container: 'app', severity: 'error' }],
     })
     const w = mountSearch()
@@ -218,6 +230,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     const page = (offset: number, items: Array<{ timestamp: string; content: string; container: string; severity: string }>) => ({
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 500, offset, narrowed_from: '', items,
+      has_more: items.length >= 500, trace_match: '',
     })
     const full = Array.from({ length: 500 }, (_, i) => ({
       timestamp: '2026-12-12T10:00:00.000Z', content: `line-${i}`, container: 'app', severity: 'info',
@@ -244,6 +257,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 1, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
       items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'boom', container: 'app', severity: 'error' }],
     })
     const w = mountSearch()

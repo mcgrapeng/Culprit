@@ -65,6 +65,13 @@ class AIUseCases:
         # implementation that does the resolving.
         self._address_checker = address_checker
         self._evidence_budget_chars = max(1_000, int(evidence_budget_chars))
+        #: `(input_tokens, output_tokens)` of the last finished stream, or
+        #: None when the provider reported no usage. The streaming port
+        #: yields text only, so the route reads the usage from here once the
+        #: stream ends and puts it in the `usage` SSE frame. Reset at the
+        #: start of every `analyze_stream` — a stale value from a previous
+        #: request must never be reported as this one's usage.
+        self.last_stream_usage: tuple[int | None, int | None] | None = None
 
     def _check_address(self, api_base: str | None) -> None:
         """Run the address gate on an api_base, when one is set."""
@@ -341,7 +348,15 @@ class AIUseCases:
         event records are not log lines and reading them as such would make
         the model misread them (a `Warning` event is a statement about the
         cluster, not a line the app printed).
+
+        **用量**：流结束后 `self.last_stream_usage` 是 provider 报的那一对
+        `(input, output)`；provider 不报就是 `None`。路由把它放进 `usage` 帧
+        —— 没有就是没有，不能填 0（那是关于这次调用的假事实）。
+
+        每次开流**先清空**再校验 provider：一次被拒的调用（provider 停用 /
+        不存在）压根没产生用量，而上一轮留下的那个数不能被当成这一次的。
         """
+        self.last_stream_usage = None
         cfg = await self._require_enabled_provider(provider_id)
         scope = self._with_window_scope(log_lines, scope)
         bounded = self._bounded(log_lines)
@@ -359,6 +374,10 @@ class AIUseCases:
         )
         async for text in self._repo.stream_analyze(cfg, req):
             yield text
+        # The port yields text only; an adapter that tracks usage exposes it
+        # on itself. Read it once the stream is done — never mid-stream, where
+        # a partial value would be reported as the whole call's usage.
+        self.last_stream_usage = getattr(self._repo, "last_stream_usage", None)
 
     async def _require_enabled_provider(self, provider_id: int) -> AIProviderConfig:
         cfg = await self._repo.get_provider(provider_id)

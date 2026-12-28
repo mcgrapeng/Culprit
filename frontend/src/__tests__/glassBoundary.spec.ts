@@ -63,6 +63,52 @@ function read(file: string): string {
 }
 
 /**
+ * 一段 CSS 里所有 `@layer … { … }` 的区间（按花括号配平）。
+ *
+ * CSS 里有**两个** `@layer base` 块（`:root` 变量一段、preflight 一段），所以
+ * 「找到 `@layer base {` 然后配平」取到的是第一个，而层内的
+ * `prefers-reduced-transparency` 块在**第二个** base 层里。要判定某个块
+ * 「在不在层里」必须看**所有**层区间，不能靠位置。
+ */
+function layerRanges(css: string): Array<[number, number]> {
+  const out: Array<[number, number]> = []
+  for (const m of css.matchAll(/@layer\s+[a-z-]+\s*\{/g)) {
+    let depth = 0
+    for (let i = css.indexOf('{', m.index); i < css.length; i++) {
+      if (css[i] === '{') depth++
+      else if (css[i] === '}') {
+        depth--
+        if (depth === 0) { out.push([m.index, i]); break }
+      }
+    }
+  }
+  return out
+}
+
+/**
+ * 取出**不在任何 `@layer` 里**的 `prefers-reduced-transparency` 块。
+ *
+ * 层内那个块管 `overlay-scrim` / `stale-dim`；层外这个管玻璃（它必须压在
+ * components 层的玻璃底色之上，写在层里等于没写）。
+ */
+function outerReducedTransparencyBlock(css: string): string {
+  const ranges = layerRanges(css)
+  for (const m of css.matchAll(/@media \(prefers-reduced-transparency: reduce\)\s*\{/g)) {
+    const start = m.index
+    if (ranges.some(([a, b]) => start > a && start < b)) continue
+    let depth = 0
+    for (let i = css.indexOf('{', start); i < css.length; i++) {
+      if (css[i] === '{') depth++
+      else if (css[i] === '}') {
+        depth--
+        if (depth === 0) return css.slice(start, i)
+      }
+    }
+  }
+  throw new Error('CSS 里没有层外的 prefers-reduced-transparency 块')
+}
+
+/**
  * 剥掉注释，保留行号。
  *
  * 注释里会写「这块是玻璃」这类说明 —— 扫的是**声明**，不是文本。
@@ -135,14 +181,6 @@ describe('玻璃与数据的边界', () => {
 
   it('玻璃类都在 components 层（否则 hover: 之类的工具类压不住它们）', () => {
     const css = read('src/styles/main.css')
-    const glassClasses = [
-      'glass-toolbar',
-      'glass-overlay',
-      'glass-state',
-      'glass-chip',
-      'glass-field',
-      'glass-bubble',
-    ]
 
     // 取出 `@layer components { … }` 这一块（按花括号配平，不是找第一个 `}`）。
     const layerStart = css.indexOf('@layer components {')
@@ -160,9 +198,28 @@ describe('玻璃与数据的边界', () => {
     const layer = css.slice(layerStart, layerEnd)
     const outside = css.slice(0, layerStart) + css.slice(layerEnd)
 
-    for (const name of glassClasses) {
-      expect(css, `${name} 不在 CSS 里`).toContain(`.${name}`)
+    /*
+     * **清单从 CSS 里推出来，不是手写的。**
+     *
+     * 这道闸门原来写死 6 个类名，而 CSS 里实际有 11 个带 `backdrop-filter`
+     * 的玻璃类 —— `glass-panel` / shell 三件 / `glass-card` /
+     * `login-glass-card` 全在层外，一个都没被查到。`main.css` 的注释还写着
+     * 「玻璃类在 `@layer components` 里」，注释与实现不一致，而闸门照着注释
+     * 相信了。写死清单的闸门只能守住它已经知道的那几个。
+     *
+     * 「带 backdrop-filter」就是玻璃的定义本身（数据表面可以有局部
+     * `backdrop-blur`，但那是工具类不是 `glass-*` 类）。
+     */
+    const glassClasses = [...new Set(
+      [...css.matchAll(/^\s*\.((?:glass|shell-glass|login-glass)-[a-z-]+)[^{]*\{[^}]*backdrop-filter/gm)]
+        .map((m) => m[1]),
+    )]
+    expect(
+      glassClasses.length,
+      'CSS 里没找到任何带 backdrop-filter 的玻璃类 —— 正则大概失配了',
+    ).toBeGreaterThanOrEqual(6)
 
+    for (const name of glassClasses) {
       // **基础定义**（带 backdrop-filter 的那条）必须在层内。
       //
       // 层外的定义只允许是回退（@supports / reduced-transparency）——
@@ -182,9 +239,42 @@ describe('玻璃与数据的边界', () => {
     const css = read('src/styles/main.css')
     const supportsAt = css.indexOf('@supports not ((backdrop-filter')
     expect(supportsAt, 'CSS 里没有 @supports 回退块').toBeGreaterThan(-1)
-    const block = css.slice(supportsAt, supportsAt + 2000)
-    for (const name of ['glass-toolbar', 'glass-overlay', 'glass-state', 'glass-chip', 'glass-field', 'glass-bubble']) {
+    // 块到下一个顶层 `}` 结束 —— 用固定的 2000 字符窗口会随注释长度漂移。
+    const rest = css.slice(supportsAt)
+    const block = rest.slice(0, rest.indexOf('\n}\n') + 3)
+
+    // 与上一条同一个理由：清单从 CSS 推出来。`glass-panel`（AI 面板）原来
+    // 漏在这个回退块外 —— 没有 backdrop-filter 的浏览器上它停在 94% 的底上，
+    // 而那层模糊没了：底既不够实、背后又没被模糊掉。
+    const glassClasses = [...new Set(
+      [...css.matchAll(/^\s*\.((?:glass|shell-glass|login-glass)-[a-z-]+)[^{]*\{[^}]*backdrop-filter/gm)]
+        .map((m) => m[1]),
+    )]
+    for (const name of glassClasses) {
       expect(block, `@supports 回退里没有 ${name}`).toContain(`.${name}`)
+    }
+  })
+
+  it('每个玻璃类都在 reduced-transparency 里退成实心（DESIGN.md 的「所有玻璃」）', () => {
+    const css = read('src/styles/main.css')
+
+    /*
+     * `DESIGN.md` 写的是「所有玻璃退成实心表面」。原来这条路径上只有 6 个
+     * 类 —— 对半透明敏感的读者，AI 面板停在 94% 的底上、登录卡停在 86% 上、
+     * shell 停在 58–84% 上，而它们背后是还在动的彩带。
+     *
+     * **两个 reduced-transparency 块**：一个在 `@layer base` 里（管 overlay-scrim
+     * 与 stale-dim），一个在层外（管玻璃）。`indexOf` 命中的是层内那个，所以
+     * 这里按花括号配平取**层外**的那个 —— 判定「哪个是哪个」不能靠位置。
+     */
+    const block = outerReducedTransparencyBlock(css)
+
+    const glassClasses = [...new Set(
+      [...css.matchAll(/^\s*\.((?:glass|shell-glass|login-glass)-[a-z-]+)[^{]*\{[^}]*backdrop-filter/gm)]
+        .map((m) => m[1]),
+    )]
+    for (const name of glassClasses) {
+      expect(block, `reduced-transparency 里没有 ${name}`).toContain(`.${name}`)
     }
   })
 

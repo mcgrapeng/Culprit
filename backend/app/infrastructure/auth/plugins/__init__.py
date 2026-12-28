@@ -135,19 +135,42 @@ def configured_provider_ids() -> list[str]:
     return [one] if one else []
 
 
+def _construct_or_none(provider_id: str) -> AuthPlugin | None:
+    """`get_plugin`, with a broken plugin reported instead of raised.
+
+    A third-party plugin's constructor can fail for reasons that have nothing
+    to do with the caller: a missing dependency, a config value it cannot
+    parse, an import that only works in the operator's own environment. That
+    is a property of **that one login method**, not of the request — and
+    `available_plugins` runs while the login page is being rendered, before
+    anyone has authenticated.
+
+    Letting it escape turned one broken plugin into a 500 for the whole login
+    page: every other configured method disappeared with it, and the operator
+    saw "登录服务出错" with nothing pointing at the plugin that broke. Skipping
+    it keeps the rest of the methods usable and names the culprit in the log.
+    """
+    from app.infrastructure.logging import get_logger
+
+    try:
+        return get_plugin(provider_id)
+    except Exception:  # noqa: BLE001 — 一个坏插件不该拖垮整张登录页
+        get_logger("auth.plugins").exception("auth.plugin.construct_failed", provider=provider_id)
+        return None
+
+
 def available_plugins() -> list[AuthPlugin]:
     """配置了的那几种登录方式；认不出的 id 跳过并记一条 warning。
 
     认不出的跳过而不是抛：一个没装好的插件不该让整张登录页变成 500
-    （启动时会由 `main._check_auth_provider` 单独报一次）。
+    （启动时会由 `main._check_auth_provider` 单独报一次）。构造失败的插件
+    同样跳过（见 `_construct_or_none`）。
     """
     out: list[AuthPlugin] = []
     for pid in configured_provider_ids():
-        try:
-            out.append(get_plugin(pid))
-        except ValueError:
-            from app.infrastructure.logging import get_logger
-            get_logger("auth.plugins").warning("auth.plugin.unknown", provider=pid)
+        plugin = _construct_or_none(pid)
+        if plugin is not None:
+            out.append(plugin)
     return out
 
 
@@ -168,4 +191,4 @@ def plugin_for(provider_id: str | None) -> AuthPlugin | None:
         # `credentials` on a Teleport-only install). Unknown and unconfigured
         # ids both fail the same way.
         raise ValueError(f"auth provider not configured: {pid!r}")
-    return get_plugin(pid)
+    return _construct_or_none(pid)

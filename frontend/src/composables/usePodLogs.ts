@@ -29,6 +29,18 @@ export interface UsePodLogsOptions {
    */
   since?: Ref<string | null>
   /**
+   * 同一个窗口的**上界**，口径与 `since` 相同（ISO 时间戳或短格式）。
+   *
+   * 没有它就答不了「这个 Pod 三小时前那十分钟报了什么」：单 Pod 日志只有
+   * 相对档位（`5m` / `1h` / `6h`），而 `since` 只能往回推、不能截住上界 ——
+   * 读者要看的那段早就被后面的行挤掉了。kubelet 只认 `sinceSeconds`，所以
+   * 后端在解析每一行的时间戳之后裁掉晚于 `until` 的行；**没有时间戳的行不会
+   * 被丢掉**（我们不知道它什么时候打的）。
+   *
+   * 与 `since` 一起变 = 换一段证据，重新回填（同一条路径）。
+   */
+  until?: Ref<string | null>
+  /**
    * 读**上一个实例**的日志（崩溃前那一轮）。
    *
    * 这是另一份证据，不是一份更早的证据：上一个实例已经死了，它的输出是
@@ -230,7 +242,12 @@ export function usePodLogs(opts: UsePodLogsOptions) {
 
   // 时间窗口变了：换窗口就是换一段证据。仿 loadEarlier —— 走 start()
   // 重拉，seen 重新 seed、gen 防串，不会把重放窗口当新行插一遍。
-  watch(() => opts.since?.value, () => {
+  //
+  // `until` 与 `since` 是**同一个窗口的两端**，所以同一个 watcher：只改一端
+  // 也是换窗口。分开两个 watcher 会在同时改两端（读者调一段绝对时间窗）时
+  // 触发两次重拉 —— 第一次拉的是「新 since + 旧 until」，而那个组合可能是
+  // `until <= since`，后端直接 400。
+  watch(() => [opts.since?.value, opts.until?.value], () => {
     if (!alive || !opts.name.value) return
     historyLoaded = false
     void start()
@@ -379,6 +396,7 @@ export function usePodLogs(opts: UsePodLogsOptions) {
           null, tail,
           opts.since?.value ?? undefined,
           previousMode,
+          opts.until?.value ?? undefined,
         )
         if (!alive || myGen !== gen) return
         const flat: LogLineOut[] = []

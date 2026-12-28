@@ -45,6 +45,17 @@ _MIGRATIONS: tuple[tuple[int, str, str], ...] = (
 # is a no-op once there are no duplicates, and `CREATE UNIQUE INDEX IF NOT
 # EXISTS` is a no-op once the index exists. That matters because the app runs
 # the whole list on every start.
+#
+# v3: drop the permission system's tables. Culprit has no roles and no users —
+# what a caller may read is decided by the cluster (kubeconfig / Teleport role),
+# never by a table here. The code that read them was removed in `ca6b851f`
+# ("refactor(auth): drop the permission system"), but `DROP TABLE` is not
+# something a refactor does, so every database created before that commit still
+# carries `roles` (with three built-in rows naming permission codes like
+# `roles.manage` / `users.manage`) and `app_users`. Anyone auditing the schema
+# of an existing deployment reads those tables as a permission system that
+# contradicts the product's stated position. `DROP ... IF EXISTS` is a no-op on
+# a fresh database, so this runs safely on every start.
 _STATEMENT_MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
     (
         2,
@@ -61,6 +72,13 @@ _STATEMENT_MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
             CREATE UNIQUE INDEX IF NOT EXISTS uq_favorites_owner_resource
             ON favorites (owner, resource_type, cluster, namespace, name)
             """,
+        ),
+    ),
+    (
+        3,
+        (
+            "DROP TABLE IF EXISTS roles",
+            "DROP TABLE IF EXISTS app_users",
         ),
     ),
 )
@@ -130,10 +148,10 @@ def _lock_down_data_files(db_path: str | None) -> None:
     """Keep the database readable by its owner only.
 
     It holds the AI provider's `api_key` in the clear (only the API response
-    is masked), plus the role assignments. SQLite creates the file with the
-    process umask — 0644 on a normal umask — so every account on the host,
-    every backup and every copied `data/` directory could read it. The
-    per-session kubeconfig directories are already created 0700.
+    is masked). SQLite creates the file with the process umask — 0644 on a
+    normal umask — so every account on the host, every backup and every copied
+    `data/` directory could read it. The per-session kubeconfig directories
+    are already created 0700.
     """
     if not db_path or db_path == ":memory:":
         return
@@ -171,7 +189,7 @@ async def session_scope():
     """A session for startup/shutdown work (outside the request DI).
 
     `get_session` is the request-scoped dependency; this one is for code that
-    runs around the application (seeding the built-in roles, for instance).
+    runs around the application.
     """
     if _sessionmaker is None:
         get_engine()

@@ -1189,6 +1189,20 @@ export default {
     askConfigure: 'Configure a model',
     answerLabel: 'Answer',
     answerMeta: '{model} · {seconds}s',
+    // How many tokens this call used.
+    //
+    // Shown **only when a number was actually read**: when the provider
+    // reports nothing the backend sends no `usage` frame at all, and the item
+    // is left out entirely — "0 tokens" is a claim we cannot back up.
+    usageNotice: 'in {input} / out {output} tokens',
+    usageUnknown: 'not reported',
+    // The half-written answers from attempts that never finished.
+    //
+    // They are not part of the current answer (the new one starts from zero)
+    // and they get no citation badges: those line numbers belong to the
+    // excerpt sent on that attempt, and that coordinate system is gone.
+    previousAttemptsLabel: 'Earlier unfinished attempts',
+    previousAttempt: 'Unfinished attempt {n} (cut off mid-answer)',
     // How many suspected credentials were masked before sending.
     //
     // The reader is not asking "do you mask" — they are asking "what did you
@@ -1275,6 +1289,20 @@ export default {
     // The events entry point's title and description — the evidence is a
     // different shape, so the title must not still say "log analysis".
     eventsTitle: 'AI event analysis',
+    // The **server-read Pod facts** path: the evidence is assembled by the
+    // backend from the cluster at submit time (verdict / container states and
+    // restarts / conditions / this Pod's events), and not a byte of evidence
+    // comes from the browser. So the panel has **no preview** to show — a
+    // snapshot taken when the panel opened would disagree with the facts at
+    // submit time.
+    podFactsTitle: 'AI Pod diagnosis',
+    podFactsDescription: 'The server reads this Pod\u2019s verdict, container states and events to answer what is wrong with it',
+    podFactsLabel: 'Pod facts (read by the server at submit time)',
+    podFactsNoPreview: 'This evidence is read from the cluster by the server at the moment you ask, so there is no snapshot to preview here.',
+    sendsPodFactsTo: 'This sends this Pod\u2019s facts (verdict, container states and restarts, events), read live by the server at submit time, to ',
+    podFactsAnalyzePrompt: 'Analyze this Pod\u2019s current state, likely root cause and next troubleshooting steps',
+    podFactsQuestionHint: 'Leave empty for a default diagnosis, or ask specifically — why it keeps restarting, which container is broken, or what to check next.',
+    askAiPod: 'Ask AI: what is wrong with this Pod',
     // Non-log evidence (event records, node facts) gets its own block: it is
     // a list of records, not a stream of output lines. Mixing it into the log
     // excerpt makes the model read it the way it reads logs.

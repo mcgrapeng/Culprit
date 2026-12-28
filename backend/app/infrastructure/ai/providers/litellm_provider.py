@@ -126,9 +126,62 @@ def _classify_provider_error(e: Exception) -> LLMProviderError | None:
         return LLMProviderError("connection", "连不上模型服务：请检查模型地址与网络")
     return None
 
+
+#: provider 拒掉 `stream_options` 时会说的话。它是 OpenAI 兼容网关的通用
+#: 措辞（`unknown parameter` / `unrecognized request argument` / `extra fields
+#: not permitted`），不是我们发明的。
+_STREAM_OPTIONS_REJECTED = (
+    "stream_options",
+    "unknown parameter",
+    "unrecognized request argument",
+    "unrecognised request argument",
+    "extra fields not permitted",
+    "unexpected keyword argument",
+)
+
+
+def _rejects_stream_options(e: Exception) -> bool:
+    """Whether the provider refused the request because of `stream_options`.
+
+    Deliberately narrow: only a **request-shape** rejection that names the
+    parameter. A timeout, an auth failure or a rate limit must NOT be retried
+    — retrying those would call (and bill) the model twice.
+    """
+    status = getattr(e, "status_code", None)
+    if status is not None and status != 400:
+        return False
+    low = str(e).lower()
+    if "stream_options" in low:
+        return True
+    return status == 400 and any(hint in low for hint in _STREAM_OPTIONS_REJECTED)
+
+
+def _chunk_usage(chunk) -> tuple[int | None, int | None] | None:
+    """`(input, output)` from a streaming chunk, or None when it carries none.
+
+    OpenAI's `include_usage` adds a final chunk with an empty `choices` list
+    and a populated `usage`; some gateways put `usage` on the last text chunk
+    instead. Both shapes are read the same way, and a chunk without usage is
+    never mistaken for a zero.
+    """
+    usage = getattr(chunk, "usage", None)
+    if usage is None:
+        return None
+    prompt = getattr(usage, "prompt_tokens", None)
+    completion = getattr(usage, "completion_tokens", None)
+    if prompt is None and completion is None:
+        return None
+    return (prompt, completion)
+
+
 class LiteLLMAIRepository(AIRepositoryPort):
     def __init__(self, providers: SQLAIProviderRepository):
         self._providers = providers
+        #: `(input_tokens, output_tokens)` of the last finished stream, or
+        #: None when the provider reported no usage. The port yields text
+        #: only, so the use case reads the usage from here after the stream
+        #: ends (see `AIUseCases.analyze_stream`).
+        self.last_stream_usage: tuple[int | None, int | None] | None = None
 
     async def list_providers(self) -> list[AIProviderConfig]:
         return await self._providers.list()
@@ -215,6 +268,16 @@ class LiteLLMAIRepository(AIRepositoryPort):
         bit: every provider LiteLLM fronts normalises the streaming shape
         to chunks with `choices[0].delta.content`, and the role-only first
         chunk carries no text.
+
+        **用量**：`stream_options={"include_usage": True}` 让 OpenAI 兼容的
+        provider 在流末尾多发一个只带 `usage` 的块。端口契约只产出文本
+        （`AIRepositoryPort.stream_analyze`），所以用量记在
+        `self.last_stream_usage` 上，由用例读出来 —— 一个 `(input, output)`
+        元组，没有就是 `None`（provider 不报）。
+
+        **不认这个参数的 provider 不能让整条流挂掉**：有些自建网关 / 老版本
+        会把它当未知参数拒掉（400）。只在**请求形状**被拒时去掉它重发一次
+        —— 超时、鉴权、限流都不重试（那会重复计费）。
         """
         litellm = import_litellm()
 
@@ -228,12 +291,32 @@ class LiteLLMAIRepository(AIRepositoryPort):
         # open indefinitely; the browser giving up does not cancel the
         # provider's work.
         kwargs["timeout"] = LLM_CALL_TIMEOUT_SECONDS
+        # 同样在 extra 之后：存进来的透传项不能把「要 usage」改成不要。
+        kwargs["stream_options"] = {"include_usage": True}
+        self.last_stream_usage = None
         stream = None
         try:
-            stream = await litellm.acompletion(**kwargs)
+            try:
+                stream = await litellm.acompletion(**kwargs)
+            except Exception as e:
+                if not _rejects_stream_options(e):
+                    raise
+                # 第一次调用在发请求前就被拒了（未知参数），所以这次重发不
+                # 重复计费 —— 它压根没跑到模型那里。
+                log.info(
+                    "ai.stream.usage_unsupported", provider=cfg.provider,
+                    model=cfg.model, error_type=type(e).__name__,
+                )
+                kwargs.pop("stream_options", None)
+                stream = await litellm.acompletion(**kwargs)
             async for chunk in stream:
+                usage = _chunk_usage(chunk)
+                if usage is not None:
+                    self.last_stream_usage = usage
                 choices = getattr(chunk, "choices", None) or []
                 if not choices:
+                    # `include_usage` 的最后一块就是「没有 choices、只有
+                    # usage」—— 它不是答案的一部分。
                     continue
                 delta = getattr(choices[0], "delta", None)
                 text = getattr(delta, "content", None) if delta is not None else None

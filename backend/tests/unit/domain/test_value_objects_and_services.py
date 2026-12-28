@@ -6,6 +6,7 @@ from app.domain.services.log_parser import (
     normalize_timestamp,
     parse_log_line,
     parse_timestamped_line,
+    split_log_lines,
     strip_app_prefix,
 )
 from app.domain.value_objects.enums import PodPhase
@@ -113,6 +114,36 @@ def test_parse_timestamped_line_moment_is_none_when_unstamped():
     assert content == "plain line"
     assert moment is None
     assert parse_timestamped_line("", "app")[1:] == ("", None)
+
+
+# ── split_log_lines ─────────────────────────────────────────────────────────
+@pytest.mark.parametrize("sep", [
+    "\r",       # 进度条覆盖写：10%\r20%\r30% 是**一行**
+    "\x0b",     # vertical tab
+    "\x0c",     # form feed（序列化过的消息体里会出现）
+    "\x1c",     # file separator
+    "\x85",     # NEL
+    "\u2028",   # unicode line separator
+    "\u2029",   # unicode paragraph separator
+])
+def test_split_log_lines_treats_non_newline_separators_as_content(sep):
+    """`str.splitlines()` 会在这些字符处断行 —— 那是 bug，不是特性。
+
+    进度条按 `\\r` 切开后，每个片段都没有时间戳，解析回落到 `now`，流式
+    去重键每轮都变，同一段输出每 2 秒重复上屏一次。前端 `logFormat.ts`
+    只按 `\\n` 切，两端必须同一个语义。
+    """
+    # 自检：这些字符**确实**会让 splitlines 断行（否则这条测试没在钉任何东西）。
+    assert len(f"a{sep}b".splitlines()) == 2
+    assert split_log_lines(f"a{sep}b") == [f"a{sep}b"]
+
+
+def test_split_log_lines_splits_on_newlines_and_normalizes_crlf():
+    assert split_log_lines("a\nb\n") == ["a", "b", ""]
+    assert split_log_lines("a\r\nb\r\n") == ["a", "b", ""]
+    # 空行不丢：两条读路各自决定要不要跳过（读历史跳空行，流式跳纯空白行）。
+    assert split_log_lines("a\n\nb") == ["a", "", "b"]
+    assert split_log_lines("") == []
 
 
 # ── strip_app_prefix ────────────────────────────────────────────────────────

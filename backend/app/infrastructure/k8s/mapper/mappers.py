@@ -91,6 +91,11 @@ def map_pod(pod_obj, *, cluster: str = "", now: datetime | None = None) -> Pod:
 
     # ponytail: `now` hoisted — for a 5000-pod list this saves 5000 syscalls.
     age = _age_seconds(pod_obj.metadata.creation_timestamp, now or datetime.now(timezone.utc))
+    # Pod 的 conditions 与 workload 的同一形状（type/status/reason/message），
+    # 所以共用 `_workload_conditions`。字段缺席（老 apiserver / 精简的
+    # informer 快照）时 `conditions_readable` 为 False —— 「读不到」不是
+    # 「这个 Pod 没有条件」。
+    raw_conditions = getattr(pod_obj.status, "conditions", None)
     return Pod(
         name=pod_obj.metadata.name,
         namespace=pod_obj.metadata.namespace,
@@ -105,6 +110,8 @@ def map_pod(pod_obj, *, cluster: str = "", now: datetime | None = None) -> Pod:
         containers=containers,
         owner=owner,
         cluster=cluster,
+        conditions=_workload_conditions(pod_obj.status),
+        conditions_readable=raw_conditions is not None,
     )
 
 
@@ -307,10 +314,19 @@ def map_event(ev_obj) -> K8sEvent:
     # New-style events (events.k8s.io/v1) carry no last_timestamp; the
     # observed time lives in series.lastObservedTime. Fall back so they
     # don't sort as "oldest".
+    series = getattr(ev_obj, "series", None)
     last = ev_obj.last_timestamp
     if not last:
-        series = getattr(ev_obj, "series", None)
         last = getattr(series, "last_observed_time", None) if series else None
+    # Same shape of gap for the count: an events.k8s.io/v1 event that has been
+    # folded into a series reports its occurrences on `series.count` and leaves
+    # the top-level `count` unset. Reading only the top-level field showed
+    # such an event as "happened 0 times" — a fact we do not have. Prefer the
+    # top-level count when the apiserver gave us one; fall back to the series,
+    # and only then to 0 (which really means "not reported").
+    count = ev_obj.count
+    if not count:
+        count = getattr(series, "count", None) if series else None
     return K8sEvent(
         name=ev_obj.metadata.name,
         namespace=ev_obj.metadata.namespace or "",
@@ -319,7 +335,7 @@ def map_event(ev_obj) -> K8sEvent:
         message=ev_obj.message or "",
         involved_kind=involved.kind if involved else "",
         involved_name=involved.name if involved else "",
-        count=ev_obj.count or 0,
+        count=count or 0,
         first_seen=str(ev_obj.first_timestamp) if ev_obj.first_timestamp else None,
         last_seen=str(last) if last else None,
     )

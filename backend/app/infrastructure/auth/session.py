@@ -17,6 +17,29 @@ from threading import Lock
 from app.infrastructure.auth.plugins.base import Identity
 
 COOKIE_NAME = "culprit_session"
+
+
+def bearer_matches(header: str, api_token: str) -> bool:
+    """Whether `header` is exactly `Bearer <api_token>` — for any input.
+
+    `secrets.compare_digest` raises `TypeError` on a `str` containing non-ASCII
+    characters ("comparing strings with non-ASCII characters is not supported").
+    An `Authorization` header is attacker-controlled and h11 accepts arbitrary
+    bytes in it, so an unauthenticated caller could make every guarded request
+    500 with one header — a traceback per request, and a 500 where the answer
+    should have been 401.
+
+    Encoding both sides to bytes first keeps the constant-time comparison and
+    removes the exception: a non-ASCII header simply does not match.
+    """
+    if not api_token:
+        return False
+    return secrets.compare_digest(
+        header.encode("utf-8", "surrogateescape"),
+        f"Bearer {api_token}".encode("utf-8"),
+    )
+
+
 # 会话目录必须锚在包根（…/backend/data/sessions），不能随 CWD 漂移：从仓库根
 # 起 `python -m app.server` 会把真实 kubeconfig 落到 ./data 而不是 backend/data，
 # 备份和权限口径都得跟着变。
@@ -84,8 +107,36 @@ def _finalize(session_dir: Path | None) -> None:
     shutil.rmtree(session_dir, ignore_errors=True)
 
 
+def _ensure_sessions_root() -> None:
+    """Create the session root owner-only, and fix it when it already exists.
+
+    The root is named after nothing sensitive, but every child **is a session
+    token** — the cookie value itself. `mkdir(parents=True, exist_ok=True)`
+    with no mode leaves it at the process umask (0755 on a normal host), so
+    any other local account can `ls` the directory and read a 12-hour session
+    token straight off the names, then forge the cookie.
+
+    Each session's own directory is already 0700 (`create_session`); that
+    protects the kubeconfig *inside* it, not the token that names it. This is
+    the half that was missing. `chmod` also runs when the directory already
+    exists, so a root created by an older build is tightened on the next
+    login instead of staying world-readable forever.
+    """
+    SESSIONS_ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        SESSIONS_ROOT.chmod(0o700)
+    except OSError:
+        # A read-only mount or a foreign-owned directory must not stop a
+        # login — but it must be said out loud, because the tokens in it are
+        # readable by whoever owns it.
+        from app.infrastructure.logging import get_logger
+        get_logger("auth.session").warning(
+            "session.root.chmod_failed", path=str(SESSIONS_ROOT),
+        )
+
+
 def create_session(provider_id: str, identity: Identity, ttl_seconds: int) -> Session:
-    SESSIONS_ROOT.mkdir(parents=True, exist_ok=True)
+    _ensure_sessions_root()
     token = secrets.token_urlsafe(32)
     dir_ = SESSIONS_ROOT / token
     dir_.mkdir(mode=0o700)
@@ -187,7 +238,7 @@ def dev_session() -> Session:
     with _lock:
         s = _sessions.get(DEV_TOKEN)
         if s is None:
-            SESSIONS_ROOT.mkdir(parents=True, exist_ok=True)
+            _ensure_sessions_root()
             dir_ = SESSIONS_ROOT / DEV_TOKEN
             dir_.mkdir(mode=0o700, exist_ok=True)
             s = Session(token=DEV_TOKEN, provider_id="dev",
