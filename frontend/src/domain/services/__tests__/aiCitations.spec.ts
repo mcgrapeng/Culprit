@@ -5,7 +5,7 @@
  * 「证据」，而这个产品一直在避免说关于集群的假话。匹配不上就不给引用。
  */
 import { describe, expect, it } from 'vitest'
-import { findCitation, indexExcerpt } from '../aiCitations'
+import { attributedEvidenceLine, findCitation, indexExcerpt, stripEvidencePrefix } from '../aiCitations'
 
 const EXCERPT = [
   '2026-01-01 00:00:01 INFO starting',
@@ -80,5 +80,108 @@ describe('ANSI 日志的引用匹配', () => {
     expect(c?.line).toBe(2)
     // 回跳用原始行（含 ANSI），与日志面板里的 l.content 逐字相等
     expect(c?.text).toBe(raw)
+  })
+})
+
+/**
+ * 发给模型的那一行 —— 三个入口共用的唯一格式。
+ *
+ * `<ISO-8601 时间戳> [<LEVEL>] [<归属>] <原始内容>`
+ *
+ * 后端 prompt 按这个形状向模型解释前缀（`templates.py`），降噪也只抹「归属
+ * 前缀紧跟的那个」时间戳。所以这两端必须与这里逐字一致，而行数与行序不变
+ * —— 角标的坐标系是客户端列表下标。
+ */
+describe('attributedEvidenceLine', () => {
+  it('单 Pod 的行：时间戳 + 小写级别 + 容器归属 + 原文', () => {
+    expect(attributedEvidenceLine({
+      timestamp: '2026-12-02T10:08:31.542Z', severity: 'ERROR', container: 'app',
+      content: 'boom',
+    })).toBe('2026-12-02T10:08:31.542Z [error] [app] boom')
+  })
+
+  it('聚合日志的行：归属是 [pod/container]', () => {
+    expect(attributedEvidenceLine({
+      timestamp: '2026-12-02T10:08:31.542Z', severity: 'info',
+      pod: 'web-1', container: 'app', content: 'boom',
+    })).toBe('2026-12-02T10:08:31.542Z [info] [web-1/app] boom')
+  })
+
+  it('原始内容一个字节都不改 —— 应用自己的前缀也留着', () => {
+    const content = '2026-12-02T10:08:30Z [error] password=hunter2'
+    const line = attributedEvidenceLine({
+      timestamp: '2026-12-02T10:08:31.542Z', severity: 'warn', container: 'app', content,
+    })
+    expect(line.endsWith(` ${content}`)).toBe(true)
+  })
+
+  it('没有级别就是 unknown，不编一个级别出来', () => {
+    expect(attributedEvidenceLine({ timestamp: 'T', content: 'x' })).toBe('T [unknown] x')
+    expect(attributedEvidenceLine({ timestamp: 'T', severity: '   ', content: 'x' })).toBe('T [unknown] x')
+  })
+
+  it('拿不到归属就不写归属括号 —— 后端 prompt 说的是「没有前缀就没有归属」', () => {
+    expect(attributedEvidenceLine({ timestamp: 'T', severity: 'info', container: '  ', content: 'x' }))
+      .toBe('T [info] x')
+  })
+})
+
+/**
+ * 带前缀的行上，角标仍然靠**整行精确相等**挂行号 —— 坐标系不变。
+ *
+ * 后端 prompt 要求模型「逐字引用整行，归属前缀一并带上」，所以模型引用的
+ * 就是带前缀的那一行，而发出去的那份片段也是带前缀的同一批行。
+ */
+describe('带归属前缀的引用角标', () => {
+  const PREFIXED = [
+    attributedEvidenceLine({ timestamp: '2026-12-02T10:08:31.542Z', severity: 'info', container: 'app', content: 'starting' }),
+    attributedEvidenceLine({ timestamp: '2026-12-02T10:08:32.542Z', severity: 'error', container: 'app', content: 'OOMKilled container web' }),
+    attributedEvidenceLine({ timestamp: '2026-12-02T10:08:33.542Z', severity: 'warn', container: 'app', content: 'back-off restarting' }),
+  ].join('\n')
+
+  it('模型逐字引用带前缀的整行时挂到正确的行号', () => {
+    const idx = indexExcerpt(PREFIXED)
+    const c = findCitation('2026-12-02T10:08:32.542Z [error] [app] OOMKilled container web', idx)
+    expect(c?.line).toBe(2)
+  })
+
+  it('只引用正文（漏了前缀）不给角标 —— 猜错的代价是一个指向错误行的「证据」', () => {
+    const idx = indexExcerpt(PREFIXED)
+    expect(findCitation('OOMKilled container web', idx)).toBeNull()
+  })
+
+  it('行数不变：前缀不吞行也不加行', () => {
+    expect(PREFIXED.split('\n')).toHaveLength(3)
+  })
+})
+
+describe('stripEvidencePrefix', () => {
+  it('剥掉我们加的前缀，回到日志面板里的那一行', () => {
+    const content = 'boom'
+    const line = attributedEvidenceLine({
+      timestamp: '2026-12-02T10:08:31.542Z', severity: 'error', container: 'app', content,
+    })
+    expect(stripEvidencePrefix(line)).toBe(content)
+  })
+
+  it('聚合归属 [pod/container] 同样剥得掉', () => {
+    const line = attributedEvidenceLine({
+      timestamp: '2026-12-02T10:08:31.542Z', severity: 'error',
+      pod: 'web-1', container: 'app', content: 'boom',
+    })
+    expect(stripEvidencePrefix(line)).toBe('boom')
+  })
+
+  it('只剥行首一次 —— 应用自己的输出恰好长成这个形状时不被误剥', () => {
+    const content = '2026-12-02T10:08:30Z [error] second stamp'
+    const line = attributedEvidenceLine({
+      timestamp: '2026-12-02T10:08:31.542Z', severity: 'error', container: 'app', content,
+    })
+    expect(stripEvidencePrefix(line)).toBe(content)
+  })
+
+  it('不是我们加的前缀就原样返回', () => {
+    expect(stripEvidencePrefix('plain log line')).toBe('plain log line')
+    expect(stripEvidencePrefix('[error] no timestamp')).toBe('[error] no timestamp')
   })
 })

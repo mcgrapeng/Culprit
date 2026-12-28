@@ -131,11 +131,26 @@ class _ArgRule:
     `positionals` is the exact ordered list of non-flag tokens (the
     subcommand). Flags are checked against `value_flags` (consume the next
     token or `--flag=value`) and `bool_flags`.
+
+    `url_flags` / `host_flags` / `bind_flags` / `path_flags` are the subset of
+    `value_flags` whose **value** names a network target, a bare host, a local
+    listener, or a filesystem location. The flag *name* being on the allow-list
+    says nothing about where the value points, so those values go through the
+    gates in `_check_flag_value`.
     """
 
     positionals: tuple[str, ...]
     value_flags: frozenset[str] = frozenset()
     bool_flags: frozenset[str] = frozenset()
+    #: Value is a full URL the plugin will contact.
+    url_flags: frozenset[str] = frozenset()
+    #: Value is a bare host (optionally `host:port`) the plugin contacts or
+    #: redirects the browser to.
+    host_flags: frozenset[str] = frozenset()
+    #: Value makes the plugin listen on an address.
+    bind_flags: frozenset[str] = frozenset()
+    #: Value is a filesystem path the plugin reads or writes.
+    path_flags: frozenset[str] = frozenset()
 
 
 _OIDC_VALUE_FLAGS = frozenset({
@@ -164,8 +179,27 @@ _OIDC_BOOL_FLAGS = frozenset({
     "--debug",
 })
 
+#: Flags whose value is a **full URL** the plugin will contact.
+_URL_VALUE_FLAGS = frozenset({"--oidc-issuer-url"})
+#: Flags whose value is a bare **host** (optionally `host:port`) the plugin
+#: will contact or redirect to.
+_HOST_VALUE_FLAGS = frozenset({
+    "--proxy",                       # tsh: which Teleport proxy to talk to
+    "--oidc-redirect-url-hostname",  # kubelogin: where the callback is reached
+})
+#: Flags whose value makes the plugin **listen** on an address.
+_BIND_VALUE_FLAGS = frozenset({"--listen-address"})
+#: Flags whose value is a **filesystem path** the plugin reads or writes.
+_PATH_VALUE_FLAGS = frozenset({
+    "--oidc-ca-file",
+    "--certificate-authority",
+    "--certificate-file",
+    "--private-key-file",
+    "--token-cache-dir",
+})
+
 _ARG_RULES: dict[str, _ArgRule] = {
-    # EKS: `aws [--region …] eks get-token --cluster-name … --role-arn …`
+    # EKS: `aws [--region …] eks get-token --cluster-name … --role-arn …]`
     "aws": _ArgRule(
         ("eks", "get-token"),
         frozenset({
@@ -211,11 +245,24 @@ _ARG_RULES: dict[str, _ArgRule] = {
             "--private-key-file", "--token-cache-dir", "--timeout",
         }),
         frozenset({"--legacy", "--use-azure-cli"}),
+        path_flags=_PATH_VALUE_FLAGS,
     ),
-    "oidc-login": _ArgRule(("get-token",), _OIDC_VALUE_FLAGS, _OIDC_BOOL_FLAGS),
-    "kubectl-oidc_login": _ArgRule(("get-token",), _OIDC_VALUE_FLAGS, _OIDC_BOOL_FLAGS),
+    "oidc-login": _ArgRule(
+        ("get-token",), _OIDC_VALUE_FLAGS, _OIDC_BOOL_FLAGS,
+        url_flags=_URL_VALUE_FLAGS, host_flags=_HOST_VALUE_FLAGS,
+        bind_flags=_BIND_VALUE_FLAGS, path_flags=_PATH_VALUE_FLAGS,
+    ),
+    "kubectl-oidc_login": _ArgRule(
+        ("get-token",), _OIDC_VALUE_FLAGS, _OIDC_BOOL_FLAGS,
+        url_flags=_URL_VALUE_FLAGS, host_flags=_HOST_VALUE_FLAGS,
+        bind_flags=_BIND_VALUE_FLAGS, path_flags=_PATH_VALUE_FLAGS,
+    ),
     # kubectl is only a launcher for the oidc-login plugin here.
-    "kubectl": _ArgRule(("oidc-login", "get-token"), _OIDC_VALUE_FLAGS, _OIDC_BOOL_FLAGS),
+    "kubectl": _ArgRule(
+        ("oidc-login", "get-token"), _OIDC_VALUE_FLAGS, _OIDC_BOOL_FLAGS,
+        url_flags=_URL_VALUE_FLAGS, host_flags=_HOST_VALUE_FLAGS,
+        bind_flags=_BIND_VALUE_FLAGS, path_flags=_PATH_VALUE_FLAGS,
+    ),
     "tsh": _ArgRule(
         ("kube", "credentials"),
         frozenset({
@@ -224,6 +271,7 @@ _ARG_RULES: dict[str, _ArgRule] = {
             "--user", "--duration",
         }),
         frozenset({"--insecure", "--debug"}),
+        host_flags=frozenset({"--proxy"}),
     ),
 }
 
@@ -446,16 +494,18 @@ def _check_allowed_command(cmd: str, argv: tuple[str, ...] = ()) -> None:
         if not dirs:
             raise AuthError(
                 "invalid_credentials",
-                f"exec 插件 {base} 用了绝对路径 {cmd}，但服务端没有配置"
+                f"exec 插件 {base} 用了绝对路径，但服务端没有配置"
                 "CREDENTIALS_EXEC_BIN_DIRS。请改用插件名（服务端从 PATH 找），"
                 "或由运维把插件装进允许的目录。",
             )
         path = Path(cmd)
         if not any(_is_under(path, d) for d in dirs):
+            # 不回显允许目录清单：这条消息会经 `/auth/preflight/check` 回到
+            # **未认证**的调用方，而清单是运维的服务端配置。
             raise AuthError(
                 "invalid_credentials",
-                f"exec 插件路径不在允许的目录内：{cmd}。"
-                "允许的目录：" + "、".join(str(d) for d in dirs) + "。",
+                f"exec 插件路径不在允许的目录内（{base}）。"
+                "请改用插件名，或由运维把插件装进允许的目录。",
             )
 
 
@@ -476,9 +526,11 @@ def _check_relative_command(cmd: str, argv: tuple[str, ...] = ()) -> None:
     from shutil import which
 
     if os.sep in cmd:
+        # 不回显提交者给的路径：这条消息会回到未认证的调用方。
         raise AuthError(
             "invalid_credentials",
-            f"exec 插件命令要用绝对路径（SDK 以 kubeconfig 目录为工作目录）：{cmd}",
+            f"exec 插件 {os.path.basename(cmd)} 的命令要用绝对路径"
+            "（SDK 以 kubeconfig 目录为工作目录）。",
         )
 
     # A bare name still has to be an eligible plugin: `sh` is on PATH too.
@@ -511,6 +563,110 @@ def _env_allowed(name: str) -> bool:
     return True
 
 
+#: Directories a path-valued exec flag may never point into.
+#:
+#: These are the ones where a read (CA / key file) or a write (token cache)
+#: either lands in system state or turns a plugin error into an oracle for
+#: files the submitter may not read. Everything else — the operator's home,
+#: a temp directory, a mounted secrets volume — is left alone: an internal
+#: IdP's CA bundle legitimately lives outside the system tree.
+_SYSTEM_PATH_PREFIXES = (
+    "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/boot",
+    "/dev", "/proc", "/sys", "/var", "/root", "/private/etc",
+    "/private/var", "/System", "/Library/LaunchDaemons",
+)
+
+
+def _is_system_path(path: str) -> bool:
+    """Whether `path` is one of the refused system locations (or below one).
+
+    Compared with a separator boundary: `/etcfoo` is not `/etc`, and a prefix
+    test without the boundary would refuse it for the wrong reason.
+    """
+    return any(path == p or path.startswith(p + os.sep) for p in _SYSTEM_PATH_PREFIXES)
+
+
+def _bad_flag_value(base: str, flag: str) -> AuthError:
+    """The message for a flag whose VALUE the server will not pass through."""
+    return AuthError(
+        "invalid_credentials",
+        f"exec 插件 {base} 的参数 {flag} 的值不在允许范围内。"
+        "服务端只接受指向外部 IdP / 代理的 http(s) 地址，以及不落在"
+        "系统目录下的绝对路径。",
+    )
+
+
+def _check_flag_value(base: str, rule: _ArgRule, flag: str, value: str) -> None:
+    """Judge one flag **value** — the half the argv allow-list cannot see.
+
+    A flag name on the allow-list says the plugin *may* take that argument;
+    it says nothing about where the value points. `kubectl oidc-login
+    get-token --oidc-issuer-url=http://169.254.169.254/` is an allow-listed
+    flag with a value that makes the server fetch instance credentials on an
+    unauthenticated caller's behalf, and `--token-cache-dir=/etc` makes it
+    write there. The login endpoint that reaches this is unauthenticated, so
+    the value is attacker-controlled.
+
+    - **url_flags**: the whole value goes through `check_target`, the same
+      gate the API Server address and the AI `api_base` go through.
+      link-local / cloud metadata are refused under every policy.
+    - **host_flags**: a bare `host[:port]`, so `check_target` needs a scheme
+      to parse — one is prepended, and the value is refused when it is not a
+      plain host (a URL, a path, anything with a scheme of its own).
+    - **bind_flags**: the plugin would listen on that address; only loopback
+      is useful here and anything else is refused.
+    - **path_flags**: an absolute path must not land in a system directory.
+      Relative paths are refused outright — the SDK runs the plugin with the
+      kubeconfig's own directory as the working directory, so a relative path
+      resolves against a directory the request controls.
+    """
+    from app.domain.value_objects.target_address import (
+        TargetPolicy,
+        UnsafeTargetError,
+    )
+    from app.infrastructure.net.target_guard import check_target, parse_ip
+
+    if flag in rule.url_flags:
+        try:
+            check_target(value, policy=TargetPolicy(allow_private=True, label=flag))
+        except UnsafeTargetError:
+            raise _bad_flag_value(base, flag) from None
+        return
+
+    if flag in rule.host_flags:
+        # A URL here would smuggle a scheme past the host-only rule below.
+        if "://" in value or "/" in value or not value.strip():
+            raise _bad_flag_value(base, flag)
+        try:
+            check_target(
+                f"https://{value}",
+                policy=TargetPolicy(allow_private=True, label=flag),
+            )
+        except UnsafeTargetError:
+            raise _bad_flag_value(base, flag) from None
+        return
+
+    if flag in rule.bind_flags:
+        host = value.strip()
+        if host.startswith("[") and "]" in host:
+            host = host[1:host.index("]")]
+        elif host.count(":") == 1:
+            host = host.split(":", 1)[0]
+        literal = parse_ip(host)
+        if literal is None or not literal.is_loopback:
+            raise _bad_flag_value(base, flag)
+        return
+
+    if flag in rule.path_flags:
+        if not os.path.isabs(value):
+            raise _bad_flag_value(base, flag)
+        # Normalise without resolving symlinks: `..` must not walk out of a
+        # directory the operator would recognise, and a symlink planted by an
+        # earlier request must not be followed into a system directory.
+        if _is_system_path(os.path.normpath(value)):
+            raise _bad_flag_value(base, flag)
+
+
 def _validate_invocation(inv: _ExecInvocation) -> None:
     base = os.path.basename(inv.command)
     rule = _ARG_RULES.get(base)
@@ -535,11 +691,16 @@ def _validate_invocation(inv: _ExecInvocation) -> None:
         if tok in rule.value_flags:
             if i + 1 >= len(args):
                 raise _bad_args(base)
+            _check_flag_value(base, rule, tok, args[i + 1])
             i += 2
             continue
         if tok.startswith("--") and "=" in tok:
-            name = tok.split("=", 1)[0]
-            if name in rule.value_flags or name in rule.bool_flags:
+            name, _, value = tok.partition("=")
+            if name in rule.value_flags:
+                _check_flag_value(base, rule, name, value)
+                i += 1
+                continue
+            if name in rule.bool_flags:
                 i += 1
                 continue
             raise _bad_args(base)
@@ -688,10 +849,10 @@ def exec_prereq_checks(kubeconfig_text: str) -> list[Check]:
         except AuthError as e:
             fixable = _needs_bin_dir_allowlist(inv)
             if fixable:
-                fix = (
-                    f"把 {os.path.dirname(inv.command)} 加入 "
-                    "CREDENTIALS_EXEC_BIN_DIRS"
-                )
+                # 不回显提交者给的目录：这条 fix 会经 `/auth/preflight/check`
+                # 回到**未认证**的调用方。目录名是运维要改的东西，读者不需要
+                # 知道它长什么样（且它就是 kubeconfig 里的那段路径）。
+                fix = "把该插件所在目录加入 CREDENTIALS_EXEC_BIN_DIRS"
             else:
                 fix = _install_hint(base) or (
                     "换成允许的凭据插件（aws / gcloud / kubelogin / kubectl oidc-login 等）"

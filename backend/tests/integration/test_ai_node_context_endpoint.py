@@ -175,11 +175,13 @@ def test_asking_about_a_node_passes_the_facts_to_the_model(fake, client, monkeyp
     ):
         captured["context"] = context
         captured["log_lines"] = log_lines
-        from app.domain.entities.ai import AIAnalysisResult
+        from app.application.dto import AIAnalyzeOut
 
-        return AIAnalysisResult(
+        # `analyze_logs` 真的返回的是 DTO，不是 domain 实体 —— 路由读的是
+        # `result.redacted_count` / `result.denoised_count`。
+        return AIAnalyzeOut(
             answer="because", model="m", latency_ms=1,
-            input_tokens=1, output_tokens=1,
+            input_tokens=1, output_tokens=1, redacted_count=2,
         )
 
     from app.application.use_cases.ai import AIUseCases
@@ -197,6 +199,8 @@ def test_asking_about_a_node_passes_the_facts_to_the_model(fake, client, monkeyp
     assert "worker-1" in captured["context"]
     # 节点事实是**结构化**的，不是日志 —— 所以 log_lines 是空的。
     assert captured["log_lines"] == []
+    # 遮蔽计数要回到读者手里 —— 节点事实同样过了遮蔽那道门。
+    assert r.json()["redacted_count"] == 2
 
 
 def test_asking_about_an_unknown_node_is_a_404(fake, client):

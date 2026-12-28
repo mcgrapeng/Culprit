@@ -1,35 +1,17 @@
 import type { GlassOptics } from '@thegw/liquidglass-vue'
 
 /**
- * Liquid glass tuning for Culprit cards.
- *
- * Stronger bevel refraction and dispersion than the library default so moving
- * colour ribbons visibly bend at the rim; the tint stays translucent enough for
- * the backdrop to read through while text keeps its foreground tokens.
- */
-export const culpritGlassOptics: GlassOptics = {
-  bendMode: 'bezel',
-  bendDepth: 0.4,
-  refraction: 2.4,
-  dispersion: 0.5,
-  saturation: 1.65,
-  rimShine: 0.92,
-  rim: 1.12,
-  inner: 0.7,
-  mirror: 1.35,
-  borderAlpha: 0.55,
-  cursorLight: true,
-}
-
-/**
  * 登录卡的玻璃。
  *
- * 它和仪表盘那张卡（`culpritGlassOptics`）是两种用途：那张卡背后是数据区，
- * 这张卡上面全是字。所以这里的折射、色散、镜面都收小一档 —— 强色散会把
- * 背后彩带的颜色掰进卡面，字就落在不均匀的底色上；而 rimShine / mirror 拉满
- * 时，卡片上缘会浮出一层被提亮的雾，字落在上面读不清。
+ * 这张卡上面全是字，所以折射、色散、镜面都收小一档 —— 强色散会把背后彩带的
+ * 颜色掰进卡面，字就落在不均匀的底色上；而 rimShine / mirror 拉满时，卡片上缘
+ * 会浮出一层被提亮的雾，字落在上面读不清。
  *
  * 保留 bevel 与一点点折射，是因为卡片边缘仍要看出是玻璃，而不是一块实色板。
+ *
+ * （同文件原来还有一个 `culpritGlassOptics`，注释说它是「仪表盘那张卡」用的。
+ * 仪表盘后来改成了显式实心底 —— `DashboardView.spec.ts` 断言首屏**没有**
+ * `.glass-card` —— 于是那个导出一个引用都没有了，删掉。）
  */
 export const loginGlassOptics: GlassOptics = {
   bendMode: 'bezel',

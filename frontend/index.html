@@ -38,18 +38,18 @@
       #app > .boot-fallback { display: none; }
       html:not(.app-booted) #app > .boot-fallback { display: flex; }
       .boot-fallback {
-        min-height: 100vh; flex-direction: column; align-items: center;
+        min-height: 100dvh; flex-direction: column; align-items: center;
         justify-content: center; gap: 12px; padding: 24px; text-align: center;
         font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC',
                      'Microsoft YaHei', 'Segoe UI', sans-serif;
         background: #0B0E13; color: #A6ADB9;
       }
       .boot-fallback h1 { margin: 0; font-size: 16px; font-weight: 600; color: #EEF1F5; }
-      .boot-fallback p { margin: 0; max-width: 32rem; font-size: 13px; line-height: 1.6; }
+      .boot-fallback p { margin: 0; max-width: 32rem; font-size: 12px; line-height: 1.6; }
       .boot-fallback button {
         margin-top: 4px; padding: 8px 16px; border: 1px solid #2B323D;
         border-radius: 8px; background: #151A22; color: #EEF1F5;
-        font: inherit; font-size: 13px; cursor: pointer;
+        font: inherit; font-size: 12px; cursor: pointer;
       }
       /*
        * 第二个出口：`/login` 是 public 路由，同一个 index.html 就能渲染它 ——
@@ -57,7 +57,7 @@
        */
       .boot-fallback a {
         margin-top: 4px; padding: 8px 16px; color: #A6ADB9;
-        font-size: 13px; text-underline-offset: 3px;
+        font-size: 12px; text-underline-offset: 3px;
       }
       .boot-fallback .actions { display: flex; gap: 8px; align-items: center; }
     </style>
@@ -106,12 +106,12 @@
       后两者会把读者引去查错的方向。
     -->
     <noscript>
-      <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif;background:#0B0E13;color:#A6ADB9;">
+      <div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif;background:#0B0E13;color:#A6ADB9;">
         <h1 style="margin:0;font-size:16px;font-weight:600;color:#EEF1F5;">Culprit 需要启用 JavaScript</h1>
-        <p style="margin:0;max-width:32rem;font-size:13px;line-height:1.6;">
+        <p style="margin:0;max-width:32rem;font-size:12px;line-height:1.6;">
           Culprit 是一个纯前端应用，禁用 JavaScript 时无法显示任何界面。请在浏览器设置里启用后刷新。
         </p>
-        <p style="margin:0;max-width:32rem;font-size:13px;line-height:1.6;">
+        <p style="margin:0;max-width:32rem;font-size:12px;line-height:1.6;">
           Culprit is a client-side app and cannot render with JavaScript disabled.
           Enable it in your browser settings, then reload.
         </p>

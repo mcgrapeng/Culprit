@@ -47,6 +47,7 @@ function mountLogs(
   streaming?: Ref<boolean>,
   since?: Ref<string | null>,
   previous?: Ref<boolean>,
+  until?: Ref<string | null>,
 ) {
   let api!: ReturnType<typeof usePodLogs>
   const cluster = { get activeCluster() { return clusterRef.value } }
@@ -58,7 +59,7 @@ function mountLogs(
   const autoFollow = ref(true)
   const C = defineComponent({
     setup() {
-      api = usePodLogs({ cluster, namespace, name, enabled, autoFollow, tailLines: 500, streaming, since, previous })
+      api = usePodLogs({ cluster, namespace, name, enabled, autoFollow, tailLines: 500, streaming, since, previous, until })
       return () => h('div')
     },
   })
@@ -636,8 +637,8 @@ describe('usePodLogs — 时间窗口', () => {
     const since = ref<string | null>('1h')
     mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, since)
     await new Promise((r) => setTimeout(r, 10))
-    // 末位是 `previous` —— 读当前实例时它是 false。
-    expect(history).toHaveBeenCalledWith('prod', 'ns', 'a', null, 500, '1h', false)
+    // 末两位是 `previous`（读当前实例时是 false）与 `until`（没设窗口上界）。
+    expect(history).toHaveBeenCalledWith('prod', 'ns', 'a', null, 500, '1h', false, undefined)
   })
 
   it('换时间窗口重新回填 —— 旧行整体换掉，不插两遍', async () => {
@@ -688,6 +689,63 @@ describe('usePodLogs — 时间窗口', () => {
     const contents = api.lines.value.map((l) => l.content)
     expect(contents.every((c) => c.startsWith('B'))).toBe(true)
     expect(contents).not.toContain('OLD-WINDOW')
+  })
+
+  /*
+   * `until` 是同一个窗口的**上界**。它与 `since` 是两件事：只有起点时答不了
+   * 「三小时前那十分钟报了什么」—— 相对档位只能往回推，截不住上界，读者要看的
+   * 那段早就被后面的行挤掉了。
+   */
+  it('把 until 传给历史拉取 —— 上界与下界一起构成一个时间段', async () => {
+    const history = vi.spyOn(podsApi, 'historyLogs').mockResolvedValue(lines(3, 'A'))
+    const since = ref<string | null>('6h')
+    const until = ref<string | null>('2026-01-02T03:00:00Z')
+    mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, since, undefined, until)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(history).toHaveBeenCalledWith(
+      'prod', 'ns', 'a', null, 500, '6h', false, '2026-01-02T03:00:00Z',
+    )
+  })
+
+  it('改 until 重新回填 —— 与 since 同一条路径', async () => {
+    const history = vi.spyOn(podsApi, 'historyLogs')
+      .mockResolvedValueOnce(lines(3, 'A'))
+      .mockResolvedValueOnce(lines(2, 'B'))
+    const until = ref<string | null>(null)
+    const { api } = mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, undefined, undefined, until)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(api.lines.value).toHaveLength(3)
+
+    until.value = '2026-01-02T03:00:00Z'
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 10))
+
+    const contents = api.lines.value.map((l) => l.content)
+    expect(contents).toHaveLength(2)
+    expect(contents.every((c) => c.startsWith('B'))).toBe(true)
+    expect(history).toHaveBeenCalledTimes(2)
+  })
+
+  it('同时改两端只重拉一次', async () => {
+    // 分开两个 watcher 会在这里触发两次：第一次拉的是「新 since + 旧 until」，
+    // 而那个组合可能是 `until <= since` —— 后端直接 400，读者看到的是一句
+    // 与他刚做的操作无关的报错。
+    const history = vi.spyOn(podsApi, 'historyLogs').mockResolvedValue(lines(1, 'A'))
+    const since = ref<string | null>('6h')
+    const until = ref<string | null>(null)
+    mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, since, undefined, until)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(history).toHaveBeenCalledTimes(1)
+
+    since.value = '1h'
+    until.value = '2026-01-02T03:00:00Z'
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 10))
+
+    expect(history).toHaveBeenCalledTimes(2)
+    expect(history).toHaveBeenLastCalledWith(
+      'prod', 'ns', 'a', null, 500, '1h', false, '2026-01-02T03:00:00Z',
+    )
   })
 })
 
@@ -811,12 +869,12 @@ describe('usePodLogs — 上一个实例', () => {
     const previous = ref(false)
     mountLogs(ref('prod'), ref('ns'), ref('a'), undefined, undefined, previous)
     await flushPromises()
-    expect(history).toHaveBeenCalledWith('prod', 'ns', 'a', null, 500, undefined, false)
+    expect(history).toHaveBeenCalledWith('prod', 'ns', 'a', null, 500, undefined, false, undefined)
 
     history.mockResolvedValue(lines(2, 'PREV'))
     previous.value = true
     await flushPromises()
-    expect(history).toHaveBeenLastCalledWith('prod', 'ns', 'a', null, 500, undefined, true)
+    expect(history).toHaveBeenLastCalledWith('prod', 'ns', 'a', null, 500, undefined, true, undefined)
   })
 
   it('切到上一个实例后不开流 —— 那一轮的输出不会再更新', async () => {

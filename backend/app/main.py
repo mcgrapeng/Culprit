@@ -22,6 +22,7 @@ from app.infrastructure.k8s.client.pool import (
 from app.infrastructure.logging import configure_logging, get_logger
 from app.infrastructure.persistence.db import init_db
 from app.infrastructure.web.body_limit import BodyLimitMiddleware
+from app.infrastructure.web.origin_check import OriginCheckMiddleware
 from app.infrastructure.web.security_headers import SecurityHeadersMiddleware
 from app.interface.api.v1.router import v1_router
 
@@ -260,6 +261,11 @@ def create_app() -> FastAPI:
     # 请求体上限放在安全头**里面**（先 add 的更靠内）：这样它自己拒掉的 413
     # 也带着安全头出去。它必须在路由之前 —— 路由拿到 receive 时已经太晚了。
     app.add_middleware(BodyLimitMiddleware)
+    # 来源闸（CSRF）紧挨在路由前面：v1 上有一批无请求体的状态变更
+    # （登出、切换模型），浏览器把它们当简单请求发，不走预检。它要在
+    # CORS **里面**（先 add 的更靠内）：CORS 拒掉的请求根本不需要走到这里，
+    # 而这里拒掉的 403 仍要经过 CORS 的响应头处理。
+    app.add_middleware(OriginCheckMiddleware)
     # Security headers go on FIRST, so they are the outermost layer: they
     # must reach the static file mount and the SSE stream too, not just the
     # API routes.

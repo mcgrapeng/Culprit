@@ -14,6 +14,11 @@ from app.application.dto import HistorySearchOut, LogHistoryOut
 from app.application.use_cases.history_logs import HistoryUseCases
 from app.application.use_cases.logs import LogUseCases
 from app.domain.services.no_previous_instance import NoPreviousInstanceError
+from app.domain.services.since import (
+    normalize_until,
+    since_cutoff,
+    until_to_datetime,
+)
 from app.domain.value_objects.primitives import ResourceRef
 from starlette.background import BackgroundTask
 
@@ -115,6 +120,11 @@ async def read_history(
     since: Optional[str] = Query(
         default=None, description="ISO timestamp or short form like 5m / 1h / 7d",
     ),
+    until: Optional[str] = Query(
+        default=None, max_length=64,
+        description="ISO timestamp or short form like 5m / 1h / 7d — the upper "
+                    "bound of the window; lines newer than it are trimmed",
+    ),
     previous: bool = Query(
         default=False,
         description="读上一个实例（崩溃前）的日志 —— kubectl logs --previous",
@@ -127,12 +137,36 @@ async def read_history(
     `kubectl logs --previous` 的那份。OOMKilled 的根因证据在那里面：
     当前实例的日志是重启后的新输出，崩溃现场已经被换掉了。
 
+    `until` 是时间窗的**上界**，与 `GET /logs/aggregate` 同一个口径（ISO
+    时间戳或 `5m` / `1h` 短格式）。kubelet 只认 `sinceSeconds`，所以上界由
+    适配器按每行的时间戳裁 —— 解析不了、或上界早于 `since`，都是 400，而且
+    发生在读任何容器之前。**没有时间戳的行不会被 `until` 丢掉**：我们不知道
+    它的时间，就不能假装它晚于上界。
+
     权限不变（`pods.logs`）：崩溃前的日志同样是日志。
     """
+    until_norm: Optional[str] = None
+    if until and until.strip():
+        # 在**任何**集群调用之前校验 —— 与聚合路同一条纪律。坏输入一旦进了
+        # 读取路径，就会被记成「读不到日志」，把「你输入错了」说成集群事实。
+        try:
+            until_dt = until_to_datetime(until)
+            if since and since.strip() and until_dt <= since_cutoff(since):
+                raise ValueError("until 必须晚于 since")
+            until_norm = normalize_until(until)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "until 无法解析，或时间窗的结束早于起点："
+                    "示例 5m / 2h / 24h / 2026-01-01T00:00:00Z"
+                ),
+            ) from e
+
     try:
         items = await uc.read_history(
             ResourceRef(cluster=context or "", namespace=namespace, kind="Pod", name=name),
-            container, tail_lines, since, previous,
+            container, tail_lines, since, previous, until=until_norm,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -190,6 +224,10 @@ async def search_history(
     ),
     limit: int = Query(default=500, ge=1, le=5000),
     offset: int = Query(default=0, ge=0, le=500_000),
+    sort: str = Query(
+        default="asc",
+        description="asc (oldest first, default) or desc (newest first)",
+    ),
     uc: HistoryUseCases = Depends(history_uc),
 ) -> HistorySearchOut:
     """跨 Pod 的历史日志检索。
@@ -200,10 +238,20 @@ async def search_history(
 
     跨 Pod 检索是这里的核心：apiserver 只知道一个 Pod 的当前实例（加上
     `--previous` 的上一轮），而历史后端知道整个命名空间里所有 Pod 留下
-    的所有行 —— 包括早就不在容器里的那些。
+    的所有行 —— 包括早就不在容器里的那些。每一行都带 `pod` 归属：搜到一行
+    错误，读者必须知道是哪个副本打的。
+
+    `pod` / `container` 是**精确等值**（不是前缀、不是正则）：读者要的是
+    「这个副本」，猜错一个字符就是另一个副本的日志。
 
     `query` 与实时日志面板同一门查询语法；`offset` 用于分页；读者要的
     时间窗比上限宽时 `narrowed_from` 会带上原始起点，不静默收窄。
+
+    `sort=desc` 把最新的一行放在最前面 —— 值班时最想看的是「最近那段」，
+    正序把它放在最后一页。默认 `asc`（与 apiserver 那条路同约定）。
+
+    `total` 是**本页**行数，**不是总数**：后端（LogsQL）不给总数，我们也不
+    编一个。「后面还有没有」看 `has_more`。
 
     权限不变（`pods.logs`）：历史日志同样是日志。
     """
@@ -217,6 +265,7 @@ async def search_history(
         query=query,
         limit=limit,
         offset=offset,
+        sort=sort,
     )
 
 
@@ -238,6 +287,15 @@ async def stream(
 
     Wire format: `{"event": "log", "data": "<json-array-of-entries>"}` —
     frontend splits arrays into lines.
+
+    `tail_lines` is the cap on **one poll's** response (per container). It is
+    deliberately **not** a "send me the last N lines" backfill — the panel's
+    initial lines come from `GET /pods/{ns}/{name}/logs`, which honours the
+    same number for real. A follow poll re-reads a rolling window, so asking
+    it for `tail_lines` is asking for a bound on one response; the panel keeps
+    at most that many lines anyway. It is passed through rather than ignored:
+    a parameter the server accepts and drops is a lie about what the client
+    asked for.
     """
     if not _acquire_slot(s.token):
         raise HTTPException(status_code=429, detail="并发日志流已达上限，请稍后再试")

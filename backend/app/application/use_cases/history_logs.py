@@ -54,11 +54,20 @@ class HistoryUseCases:
         query: str | None = None,
         limit: int = 500,
         offset: int = 0,
+        sort: str = "asc",
     ) -> HistorySearchOut:
         """检索历史日志。
 
         没有配置后端时，返回一个**说清楚为什么空**的结果，而不是一个
         看起来像「查过了，没有」的结果。
+
+        `sort` 交给适配器（它才懂后端怎么排）；这里**不**在拿到行之后再按
+        级别/关键词二次过滤 —— 后端只给了 `limit` 行，再筛一遍只会把一页筛
+        薄，读者会以为「这个范围里只有这些」。级别与关键词条件是适配器翻成
+        后端查询的一部分。
+
+        `total` 是**本页**行数。总数我们不知道（LogsQL 不给），所以不编：
+        「后面还有没有」看 `has_more`，那是适配器多要一行换来的事实。
         """
         if self._backend is None:
             return HistorySearchOut(
@@ -83,14 +92,16 @@ class HistoryUseCases:
             query=query or None,
             limit=limit,
             offset=max(0, offset),
+            sort=sort or "asc",
         )
         narrowed_from = narrow_window(
             query_obj.since, query_obj.until,
         )["narrowed_from"]
         try:
-            entries = await self._backend.search(query_obj)
+            page = await self._backend.search(query_obj)
         except HistoryBackendUnavailable as exc:
-            # 读不到就说读不到。**不是**零条。
+            # 读不到就说读不到。**不是**零条。部分响应也走这里 —— 一部分
+            # 结果不是「查过了，只有这些」。
             return HistorySearchOut(
                 backend=self._backend.name,
                 available=False,
@@ -101,7 +112,7 @@ class HistoryUseCases:
             )
 
         items = []
-        for entry in entries:
+        for entry in page.entries:
             severity = self._classifier.classify(entry.content)
             items.append(
                 LogStreamParams(
@@ -109,6 +120,7 @@ class HistoryUseCases:
                     content=strip_app_prefix(entry.content),
                     container=entry.container,
                     severity=severity.value,
+                    pod=entry.pod,
                 )
             )
         return HistorySearchOut(
@@ -116,7 +128,9 @@ class HistoryUseCases:
             available=True,
             unavailable_reason="",
             total=len(items),
+            has_more=page.has_more,
             offset=query_obj.offset,
             narrowed_from=narrowed_from,
+            trace_match=page.trace_match,
             items=items,
         )

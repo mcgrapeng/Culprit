@@ -133,8 +133,10 @@ def test_the_victorialogs_adapter_only_needs_default_dependencies():
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
 
+    # `re` 是标准库（大小写不敏感子串、OTel 级别数值区间都靠它拼 LogsQL），
+    # 不增加任何安装负担 —— 与 `json` / `datetime` 同一档。
     third_party = imported - {
-        "app", "__future__", "json", "datetime", "typing", "httpx",
+        "app", "__future__", "json", "datetime", "typing", "httpx", "re",
     }
     assert not third_party, f"适配器引入了默认安装之外的包：{third_party}"
     # httpx 确实在默认依赖里。

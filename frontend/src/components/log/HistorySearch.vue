@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { isFetchNetworkError, readApiError } from '@/lib/apiError'
 import { useAiStore } from '@/stores/ai'
+import { attributedEvidenceLine } from '@/domain/services/aiCitations'
 
 const props = withDefaults(defineProps<{
   namespace: string
@@ -125,7 +126,11 @@ async function prevPage(): Promise<void> {
 /** 把这一页结果交给 AI 分析 —— 「分析任意日志片段」的其中一种来源。 */
 function analyzeWithAi(): void {
   if (!rows.value.length) return
-  const lines = rows.value.map((r) => `${r.timestamp} [${(r.severity || '').toUpperCase()}] ${r.container ? `[${r.container}] ` : ''}${r.content}`)
+  // 与另外两个入口同一份契约（`attributedEvidenceLine`）：
+  // `<ISO 时间戳> [<LEVEL>] [<container>] <原始内容>`。以前这里发的是
+  // `timestamp [LEVEL] [container] content`，LEVEL 大写、括号位置也与后端
+  // prompt 描述的形状不一致。
+  const lines = rows.value.map(attributedEvidenceLine)
   ai.openSnippet({
     logContent: lines.join('\n'),
     scope: [

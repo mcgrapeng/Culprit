@@ -31,6 +31,7 @@ vi.mock('vue-sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 import AggregatedLogsView from '../AggregatedLogsView.vue'
 import { getI18n } from '@/i18n'
 import { useAiStore } from '@/stores/ai'
+import { attributedEvidenceLine } from '@/domain/services/aiCitations'
 
 let mounted: { unmount: () => void } | null = null
 
@@ -111,7 +112,12 @@ describe('AggregatedLogsView — 新舞台集成', () => {
     await btn!.trigger('click')
     const ai = useAiStore()
     expect(ai.open).toBe(true)
-    expect(ai.pod?.logContent).toBe('[web-2/app] first\n[web-1/app] third')
+    // 发给模型的那一行带归属前缀（时间戳 / 级别 / [pod/container]）——
+    // 契约在 `attributedEvidenceLine`，行数与行序不变。
+    expect(ai.pod?.logContent).toBe([
+      attributedEvidenceLine({ timestamp: '2026-01-01T00:00:01Z', pod: 'web-2', container: 'app', severity: 'info', content: 'first' }),
+      attributedEvidenceLine({ timestamp: '2026-01-01T00:00:03Z', pod: 'web-1', container: 'app', severity: 'info', content: 'third' }),
+    ].join('\n'))
     expect(ai.pod?.scope).toContain('selection=2')
   })
 
@@ -127,7 +133,7 @@ describe('AggregatedLogsView — 新舞台集成', () => {
     const w = await mountView()
     const ai = useAiStore()
     // 模型逐字引用时不会带不可见的 ESC 码
-    ai.requestCite('[web-1/app] FATAL OutOfMemoryError: Java heap space')
+    ai.requestCite('2026-01-01T00:00:01Z [error] [web-1/app] FATAL OutOfMemoryError: Java heap space')
     await flushPromises()
     await w.vm.$nextTick()
     expect(w.findAll('tr.cite-row')).toHaveLength(1)
@@ -151,7 +157,7 @@ describe('AggregatedLogsView — 新舞台集成', () => {
     expect(w.find('tr[data-line-index]').exists()).toBe(false)
 
     const ai = useAiStore()
-    ai.requestCite('[web-1/app] target-secret-line')
+    ai.requestCite('2026-01-01T00:00:01Z [info] [web-1/app] target-secret-line')
     await flushPromises()
     await new Promise((r) => setTimeout(r, 20))
     await flushPromises()
@@ -175,7 +181,7 @@ describe('AggregatedLogsView — 新舞台集成', () => {
     expect(w.text()).not.toContain('needle-4000')
 
     const ai = useAiStore()
-    ai.requestCite('[web-1/app] needle-4000')
+    ai.requestCite('2026-01-01T00:00:01Z [info] [web-1/app] needle-4000')
     await flushPromises()
     await w.vm.$nextTick()
 

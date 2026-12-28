@@ -1198,6 +1198,18 @@ export default {
     askConfigure: '去配置模型',
     answerLabel: '回答',
     answerMeta: '{model} · {seconds} 秒',
+    // 这次调用用了多少 token。
+    //
+    // **只在真的读到数时出现**：provider 不报时后端整帧不发 `usage`，界面
+    // 就整项不出现 —— 「0 tokens」是一个我们没有依据的断言。
+    usageNotice: '输入 {input} / 输出 {output} tokens',
+    usageUnknown: '未报告',
+    // 之前没跑完的尝试写出来的半截答案。
+    //
+    // 它们不是当前答案的一部分（新答案从零开始写），也不给角标（那些行号
+    // 属于它们自己那一次发出去的片段，而坐标系已经换了）。
+    previousAttemptsLabel: '之前未完成的尝试',
+    previousAttempt: '第 {n} 次未完成的尝试（只写到一半）',
     // 本次遮蔽了几处疑似凭据。
     //
     // 读者问的从来不是「你有没有遮蔽」，而是「你遮蔽了什么」——这个数要能
@@ -1276,6 +1288,18 @@ export default {
     workloadAnalysisDescription: '把这个工作负载的聚合日志片段发给 AI 模型分析根因',
     // 事件入口的标题/说明 —— 证据形态不同，标题不能还说「日志分析」。
     eventsTitle: 'AI 事件分析',
+    // Pod 级**服务端事实**那条路：证据在提交那一刻才由后端读集群组装
+    // （判定 / 容器状态与重启 / conditions / 事件原文），前端一个字节的
+    // 证据都不发。所以面板上**没有预览**可摆 —— 不摆一个「打开时的快照」，
+    // 那份快照会与提交时的事实对不上。
+    podFactsTitle: 'AI Pod 状态诊断',
+    podFactsDescription: '由后端读取这个 Pod 的判定、容器状态与事件原文，回答它怎么了',
+    podFactsLabel: 'Pod 事实（提交时由后端实时读取）',
+    podFactsNoPreview: '这份证据在提问那一刻才由后端从集群读取，所以这里没有可预览的快照。',
+    sendsPodFactsTo: '这会把提交时由后端实时读取的这个 Pod 的事实（判定、容器状态与重启、事件原文）发给',
+    podFactsAnalyzePrompt: '请分析这个 Pod 现在的状态、可能根因与下一步排查建议',
+    podFactsQuestionHint: '留空则默认诊断状态与根因。也可以具体问——为什么在重启、哪个容器坏了、下一步查什么。',
+    askAiPod: '问 AI：这个 Pod 怎么了',
     // 非日志的证据（事件原文、节点事实）在面板上单开一栏：它是「一条条
     // 记录」，不是「一行行输出」，混进日志片段会让模型按日志的读法去读它。
     contextEvidenceLabel: '证据',

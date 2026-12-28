@@ -115,7 +115,11 @@ async def test_query_uses_substring_match_for_the_keyword():
     adapter, transport = _adapter(_ndjson())
     await adapter.search(HistoryQuery(namespace="prod", keyword="9f2c"))
     form = _form(transport.requests[0])
-    assert '*"9f2c"*' in form["query"]
+    # 大小写不敏感的子串：`*"9f2c"*` 是**敏感**的（官方文档明说），
+    # `i("9f2c")` 又是整词匹配（不匹配 `trace9f2c`）—— 都不对。
+    assert form["query"] == (
+        '"kubernetes.namespace":="prod" "_msg":~"(?i)9f2c"'
+    )
 
 
 async def test_query_without_filters_matches_everything():
@@ -131,11 +135,14 @@ async def test_limit_is_clamped_to_the_adapter_ceiling():
     """读者请求 100000 行时，适配器必须自己再收一刀。
 
     这是**读**操作 —— 一个只读界面也能把别人的服务打挂。
+
+    发出的是 `MAX + 1`：多要的那一行只用来回答「本页之外还有没有」
+    （LogsQL 不给总数），不返回给读者 —— 读者拿到的仍然至多 MAX 行。
     """
     adapter, transport = _adapter(_ndjson())
     await adapter.search(HistoryQuery(namespace="prod", limit=100_000))
     form = _form(transport.requests[0])
-    assert form["limit"] == str(MAX_HISTORY_LINES)
+    assert form["limit"] == str(MAX_HISTORY_LINES + 1)
 
 
 async def test_time_window_is_forwarded():
@@ -155,8 +162,20 @@ async def test_results_are_sorted_ascending():
         {"_time": "2026-12-12T10:00:02.000Z", "_msg": "later"},
         {"_time": "2026-12-12T10:00:01.000Z", "_msg": "earlier"},
     ))
-    entries = await adapter.search(HistoryQuery(namespace="prod"))
-    assert [e.content for e in entries] == ["earlier", "later"]
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert [e.content for e in page.entries] == ["earlier", "later"]
+    assert page.has_more is False
+
+
+async def test_sort_desc_returns_newest_first():
+    """`sort=desc` 把最新的一行放在最前面 —— 值班最想看的是「最近那段」。"""
+    adapter, transport = _adapter(_ndjson(
+        {"_time": "2026-12-12T10:00:01.000Z", "_msg": "earlier"},
+        {"_time": "2026-12-12T10:00:02.000Z", "_msg": "later"},
+    ))
+    page = await adapter.search(HistoryQuery(namespace="prod", sort="desc"))
+    assert [e.content for e in page.entries] == ["later", "earlier"]
+    assert _form(transport.requests[0])["sort_direction"] == "desc"
 
 
 # ── 响应怎么翻（真实 NDJSON） ──────────────────────────────────────────
@@ -168,10 +187,44 @@ async def test_reads_message_and_container_from_the_response():
         "_msg": "hello",
         "kubernetes.container.name": "app",
     }))
-    entries = await adapter.search(HistoryQuery(namespace="prod"))
-    assert len(entries) == 1
-    assert entries[0].content == "hello"
-    assert entries[0].container == "app"
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert len(page.entries) == 1
+    assert page.entries[0].content == "hello"
+    assert page.entries[0].container == "app"
+
+
+async def test_reads_the_pod_attribution_from_the_configured_field():
+    """跨 Pod 检索：一行错误必须能回答「是哪个副本打的」。
+
+    没有它，搜到的一整墙行没有任何办法区分副本 —— 而这条路存在的
+    全部理由就是跨 Pod。
+    """
+    adapter, _ = _adapter(_ndjson({
+        "_time": "2026-12-12T10:00:01Z",
+        "_msg": "boom",
+        "kubernetes.container.name": "app",
+        "kubernetes.pod.name": "web-2",
+    }))
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert page.entries[0].pod == "web-2"
+    assert page.entries[0].container == "app"
+
+
+async def test_an_unreadable_pod_field_is_unknown_not_a_blank_pod_name():
+    """读不到 Pod 名就留 `None` —— 不编一个叫空串的 Pod。"""
+    adapter, _ = _adapter(_ndjson({"_time": "2026-12-12T10:00:01Z", "_msg": "x"}))
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert page.entries[0].pod is None
+
+
+async def test_the_pod_name_is_read_from_the_nested_fields_shape():
+    """旧的 `fields` 嵌套形状同样要读出归属。"""
+    adapter, _ = _adapter(_ndjson({
+        "_time": "2026-12-12T10:00:01Z",
+        "fields": {"_msg": "boom", "kubernetes.pod.name": "web-1"},
+    }))
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert page.entries[0].pod == "web-1"
 
 
 async def test_normalizes_the_timestamp_to_milliseconds():
@@ -183,8 +236,8 @@ async def test_normalizes_the_timestamp_to_milliseconds():
         "_time": "2026-12-12T10:00:01.123456789Z",
         "_msg": "hello",
     }))
-    entries = await adapter.search(HistoryQuery(namespace="prod"))
-    assert entries[0].timestamp == "2026-12-12T10:00:01.123Z"
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert page.entries[0].timestamp == "2026-12-12T10:00:01.123Z"
 
 
 async def test_skips_blank_lines_and_handles_crlf():
@@ -196,8 +249,23 @@ async def test_skips_blank_lines_and_handles_crlf():
         "\r\n"
     )
     adapter, _ = _adapter(httpx.Response(200, text=body))
-    entries = await adapter.search(HistoryQuery(namespace="prod"))
-    assert [e.content for e in entries] == ["first", "second"]
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert [e.content for e in page.entries] == ["first", "second"]
+
+
+async def test_a_ndjson_record_with_a_unicode_line_separator_is_one_record():
+    """`\\u2028` / `\\x85` 是**内容**，不是换行。
+
+    `str.splitlines()` 会在它们那里把一条合法 NDJSON 记录切成两半，两半都
+    解析失败，整次检索被报成「读不到」—— 而事实是后端给了完整的一页。
+    """
+    body = (
+        '{"_time":"2026-12-12T10:00:01Z","_msg":"a\\u2028b"}\n'
+        '{"_time":"2026-12-12T10:00:02Z","_msg":"c\\u0085d"}\n'
+    )
+    adapter, _ = _adapter(httpx.Response(200, text=body))
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert [e.content for e in page.entries] == ["a\u2028b", "c\x85d"]
 
 
 async def test_reads_fields_when_the_message_is_not_at_the_top_level():
@@ -206,9 +274,9 @@ async def test_reads_fields_when_the_message_is_not_at_the_top_level():
         "_time": "2026-12-12T10:00:01Z",
         "fields": {"_msg": "from fields", "kubernetes.container.name": "c"},
     }))
-    entries = await adapter.search(HistoryQuery(namespace="prod"))
-    assert entries[0].content == "from fields"
-    assert entries[0].container == "c"
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert page.entries[0].content == "from fields"
+    assert page.entries[0].container == "c"
 
 
 async def test_legacy_hits_shape_is_still_tolerated():
@@ -217,22 +285,24 @@ async def test_legacy_hits_shape_is_still_tolerated():
         "_msg": "from hits",
         "fields": {"kubernetes.container.name": "c"},
     }))
-    entries = await adapter.search(HistoryQuery(namespace="prod"))
-    assert entries[0].content == "from hits"
-    assert entries[0].container == "c"
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert page.entries[0].content == "from hits"
+    assert page.entries[0].container == "c"
 
 
 async def test_empty_body_is_zero_results_not_unavailable():
     """真实后端没有匹配时返回空的响应流。"""
     adapter, _ = _adapter(httpx.Response(200, text=""))
-    assert await adapter.search(HistoryQuery(namespace="prod")) == []
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert page.entries == ()
+    assert page.has_more is False
 
 
 async def test_empty_ndjson_is_available_and_zero():
     """查到了，确实没有 —— 这是关于集群的事实。"""
     adapter, _ = _adapter(_ndjson())
-    entries = await adapter.search(HistoryQuery(namespace="prod"))
-    assert entries == []
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert page.entries == ()
 
 
 async def test_a_malformed_ndjson_line_raises_unavailable():
@@ -255,6 +325,49 @@ async def test_a_non_object_ndjson_line_raises_unavailable():
 
 
 # ── 「读不到」与「零条」 ───────────────────────────────────────────────
+
+
+async def test_a_partial_response_is_unavailable_not_a_short_page():
+    """`VL-Partial-Response: true` = 有存储节点不可用，只拿到一部分行。
+
+    把这一部分当成「查过了，只有这些」，读者会据此认定「这个 Pod 从来没
+    出过错」—— 那是关于集群的一句假事实。所以是「不可用」，且说清楚
+    为什么。
+    """
+    adapter, _ = _adapter(httpx.Response(
+        200,
+        text='{"_time":"2026-12-12T10:00:01Z","_msg":"ok"}\n',
+        headers={"VL-Partial-Response": "true"},
+    ))
+    with pytest.raises(HistoryBackendUnavailable, match="部分结果"):
+        await adapter.search(HistoryQuery(namespace="prod"))
+
+
+async def test_a_partial_response_on_an_empty_body_is_not_zero_rows():
+    """最危险的一种：一个节点没回 → 0 行 + partial。
+
+    空 body 平时是「查到了，确实没有」，这一次不是。
+    """
+    adapter, _ = _adapter(httpx.Response(
+        200, text="", headers={"VL-Partial-Response": "true"},
+    ))
+    with pytest.raises(HistoryBackendUnavailable):
+        await adapter.search(HistoryQuery(namespace="prod"))
+
+
+async def test_a_complete_response_header_is_not_treated_as_partial():
+    """`false` = 完整；`unknown`（无缓冲流式查询）不是本次查询的部分证据。
+
+    我们不是流式查询，完整时它就是 `false`。
+    """
+    for value in ("false", "unknown"):
+        adapter, _ = _adapter(httpx.Response(
+            200,
+            text='{"_time":"2026-12-12T10:00:01Z","_msg":"ok"}\n',
+            headers={"VL-Partial-Response": value},
+        ))
+        page = await adapter.search(HistoryQuery(namespace="prod"))
+        assert len(page.entries) == 1
 
 
 async def test_a_transport_failure_raises_unavailable():
@@ -384,8 +497,8 @@ async def test_the_container_name_is_read_from_the_configured_field():
     adapter = VictoriaLogsAdapter(
         "http://vl:9428", client=client, container_field="k8s.container",
     )
-    entries = await adapter.search(HistoryQuery(namespace="prod"))
-    assert entries[0].container == "app"
+    page = await adapter.search(HistoryQuery(namespace="prod"))
+    assert page.entries[0].container == "app"
 
 
 # ── 时间窗收窄 ─────────────────────────────────────────────────────────
@@ -499,21 +612,26 @@ async def test_replay_of_real_ndjson_parses_filters_time_limit_and_levels():
     assert '"kubernetes.namespace":="prod"' in form["query"]
     assert '"kubernetes.pod.name":="web-1"' in form["query"]
     assert '"kubernetes.container.name":="app"' in form["query"]
-    assert '*"timeout"*' in form["query"]
+    assert '"_msg":~"(?i)timeout"' in form["query"]
     assert form["start"] == "2026-12-12T09:00:00Z"
     assert form["end"] == "2026-12-12T11:00:00Z"
-    assert form["limit"] == "2"
+    # 多要一行（`limit + 1`）：`has_more` 的唯一诚实来源 —— LogsQL 不给总数。
+    assert form["limit"] == "3"
     assert form["sort_direction"] == "asc"
 
     assert out.available is True
-    assert out.total == 3
+    # `total` 是**本页**行数（limit=2），不是总数。回放夹具不重新过滤，
+    # 所以 3 行里裁掉多要的那一行，剩下的是本页最早的两行。
+    assert out.total == 2
+    assert out.has_more is True
     assert [i.timestamp for i in out.items] == [
         "2026-12-12T10:00:01.000Z",
         "2026-12-12T10:00:02.000Z",
-        "2026-12-12T10:00:03.123Z",
     ]
-    assert [i.severity for i in out.items] == ["info", "warn", "error"]
-    assert [i.container for i in out.items] == ["app", "worker", "app"]
+    assert [i.severity for i in out.items] == ["info", "warn"]
+    assert [i.container for i in out.items] == ["app", "worker"]
+    # 跨 Pod 检索：每行带归属，读者才知道是哪个副本打的。
+    assert [i.pod for i in out.items] == ["web-1", "web-2"]
 
 
 # ── 查询语法（与前端同一门语言）与分页 ────────────────────────────────
@@ -525,25 +643,53 @@ async def test_query_syntax_translates_level_and_negation_to_logsql():
     await adapter.search(HistoryQuery(namespace="prod", query="level:err -healthz"))
     logsql = _form(transport.requests[0])["query"]
     assert '"kubernetes.namespace":="prod"' in logsql
-    # 级别下限翻成对常见级别字段/消息的 OR，且大小写不敏感。
-    assert '(?i)^(?:error|err' in logsql
+    # 级别下限翻成对常见级别字段/消息的 OR，且大小写不敏感。词表与
+    # `log_classifier.py` 对齐：`erro`（log4j 缩写）也要认 —— 否则同一
+    # 级别词在实时面有级别、在历史面查不到。
+    assert '(?i)^(?:error|err|erro|' in logsql
     assert '"_msg":~' in logsql
-    # 排除项包成 NOT (...)。
-    assert 'NOT (*"healthz"*)' in logsql
+    # OTel 集群的级别只在 `severity_text` / `severity_number` 里。
+    assert '"severity_text":~' in logsql
+    assert '"severity_number":>=17' in logsql
+    # 排除项包成 NOT (...)，子串匹配同样是大小写不敏感的正则。
+    assert 'NOT ("_msg":~"(?i)healthz")' in logsql
 
 
 async def test_query_syntax_translates_container_pod_trace_and_json_fields():
     adapter, transport = _adapter(_ndjson())
-    await adapter.search(HistoryQuery(
+    page = await adapter.search(HistoryQuery(
         namespace="prod",
         query='container:app pod:"web-1" trace:9f2c11ab status=500 "connection refused"',
     ))
     logsql = _form(transport.requests[0])["query"]
     assert '"kubernetes.container.name":="app"' in logsql
     assert '"kubernetes.pod.name":="web-1"' in logsql
-    assert '*"9f2c11ab"*' in logsql
+    # 没配 trace 字段：回落正文子串，**并且**把「回落」如实报出去 ——
+    # OTel 集群把 trace id 放在独立字段里，正文里根本没有。
+    assert '"_msg":~"(?i)9f2c11ab"' in logsql
+    assert page.trace_match == "message"
     assert '"status":="500"' in logsql
-    assert '*"connection refused"*' in logsql
+    assert '"_msg":~"(?i)connection\\\\ refused"' in logsql
+
+
+async def test_a_configured_trace_field_matches_exactly_and_reports_it():
+    """配了 trace 字段 → 精确匹配它，而不是在正文里扫。
+
+    OTel 集群的正文里根本没有 trace id —— 扫正文等于永远查不到。
+    """
+    adapter, transport = _adapter_with_fields(trace_field="trace_id")
+    page = await adapter.search(HistoryQuery(namespace="prod", query="trace:9f2c11ab"))
+    logsql = _form(transport.requests[0])["query"]
+    assert '"trace_id":="9f2c11ab"' in logsql
+    assert '"_msg":~"(?i)9f2c11ab"' not in logsql
+    assert page.trace_match == "field"
+
+
+async def test_a_query_without_a_trace_term_reports_no_trace_match():
+    """没有 `trace:` 条件时 `trace_match` 是空串 —— 不是「message」。"""
+    adapter, _ = _adapter(_ndjson())
+    page = await adapter.search(HistoryQuery(namespace="prod", query="level:err"))
+    assert page.trace_match == ""
 
 
 async def test_unparseable_query_falls_back_to_substring_like_the_ui():
@@ -551,7 +697,17 @@ async def test_unparseable_query_falls_back_to_substring_like_the_ui():
     adapter, transport = _adapter(_ndjson())
     await adapter.search(HistoryQuery(namespace="prod", query='error "unterminated'))
     logsql = _form(transport.requests[0])["query"]
-    assert '*"error \\"unterminated"*' in logsql
+    # 同样大小写不敏感，且引号被正确转义 —— 读者输入不能把查询拼坏。
+    assert logsql == (
+        '"kubernetes.namespace":="prod" "_msg":~"(?i)error\\\\ \\"unterminated"'
+    )
+
+
+async def test_a_regex_metacharacter_in_the_keyword_is_literal_not_a_wildcard():
+    """关键词里的 `.` 不是通配符 —— 它是读者搜的那段文本本身。"""
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(HistoryQuery(namespace="prod", keyword="a.b"))
+    assert '"_msg":~"(?i)a\\\\.b"' in _form(transport.requests[0])["query"]
 
 
 async def test_offset_is_forwarded_only_when_non_zero():
@@ -559,7 +715,8 @@ async def test_offset_is_forwarded_only_when_non_zero():
     await adapter.search(HistoryQuery(namespace="prod", limit=50, offset=100))
     form = _form(transport.requests[0])
     assert form["offset"] == "100"
-    assert form["limit"] == "50"
+    # 多要一行用于 `has_more`。
+    assert form["limit"] == "51"
 
     adapter2, transport2 = _adapter(_ndjson())
     await adapter2.search(HistoryQuery(namespace="prod", limit=50))

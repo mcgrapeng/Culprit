@@ -572,7 +572,7 @@ async function askAiAboutNode(n: NodeOut): Promise<void> {
                时这一句是没有的，而它恰恰是读者真正想知道的。 -->
           <div
             v-if="d.node.status !== 'Ready' && (d.node.not_ready_reason || d.node.not_ready_message)"
-            class="rounded-md bg-danger-subtle/40 px-2.5 py-2 text-xs space-y-0.5"
+            class="rounded-md border border-error-border bg-error-bg px-2.5 py-2 text-xs space-y-0.5"
           >
             <p v-if="d.node.not_ready_reason" class="font-mono text-foreground">
               {{ t('nodes.notReadyReason', { reason: d.node.not_ready_reason }) }}

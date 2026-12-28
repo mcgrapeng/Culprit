@@ -26,6 +26,77 @@
  * 也不做「包含」匹配：一行日志里出现某个词，不等于模型那句话说的就是这一行。
  */
 
+/**
+ * 发给模型的**一行日志**。
+ *
+ * 三个入口（Pod 详情页的单 Pod 日志、聚合日志、历史检索）各有一份行形状，
+ * 但发给模型的那一行只有一种格式 —— 见 `attributedEvidenceLine`。
+ */
+export interface EvidenceLine {
+  /** 这一行发生的时刻（后端统一成 UTC ISO）。 */
+  timestamp: string
+  /** Culprit 分类器给的级别（`LogSeverity`），缺省 `unknown`。 */
+  severity?: string | null
+  /** 应用的原始输出 —— **一个字节都不改**。 */
+  content: string
+  /** 这行来自哪个容器。 */
+  container?: string | null
+  /** 聚合日志：来自哪个 Pod。单 Pod 的行没有这个字段。 */
+  pod?: string | null
+}
+
+/**
+ * 一行日志发给模型时的样子 —— 三个入口共用的**唯一**格式。
+ *
+ * ```
+ * <ISO-8601 时间戳> [<LEVEL>] [<归属>] <原始内容>
+ * ```
+ *
+ * - LEVEL 小写，取自后端分类器（`trace|debug|info|notice|warn|error|critical|
+ *   fatal|unknown`）—— prompt 要求模型判级别，而它此前根本看不到级别；
+ * - 归属：单 Pod 目标是 `[<container>]`，工作负载聚合目标是
+ *   `[<pod>/<container>]`；
+ * - 原始内容与界面上那一行逐字相同（**不剥**应用自己的前缀）。
+ *
+ * **行数与行序不变** —— 引用角标的坐标系是客户端列表下标。
+ *
+ * 拿不到归属时不写归属括号（而不是编一个 `[unknown]`）：后端 prompt 说的
+ * 就是「没有前缀就没有归属，说归属不可得，别猜」。
+ */
+export function attributedEvidenceLine(l: EvidenceLine): string {
+  const level = (l.severity ?? '').trim().toLowerCase() || 'unknown'
+  const container = (l.container ?? '').trim()
+  const pod = (l.pod ?? '').trim()
+  const attribution = pod && container ? `${pod}/${container}` : (container || pod)
+  const head = `${l.timestamp} [${level}]`
+  return attribution ? `${head} [${attribution}] ${l.content}` : `${head} ${l.content}`
+}
+
+/**
+ * 我们加的那个前缀（时间戳 + 级别 + 可选归属）。
+ *
+ * 与 `attributedEvidenceLine` 是同一份契约的两端：那边拼，这边认。只认
+ * **行首**一次，且形状必须完整（ISO 时间戳 + `[LEVEL]`）—— 应用自己的输出
+ * 恰好长成这个形状时也不会被误剥第二次。
+ */
+const EVIDENCE_PREFIX = new RegExp(
+  '^\\s*\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:?\\d{2})?'
+  + '\\s+\\[[^\\]\\n]*\\](?:\\s+\\[[^\\]\\n]*\\])?[ \\t]',
+)
+
+/**
+ * 把「发给模型的那一行」还原成日志面板里的那一行原文。
+ *
+ * 引用角标认的是**发出去的那一行**（整行精确相等），而点击角标要跳的是
+ * 日志面板里的原文 —— 面板里没有我们加的前缀。不剥掉就一行都找不到。
+ *
+ * 剥不掉就原样返回：宁可跳不到并照实 toast，也不改读者看到的内容。
+ */
+export function stripEvidencePrefix(line: string): string {
+  const m = line.match(EVIDENCE_PREFIX)
+  return m ? line.slice(m[0].length) : line
+}
+
 /** 引用的一条：发出去的第几行（1-based，对读者）以及原文。 */
 export interface Citation {
   /** 发出去的那份片段里的行号，1-based —— 和 `logExcerpt` 预览里的行一致。 */

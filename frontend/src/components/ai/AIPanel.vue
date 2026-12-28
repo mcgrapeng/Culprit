@@ -22,6 +22,7 @@ import { aiApi } from '@/api/endpoints'
 import type { AIHistoryTurn } from '@/api/types'
 import { useNodeTarget } from '@/composables/useNodeTarget'
 import { useResourceTarget } from '@/composables/useResourceTarget'
+import { usePodFactsTarget } from './usePodFactsTarget'
 import { cn, formatNumber } from '@/lib/utils'
 import { modelEndpoint, nameCoversModel } from '@/lib/modelEndpoint'
 import { readApiError, isFetchNetworkError } from '@/lib/apiError'
@@ -81,6 +82,14 @@ const history = ref<AIHistoryTurn[]>([])
 const askedQuestion = ref('')
 const HISTORY_MAX_TURNS = 6
 /**
+ * 屏上最多留几段「未完成的尝试」。
+ *
+ * 与 `HISTORY_MAX_TURNS` 同一条纪律：这些是给人看的旧文本，不是发出去的
+ * 东西，留太多只会让面板变成一个堆满半截答案的垃圾场。三段够读者看清
+ * 「它试了三次都没跑完」；更早的折起来不给。
+ */
+const PREVIOUS_ATTEMPTS_MAX = 3
+/**
  * 面板里那块滚动区。
  *
  * 答案是一段几十秒里不断变长的文本，而这块区域原来**完全没有跟随逻辑**
@@ -139,6 +148,8 @@ const { isNode: isNodeTarget, submitNode } = useNodeTarget(() => ai.pod)
 
 const { isResource: isResourceTarget, submitResource } = useResourceTarget(() => ai.pod)
 
+const { isPodFacts: isPodFactsTarget, submitPodFacts } = usePodFactsTarget(() => ai.pod)
+
 /**
  * 分析对象是**工作负载**的聚合日志吗？
  *
@@ -180,9 +191,13 @@ const sendsRawContent = computed(() =>
  * 事件原文和日志原文的敏感度不同：事件的 message 里可能带镜像名、内部
  * 对象名（08-P1-2）。披露的措辞要跟着实际发出去的东西走 —— 披露说「日志」
  * 而实发事件原文，是关于数据流向的假话。
+ *
+ * `podFacts` 那条路**也是**事件原文（后端读出来的那些），所以它走同一档
+ * 措辞；差别只在来源，而来源那一半由 `sendsPodFacts` 单独说。
  */
 const sendsEventContent = computed(() =>
-  !isResourceTarget.value && !!(ai.pod?.context && !ai.pod?.logContent),
+  !isResourceTarget.value && !isPodFactsTarget.value
+  && !!(ai.pod?.context && !ai.pod?.logContent),
 )
 
 /**
@@ -209,7 +224,8 @@ const sendsBothKinds = computed(() =>
  * 所以标题与描述切换模式时，**提问框也得跟着切**。
  */
 const isEventTarget = computed(() =>
-  !isNodeTarget.value && !isResourceTarget.value && !!(ai.pod?.context && !ai.pod?.logContent),
+  !isNodeTarget.value && !isResourceTarget.value && !isPodFactsTarget.value
+  && !!(ai.pod?.context && !ai.pod?.logContent),
 )
 
 const questionPlaceholder = computed(() =>
@@ -217,9 +233,11 @@ const questionPlaceholder = computed(() =>
     ? t('ai.nodeAnalyzePrompt')
     : isResourceTarget.value
       ? t('ai.resourceAnalyzePrompt')
-      : (isEventTarget.value
-        ? t('ai.eventsAnalyzePrompt')
-        : t('ai.analyzePrompt')),
+      : isPodFactsTarget.value
+        ? t('ai.podFactsAnalyzePrompt')
+        : (isEventTarget.value
+          ? t('ai.eventsAnalyzePrompt')
+          : t('ai.analyzePrompt')),
 )
 
 const questionHint = computed(() =>
@@ -227,11 +245,13 @@ const questionHint = computed(() =>
     ? t('ai.nodeQuestionHint')
     : isResourceTarget.value
       ? t('ai.resourceQuestionHint')
-      : (isEventTarget.value
-        ? t('ai.eventsQuestionHint')
-        : (isSnippetTarget.value
-          ? t('ai.snippetQuestionHint')
-          : t('ai.analyzeQuestionHint'))),
+      : isPodFactsTarget.value
+        ? t('ai.podFactsQuestionHint')
+        : (isEventTarget.value
+          ? t('ai.eventsQuestionHint')
+          : (isSnippetTarget.value
+            ? t('ai.snippetQuestionHint')
+            : t('ai.analyzeQuestionHint'))),
 )
 
 /**
@@ -256,6 +276,10 @@ const canSubmit = computed(() => {
   if (isResourceTarget.value) {
     return !!(ai.pod?.resourceKind && ai.pod.context)
   }
+  // Pod 事实这条路**没有**本地证据可判：证据在提交那一刻才由后端读集群
+  // 组装，读不读得到由后端答（403/404/502）。在这里用「有没有 context」
+  // 判能不能问，等于把「读不到」渲染成「没有」—— 而那正是三态纪律禁止的。
+  if (isPodFactsTarget.value) return true
   // 至少要有一段证据 —— 没有证据的提问只会让模型编。
   return !!(ai.pod?.logContent || ai.pod?.context)
 })
@@ -402,6 +426,21 @@ const denoisedCount = ref(0)
 const budgetDropped = ref(0)
 
 /**
+ * 本次调用用了多少 token。
+ *
+ * **`null` = 没读到，绝不显示成 0。** 一个 0 是关于这次调用的一个断言，而
+ * provider 可能根本不报（后端整帧不发 `usage`）。所以界面上这一项只在真的
+ * 读到数时出现 —— 「0 tokens」与「不知道」是两件事。
+ *
+ * 两条来源：非流式的 `AIAnalyzeOut.input_tokens/output_tokens`，流式的
+ * `usage` 帧。
+ */
+const usage = ref<{ inputTokens: number | null; outputTokens: number | null }>({
+  inputTokens: null,
+  outputTokens: null,
+})
+
+/**
  * 读不到 provider 有两种成因：「还没配」和「没权限读」。
  *
  * 之前一律当成「没配」——于是没有 ai.use 的用户每次打开面板都被告知
@@ -455,6 +494,21 @@ interface LastExchange {
   elapsedMs: number | null
 }
 const lastExchange = ref<LastExchange | null>(null)
+
+/**
+ * 之前**没跑完**的那几次尝试各自写出来的半截答案。
+ *
+ * 重试不能把新答案接在半截旧答案后面 —— 那样屏幕上就是「旧半截 + 新完整」
+ * 粘成一段：导出报告（`ai.setLastAnswer`）会带走这段，而角标的坐标系已经
+ * 换了（`sentExcerpt` 重拍），旧半截里的行号指向错行。
+ *
+ * 但也不能直接丢掉 —— 那段是读者花了钱等来的。所以它**离开**当前答案、摆进
+ * 自己的块里：每一段都标明是「第 n 次未完成的尝试」，新旧两段在界面上分开，
+ * 导出与角标都只认当前这一段。
+ *
+ * 旧段**不给角标**：它的行号属于它自己那一次发出去的片段，而坐标系已经换了。
+ */
+const previousAttempts = ref<string[]>([])
 
 const currentTargetKey = computed(() => {
   const p = ai.pod
@@ -533,6 +587,7 @@ function startNewQuestion(): void {
   lastExchange.value = null
   restored.value = false
   history.value = []
+  previousAttempts.value = []
   askedQuestion.value = ''
   result.value = ''
   question.value = ''
@@ -580,6 +635,9 @@ watch(
     // 面板会还回上一条答案（restored），而那条不参与跟随。
     resetFollow()
     history.value = []
+    // 未完成的尝试跟着上一轮面板走：重开是一次新的阅读，把旧半截堆在新的
+    // 提问上面，读起来像是这个新问题的答案。
+    previousAttempts.value = []
     askedQuestion.value = ''
     result.value = ''
     error.value = ''
@@ -654,6 +712,34 @@ async function submit(): Promise<void> {
   // 新提交就是新答案：上一条已经让位，「还回来的」标记跟着消失。
   restored.value = false
   lastExchange.value = null
+  previousAttempts.value = []
+  result.value = ''
+  answerModel.value = ''
+  elapsedMs.value = null
+  ai.setLastAnswer('', '')
+  await runRequest()
+}
+
+/**
+ * 「重试」—— 与新提交的区别只有一条：上一次**没跑完**的那段不能丢。
+ *
+ * 但它也**不能**留在 `result` 里：`runRequest` 不清空 `result`，于是新答案
+ * 的 delta 直接接在半截旧答案后面，屏幕上就是「旧半截 + 新完整」粘成一段。
+ * 三件事同时错：
+ *
+ * - 读者读到的是一句从没被模型说出来的话；
+ * - 导出报告（`ai.setLastAnswer`）把这段带走 —— 报告是拿去做决定的；
+ * - 角标坐标系已经换了（`sentExcerpt` 重拍），旧半截里的行号指向错行。
+ *
+ * 所以旧段**离开**当前答案、摆进 `previousAttempts`（界面上单开一块，标明
+ * 是未完成的尝试），新答案从零开始。旧段的行号不给角标：那份片段的坐标系
+ * 已经不在屏上了。
+ */
+async function retry(): Promise<void> {
+  if (result.value) {
+    previousAttempts.value = [...previousAttempts.value, result.value]
+      .slice(-PREVIOUS_ATTEMPTS_MAX)
+  }
   result.value = ''
   answerModel.value = ''
   elapsedMs.value = null
@@ -667,7 +753,8 @@ async function submit(): Promise<void> {
  * 抽出来是因为这两条路径对已有内容的处理**不一样**：新提交要清空，重试要
  * 保留。ask 模式是流式的，一次跑几十秒，中途超时或网络抖动时答案已经写出
  * 了一部分 —— 重试如果从头清空，读者就丢了那段已经花钱等来的内容。所以
- * `runRequest` 不动 `result`，由调用方决定。
+ * `runRequest` 不动 `result`，由调用方决定（`retry()` 把它挪进
+ * `previousAttempts` 再清空）。
  */
 async function runRequest(): Promise<void> {
   // 没有可用的 provider：说「还没配」，不发请求。重试路径上它也会出现 ——
@@ -679,7 +766,9 @@ async function runRequest(): Promise<void> {
   }
   const defaultQuestion = isNodeTarget.value
     ? t('ai.nodeAnalyzePrompt')
-    : isResourceTarget.value ? t('ai.resourceAnalyzePrompt') : t('ai.analyzePrompt')
+    : isResourceTarget.value
+      ? t('ai.resourceAnalyzePrompt')
+      : isPodFactsTarget.value ? t('ai.podFactsAnalyzePrompt') : t('ai.analyzePrompt')
   const asked = question.value.trim() || defaultQuestion
   askedQuestion.value = asked
   const historyPayload = history.value.slice(-HISTORY_MAX_TURNS)
@@ -698,6 +787,8 @@ async function runRequest(): Promise<void> {
   collapsed.value = []
   denoisedCount.value = 0
   budgetDropped.value = 0
+  // 上一次的用量不属于这一次（`null` = 这次还没读到，不是 0）。
+  usage.value = { inputTokens: null, outputTokens: null }
   // 只有非流式那两条会 arm（见 ASK_TIMEOUT_MS）；流式的超时是空闲看门狗，
   // 在 `readSSE` 里。
   let disarmDeadline: (() => void) | null = null
@@ -745,6 +836,10 @@ async function runRequest(): Promise<void> {
       // 节点这条不是流式的 —— 一次拿回完整答案，直接写进结果。
       result.value = res.answer
       answerModel.value = res.model
+      usage.value = {
+        inputTokens: res.inputTokens ?? null,
+        outputTokens: res.outputTokens ?? null,
+      }
       elapsedMs.value = Date.now() - started
       ai.setLastAnswer(result.value, answerModel.value)
       return
@@ -771,6 +866,10 @@ async function runRequest(): Promise<void> {
       result.value = res.answer
       answerModel.value = res.model
       redactedCount.value = res.redactedCount
+      usage.value = {
+        inputTokens: res.inputTokens,
+        outputTokens: res.outputTokens,
+      }
       elapsedMs.value = Date.now() - started
       ai.setLastAnswer(result.value, answerModel.value)
       return
@@ -791,6 +890,38 @@ async function runRequest(): Promise<void> {
       denoisedCount.value = info.denoisedCount ?? 0
       budgetDropped.value = info.budgetDropped ?? 0
     }
+    /** `usage` 帧到了：读到就是读到，`null` 原样留（没读到 ≠ 0）。 */
+    const usageCb = (u: { inputTokens: number | null; outputTokens: number | null }) => {
+      if (mine !== answerSeq) return
+      usage.value = u
+    }
+    // Pod 事实这条路：证据由后端读集群组装（判定 / 容器状态与重启 /
+    // conditions / 事件原文），前端**一个字节的证据都不发**。
+    //
+    // 它与节点、资源两条同构，差别是流式的 —— Pod 事实里带着事件原文，
+    // 一次分析经常跑过后端的硬超时，整包 JSON 意味着超时即全丢。
+    if (isPodFactsTarget.value) {
+      disarmDeadline = armDeadline(() => controller.abort())
+      await submitPodFacts({
+        cluster: cluster.activeCluster,
+        namespace: podReq.namespace,
+        name: podReq.name,
+        providerId: p.id,
+        question: asked,
+        scope: podReq.scope ?? '',
+        signal: controller.signal,
+        history: historyPayload,
+        onDelta: (text) => { disarmDeadline?.(); onDelta(text, mine) },
+        onEvidence: evidenceCb,
+        onUsage: usageCb,
+      })
+      flushDeltas(mine)
+      if (mine !== answerSeq) return
+      answerModel.value = p.model
+      elapsedMs.value = Date.now() - started
+      ai.setLastAnswer(result.value, answerModel.value)
+      return
+    }
     const excerptLines = logExcerpt.value.text
       ? logExcerpt.value.text.split('\n')
       : []
@@ -809,6 +940,7 @@ async function runRequest(): Promise<void> {
         podReq.contextIsUserSupplied ?? true,
         evidenceCb,
         historyPayload,
+        usageCb,
       )
     } else {
       await aiApi.analyzeStream(
@@ -831,6 +963,7 @@ async function runRequest(): Promise<void> {
         targetKind.value,
         podReq.evidenceWindow ?? '',
         historyPayload,
+        usageCb,
       )
     }
     // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。
@@ -993,6 +1126,23 @@ const contextTakenTitle = computed(() => {
   })
 })
 
+/**
+ * 用量 —— 只有真的读到数时才有这一项。
+ *
+ * `null` = provider 没报，**不是 0**：后端在 provider 不报时整帧不发
+ * `usage`（非流式则是 `input_tokens` / `output_tokens` 为 null），界面就
+ * 整项不出现。「0 tokens」是一个我们没有依据的断言。
+ */
+const usageText = computed(() => {
+  const input = usage.value.inputTokens
+  const output = usage.value.outputTokens
+  if (input === null && output === null) return ''
+  return t('ai.usageNotice', {
+    input: input === null ? t('ai.usageUnknown') : formatNumber(input),
+    output: output === null ? t('ai.usageUnknown') : formatNumber(output),
+  })
+})
+
 const answerMeta = computed(() => {
   if (!answerModel.value && elapsedMs.value === null) return ''
   const seconds = elapsedMs.value !== null ? (elapsedMs.value / 1000).toFixed(1) : '—'
@@ -1047,13 +1197,17 @@ const citedExcerpt = computed<string>(() => {
  * 角标认的是模型引用的那句（**遮蔽后**的），而日志面板里只有**原文**
  * —— 直接拿遮蔽后的文本去 `revealLine`，一行都找不到。所以遮蔽过的行
  * 反向映回原文：读者点「L42」目的是看那个位置的真实内容。
+ *
+ * 返回的是**发给模型的那一行**（带我们加的时间戳 / 级别 / 归属前缀），
+ * 不是日志面板里的裸内容：归属前缀是「哪个副本在说话」的唯一依据，聚合日志
+ * 上两个副本写出同一句话时，剥掉它就会跳到错的那一行。各消费方按自己的
+ * 面板形状决定要不要剥（`stripEvidencePrefix`）。
  */
 function originalLineFor(text: string): string {
   // 折叠过的那一行：把服务端加的 `  (xN)` 标记剥掉就回到原文（折叠时用的
   // 正是那第一行）。遮蔽的那一行还要再映回原文。
   const unCollapsed = originalFromCollapsed(text)
   const entries = Object.entries(maskedLines.value)
-  if (!entries.length) return unCollapsed
   const lines = sentExcerpt.value.split('\n')
   for (const [k, masked] of entries) {
     if (masked.trim() === unCollapsed.trim()) {
@@ -1098,26 +1252,30 @@ function originalLineFor(text: string): string {
             ? t('ai.nodeAnalysisTitle')
             : isResourceTarget
               ? t('ai.resourceAnalysisTitle')
-              : (isSnippetTarget
-                ? t('ai.snippetTitle')
-                : (isWorkloadTarget
-                  ? t('ai.workloadAnalysisTitle')
-                  : (ai.pod?.context && !ai.pod?.logContent
-                    ? t('ai.eventsTitle')
-                    : t('ai.logAnalysisTitle')))) }}
+              : isPodFactsTarget
+                ? t('ai.podFactsTitle')
+                : (isSnippetTarget
+                  ? t('ai.snippetTitle')
+                  : (isWorkloadTarget
+                    ? t('ai.workloadAnalysisTitle')
+                    : (ai.pod?.context && !ai.pod?.logContent
+                      ? t('ai.eventsTitle')
+                      : t('ai.logAnalysisTitle')))) }}
         </SheetTitle>
         <SheetDescription>
           {{ isNodeTarget
             ? t('ai.nodeAnalysisDescription')
             : isResourceTarget
               ? t('ai.resourceAnalysisDescription')
-              : (isSnippetTarget
-                ? t('ai.snippetDescription')
-                : (isWorkloadTarget
-                  ? t('ai.workloadAnalysisDescription')
-                  : (ai.pod?.context && !ai.pod?.logContent
-                    ? t('ai.eventsDescription')
-                    : t('ai.logAnalysisDescription')))) }}
+              : isPodFactsTarget
+                ? t('ai.podFactsDescription')
+                : (isSnippetTarget
+                  ? t('ai.snippetDescription')
+                  : (isWorkloadTarget
+                    ? t('ai.workloadAnalysisDescription')
+                    : (ai.pod?.context && !ai.pod?.logContent
+                      ? t('ai.eventsDescription')
+                      : t('ai.logAnalysisDescription')))) }}
         </SheetDescription>
       </SheetHeader>
 
@@ -1146,6 +1304,7 @@ function originalLineFor(text: string): string {
           -->
           <template v-if="isNodeTarget">{{ t('ai.sendsNodeFactsTo') }}</template>
           <template v-else-if="isResourceTarget">{{ t('ai.sendsResourceFactsTo') }}</template>
+          <template v-else-if="isPodFactsTarget">{{ t('ai.sendsPodFactsTo') }}</template>
           <template v-else-if="sendsBothKinds">{{ t('ai.sendsBothTo') }}</template>
           <template v-else-if="sendsEventContent">{{ t('ai.sendsEventsTo') }}</template>
           <template v-else-if="isSnippetTarget">{{ t('ai.sendsSnippetTo') }}</template>
@@ -1185,7 +1344,7 @@ function originalLineFor(text: string): string {
 
             只在真的会发原文的时候说：节点那条不发日志（也没有凭据）。
           -->
-          <span v-if="sendsRawContent || sendsEventContent || sendsBothKinds || isResourceTarget" class="block mt-0.5">
+          <span v-if="sendsRawContent || sendsEventContent || sendsBothKinds || isResourceTarget || isPodFactsTarget" class="block mt-0.5">
             {{ t('ai.redactsCredentials') }}
           </span>
         </p>
@@ -1260,7 +1419,7 @@ function originalLineFor(text: string): string {
             <AlertTriangle :size="14" :stroke-width="1.75" class="mt-px shrink-0" />
             <span>{{ t('ai.askAdmin', { permission: ai.pod.logPermission }) }}</span>
           </div>
-          <div v-else-if="!isNodeTarget && !isEventTarget && !isResourceTarget">
+          <div v-else-if="!isNodeTarget && !isEventTarget && !isResourceTarget && !isPodFactsTarget">
             <!--
               发出去多少 —— 读者自己选。
 
@@ -1306,7 +1465,26 @@ function originalLineFor(text: string): string {
             时间，不是「一行一条日志」—— 塞进去会让模型按日志的读法去读它，
             把 `Warning OOMKilled` 当成一行应用输出。
           -->
-          <div v-if="isResourceTarget || isNodeTarget">
+          <div v-if="isPodFactsTarget">
+            <!--
+              这条路**没有可摆的预览**：证据在提交那一刻才由后端读集群组装
+              （Pod 判定 / 每个容器的 state·reason·重启次数·started_at /
+              conditions / 这个 Pod 的事件原文）。
+
+              不摆一个「打开时的快照」：那份快照会与提交时的事实对不上，而
+              「模型看到的与读者看到的是同一件事」正是这条路存在的理由。
+            -->
+            <h3 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
+              {{ t('ai.podFactsLabel') }}
+            </h3>
+            <p class="text-base text-foreground mb-1.5">
+              {{ t('ai.podFactsNoPreview') }}
+            </p>
+            <p v-if="effectiveScope" class="text-xs font-mono text-muted-foreground">
+              {{ t('ai.scopeLabel') }} {{ effectiveScope }}
+            </p>
+          </div>
+          <div v-else-if="isResourceTarget || isNodeTarget">
             <h3 class="text-xs font-semibold text-muted-foreground mb-2 label-caps">
               {{ isResourceTarget ? t('ai.resourceFactsLabel') : t('ai.nodeFactsLabel') }}
             </h3>
@@ -1379,6 +1557,38 @@ function originalLineFor(text: string): string {
           </details>
         </section>
 
+        <!--
+          之前**没跑完**的尝试各自写出来的半截答案。
+
+          它们**不是**当前答案的一部分：新答案从零开始写，所以两段绝不粘成
+          一段（那样读者会读到一句模型从没说出来的话，导出报告也会带走它，
+          而角标坐标系已经换了）。
+
+          也不给角标：那些行号属于它们自己那一次发出去的片段，而那份坐标系
+          已经不在屏上了 —— 一个指向错行的「证据」比没有证据更糟。
+
+          折叠着放：读者要看的是现在这一次；旧段是他已经花钱等来的，不该丢，
+          但也不该抢位置。
+        -->
+        <section
+          v-if="previousAttempts.length"
+          class="space-y-2"
+          :aria-label="t('ai.previousAttemptsLabel')"
+        >
+          <details
+            v-for="(attempt, idx) in previousAttempts"
+            :key="idx"
+            class="rounded-md border border-border bg-muted/30"
+          >
+            <summary class="cursor-pointer select-none px-2.5 py-2 text-xs font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md">
+              {{ t('ai.previousAttempt', { n: idx + 1 }) }}
+            </summary>
+            <div class="border-t border-border px-2.5 py-2 text-base">
+              <MarkdownAnswer :text="attempt" :pods="linkablePods" />
+            </div>
+          </details>
+        </section>
+
         <div v-if="result">
           <!--
             还回来的上一条要说清它是上一条。
@@ -1446,6 +1656,14 @@ function originalLineFor(text: string): string {
           </p>
           <div v-if="!loading" class="mt-2 flex items-center gap-3">
             <span v-if="answerMeta" class="text-xs text-muted-foreground tabular-nums">{{ answerMeta }}</span>
+            <!--
+              这次调用用了多少 token。**只在真的读到数时出现** —— provider
+              不报时后端整帧不发 `usage`，界面就整项不出现，而不是显示 0。
+            -->
+            <span
+              v-if="usageText"
+              class="text-xs text-muted-foreground tabular-nums"
+            >{{ usageText }}</span>
             <!--
               本次遮蔽了几处。只在真的蔽了的时候出现 —— 「已遮蔽 0 处」
               不提供任何信息，只是噪音。
@@ -1522,12 +1740,13 @@ function originalLineFor(text: string): string {
             以为问题出在提问上，去改写问题）。
 
             重试不清空已有答案：`runRequest` 不动 `result`，所以流式写到一半
-            超时的那部分文字还在。
+            超时的那部分文字还在 —— `retry()` 把它挪进「未完成的尝试」那一块
+            再发新的，两段在界面上分开，绝不粘成一段。
 
             权限拒绝不出这个按钮（`canRetry`）—— 重试不会授予权限。
           -->
           <div v-if="canRetry" class="mt-2">
-            <Button variant="outline" size="xs" @click="runRequest">
+            <Button variant="outline" size="xs" @click="retry">
               {{ t('ai.retry') }}
             </Button>
           </div>

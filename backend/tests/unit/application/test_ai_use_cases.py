@@ -738,3 +738,85 @@ async def test_under_budget_reports_zero_dropped(uc):
         ["a", "b"], "?",
     )
     assert out.budget_dropped == 0
+
+
+# ── 流式用量 ────────────────────────────────────────────────────────────
+
+
+class _UsageRepo(FakeAIRepo):
+    """An adapter that reports usage the way the LiteLLM one does."""
+
+    def __init__(self, usage):
+        super().__init__()
+        self._usage = usage
+
+    async def stream_analyze(self, cfg, req):
+        self.analysis_calls.append((cfg, req))
+        self.last_stream_usage = None
+        yield "answer"
+        self.last_stream_usage = self._usage
+
+
+async def _stream_once(uc, provider_id):
+    async for _ in uc.analyze_stream(
+        provider_id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        ["boom"], "why?",
+    ):
+        pass
+
+
+async def test_the_stream_usage_reaches_the_use_case():
+    repo = _UsageRepo((11, 3))
+    uc = AIUseCases(repo)
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    await _stream_once(uc, saved.id)
+    assert uc.last_stream_usage == (11, 3)
+
+
+async def test_a_provider_that_reports_no_usage_leaves_it_unknown():
+    repo = _UsageRepo(None)
+    uc = AIUseCases(repo)
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    await _stream_once(uc, saved.id)
+    assert uc.last_stream_usage is None
+
+
+async def test_a_port_without_usage_support_reports_unknown(uc):
+    """端口只产出文本 —— 一个不记录 usage 的适配器不能被当成「0 个 token」。"""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    await _stream_once(uc, saved.id)
+    assert uc.last_stream_usage is None
+
+
+async def test_a_stale_usage_from_a_previous_stream_is_not_reported_again():
+    """上一次调用的用量不能被当成本次的 —— 每次开流先清空。"""
+    repo = _UsageRepo((11, 3))
+    uc = AIUseCases(repo)
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    await _stream_once(uc, saved.id)
+    assert uc.last_stream_usage == (11, 3)
+
+    repo._usage = None
+    await _stream_once(uc, saved.id)
+    assert uc.last_stream_usage is None
+
+
+async def test_a_rejected_provider_leaves_no_usage_behind(uc):
+    """provider 校验失败时流根本没开 —— 不能留下一个上一轮的数。"""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k", enabled=False,
+    ))
+    uc.last_stream_usage = (11, 3)  # 上一轮留下的
+    with pytest.raises(ValueError):
+        await _stream_once(uc, saved.id)
+    assert uc.last_stream_usage is None
+

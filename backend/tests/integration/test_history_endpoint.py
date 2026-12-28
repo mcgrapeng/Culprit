@@ -13,7 +13,10 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.application.ports.historical_logs import HistoryBackendUnavailable
+from app.application.ports.historical_logs import (
+    HistoryBackendUnavailable,
+    HistoryPage,
+)
 from app.main import app
 from app.interface.api.v1.dependencies import history_uc
 
@@ -24,6 +27,8 @@ class _FakeBackend:
     def __init__(self, entries=None, error: Exception | None = None):
         self._entries = entries or []
         self._error = error
+        self.has_more = False
+        self.trace_match = ""
         self.queries = []
 
     async def available(self) -> bool:
@@ -33,7 +38,11 @@ class _FakeBackend:
         self.queries.append(query)
         if self._error is not None:
             raise self._error
-        return self._entries
+        return HistoryPage(
+            entries=tuple(self._entries),
+            has_more=self.has_more,
+            trace_match=self.trace_match,
+        )
 
 
 @pytest.fixture
@@ -159,3 +168,46 @@ def test_query_syntax_and_offset_reach_the_backend(client, backend):
 def test_an_offset_beyond_the_bound_is_rejected(client):
     r = client.get("/api/v1/logs/history?namespace=prod&offset=-1")
     assert r.status_code == 422
+
+
+def test_sort_reaches_the_backend(client, backend):
+    """`sort=desc` 把「最近那段」放在第一页 —— 值班时最想看的。
+
+    端点不能把它吃掉：方向是适配器的事，但必须先传到用例。
+    """
+    r = client.get("/api/v1/logs/history", params={"namespace": "prod", "sort": "desc"})
+    assert r.status_code == 200
+    assert backend.queries[0].sort == "desc"
+
+
+def test_the_default_sort_is_ascending(client, backend):
+    r = client.get("/api/v1/logs/history", params={"namespace": "prod"})
+    assert r.status_code == 200
+    assert backend.queries[0].sort == "asc"
+
+
+def test_the_response_carries_has_more_and_trace_match(client, backend):
+    """`total` 是本页行数；「后面还有没有」与「trace 走哪条路」要真的出现在响应里。"""
+    backend.has_more = True
+    backend.trace_match = "field"
+    r = client.get("/api/v1/logs/history", params={"namespace": "prod"})
+    assert r.status_code == 200
+    out = r.json()
+    assert out["total"] == 0
+    assert out["has_more"] is True
+    assert out["trace_match"] == "field"
+
+
+def test_each_row_in_the_response_carries_its_pod(client, backend):
+    """跨 Pod 检索：归属必须出现在**响应 JSON** 里，不只是领域对象上。"""
+    from app.domain.entities.resources import LogEntry
+
+    backend._entries = [
+        LogEntry(
+            timestamp="2026-12-12T10:00:00.000Z", content="boom",
+            container="app", pod="web-2",
+        ),
+    ]
+    r = client.get("/api/v1/logs/history?namespace=prod")
+    assert r.status_code == 200
+    assert r.json()["items"][0]["pod"] == "web-2"

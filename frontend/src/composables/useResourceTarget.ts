@@ -24,13 +24,26 @@ export function useResourceTarget(pod: () => { kind?: string; resourceKind?: str
     scope?: string
     signal?: AbortSignal
     history?: AIHistoryTurn[]
-  }): Promise<{ answer: string; model: string; redactedCount: number }> {
+  }): Promise<{
+    answer: string
+    model: string
+    redactedCount: number
+    /** `null` = provider 没报（不是 0）。 */
+    inputTokens: number | null
+    outputTokens: number | null
+  }> {
     const res = await aiApi.analyzeResource(
       args.cluster, args.kind, args.namespace, args.name,
       args.providerId, args.question, args.scope ?? '', args.signal,
       args.history,
     )
-    return { answer: res.answer, model: res.model, redactedCount: res.redacted_count }
+    return {
+      answer: res.answer,
+      model: res.model,
+      redactedCount: res.redacted_count,
+      inputTokens: res.input_tokens ?? null,
+      outputTokens: res.output_tokens ?? null,
+    }
   }
 
   return { isResource, submitResource }

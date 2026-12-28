@@ -91,6 +91,71 @@ describe('流式终止帧', () => {
   })
 })
 
+describe('usage 帧与 Pod 事实通路', () => {
+  beforeEach(() => vi.restoreAllMocks())
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('usage 帧把 token 数交给调用方，null 原样保留（没读到 ≠ 0）', async () => {
+    stubFetch([
+      DELTA,
+      'event: usage\ndata: {"input_tokens":321,"output_tokens":null}\n\n',
+      DONE,
+    ])
+    const onUsage = vi.fn()
+    await aiApi.analyzeStream(
+      'c', 'ns', 'pod', 1, ['l1'], 'q', '', vi.fn(),
+      undefined, undefined, false, undefined, undefined, undefined, undefined, onUsage,
+    )
+    expect(onUsage).toHaveBeenCalledWith({ inputTokens: 321, outputTokens: null })
+  })
+
+  it('provider 不报（整帧缺席）：回调根本不被调用', async () => {
+    stubFetch([DELTA, DONE])
+    const onUsage = vi.fn()
+    await aiApi.analyzeStream(
+      'c', 'ns', 'pod', 1, ['l1'], 'q', '', vi.fn(),
+      undefined, undefined, false, undefined, undefined, undefined, undefined, onUsage,
+    )
+    expect(onUsage).not.toHaveBeenCalled()
+  })
+
+  it('Pod 事实通路走 /ai/pods/.../stream，body 里一个字节的证据都不带', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([DELTA, DONE]) as unknown as Response)
+    vi.stubGlobal('fetch', fetchMock)
+    const onDelta = vi.fn()
+    await aiApi.analyzePodStream(
+      'c', 'prod', 'api-7', 1, '为什么一直在重启？', 'evidence=pod-facts', onDelta,
+      undefined, undefined, [{ question: 'q', answer: 'a' }],
+    )
+    const [url, init] = fetchMock.mock.calls.at(-1) as unknown as [string, RequestInit]
+    expect(url).toBe('/api/v1/ai/pods/prod/api-7/stream?context=c')
+    const body = JSON.parse(init.body as string) as Record<string, unknown>
+    expect(body).toEqual({
+      provider_id: 1, question: '为什么一直在重启？', scope: 'evidence=pod-facts',
+      history: [{ question: 'q', answer: 'a' }],
+    })
+    // 客户端伪造的文本一个字节都不能进提示词。
+    expect('context' in body).toBe(false)
+    expect('log_lines' in body).toBe(false)
+    expect('target_kind' in body).toBe(false)
+    expect(onDelta).toHaveBeenCalledWith('半截答案')
+  })
+
+  it('Pod 事实通路同样认 done 终止帧与 evidence 帧', async () => {
+    stubFetch([
+      'event: evidence\ndata: {"redacted_count":2,"masked_lines":{},"denoised_count":0,"collapsed":[],"budget_dropped":0}\n\n',
+      DELTA,
+    ])
+    const onEvidence = vi.fn()
+    const err = await aiApi.analyzePodStream(
+      'c', 'ns', 'p', 1, 'q', '', vi.fn(), undefined, onEvidence,
+    ).then(() => null, (e: unknown) => e as Error)
+    expect(err!.name).toBe('TruncatedStreamError')
+    // 事实清单**照样过遮蔽**（事件原文里可能有凭据）—— redacted_count 是真数。
+    expect(onEvidence).toHaveBeenCalledWith(expect.objectContaining({ redactedCount: 2 }))
+  })
+})
+
 describe('流式请求体的 target_kind', () => {
   beforeEach(() => vi.restoreAllMocks())
   afterEach(() => vi.unstubAllGlobals())

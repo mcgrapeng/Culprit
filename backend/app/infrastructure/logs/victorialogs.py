@@ -2,31 +2,22 @@
 
 ## 为什么选它
 
-**核实过的事实**（2026-12 核实，取自 GitHub API 与官方文档）：
+候选核实见 `docs/`。**核实过的事实**（2026-12，GitHub API + 官方文档）：
 
 | 项目 | 值 |
 |---|---|
 | 仓库 | `VictoriaMetrics/VictoriaLogs` |
-| star | ~2.6k |
+| star | ~2.6k（**不满足「高星」** —— 这条不藏着） |
 | 许可 | Apache-2.0 |
 | 最近提交 | 活跃（未归档） |
 
-**star 数不满足「高星」** —— 这条如实记在这里：Loki 是 ~29.6k star 但
-**AGPL-3.0**，OpenSearch 是 ~14.2k star、Apache-2.0，但它是一整个搜索
-引擎（部署与资源成本是另一个量级）。
+Loki 是 ~29.6k star 但 **AGPL-3.0**；OpenSearch 是 Apache-2.0 但是一整个
+搜索引擎（部署与资源成本另一个量级）。选它的实际理由是**最少的依赖**：
 
-选 VictoriaLogs 的实际理由是**它能用最少的依赖接上**：
-
-- 查询就是一个普通的 HTTP POST（`/select/logsql/query`），**不需要任何
-  客户端库** —— `httpx` 已经是默认依赖了。
-- Kubernetes 日志的摄取路径是现成的（Fluentbit / Promtail / Vector
-  都是官方文档里列出的），字段名有官方约定：
-  `kubernetes.namespace` / `kubernetes.pod.name` /
-  `kubernetes.container.name`。
-- Apache-2.0，没有 copyleft 的传染性。
-
-**代价**：star 数不高。这条不藏着 —— 见上表，以及
-`docs/` 里的候选核实记录。
+- 查询就是一个 HTTP POST（`/select/logsql/query`），**不需要客户端库** ——
+  `httpx` 已经是默认依赖。
+- k8s 日志摄取路径现成（Fluentbit / Promtail / Vector），字段名有官方约定：
+  `kubernetes.namespace` / `kubernetes.pod.name` / `kubernetes.container.name`。
 
 ## 只读立场
 
@@ -37,6 +28,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 
 import httpx
@@ -44,10 +36,12 @@ import httpx
 from app.application.ports.historical_logs import (
     HistoricalLogPort,
     HistoryBackendUnavailable,
+    HistoryPage,
     HistoryQuery,
     MAX_HISTORY_LINES,
 )
 from app.domain.entities.resources import LogEntry
+from app.domain.services.log_parser import split_log_lines
 from app.domain.services.log_query import (
     LogTerm,
     ParsedQuery,
@@ -69,6 +63,11 @@ DEFAULT_NAMESPACE_FIELD = "kubernetes.namespace"
 DEFAULT_POD_FIELD = "kubernetes.pod.name"
 DEFAULT_CONTAINER_FIELD = "kubernetes.container.name"
 
+#: `VL-Partial-Response` 响应头。`true` = 有 vlstorage 节点不可用，
+#: 返回的只是**一部分**结果；`false` = 完整；`unknown` = 无法判定。
+#: 官方文档与 `app/vlselect/logsql/logsql.go` 的 `writeResponseHeaders`。
+PARTIAL_RESPONSE_HEADER = "VL-Partial-Response"
+
 
 class VictoriaLogsAdapter(HistoricalLogPort):
     """通过 VictoriaLogs 的 LogsQL 查询历史日志。"""
@@ -85,6 +84,7 @@ class VictoriaLogsAdapter(HistoricalLogPort):
         pod_field: str = DEFAULT_POD_FIELD,
         container_field: str = DEFAULT_CONTAINER_FIELD,
         message_field: str = "_msg",
+        trace_field: str = "",
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
@@ -96,6 +96,10 @@ class VictoriaLogsAdapter(HistoricalLogPort):
         self._pod_field = pod_field or DEFAULT_POD_FIELD
         self._container_field = container_field or DEFAULT_CONTAINER_FIELD
         self._message_field = message_field or "_msg"
+        # trace id 所在的字段。**默认空** —— 官方 k8s 摄取约定里没有它，
+        # 我们不猜（猜错会让 `trace:` 静默查不到任何行）。配了走精确字段
+        # 匹配，没配回落正文子串；走哪条路由 `trace_match` 如实报出。
+        self._trace_field = trace_field or ""
 
     # ── availability ──────────────────────────────────────────────────
 
@@ -113,23 +117,28 @@ class VictoriaLogsAdapter(HistoricalLogPort):
 
     # ── search ────────────────────────────────────────────────────────
 
-    async def search(self, query: HistoryQuery) -> list[LogEntry]:
-        """按时间正序返回匹配的行。
+    async def search(self, query: HistoryQuery) -> HistoryPage:
+        """按 `query.sort` 的方向返回匹配的一页行。
 
-        空列表 = 查到了，确实没有。抛异常 = 不知道（连不上 / 超时 /
-        返回了看不懂的东西）。两者**不能**混。
+        空页 = 查到了，确实没有。抛异常 = 不知道（连不上 / 超时 / 返回了
+        看不懂的东西 / 只拿到一部分结果）。两者**不能**混。
         """
         limit = max(1, min(query.limit, MAX_HISTORY_LINES))
+        # 多要一行来判断「本页之外还有没有」。这一行**不返回**：读者拿到的
+        # 仍是至多 `limit` 行。LogsQL 不给总数，`has_more` 是我们唯一能如实
+        # 给出的分页事实（见 `HistoryPage` 的文档）。
         window = self._check_window(query)
-        logsql = self._build_query(query)
+        logsql, trace_match = self._build_query(query)
+        desc = _is_desc(query.sort)
         params = {
             "query": logsql,
-            "limit": str(limit),
+            "limit": str(limit + 1),
             "start": window["start"],
             "end": window["end"],
-            # 正序：最早在前 —— 与 apiserver 那条路同一个约定，前端不用
-            # 为两种来源写两套反转逻辑。
-            "sort_direction": "asc",
+            # 方向交给后端做（`sort_direction` 只能与 `limit` 一起用，这里
+            # 一直带 limit）。默认正序：最早在前 —— 与 apiserver 那条路同一
+            # 个约定，前端不用为两种来源写两套反转逻辑。
+            "sort_direction": "desc" if desc else "asc",
         }
         if query.offset > 0:
             params["offset"] = str(query.offset)
@@ -152,8 +161,31 @@ class VictoriaLogsAdapter(HistoricalLogPort):
                 f"VictoriaLogs 拒绝了查询（{resp.status_code}）：{resp.text[:200]}"
             )
 
+        # **部分响应不是完整答案。** 有 vlstorage 节点不可用时 VictoriaLogs
+        # 回 200 + 一部分行 + `VL-Partial-Response: true`；把这一部分当成
+        # 「查过了，只有这些」就是本模块文档反复警告的那句假事实。
+        #
+        # 只认 `true`：`unknown`（无缓冲流式查询时会出现）与 `false` 一样
+        # 不构成本次查询的证据 —— 我们不是流式查询，完整时它就是 `false`。
+        if (resp.headers.get(PARTIAL_RESPONSE_HEADER) or "").strip().lower() == "true":
+            raise HistoryBackendUnavailable(
+                "VictoriaLogs 只返回了部分结果（有存储节点不可用）—— "
+                "这一页不完整，不能当成「查过了，只有这些」"
+            )
+
         records = _parse_records(resp.text)
-        return self._to_entries(records)
+        # 后端已经按 `offset` 跳过、再按 `sort_direction` 排好，然后给了
+        # `limit + 1` 行 —— 多出来的那一行是**翻页方向上的下一行**（asc 时在
+        # 最后、desc 时也在最后），只用来回答「后面还有没有」。裁掉它必须是
+        # 砍**返回顺序的尾部**：砍头部会把本页该留的那一行换成多要的那一行，
+        # 页与页之间就漏了一行（`offset=100 limit=50` 会拿到 101..151）。
+        entries = self._to_entries(records, desc=desc)
+        has_more = len(entries) > limit
+        if has_more:
+            entries = entries[:limit]
+        return HistoryPage(
+            entries=tuple(entries), has_more=has_more, trace_match=trace_match,
+        )
 
     # ── time window ───────────────────────────────────────────────────
 
@@ -168,25 +200,27 @@ class VictoriaLogsAdapter(HistoricalLogPort):
 
     # ── query building ────────────────────────────────────────────────
 
-    def _build_query(self, query: HistoryQuery) -> str:
-        """把 `HistoryQuery` 翻成 LogsQL。
+    def _build_query(self, query: HistoryQuery) -> tuple[str, str]:
+        """把 `HistoryQuery` 翻成 LogsQL，返回 `(logsql, trace_match)`。
 
-        LogsQL 的字段名带点（`kubernetes.pod.name`），而查询语法里这些
-        名字要**加引号**当字段名用；精确等值过滤的语法是 `field:="value"`
-        （不是 `field="value"` —— 那会被解析成别的东西或语法错误）。
+        `trace_match` 说明 `trace:` 走的是哪条路（见 `_term_to_logsql`），
+        由响应如实报出去。
+
+        字段名带点（`kubernetes.pod.name`）要**加引号**；精确等值过滤是
+        `field:="value"`（`field="value"` 会被解析成别的东西或语法错误）。
 
         `query`（与前端同一门语法）里的条件逐条翻译：
 
-        - `level:err` → LogsQL 没有统一的级别字段名（摄取配置不一），所以
-          用**内容词**近似？不 —— 那会漏。改为不翻成字段条件、而是在用例层
-          按分类器**二次过滤**不够（limit 已在后端）。这里把 `level:` 翻成
-          对级别字段名的候选 OR 列表（`level` / `log.level` / `severity` /
-          `lvl`），覆盖官方 k8s 摄取约定与常见应用自定义；`unknown` 无法在
-          后端表达，留给调用方过滤。
-        - `container:` / `pod:` → 精确字段过滤（与现有 namespace 同一形状）
-        - `trace:` → 子串过滤（trace id 是 UUID，在消息里出现）
-        - `key=value` → 对字段 `key` 精确匹配
-        - `text` → 子串匹配（与 keyword 一致）
+        - `level:err` → 级别字段名没有统一约定，翻成候选字段的 OR
+          （`level` / `log.level` / `severity` / `lvl` / `loglevel` / OTel 的
+          `severity_text`）+ 正文级别词 + OTel `severity_number` 数值区间。
+          这是**近似**，但它就是最终条件 —— 用例层**不再**按分类器二次过滤
+          （那会改变 limit/分页语义：后端只给了 limit 行，再筛一遍只会把一页
+          筛薄，读者以为「只有这些」）。`unknown` 没有对应表达，用「所有级别
+          字段都没值」近似。
+        - `container:` / `pod:` / `key=value` → 精确字段过滤
+        - `trace:` → 配了 trace 字段就精确匹配它，没配回落正文子串
+        - `text` → 大小写不敏感的子串匹配（与 keyword 一致）
         - `-` → `NOT (...)`
         """
         parts: list[str] = []
@@ -197,78 +231,95 @@ class VictoriaLogsAdapter(HistoricalLogPort):
         if query.container:
             parts.append(_exact_filter(self._container_field, query.container))
         if query.keyword:
-            # 关键词是**子串**匹配：LogsQL 的裸词是「整词匹配」，而读者
-            # 搜的是 trace id 片段、错误码片段 —— 整词匹配会漏掉。
-            parts.append(f"*{_quote(query.keyword)}*")
+            # 子串匹配：LogsQL 的裸词是「整词匹配」，而读者搜的是 trace id
+            # 片段、错误码片段 —— 整词匹配会漏掉。大小写不敏感的理由见
+            # `_ci_substring`（`*foo*` 敏感，`i()` 是整词）。
+            parts.append(_ci_substring(self._message_field, query.keyword))
+        trace_match = ""
         if query.query:
-            terms = self._level_terms(query.query)
+            terms, trace_match = self._query_terms(query.query)
             for t in terms:
                 parts.append(t)
-        elif query.query is not None and query.query.strip() == "":
-            pass
-        # 没有条件时 `*` 匹配全部 —— 但那样会把整个命名空间的历史拉回来，
-        # 所以 limit 必须真的兜住（上面已经夹过）。
-        return " ".join(parts) if parts else "*"
+        # 没有条件时 `*` 匹配全部 —— limit 必须真的兜住（上面已经夹过）。
+        return (" ".join(parts) if parts else "*"), trace_match
 
-    def _level_terms(self, raw_query: str) -> list[str]:
+    def _query_terms(self, raw_query: str) -> tuple[list[str], str]:
         """把查询语法拆成若干个条件，并翻译成 LogsQL。
 
         级别条件翻译为对常见级别字段名的 OR（`level` / `log.level` /
-        `severity` / `lvl`）+ 大小写不敏感的值，覆盖官方 k8s 摄取与常见
-        应用日志。`unknown`（未识别级别）在 LogsQL 里没有对应表达 —— 我们
-        用「所有级别字段都为空」近似，仍在用例层按分类器做最终判定。
+        `severity` / `lvl` / `loglevel` / OTel `severity_text`）+ 大小写不
+        敏感的值 + 正文里的级别词 + OTel `severity_number` 数值区间。
+        `unknown`（未识别级别）在 LogsQL 里没有对应表达 —— 用「所有级别字段
+        都为空、正文里也没有级别词」近似。**没有二次过滤**：上面这些条件
+        就是最终条件。
         """
         parsed: ParsedQuery = parse_log_query(raw_query)
         if parsed.legacy is not None:
-            return [f"*{_quote(parsed.legacy)}*"]
+            # 整串不构成语法：按子串匹配 —— 与前端 legacy 语义一致（含大小写
+            # 不敏感，前端默认如此）。
+            return [_ci_substring(self._message_field, parsed.legacy)], ""
         out: list[str] = []
+        trace_match = ""
         for term in parsed.terms:
             expr = self._term_to_logsql(term)
             if not expr:
                 continue
+            if term.field is TermField.TRACE:
+                trace_match = self._trace_match_kind()
             out.append(f"NOT ({expr})" if term.exclude else expr)
-        return out
+        return out, trace_match
+
+    def _trace_match_kind(self) -> str:
+        """`trace:` 条件实际走的是哪条路 —— 如实报出去，不静默变语义。"""
+        return "field" if self._trace_field else "message"
 
     def _term_to_logsql(self, term: LogTerm) -> str:
         if term.field is TermField.LEVEL:
             if term.unknown_only:
-                # 没有常见级别字段、消息里也没有级别词 —— 粗略近似「未识别」。
-                return _neg_any_field(self._level_fields(), _LEVEL_WORDS_BY_RANK[1])
+                # 没有常见级别字段、正文里也没有级别词 —— 粗略近似「未识别」。
+                return _neg_any_field(_LEVEL_TEXT_FIELDS, _LEVEL_WORDS_BY_RANK[1],
+                                      self._message_field)
             names = _level_names_for_rank(term.rank)
             if not names:
                 return ""
             return _any_value_field(
-                self._level_fields(), names,
+                _LEVEL_TEXT_FIELDS, names,
                 self._message_field,  # k8s 日志的级别常只在正文里
+                min_otel_number=_otel_min_severity_number(term.rank),
             )
         if term.field is TermField.CONTAINER:
             return _exact_filter(self._container_field, term.value)
         if term.field is TermField.POD:
             return _exact_filter(self._pod_field, term.value)
         if term.field is TermField.TRACE:
-            return f"*{_quote(term.value)}*"
+            # 配了 trace 字段 → 精确匹配它（OTel 集群把 trace id 放在独立
+            # 字段里，正文里根本没有，扫正文等于永远查不到）。没配 → 回落
+            # 正文子串，**并且**由 `trace_match` 把「回落」这件事报出去。
+            if self._trace_field:
+                return _exact_filter(self._trace_field, term.value)
+            return _ci_substring(self._message_field, term.value)
         if term.field is TermField.JSON:
             return _exact_filter(term.key, term.value)
-        return f"*{_quote(term.value)}*"
-
-    @staticmethod
-    def _level_fields() -> tuple[str, ...]:
-        return ("level", "log.level", "severity", "lvl", "loglevel")
+        return _ci_substring(self._message_field, term.value)
 
     # ── response parsing ──────────────────────────────────────────────
 
-    def _to_entries(self, records: list[dict]) -> list[LogEntry]:
+    def _to_entries(self, records: list[dict], *, desc: bool = False) -> list[LogEntry]:
         """把解析后的 VictoriaLogs 记录翻成 `LogEntry`。
 
         真实响应是 NDJSON，一行一个扁平对象：`_time` 是时间，`_msg` 是正文，
         其余字段（如 `kubernetes.container.name`）在顶层。也兼容旧的
         `fields` 嵌套形状（历史 mock / 旧适配器），但顶层优先。
 
-        容器名从**可配的**字段名读 —— 与查询那边用同一个字段名，否则
-        会出现「筛得出但显示不出容器名」（查询按一个字段名筛，解析按另一个
+        容器名与 **Pod 名**都从**可配的**字段名读 —— 与查询那边用同一个字段
+        名，否则会出现「筛得出但显示不出」（查询按一个字段名筛，解析按另一个
         名字找）。
+
+        Pod 归属是这条路的**全部意义**：跨 Pod 搜到一行错误，读者必须知道是
+        哪个副本打的（`pod` 查询参数只能精确等值，读者通常不指定它）。
         """
         container_field = self._container_field
+        pod_field = self._pod_field
         entries: list[LogEntry] = []
         for record in records:
             if not isinstance(record, dict):
@@ -289,6 +340,9 @@ class VictoriaLogsAdapter(HistoricalLogPort):
             container = record.get(container_field)
             if not container and fields is not None:
                 container = fields.get(container_field)
+            pod = record.get(pod_field)
+            if not pod and fields is not None:
+                pod = fields.get(pod_field)
             timestamp = record.get("_time")
             if timestamp is None and fields is not None:
                 timestamp = fields.get("_time")
@@ -297,10 +351,13 @@ class VictoriaLogsAdapter(HistoricalLogPort):
                     timestamp=_normalize_time(str(timestamp or "")),
                     content=str(message or ""),
                     container=str(container or ""),
+                    # 读不到就留 None（未知），不编一个空串 Pod 名。
+                    pod=str(pod) if pod else None,
                 )
             )
-        # 后端可能已经排序，但**不假设**它 —— 前端依赖正序。
-        entries.sort(key=lambda e: e.timestamp)
+        # 后端按 `sort_direction` 排过了，但**不假设**它真的照做了 —— 方向是
+        # 契约的一部分（前端按 `sort` 渲染），自己再排一次。
+        entries.sort(key=lambda e: e.timestamp, reverse=desc)
         return entries
 
     # ── http ──────────────────────────────────────────────────────────
@@ -339,14 +396,70 @@ def _exact_filter(field: str, value: str) -> str:
     return f"{_quote(field)}:={_quote(value)}"
 
 
+def _ci_substring(field: str, value: str) -> str:
+    """字段上的**大小写不敏感**子串过滤。
+
+    LogsQL 的 `*sub*` 子串过滤是**敏感**的（官方文档：`*"ampl"*` 不匹配
+    `EXAMPLE`），而实时面板默认不敏感。历史面以前敏感，于是同一个词在两个
+    面板里命中不同 —— 读者只会以为日志有问题。
+
+    走 `~"(?i)…"` 正则而不是 `i(...)`：`i()` 包的是**整词/短语/前缀**过滤，
+    `i("err")` 不匹配 `errors`、也不匹配 `someerror`，而读者搜的是片段。
+
+    正则元字符必须转义：关键词来自读者输入，`a.b` 里的 `.` 不转义就成通配。
+    官方文档也直说正则过滤比子串慢 —— 这条换的是与实时面一致的口径。
+    """
+    return f"{_quote(field)}:~{_quote('(?i)' + re.escape(str(value)))}"
+
+
+def _is_desc(sort: str | None) -> bool:
+    """`sort` 是不是倒序。认不出的值按正序 —— 不猜读者的意图。"""
+    return (sort or "").strip().lower() == "desc"
+
+
+#: 级别可能落在的**文本**字段。摄取配置没有统一约定，所以是一串候选：
+#: 官方 k8s 约定与常见应用自定义（`level` / `log.level` / `severity` /
+#: `lvl` / `loglevel`），加上 OpenTelemetry 的 `severity_text` —— OTel
+#: 集群的级别只在这两个字段里（`severity_text` / `severity_number`），
+#: 不认它们等于 OTel 集群上 `level:err` 永远查不到。
+_LEVEL_TEXT_FIELDS: tuple[str, ...] = (
+    "level", "log.level", "severity", "lvl", "loglevel", "severity_text",
+)
+
+#: OpenTelemetry 的 `severity_number`（数值级别）字段。
+_OTEL_SEVERITY_NUMBER_FIELD = "severity_number"
+
+#: 档位 → OTel `severity_number` 的下界（含）。`severity_number` 是数字，
+#: 没有「err」这种同义词、也没有大小写问题，所以用范围过滤而不是正则。
+#:
+#: 取值来自 OpenTelemetry 规范（TRACE=1..4、DEBUG=5..8、INFO=9..12、
+#: WARN=13..16、ERROR=17..20、FATAL=21..24），与 `log_classifier.py` 的
+#: 档位（1=trace/debug/info/notice、2=warn、3=error、4=critical/fatal）
+#: 对齐：档位 1 的下界是 1（任何有级别的行）。
+_OTEL_MIN_NUMBER_BY_RANK: dict[int, int] = {1: 1, 2: 13, 3: 17, 4: 21}
+
+
+def _otel_min_severity_number(rank: int) -> int | None:
+    """`rank` 档对应的 OTel `severity_number` 下界；未知档位 → None。"""
+    if rank <= 1:
+        return _OTEL_MIN_NUMBER_BY_RANK[1]
+    return _OTEL_MIN_NUMBER_BY_RANK.get(rank)
+
+
 #: 档位 → 该档及以上可接受的级别词（大小写不敏感）。与前端 `SEVERITY_RANK`
 #: 的语义对齐：`level:err` 是「error 及以上」。
+#:
+#: 词表与 `log_classifier.py` 的 `_LEADING_LEVEL` / `_KV_LEVEL` 对齐：
+#: `erro`（log4j 的缩写）与 `information` 都在那边认，漏掉它们会让同一个
+#: 级别词在实时面有级别、在历史面查不到。
 _LEVEL_WORDS_BY_RANK: dict[int, tuple[str, ...]] = {
-    1: ("trace", "debug", "info", "notice", "warn", "warning", "error", "err",
-        "critical", "fatal", "panic", "alert", "emergency"),
-    2: ("warn", "warning", "error", "err", "critical", "fatal", "panic",
-        "alert", "emergency"),
-    3: ("error", "err", "critical", "fatal", "panic", "alert", "emergency"),
+    1: ("trace", "debug", "info", "information", "notice", "warn", "warning",
+        "error", "err", "erro", "critical", "fatal", "panic", "alert",
+        "emergency"),
+    2: ("warn", "warning", "error", "err", "erro", "critical", "fatal",
+        "panic", "alert", "emergency"),
+    3: ("error", "err", "erro", "critical", "fatal", "panic", "alert",
+        "emergency"),
     4: ("critical", "fatal", "panic", "alert", "emergency"),
 }
 
@@ -364,6 +477,7 @@ def _level_names_for_rank(rank: int) -> tuple[str, ...]:
 
 def _any_value_field(
     fields: tuple[str, ...], names: tuple[str, ...], message_field: str = "_msg",
+    *, min_otel_number: int | None = None,
 ) -> str:
     """级别字段命中，或消息正文含级别词（大小写不敏感）。
 
@@ -371,6 +485,10 @@ def _any_value_field(
     `Error` / `error`），所以用 `~"(?i)^(a|b)$"` 正则对每个候选字段做 OR。
     k8s 摄取常常没有级别字段（级别只在正文里），所以再 OR 一条对消息的
     词边界正则 —— 漏掉正文里的 `ERROR` 是这一条最大的假阴性来源。
+
+    `min_otel_number` 给定时再 OR 一条 OTel `severity_number` 的范围过滤：
+    OTel 集群的级别**只**在 `severity_text` / `severity_number` 里，两个都
+    认才能覆盖。
     """
     # names 都是固定的级别词（纯字母），不需要转义。
     alternation = "|".join(names)
@@ -378,10 +496,14 @@ def _any_value_field(
     clauses = [f"{_quote(f)}:~{_quote(pattern)}" for f in fields]
     msg_pattern = f"(?i)\\b(?:{alternation})\\b"
     clauses.append(f"{_quote(message_field)}:~{_quote(msg_pattern)}")
+    if min_otel_number is not None:
+        clauses.append(f"{_quote(_OTEL_SEVERITY_NUMBER_FIELD)}:>={min_otel_number}")
     return "(" + " OR ".join(clauses) + ")"
 
 
-def _neg_any_field(fields: tuple[str, ...], names: tuple[str, ...], message_field: str = "_msg") -> str:
+def _neg_any_field(
+    fields: tuple[str, ...], names: tuple[str, ...], message_field: str = "_msg",
+) -> str:
     """所有这些字段都没有值、消息里也没有级别词（「未识别级别」的近似）。"""
     clauses = [f"{_quote(f)}:*" for f in fields]
     alternation = "|".join(names)
@@ -419,7 +541,10 @@ def _parse_records(text: str) -> list[dict]:
         raise HistoryBackendUnavailable("VictoriaLogs 的响应不是 JSON 对象")
 
     records: list[dict] = []
-    for lineno, line in enumerate(stripped.splitlines(), start=1):
+    # 只按 `\n` 切（见 `split_log_lines`）：JSON 字符串里允许出现 `\x85` /
+    # `\u2028` 这类非控制字符，`splitlines()` 会在那里把一条合法记录切成两半
+    # —— 然后两半都解析失败，整次检索被报成「读不到」。
+    for lineno, line in enumerate(split_log_lines(stripped), start=1):
         line = line.strip()
         if not line:
             continue

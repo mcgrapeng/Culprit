@@ -45,6 +45,7 @@ import AggregatedLogsView from '../AggregatedLogsView.vue'
 import { getI18n } from '@/i18n'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { useAiStore } from '@/stores/ai'
+import { attributedEvidenceLine } from '@/domain/services/aiCitations'
 
 const i18n = getI18n()
 
@@ -1171,7 +1172,10 @@ describe('AggregatedLogsView · AI 入口', () => {
     expect(ai.pod?.namespace).toBe('default')
     expect(ai.pod?.name).toBe('web')
     // 时间正序（最早在前），行前缀与后端 prompt 头说的格式一致。
-    expect(ai.pod?.logContent).toBe('[web-1/app] first\n[web-2/proxy] second')
+    expect(ai.pod?.logContent).toBe(
+      `${attributedEvidenceLine({ timestamp: '2026-01-01T00:00:01Z', pod: 'web-1', container: 'app', severity: 'error', content: 'first' })}\n`
+      + `${attributedEvidenceLine({ timestamp: '2026-01-01T00:00:01Z', pod: 'web-2', container: 'proxy', severity: 'error', content: 'second' })}`,
+    )
     // 没有筛选、没有缺读：只声明行数比。
     expect(ai.pod?.scope).toBe('filtered=2/2')
   })
@@ -1190,7 +1194,9 @@ describe('AggregatedLogsView · AI 入口', () => {
     expect(w.text()).not.toContain('info-1')
 
     await aiBtn(w).trigger('click')
-    expect(ai.pod?.logContent).toBe('[web-1/app] err-1')
+    expect(ai.pod?.logContent).toBe(attributedEvidenceLine({
+      timestamp: '2026-01-01T00:00:01Z', pod: 'web-1', container: 'app', severity: 'error', content: 'err-1',
+    }))
     // 子集必须与总数一起声明：不说的后果是模型把「只有 error」当成「日志只有 error」。
     expect(ai.pod?.scope).toContain('filtered=1/2')
     expect(ai.pod?.scope).toContain('level>=error')
@@ -1256,7 +1262,9 @@ describe('AggregatedLogsView · AI 入口', () => {
 
     await chipByText(w, 'ERROR+ 1')!.trigger('click')
     await flushPromises()
-    expect(ai.pod?.logContent).toBe('[web-1/app] err-1')
+    expect(ai.pod?.logContent).toBe(attributedEvidenceLine({
+      timestamp: '2026-01-01T00:00:01Z', pod: 'web-1', container: 'app', severity: 'error', content: 'err-1',
+    }))
     expect(ai.pod?.scope).toContain('level>=error')
   })
 
@@ -1269,7 +1277,7 @@ describe('AggregatedLogsView · AI 入口', () => {
     const ai = useAiStore()
     await aiBtn(w).trigger('click')
 
-    ai.requestCite('[web-2/app] second')
+    ai.requestCite('2026-01-01T00:00:01Z [error] [web-2/app] second')
     await flushPromises()
     await w.vm.$nextTick()
     const marked = w.findAll('tr.cite-row')
@@ -1278,7 +1286,7 @@ describe('AggregatedLogsView · AI 入口', () => {
     expect(ai.citeLine).toBeNull()
 
     toastError.mockClear()
-    ai.requestCite('[web-9/app] gone')
+    ai.requestCite('2026-01-01T00:00:01Z [error] [web-9/app] gone')
     await flushPromises()
     expect(w.findAll('tr.cite-row')).toHaveLength(0)
     expect(toastError).toHaveBeenCalled()
@@ -1302,7 +1310,10 @@ describe('AggregatedLogsView · AI 入口（第二轮）', () => {
     await aiBtn(w).trigger('click')
 
     // 屏幕上是整条轴，范围就不能说按 timeout 筛过。
-    expect(ai.pod?.logContent).toBe('[web-1/app] timeout from a\n[web-1/app] other')
+    expect(ai.pod?.logContent).toBe(
+      `${attributedEvidenceLine({ timestamp: '2026-01-01T00:00:01Z', pod: 'web-1', container: 'app', severity: 'error', content: 'timeout from a' })}\n`
+      + `${attributedEvidenceLine({ timestamp: '2026-01-01T00:00:01Z', pod: 'web-1', container: 'app', severity: 'error', content: 'other' })}`,
+    )
     expect(ai.pod?.scope).not.toContain('search=')
     expect(ai.pod?.scope).toContain('filtered=2/2')
 
@@ -1365,7 +1376,7 @@ describe('AggregatedLogsView · AI 入口（第二轮）', () => {
     expect(w.text()).not.toContain('the exact quoted line')
 
     toastError.mockClear()
-    ai.requestCite('[web-1/app] the exact quoted line')
+    ai.requestCite('2026-01-01T00:00:01Z [info] [web-1/app] the exact quoted line')
     await flushPromises()
     await w.vm.$nextTick()
     await flushPromises()
@@ -1395,7 +1406,7 @@ describe('AggregatedLogsView · AI 入口（第二轮）', () => {
     expect(JSON.parse(sessionStorage.getItem(key) ?? '{}').minSeverity).toBe(3)
 
     // 引用指的 info 行被这个筛选挡住了。
-    ai.requestCite('[web-1/app] the exact quoted line')
+    ai.requestCite('2026-01-01T00:00:01Z [info] [web-1/app] the exact quoted line')
     await flushPromises()
     await w.vm.$nextTick()
     await flushPromises()
@@ -1422,7 +1433,7 @@ describe('AggregatedLogsView · AI 入口（第二轮）', () => {
     const ai = useAiStore()
     await aiBtn(w).trigger('click')
 
-    ai.requestCite('[web-2/app] second')
+    ai.requestCite('2026-01-01T00:00:01Z [error] [web-2/app] second')
     await flushPromises()
     await w.vm.$nextTick()
     expect(w.findAll('tr.cite-row')[0].text()).toContain('second')

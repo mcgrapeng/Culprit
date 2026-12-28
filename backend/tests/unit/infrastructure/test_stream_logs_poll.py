@@ -53,17 +53,29 @@ class _OneContainerPod:
 
 
 class _Api(_OneContainerPod):
-    """Answers a scripted sequence of log bodies, one per poll."""
+    """Answers a scripted sequence of log bodies, one per poll.
 
-    def __init__(self, script: List[str]) -> None:
+    `honour_tail` makes it answer the way the node does — the last N lines of
+    what it holds — so a test about truncation has something real to bite on.
+    Off by default: most tests here are about the poll's own behaviour, not the
+    node's.
+    """
+
+    def __init__(self, script: List[str], *, honour_tail: bool = False) -> None:
         self.script = script
+        self.honour_tail = honour_tail
         self.calls: List[float] = []
         self.kwargs: List[dict] = []
 
     def read_namespaced_pod_log(self, **kw):  # noqa: N802 - SDK name
         self.calls.append(time.monotonic())
         self.kwargs.append(kw)
-        return self.script.pop(0) if self.script else ""
+        body = self.script.pop(0) if self.script else ""
+        tail = kw.get("tail_lines")
+        if self.honour_tail and tail:
+            lines = body.splitlines(keepends=True)
+            body = "".join(lines[-int(tail):])
+        return body
 
 
 def _repo(api) -> adapter_mod.KubernetesAdapter:
@@ -112,6 +124,52 @@ def test_consecutive_polls_do_not_resend_overlapping_lines(monkeypatch):
     assert got == ["line-a", "line-b"]
 
 
+def test_a_progress_bar_is_one_line_and_is_not_resent_every_poll(monkeypatch):
+    """The symptom: `10%\\r20%\\r30%` re-appeared every 2 seconds.
+
+    `splitlines()` cut it at every `\\r`, and the fragments carried no
+    timestamp, so `parse_log_line` fell back to "now" — a NEW dedup key on
+    every poll, so the same bytes were emitted again and again. Splitting
+    only on `\\n` keeps the stamp on the line and the key stable.
+
+    The generator is consumed past a SECOND poll on purpose: stopping after
+    the first line (the old shape of this test) never sees the duplicate.
+    """
+    monkeypatch.setattr(adapter_mod.time, "sleep", lambda s: None)
+    body = "2026-01-01T00:00:00Z downloading 10%\r20%\r30%\n"
+    api = _Api([body] * 6)
+    repo = _repo(api)
+    stop = threading.Event()
+
+    emitted: list[str] = []
+    polls_after_first = 0
+
+    def run():
+        nonlocal polls_after_first
+        # Every container ends its poll with a `None` flush marker, so
+        # "how many polls completed" is countable from the output itself.
+        for e in repo.stream_logs(REF, None, 200, stop_event=stop):
+            if e is None:
+                polls_after_first += 1
+                if polls_after_first >= 3:
+                    return
+                continue
+            emitted.append(e.content)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    deadline = time.monotonic() + 5.0
+    while polls_after_first < 3 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    stop.set()
+    t.join(timeout=5)
+
+    # One line, with its own stamp — not three fragments stamped "now",
+    # and NOT re-emitted by the second and third polls.
+    assert polls_after_first >= 3, "the follow loop must have completed 3 polls"
+    assert emitted == ["downloading 10%\r20%\r30%"]
+
+
 def test_read_window_covers_the_longest_backoff():
     """The invariant the quiet-pod line loss came from.
 
@@ -141,16 +199,19 @@ def test_the_read_window_shrinks_with_the_poll_interval():
     assert adapter_mod._window_seconds(adapter_mod._STREAM_MIN_INTERVAL) < adapter_mod._STREAM_SINCE_SECONDS
 
 
-def test_a_poll_is_capped_at_the_panels_own_buffer(monkeypatch):
+def test_a_poll_reads_the_whole_window_not_the_callers_backfill_tail(monkeypatch):
     """The apiserver answers with the last N lines OF the window.
 
-    So a poll that asks for no tail at all hands back EVERY line the pod
-    wrote inside the window — a pod writing megabytes a second turns one
-    poll into megabytes, over and over. The tail is what bounds it.
+    So the poll's tail must cover the window, never the caller's backfill
+    number. Asking for `tail_lines=200` on a 14-20s window means a pod that
+    wrote 500 lines in that window gets its first 300 dropped — they never
+    reach the client, and the next poll's window has already moved past them.
+    The panel's 10k buffer cannot recover what it never received, so "the
+    panel would have dropped them anyway" is false.
 
-    The cap is the panel's own buffer size, so the reader loses nothing:
-    the panel keeps the newest 10k lines and no more, so the lines this
-    tail discards are exactly the ones the panel would have discarded.
+    The caller's number is honoured where the contract lives: `read_logs`, the
+    backfill the panel's initial lines come from (see
+    `test_the_history_read_still_honours_the_requested_tail`).
     """
     monkeypatch.setattr(adapter_mod.time, "sleep", lambda s: None)
     api = _Api(["2026-01-01T00:00:00Z x\n"] * 5)
@@ -158,14 +219,71 @@ def test_a_poll_is_capped_at_the_panels_own_buffer(monkeypatch):
     _drive(_repo(api), threading.Event(), want=1)
 
     assert api.kwargs, "no polls were made"
+    # `_drive` follows with tail=200 — the SSE default, and the value that
+    # must NOT become the poll's cap.
     assert {kw.get("tail_lines") for kw in api.kwargs} == {
         adapter_mod._STREAM_MAX_TAIL
     }
 
 
-def test_the_dedup_covers_a_whole_poll():
-    """The next poll re-reads the window, so everything the previous poll
-    sent has to still be remembered — or it comes back as a duplicate."""
+def test_a_burst_larger_than_the_backfill_tail_is_not_truncated_away(monkeypatch):
+    """A window holding more lines than `tail_lines` must deliver all of them.
+
+    This is the loss the previous version had: it passed the caller's tail
+    (200) to the apiserver, which answers with the last 200 lines of the
+    window, so the 300 before them were gone for good. The fake apiserver
+    here honours `tail_lines` the way the node does — last N of what it holds.
+    """
+    monkeypatch.setattr(adapter_mod.time, "sleep", lambda s: None)
+    lines = [f"2026-01-01T00:00:{i:02d}Z line-{i}\n" for i in range(500)]
+    api = _Api(["".join(lines)], honour_tail=True)
+
+    # `_drive` follows with tail=200: the caller's backfill number, which must
+    # not become the poll's cap.
+    got = _drive(_repo(api), threading.Event(), want=500)
+
+    assert len(got) == 500, f"only {len(got)} of 500 lines arrived"
+    assert got[0].endswith("line-0"), got[0]
+    assert got[-1].endswith("line-499"), got[-1]
+
+
+def test_the_poll_cap_cannot_be_inflated_by_an_absurd_caller_value(monkeypatch):
+    """One poll must never become unbounded, whatever the caller asks for.
+
+    The poll's cap is `_STREAM_MAX_TAIL` — the ceiling we can afford (the
+    panel's own buffer). A bogus/absurd `tail_lines` cannot raise it.
+    """
+    monkeypatch.setattr(adapter_mod.time, "sleep", lambda s: None)
+    api = _Api(["2026-01-01T00:00:00Z x\n"] * 5)
+    stop = threading.Event()
+
+    box = []
+
+    def run():
+        for e in _repo(api).stream_logs(REF, None, 10_000_000, stop_event=stop):
+            if e is not None:
+                box.append(e)
+                return
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    deadline = time.monotonic() + 5.0
+    while not box and time.monotonic() < deadline:
+        time.sleep(0.02)
+    stop.set()
+    t.join(timeout=5)
+
+    assert api.kwargs, "no polls were made"
+    assert {kw.get("tail_lines") for kw in api.kwargs} == {
+        adapter_mod._STREAM_MAX_TAIL
+    }
+
+
+def test_the_dedup_window_covers_the_largest_possible_poll():
+    """The next poll re-reads the window, so everything a poll sent has to
+    still be remembered — or it comes back as a duplicate. The largest a poll
+    can be is `_STREAM_MAX_TAIL`, so the dedup window has to cover at least
+    that."""
     assert adapter_mod._STREAM_DEDUP_WINDOW >= adapter_mod._STREAM_MAX_TAIL
 
 

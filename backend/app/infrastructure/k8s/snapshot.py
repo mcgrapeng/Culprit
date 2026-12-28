@@ -80,7 +80,15 @@ class SnapshotReader:
         ingresses = await self._adapter.list_ingresses(cluster, ns)
         hpas = await self._adapter.list_hpas(cluster, ns)
         nodes = await self._adapter.list_nodes(cluster)
-        namespaces = await self._adapter.list_namespaces(cluster)
+        # 命名空间读不到（Teleport 角色裁剪 → `list_namespaces` 抛 403）不能
+        # 让整块检查器失败：没有一条规则读 `snap.namespaces`（规则都从 pods /
+        # services 自己推命名空间），它只进 `scope_total` 的计数。所以这里
+        # 降级成「这一类没检查到任何对象」—— 计数是「检查了多少个对象」，
+        # 0 就是 0，不是关于集群的断言。
+        try:
+            namespaces = await self._adapter.list_namespaces(cluster)
+        except Exception:  # noqa: BLE001 — 读不到不该拖垮整块快照
+            namespaces = []
 
         pdbs, pdbs_readable = await self._pdbs(cluster, kw)
         netpols, netpols_readable = await self._netpols(cluster, kw)

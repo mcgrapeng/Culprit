@@ -162,7 +162,7 @@ export const podsApi = {
   historyLogs: (
     cluster: string | null, namespace: string, name: string,
     container?: string | null, tail = 500, since?: string,
-    previous?: boolean,
+    previous?: boolean, until?: string,
   ) =>
     http.get<LogHistoryOut>(
       `/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs`,
@@ -171,6 +171,12 @@ export const podsApi = {
           container: container || undefined,
           tail_lines: tail,
           since: since || undefined,
+          // `until` 是同一个窗口的上界，与聚合接口同一个口径（ISO 时间戳或
+          // `5m` / `1h` 短格式）。kubelet 只认 `sinceSeconds`，所以后端在解析
+          // 每一行的时间戳之后裁掉晚于 `until` 的行 —— **没有时间戳的行不会
+          // 被丢掉**（我们不知道它什么时候打的，丢掉就是把证据当成了没有）。
+          // 解析不了、或 `until <= since`，是 400，且发生在读任何容器之前。
+          until: until || undefined,
           // `previous` asks for the PREVIOUS instance's output — the one
           // from before the last restart. It only reads as true when set:
           // sending `false` would put a key in the query string that the
@@ -612,6 +618,45 @@ export const aiApi = {
     { provider_id: providerId, question, scope, history: history?.length ? history : undefined },
     { params: { context: cluster || undefined }, timeout: 90_000, signal },
   ).then((r) => r.data),
+  /**
+   * 就**一个 Pod** 提问 —— 证据由**后端**读集群组装（Pod 判定 / 每个容器的
+   * state·reason·重启次数·started_at / conditions / 这个 Pod 的事件原文）。
+   *
+   * body 里**只**发 `provider_id` / `question` / `scope` / `history`：后端把
+   * `log_lines` / `context` / `target_kind` 一个字节都不进提示词 —— 客户端
+   * 伪造的文本不能冒充集群事实，「读不到就说读不到」才成立。
+   *
+   * 与 `/ai/nodes/{name}`、`/ai/resources/{kind}/{ns}/{name}` 同一条纪律，
+   * 差别只是这条路是**流式**的（Pod 事件原文 + 容器事实的分析经常跑过
+   * 后端的硬超时，整包 JSON 意味着超时即全丢）。
+   */
+  analyzePodStream: async (
+    cluster: string | null, namespace: string, name: string,
+    providerId: number, question: string, scope: string,
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+    onEvidence?: (info: AnalyzeEvidence) => void,
+    history?: AIHistoryTurn[],
+    onUsage?: (usage: StreamUsage) => void,
+  ): Promise<void> => {
+    const resp = await fetch(
+      `/api/v1/ai/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
+        + `?context=${encodeURIComponent(cluster || '')}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          provider_id: providerId, question,
+          scope: scope || undefined,
+          history: history?.length ? history : undefined,
+        }),
+        signal,
+      },
+    )
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage)
+  },
+
   analyzeStream: async (
     cluster: string | null, namespace: string, name: string,
     providerId: number, logLines: string[], question: string, scope: string,
@@ -623,13 +668,7 @@ export const aiApi = {
     // 文本）。行号是引用角标的坐标系，而模型引用的是**遮蔽后**的那一行 ——
     // 不发回来的话，带凭据的日志行永远得不到角标，而那恰好是生产环境里
     // 最需要定位的行。
-    onEvidence?: (info: {
-      redactedCount: number
-      maskedLines: Record<string, string>
-      denoisedCount: number
-      collapsed: [number, number][]
-      budgetDropped: number
-    }) => void,
+    onEvidence?: (info: AnalyzeEvidence) => void,
     /**
      * 证据的归属：空 = 一个 Pod，工作负载类型 = 该工作负载的多个 Pod 的行
      * （聚合日志）。与 `analyze` 的最后一个参数同一含义 —— 不传的话后端
@@ -638,6 +677,8 @@ export const aiApi = {
     targetKind?: string,
     evidenceWindow?: string,
     history?: AIHistoryTurn[],
+    /** 流结束前的 `usage` 帧；provider 不报就不发（整帧缺席）。 */
+    onUsage?: (usage: StreamUsage) => void,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -659,7 +700,7 @@ export const aiApi = {
         signal,
       },
     )
-    await consumeAnalyzeStream(resp, onDelta, onEvidence)
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage)
   },
 
   /**
@@ -672,14 +713,9 @@ export const aiApi = {
     signal?: AbortSignal,
     context?: string,
     contextIsUserSupplied = false,
-    onEvidence?: (info: {
-      redactedCount: number
-      maskedLines: Record<string, string>
-      denoisedCount: number
-      collapsed: [number, number][]
-      budgetDropped: number
-    }) => void,
+    onEvidence?: (info: AnalyzeEvidence) => void,
     history?: AIHistoryTurn[],
+    onUsage?: (usage: StreamUsage) => void,
   ): Promise<void> => {
     const resp = await fetch('/api/v1/ai/analyze-snippet/stream', {
       method: 'POST',
@@ -695,8 +731,34 @@ export const aiApi = {
       }),
       signal,
     })
-    await consumeAnalyzeStream(resp, onDelta, onEvidence)
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage)
   },
+}
+
+/**
+ * `evidence` 帧：服务端在流开始前说清它把证据改成了什么样。
+ *
+ * 遮蔽 / 降噪 / 预算三件事各有一个读者可以当场核对的数，而 `maskedLines`
+ * 与 `collapsed` 是引用角标的坐标系（模型引用的是**改过之后**的那一行）。
+ */
+export interface AnalyzeEvidence {
+  redactedCount: number
+  maskedLines: Record<string, string>
+  denoisedCount: number
+  collapsed: [number, number][]
+  budgetDropped: number
+}
+
+/**
+ * `usage` 帧：这一次调用用了多少 token。
+ *
+ * **`null` = provider 没报，绝不是 0。** 一个 0 是关于这次调用的一个断言，
+ * 而我们没有依据。provider 完全不报时后端**整帧不发**，所以没收到这一帧
+ * 的界面就是「不知道」，不是「0」。
+ */
+export interface StreamUsage {
+  inputTokens: number | null
+  outputTokens: number | null
 }
 
 /**
@@ -713,21 +775,18 @@ export const aiApi = {
 const STREAM_IDLE_MS = 90_000
 
 /**
- * 消费分析流的 SSE 帧。`analyzeStream` 与 `analyzeSnippetStream` 共用。
+ * 消费分析流的 SSE 帧。三条流式路（`analyzeStream` / `analyzeSnippetStream` /
+ * `analyzePodStream`）共用。
  *
- * 抽出来因为两件事只该有一份：`done` 终止帧的检查（缺 done = 被代理干净
- * 掐断）与 `evidence` 帧的坐标字段（遮蔽 / 降噪 / 预算）。
+ * 抽出来因为这几件事只该有一份：`done` 终止帧的检查（缺 done = 被代理干净
+ * 掐断）、`evidence` 帧的坐标字段（遮蔽 / 降噪 / 预算），与 `usage` 帧的
+ * 「null = 没读到」纪律。
  */
 async function consumeAnalyzeStream(
   resp: Response,
   onDelta: (text: string) => void,
-  onEvidence?: (info: {
-    redactedCount: number
-    maskedLines: Record<string, string>
-    denoisedCount: number
-    collapsed: [number, number][]
-    budgetDropped: number
-  }) => void,
+  onEvidence?: (info: AnalyzeEvidence) => void,
+  onUsage?: (usage: StreamUsage) => void,
 ): Promise<void> {
   if (!resp.ok) {
     if (resp.status === 401) {
@@ -762,6 +821,17 @@ async function consumeAnalyzeStream(
         denoisedCount: info.denoised_count ?? 0,
         collapsed: info.collapsed ?? [],
         budgetDropped: info.budget_dropped ?? 0,
+      })
+    } else if (frame.event === 'usage') {
+      // `null` 原样传上去：provider 没报就是没读到，不是 0。整帧缺席同样
+      // 是「不知道」—— 这个回调根本不会被调用。
+      const info = JSON.parse(frame.data) as {
+        input_tokens?: number | null
+        output_tokens?: number | null
+      }
+      onUsage?.({
+        inputTokens: typeof info.input_tokens === 'number' ? info.input_tokens : null,
+        outputTokens: typeof info.output_tokens === 'number' ? info.output_tokens : null,
       })
     } else if (frame.event === 'error') {
       const { detail } = JSON.parse(frame.data) as { detail: string }
