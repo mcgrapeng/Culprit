@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+import pytest
+
 from app.application.ports.historical_logs import (
     HistoryBackendUnavailable,
     HistoryPage,
@@ -158,16 +160,43 @@ async def test_the_query_reaches_the_backend_verbatim():
     uc = HistoryUseCases(backend)
     await uc.search(
         namespace="prod", pod="web-0", container="app",
-        since="1h", until="2h", keyword="boom", limit=42,
+        since="2h", until="1h", keyword="boom", limit=42,
     )
     q = backend.queries[0]
     assert q.namespace == "prod"
     assert q.pod == "web-0"
     assert q.container == "app"
-    assert q.since == "1h"
-    assert q.until == "2h"
+    assert q.since == "2h"
+    assert q.until == "1h"
     assert q.keyword == "boom"
     assert q.limit == 42
+
+
+async def test_an_unparseable_since_is_an_input_error_not_an_unavailable_backend():
+    """认不出的 `since` 是输入错误 —— 不能落成「后端不可用」。"""
+    backend = _FakeBackend([])
+    with pytest.raises(ValueError):
+        await HistoryUseCases(backend).search(namespace="prod", since="not-a-time")
+    assert backend.queries == []
+
+
+async def test_an_unparseable_until_is_an_input_error():
+    backend = _FakeBackend([])
+    with pytest.raises(ValueError):
+        await HistoryUseCases(backend).search(namespace="prod", until="not-a-time")
+    assert backend.queries == []
+
+
+async def test_an_inverted_window_is_an_input_error():
+    """`since=1h` / `until=2h` 是倒的：结束时刻比起点早。
+
+    短格式是「从现在往前推 N」，所以 `until` 比 `since` 更早。这种窗口里
+    没有任何一行能存在 —— 直接说输入错了，不要拿去扫后端。
+    """
+    backend = _FakeBackend([])
+    with pytest.raises(ValueError):
+        await HistoryUseCases(backend).search(namespace="prod", since="1h", until="2h")
+    assert backend.queries == []
 
 
 async def test_blank_optionals_become_none_not_empty_strings():
