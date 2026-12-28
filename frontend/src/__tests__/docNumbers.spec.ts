@@ -37,6 +37,22 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out
 }
 
+/**
+ * 数一个字面量在**源码**里出现多少次（不含测试与 `__tests__`）。
+ *
+ * 与文档同一口径：只数 `src/` 下的 `.vue` / `.ts` / `.css`，不数闸门自己的
+ * 坏样本 —— 那些字符串是「故意写错给扫描器看的」，数进来就多算了。
+ */
+function count(needle: string): number {
+  let n = 0
+  for (const f of sourceFiles(resolve('src'))) {
+    const text = readFileSync(f, 'utf8')
+    let i = text.indexOf(needle)
+    while (i !== -1) { n++; i = text.indexOf(needle, i + needle.length) }
+  }
+  return n
+}
+
 const DESIGN = read('../DESIGN.md')
 const PRODUCT = read('../PRODUCT.md')
 const README = read('../README.md')
@@ -396,5 +412,42 @@ describe('文档里不该有的漂移', () => {
         true,
       )
     }
+  })
+  /*
+   * ── DESIGN.md 里「实测 N 处」的那些数 ──────────────────────────────────
+   *
+   * 这四个数原来只写在文档里，没有任何东西核它们，于是全都漂了：
+   * `hover:bg-accent` 12→16、state 叠层 18+8+9→39+10+10、`p-0` 16→32、
+   * `calc()` 5→18。漂移的代价不是文档难看：下一个人按文档去「修回归」，
+   * 推翻的正是实测验证过的取舍。
+   *
+   * 口径必须与文档一致（下面每条都写了它数的是什么），否则闸门会自己
+   * 变成一次误报 —— 上一轮就是靠粗 grep 得出了「描边 120→202」这种不存在的
+   * 漂移（描边是 `:stroke-width` prop，由 `strokeWidth.spec.ts` 守）。
+   */
+  it('DESIGN.md 说的 hover:bg-accent 处数 = 源码里的处数', () => {
+    const m = DESIGN.match(/（(\d+) 处 `hover:bg-accent`）/)
+    expect(m, 'DESIGN.md 里读不到 hover:bg-accent 的处数').not.toBeNull()
+    expect(count('hover:bg-accent'), `DESIGN.md 说 ${m![1]} 处`).toBe(Number(m![1]))
+  })
+
+  it('DESIGN.md 说的交互态叠层处数 = 源码里的处数', () => {
+    const m = DESIGN.match(/hover \/ focus-visible \/ active 底（(\d+) \+ (\d+) \+ (\d+) 处）/)
+    expect(m, 'DESIGN.md 里读不到交互态叠层的处数').not.toBeNull()
+    expect(count('hover:bg-state-hover'), 'hover 档').toBe(Number(m![1]))
+    expect(count('focus-visible:bg-state-hover'), 'focus-visible 档').toBe(Number(m![2]))
+    expect(count('active:bg-state-press'), 'active 档').toBe(Number(m![3]))
+  })
+
+  it('DESIGN.md 说的 p-0 处数 = 源码里的处数', () => {
+    const m = DESIGN.match(/`p-0`（内容自己排版，(\d+) 处）/)
+    expect(m, 'DESIGN.md 里读不到 p-0 的处数').not.toBeNull()
+    expect(count('p-0'), `DESIGN.md 说 ${m![1]} 处`).toBe(Number(m![1]))
+  })
+
+  it('DESIGN.md 说的 calc() 处数 = 源码里的处数', () => {
+    const m = DESIGN.match(/`calc\(\)` 全项目 (\d+) 处/)
+    expect(m, 'DESIGN.md 里读不到 calc() 的处数').not.toBeNull()
+    expect(count('calc('), `DESIGN.md 说 ${m![1]} 处`).toBe(Number(m![1]))
   })
 })

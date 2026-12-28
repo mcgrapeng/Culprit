@@ -706,6 +706,145 @@ async def analyze_resource(
 
 
 @router.post(
+    "/ai/pods/{namespace}/{name}",
+    response_model=AIAnalyzeOut,
+    summary="Answer a question about one Pod, grounded in server-read Pod facts",
+    dependencies=[Depends(_limit_model_calls)],
+)
+async def analyze_pod(
+    namespace: str,
+    name: str,
+    payload: AIAnalyzeIn,
+    context: str | None = Query(default=None, description="集群（kubeconfig context）名"),
+    uc: AIUseCases = Depends(ai_uc),
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+    events: EventUseCases = Depends(event_uc),
+) -> AIAnalyzeOut:
+    """就**一个 Pod** 提问 —— 证据由**后端**读集群组装。
+
+    与 `/ai/nodes/{name}`、`/ai/resources/{kind}/{ns}/{name}` 同一条纪律：
+    客户端在 body 里塞的 `log_lines` / `context` / `target_kind` **一个字节
+    都不进提示词**。证据是服务端读出来的：
+
+    - Pod 判定（`pod_verdict` —— 与 Pod 列表 / 详情**同一份**判定函数）；
+    - 每个容器的 state / reason / 重启次数 / started_at；
+    - Pod conditions（读不到就是读不到，不写成「没有条件」）；
+    - 这个 Pod 的事件原文（`involved` 精确过滤，与 Pod 详情页事件页签同口径）。
+
+    Pod 不存在 → 404；顶层读不到 → 403/502（`k8s_call`）。**「读不到」与
+    「没有」不互相冒充。**
+    """
+    namespace = _resource_namespace_or_400(namespace)
+    ctx = await k8s_call(
+        build_pod_context(k8s, events, namespace, name, cluster=context or ""),
+        what="查询 Pod",
+    )
+    try:
+        result = await uc.analyze_logs(
+            payload.provider_id,
+            ResourceRef(cluster=context or "", namespace=namespace,
+                        kind="Pod", name=name),
+            [], payload.question, payload.scope,
+            ctx.prompt, False,
+            history=[(t.question, t.answer) for t in payload.history],
+        )
+    except LLMTimeoutError as e:
+        raise _llm_failure(e) from e
+    except LLMProviderError as e:
+        raise _llm_failure(e) from e
+    except (ValueError, LookupError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001 — SDK errors become a safe 502
+        log.error("ai.analyze.pod.failed", error_type=type(e).__name__)
+        raise _llm_failure(e) from e
+    return AIAnalyzeOut(
+        answer=result.answer, model=result.model, latency_ms=result.latency_ms,
+        input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+        redacted_count=result.redacted_count,
+        denoised_count=result.denoised_count,
+    )
+
+
+@router.post(
+    "/ai/pods/{namespace}/{name}/stream",
+    summary="Answer a question about one Pod, streaming the answer",
+    dependencies=[Depends(_limit_model_calls)],
+)
+async def analyze_pod_stream(
+    namespace: str,
+    name: str,
+    payload: AIAnalyzeIn,
+    context: str | None = Query(default=None, description="集群（kubeconfig context）名"),
+    uc: AIUseCases = Depends(ai_uc),
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+    events: EventUseCases = Depends(event_uc),
+):
+    """流式版 Pod 事实提问。证据与 `POST /ai/pods/{ns}/{name}` 完全同一份。
+
+    SSE 协议与 `/ai/analyze/{ns}/{name}/stream` 一致：`evidence` → `delta`* →
+    （可选）`usage` → `done`。provider 在开流前就校验，所以缺失 / 停用的模型
+    是 400，而不是一条流到一半死掉。
+    """
+    namespace = _resource_namespace_or_400(namespace)
+    ctx = await k8s_call(
+        build_pod_context(k8s, events, namespace, name, cluster=context or ""),
+        what="查询 Pod",
+    )
+    ref = ResourceRef(cluster=context or "", namespace=namespace,
+                      kind="Pod", name=name)
+    try:
+        await uc.check_analyze(payload.provider_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+    # 这条路没有日志行（Pod 事实是结构化的），但事实清单**照样过遮蔽** ——
+    # kubelet 的 message、事件原文里都可能有凭据。所以 `evidence` 帧里的
+    # `redacted_count` 必须是真数，不能填 0：那是读者唯一能核对的数。
+    # `masked_lines` / `collapsed` 是日志行的坐标系，这里如实为空。
+    prepared = uc.prepare_evidence([], ctx.prompt)
+
+    async def event_gen() -> AsyncIterator[dict]:
+        yield {
+            "event": "evidence",
+            "data": json.dumps(
+                {"redacted_count": prepared.redacted_count, "masked_lines": {},
+                 "denoised_count": 0, "collapsed": [], "budget_dropped": 0},
+                ensure_ascii=False,
+            ),
+        }
+        try:
+            async for text in uc.analyze_stream(
+                payload.provider_id, ref, [],
+                payload.question, payload.scope,
+                ctx.prompt, False, "",
+                [(t.question, t.answer) for t in payload.history],
+            ):
+                yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
+        except LLMTimeoutError as exc:
+            log.error("ai.analyze.pod.stream.timeout")
+            yield {
+                "event": "error",
+                "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
+            }
+        except Exception as exc:  # noqa: BLE001
+            log.error(
+                "ai.analyze.pod.stream.failed",
+                error_type=type(exc).__name__,
+                provider_code=getattr(exc, "code", ""),
+            )
+            yield {
+                "event": "error",
+                "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
+            }
+        usage_frame = _usage_frame(uc)
+        if usage_frame is not None:
+            yield usage_frame
+        yield {"event": "done", "data": "[DONE]"}
+
+    return EventSourceResponse(event_gen())
+
+
+@router.post(
     "/ai/analyze-snippet",
     response_model=AIAnalyzeOut,
     summary="Analyse a pasted log snippet that belongs to no Pod",
@@ -827,6 +966,9 @@ async def analyze_snippet_stream(
                 "event": "error",
                 "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
             }
+        usage_frame = _usage_frame(uc)
+        if usage_frame is not None:
+            yield usage_frame
         yield {"event": "done", "data": "[DONE]"}
 
     return EventSourceResponse(event_gen())
@@ -995,6 +1137,9 @@ async def analyze_stream(
                 "event": "error",
                 "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
             }
+        usage_frame = _usage_frame(uc)
+        if usage_frame is not None:
+            yield usage_frame
         yield {"event": "done", "data": "[DONE]"}
 
     return EventSourceResponse(event_gen())

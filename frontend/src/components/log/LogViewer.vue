@@ -24,6 +24,7 @@ import { collectJsonFieldValues, fieldValueToString, buildJsonSummary, parseJson
 import { buildTraceIdMap } from '@/lib/logTrace'
 import { orderSelection, selectRange, toggleLines } from '@/lib/logSelection'
 import { summarizeTraces, traceIdColor } from '@/lib/traceList'
+import { severityAcuityClass } from '@/lib/severityAcuity'
 import { TIME_RANGES, timeRangeLabelKey } from '@/lib/timeRanges'
 import TraceList from '@/components/log/TraceList.vue'
 import { useLogSeverityCounts, SEVERITY_FILTER_CHIPS, cumulativeSeverityCounts } from '@/composables/useLogSeverityCounts'
@@ -75,6 +76,14 @@ const props = withDefaults(defineProps<{
   /** 时间窗口（`5m` / `1h` 等短格式，null = 不限）：决定屏幕是哪一段证据。 */
   since?: string | null
   /**
+   * 同一个窗口的**上界**（ISO 时间戳），null = 至今。
+   *
+   * 只有 `since` 时答不了「三小时前那十分钟报了什么」：相对档位只能往回推，
+   * 截不住上界 —— 读者要看的那段早就被后面的行挤掉了。聚合日志页早就有这个
+   * 弹层（`AggregatedFilterBar`），单 Pod 面板直到现在没有。
+   */
+  until?: string | null
+  /**
    * 证据窗口 —— 这块舞台装得下哪一段。
    *
    * 重启会换掉一次运行，所以一个重启了 284 次的 Pod，屏幕上的日志只覆盖
@@ -106,6 +115,7 @@ const props = withDefaults(defineProps<{
   namespace: '',
   cluster: '',
   since: null,
+  until: null,
   error: null,
   errorPermission: null,
   noPreviousInstance: null,
@@ -125,6 +135,7 @@ const emit = defineEmits<{
   'update:scope': [value: string]
   'update:selectedLines': [value: readonly LogLineOut[]]
   'update:since': [value: string | null]
+  'update:until': [value: string | null]
   'update:previous-instance': [value: boolean]
   retry: []
   'load-earlier': []
@@ -2099,6 +2110,62 @@ function setTimeRange(v: string | null): void {
   emit('update:since', v)
 }
 
+// ── 窗口上界（until）──
+//
+// 与聚合日志页的 `AggregatedFilterBar` 同一个形状：原生 `datetime-local` +
+// 草稿态 + 「应用 / 至今」。**不新增文案** —— `log.until*` 那一组键两边共用。
+//
+// 草稿态是必须的：原生选择器不在页面 DOM 里，在它上面点日期时 reka 的
+// `DismissableLayer` 会收到外部 pointerdown 而把弹层关掉，输入框连同已选的
+// 值一起卸载 —— 表现就是「时间选不了」。所以草稿只在这里，点「应用」才提交。
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+function toLocalInput(iso: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+function formatLocal(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+const untilOpen = ref(false)
+const untilDraft = ref('')
+const untilLabel = computed(() => (props.until ? formatLocal(props.until) : ''))
+const untilInvalid = computed(
+  () => untilDraft.value !== '' && Number.isNaN(new Date(untilDraft.value).getTime()),
+)
+// 每次打开按当前值重填：上次没点「应用」的草稿不该留到下一次。
+watch(untilOpen, (open) => { if (open) untilDraft.value = toLocalInput(props.until) })
+
+function applyUntil(): void {
+  if (!untilDraft.value) return
+  const d = new Date(untilDraft.value)
+  if (Number.isNaN(d.getTime())) return
+  untilOpen.value = false
+  emit('update:until', d.toISOString())
+}
+function clearUntil(): void {
+  untilOpen.value = false
+  untilDraft.value = ''
+  emit('update:until', null)
+}
+
+/**
+ * 截止时间弹层里的 `datetime-local` 会弹出浏览器原生的日期时间选择器。
+ * 原生的选择器不在页面 DOM 里：在它上面点日期 / 钟点时，DismissableLayer
+ * 仍会收到「外部 pointerdown / focusin」，于是弹层在选定之前就被关掉，
+ * 输入框（连同已选的值）一起卸载 —— 表现就是「时间选不了、确认不了」。
+ * 这里只拦掉本层的外部交互关闭；Esc、点触发器、「应用」「至今」照常能关。
+ */
+function onUntilInteractOutside(e: Event): void {
+  e.preventDefault()
+}
+
 // === trace 面板（请求级排障的入口） ===
 //
 // trace 以前要「先撞见一行才知道有 trace」；列表让读者从「哪个请求出事了」
@@ -2287,7 +2354,7 @@ function flashFocus(key: string): void {
  *
  * 所以动画只由**跳转**触发，而不是由「那一行存在」触发。首次挂载时 `focusKey`
  * 由 `watch(groups)` 选定（第一行 ERROR），那条路径不经过这里，所以开面板时灯
- * 是静的 —— 与 `PhaseBar` / `value-in` 同一条取舍：进场不播，数据变化才播。
+ * 是静的 —— 与 `PhaseBar` 同一条取舍：进场不播，数据变化才播。
  *
  * **等两帧再找元素。** `revealGroup` 是瞬时滚动（`correction`），目标行要等滚动
  * 位置落定、虚拟窗口重算之后才在 DOM 里；而 `flashFocus` 在它之前就跑完了。
@@ -2566,14 +2633,12 @@ function isUnknownSeverity(s: string): boolean {
  * of pills cannot do (every radius breaks the band into sweets). Four colours
  * only, meaning the same four things everywhere in the product: act now (red)
  * / look at it (amber) / stable (green) / no level (grey).
+ *
+ * 映射本身在 `lib/severityAcuity.ts` —— 聚合舞台（AggregatedLogStage）用的是
+ * 同一份：同一条日志在两个界面上必须是同一种颜色（Acuity Cell Rule）。
  */
 function acuityCellClass(s: string): string {
-  const k = s.toLowerCase()
-  if (SEV_FATAL_KEYS.has(k) || SEV_ERROR_KEYS.has(k)) return 'bg-error'
-  if (k === 'warn' || k === 'warning') return 'bg-warning'
-  if (k === 'info' || k === 'notice') return 'bg-success'
-  if (k === 'trace' || k === 'debug') return 'bg-muted-foreground/40'
-  return 'bg-muted-foreground/25'
+  return severityAcuityClass(s)
 }
 
 // === Local timezone HH:MM:SS (hover shows UTC + offset) ===
@@ -2815,8 +2880,11 @@ function formatJsonLines(line: LogLineOut): JsonLineHtml[] {
 // 规则改写在 <style> 里、包进 `(hover: hover) and (pointer: fine)`。
 const TRACE_HIT_CLASS =
   'group absolute left-0 top-1/2 -translate-y-1/2 h-6 w-6 z-10 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background'
+// 竖条**不再叠 opacity**：`traceIdColor` 已经按主题把亮度标定到 ≥3:1，
+// 再乘 0.4/0.5 的不透明度就等于把标定好的对比度又降回去（暗色下曾低到
+// 1.4:1，竖条等于隐形）。颜色本身现在就是「淡但读得出」的那一档。
 const TRACE_VISUAL_CLASS =
-  'trace-visual absolute left-[3px] top-0 bottom-0 w-1 origin-left group-focus-visible:scale-x-150 opacity-50 dark:opacity-40 group-focus-visible:opacity-100 transition-[transform,opacity] ease-app dur-fast rounded-full'
+  'trace-visual absolute left-[3px] top-0 bottom-0 w-1 origin-left group-focus-visible:scale-x-150 transition-transform ease-app dur-fast rounded-full'
 
 // ponytail: 1.2em = 2 monospace chars at our font; gradient draws a 1px line
 // at the right edge of each tile, visually marking indent boundaries without
@@ -3095,7 +3163,19 @@ function jsonSummaryHidden(line: LogLineOut): number {
   return cachedJsonSummary(line)?.hidden ?? 0
 }
 
-const MARK_OPEN = '<mark class="bg-warning/30 text-foreground rounded-sm px-0.5">'
+// 命中高亮 = **下划线，不是底色填充**。
+//
+// 试过把底色调到 ANSI 前景能过 AA 的程度，做不到：`bg-warning/30` 叠在
+// background 上，亮色最差 ansi-yellow 3.34:1、**暗色最差 ansi-blue 1.54:1**；
+// 把 alpha 降到 0.06 也只到 3.40/3.66，而降到那个程度底色已经不像「命中」
+// 了。另一条路是在命中片段内把 ANSI token 加深（与 `.lamp-row` 同一手法），
+// 暗色需要提到 93–97% 亮度才达标 —— 那等于把命中片段洗成白色，颜色编码
+// 全丢，而读者搜的往往正是带颜色的那一段。
+//
+// 所以命中不碰底色：文字留在原表面上（ANSI 保持各自的 4.5:1+），命中用
+// 一道 2px 警示色下划线标出。指示器本身是图形，WCAG 1.4.11 要 3:1 —— 下划线
+// 实测亮色 4.41:1、暗色 10.17:1。
+const MARK_OPEN = '<mark class="hit-mark">'
 const MARK_CLOSE = '</mark>'
 
 /**
@@ -3637,6 +3717,47 @@ const helpRows = computed(() => [
           >
             <span class="flex-1">{{ t(r.labelKey) }}</span>
           </button>
+        </PopoverContent>
+      </Popover>
+      <!--
+        窗口的上界（「读到哪个时刻为止」）。与左边那个档位是两件事：`since`
+        切的是起点，`until` 切的是终点，两者一起构成一个明确的时间段 —— 没有
+        它就答不了「三小时前那十分钟报了什么」。没设时写「至今」。
+
+        与 `AggregatedFilterBar` 同一个形状、同一组 i18n 键（`aggregatedLogs.until*`
+        那一份两边共用），不新增文案。
+      -->
+      <Popover v-model:open="untilOpen">
+        <PopoverTrigger as-child>
+          <Button
+            variant="ghost"
+            size="xs"
+            class="shrink-0 gap-1 touch-target-x"
+            :aria-label="t('aggregatedLogs.untilLabel')"
+            :title="until ? `${t('aggregatedLogs.untilLabel')} · ${until}` : t('aggregatedLogs.untilTitle')"
+          >
+            <Clock :size="12" :stroke-width="1.75" />
+            <span class="text-xs">{{ until ? untilLabel : t('aggregatedLogs.untilLatest') }}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent class="w-[240px] p-2 space-y-2" align="start" @interact-outside="onUntilInteractOutside">
+          <p class="text-xs text-muted-foreground">{{ t('aggregatedLogs.untilTitle') }}</p>
+          <input
+            v-model="untilDraft"
+            type="datetime-local"
+            class="w-full rounded-sm border border-input bg-background px-2 py-1 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :aria-label="t('aggregatedLogs.untilInputLabel')"
+            :aria-invalid="untilInvalid ? 'true' : undefined"
+          >
+          <p v-if="untilInvalid" class="text-xs text-warning" role="status">{{ t('aggregatedLogs.untilInvalid') }}</p>
+          <div class="flex items-center gap-1">
+            <Button variant="outline" size="xs" class="flex-1 text-xs" @click="clearUntil">
+              {{ t('aggregatedLogs.untilLatest') }}
+            </Button>
+            <Button size="xs" class="flex-1 text-xs" :disabled="!untilDraft || untilInvalid" @click="applyUntil">
+              {{ t('aggregatedLogs.untilApply') }}
+            </Button>
+          </div>
         </PopoverContent>
       </Popover>
       <button
@@ -4371,7 +4492,9 @@ const helpRows = computed(() => [
             <div
               :class="cn(
                 'grid grid-cols-[5.5rem_1fr] sm:grid-cols-[5.5rem_4.5rem_1fr] gap-x-3 items-baseline px-3 leading-[1.375rem] min-h-[1.375rem] border-l-[3px] cursor-pointer select-none relative group/fold fold-row severity-row',
-                'hover:bg-state-hover active:bg-state-press transition-[color,background-color,border-color,opacity] ease-app dur-fast',
+                // 可聚焦（tabindex=0 + role=button）就必须看得见焦点：这一行
+                // 之前只有 hover 底色，键盘 Tab 上来时读者不知道自己在哪一行。
+                'hover:bg-state-hover active:bg-state-press focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring transition-[color,background-color,border-color,opacity] ease-app dur-fast',
                 severityBorderFor(group.lines[0].raw.severity),
                 arrivalFlashClass(group),
                 group.key === focusKey && 'lamp-row',
@@ -4604,7 +4727,7 @@ const helpRows = computed(() => [
     -->
     <div
       v-if="showStrip"
-      class="relative w-6 shrink-0 select-none cursor-pointer group touch-none"
+      class="relative w-6 shrink-0 select-none cursor-pointer group touch-none rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       role="slider"
       aria-orientation="vertical"
       :aria-valuenow="stripLine"
@@ -4907,7 +5030,6 @@ const helpRows = computed(() => [
 @media (hover: hover) and (pointer: fine) {
   .group:hover .trace-visual {
     transform: scaleX(1.5);
-    opacity: 1;
   }
 }
 
