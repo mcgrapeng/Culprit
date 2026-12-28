@@ -895,6 +895,13 @@ async function runRequest(): Promise<void> {
       if (mine !== answerSeq) return
       usage.value = u
     }
+    // `truncated` 帧到了：答案在 max_tokens 处被截断。它不是故障，而是对
+    // 答案完整性的边界声明 —— 截断的结论不能看起来像完整结论。
+    const truncatedCb = () => {
+      if (mine !== answerSeq) return
+      truncated.value = true
+      error.value = t('ai.streamTruncatedByLength')
+    }
     // Pod 事实这条路：证据由后端读集群组装（判定 / 容器状态与重启 /
     // conditions / 事件原文），前端**一个字节的证据都不发**。
     //
@@ -914,6 +921,7 @@ async function runRequest(): Promise<void> {
         onDelta: (text) => { disarmDeadline?.(); onDelta(text, mine) },
         onEvidence: evidenceCb,
         onUsage: usageCb,
+        onTruncated: truncatedCb,
       })
       flushDeltas(mine)
       if (mine !== answerSeq) return
@@ -941,6 +949,7 @@ async function runRequest(): Promise<void> {
         evidenceCb,
         historyPayload,
         usageCb,
+        truncatedCb,
       )
     } else {
       await aiApi.analyzeStream(
@@ -964,6 +973,7 @@ async function runRequest(): Promise<void> {
         podReq.evidenceWindow ?? '',
         historyPayload,
         usageCb,
+        truncatedCb,
       )
     }
     // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。

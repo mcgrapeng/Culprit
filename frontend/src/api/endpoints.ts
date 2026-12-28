@@ -638,6 +638,7 @@ export const aiApi = {
     onEvidence?: (info: AnalyzeEvidence) => void,
     history?: AIHistoryTurn[],
     onUsage?: (usage: StreamUsage) => void,
+    onTruncated?: () => void,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -654,7 +655,7 @@ export const aiApi = {
         signal,
       },
     )
-    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage)
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage, onTruncated)
   },
 
   analyzeStream: async (
@@ -679,6 +680,8 @@ export const aiApi = {
     history?: AIHistoryTurn[],
     /** 流结束前的 `usage` 帧；provider 不报就不发（整帧缺席）。 */
     onUsage?: (usage: StreamUsage) => void,
+    /** `truncated` 帧：答案在 max_tokens 处被截断。 */
+    onTruncated?: () => void,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -700,7 +703,7 @@ export const aiApi = {
         signal,
       },
     )
-    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage)
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage, onTruncated)
   },
 
   /**
@@ -716,6 +719,7 @@ export const aiApi = {
     onEvidence?: (info: AnalyzeEvidence) => void,
     history?: AIHistoryTurn[],
     onUsage?: (usage: StreamUsage) => void,
+    onTruncated?: () => void,
   ): Promise<void> => {
     const resp = await fetch('/api/v1/ai/analyze-snippet/stream', {
       method: 'POST',
@@ -731,7 +735,7 @@ export const aiApi = {
       }),
       signal,
     })
-    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage)
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage, onTruncated)
   },
 }
 
@@ -787,6 +791,7 @@ async function consumeAnalyzeStream(
   onDelta: (text: string) => void,
   onEvidence?: (info: AnalyzeEvidence) => void,
   onUsage?: (usage: StreamUsage) => void,
+  onTruncated?: () => void,
 ): Promise<void> {
   if (!resp.ok) {
     if (resp.status === 401) {
@@ -833,6 +838,10 @@ async function consumeAnalyzeStream(
         inputTokens: typeof info.input_tokens === 'number' ? info.input_tokens : null,
         outputTokens: typeof info.output_tokens === 'number' ? info.output_tokens : null,
       })
+    } else if (frame.event === 'truncated') {
+      // provider 报告 finish_reason=length：答案在 max_tokens 处被截断。
+      // 不是故障，但必须让读者知道下面这段不是完整结论。
+      onTruncated?.()
     } else if (frame.event === 'error') {
       const { detail } = JSON.parse(frame.data) as { detail: string }
       throw new Error(detail)
