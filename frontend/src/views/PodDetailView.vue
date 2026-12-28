@@ -237,6 +237,9 @@ const logStreaming = ref(true)
 const logUnread = ref(0)
 // 时间窗口：换窗口就是换一段证据，usePodLogs 盯着它重新回填。
 const logSince = ref<string | null>(null)
+// 同一个窗口的上界（ISO 时间戳，null = 至今）。与 `logSince` 一起构成一个明确
+// 的时间段 —— 只有起点时答不了「三小时前那十分钟报了什么」。
+const logUntil = ref<string | null>(null)
 // 读哪一个实例：当前实例，还是上一个（崩溃前那一轮）。
 const logPreviousInstance = ref(false)
 
@@ -393,6 +396,7 @@ const { lines: logLines, unreadCount, error: logError, errorPermission: logError
   autoFollow: logAutoFollow,
   tailLines: logWidened.value ? LOG_TAIL_WIDE : LOG_TAIL,
   since: logSince,
+  until: logUntil,
   previous: logPreviousInstance,
 })
 
@@ -1021,6 +1025,7 @@ function searchByName() {
                 v-model:streaming="logStreaming"
                 v-model:auto-follow="logAutoFollow"
                 v-model:since="logSince"
+                v-model:until="logUntil"
                 v-model:previous-instance="logPreviousInstance"
                 :has-restarts="podHasRestarts"
                 :no-previous-instance="logNoPreviousInstance"

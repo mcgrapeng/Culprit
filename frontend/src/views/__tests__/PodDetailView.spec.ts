@@ -69,6 +69,7 @@ vi.mock('@/composables/usePodLogs', async () => {
 import PodDetailView from '../PodDetailView.vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAiStore } from '@/stores/ai'
+import { attributedEvidenceLine } from '@/domain/services/aiCitations'
 import { toast } from 'vue-sonner'
 import { getI18n } from '@/i18n'
 
@@ -469,7 +470,14 @@ describe('PodDetailView 交给 AI 面板的日志', () => {
     expect(ai, '没有 AI 分析入口').toBeTruthy()
     await ai!.trigger('click')
 
-    expect(useAiStore().pod?.logContent).toBe('oldest\nmiddle\nnewest')
+    // 每行带归属前缀（时间戳 / 级别 / 容器）—— 与聚合日志、历史检索同一份
+    // 契约（`attributedEvidenceLine`）。**行数与行序不变**：角标的坐标系是
+    // 客户端列表下标。
+    expect(useAiStore().pod?.logContent).toBe([
+      attributedEvidenceLine({ timestamp: '2026-01-01T00:00:01Z', container: 'app', severity: 'info', content: 'oldest' }),
+      attributedEvidenceLine({ timestamp: '2026-01-01T00:00:02Z', container: 'app', severity: 'info', content: 'middle' }),
+      attributedEvidenceLine({ timestamp: '2026-01-01T00:00:03Z', container: 'app', severity: 'info', content: 'newest' }),
+    ].join('\n'))
     __lines.value = []
   })
 })

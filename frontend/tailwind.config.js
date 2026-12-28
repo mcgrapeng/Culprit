@@ -252,16 +252,6 @@ export default {
           to: { backgroundColor: 'transparent' },
         },
         // ponytail: 数字变了的时候，它自己动一下。
-        //
-        // 仪表盘每分钟刷新一次，刷新完 21,320 变成 3,200 —— 48px 的主位
-        // 数字直接换掉，没有任何动静。凌晨三点盯着这块屏的人很可能根本
-        // 没注意到数字变了，于是以为「还是 21,320」。
-        //
-        // 200ms 的淡入 + 2px 上移，不做滚动计数（夜里看数字滚很吵）。
-        'value-in': {
-          from: { opacity: '0', transform: 'translateY(2px)' },
-          to: { opacity: '1', transform: 'none' },
-        },
         // ponytail: 删掉了 `gradient-rotate` 和 `accordion-down` / `accordion-up`。
         //
         // 三个都是死的：`gradient-rotate` 全项目零引用；accordion 那两个引用
@@ -274,7 +264,6 @@ export default {
       },
       animation: {
         'log-flash': 'log-flash 400ms var(--ease)',
-        'value-in': 'value-in 200ms var(--ease)',
       },
     },
   },

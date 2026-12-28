@@ -376,7 +376,7 @@ function fmtTime(ts: string): string {
 watch(() => props.citedSeq, () => {
   const key = props.citedKey
   if (!key) return
-  const i = props.lines.findIndex((l) => attributedLine(l) === key)
+  const i = props.lines.findIndex((l) => stageCiteKey(l) === key)
   if (i >= 0) {
     detailKey.value = stageLineKey(props.lines[i]!, i)
     void nextTick(() => {
@@ -389,7 +389,7 @@ watch(() => props.citedSeq, () => {
 }, { immediate: true })
 watch(() => props.citedKey, (key) => {
   if (!key) return
-  const i = props.lines.findIndex((l) => attributedLine(l) === key)
+  const i = props.lines.findIndex((l) => stageCiteKey(l) === key)
   if (i >= 0) {
     detailKey.value = stageLineKey(props.lines[i]!, i)
     void nextTick(() => scrollToIndex(i))
@@ -539,12 +539,12 @@ defineExpose({ jumpError, jumpToHit, moveSelection })
           <tr
             v-for="d in windowed"
             :key="d.key"
-            :data-cite-key="attributedLine(d.line)"
+            :data-cite-key="stageCiteKey(d.line)"
             :data-line-index="d.idx"
             :class="[
               'h-8 border-t border-border/60 select-none cursor-default align-middle',
               d.key === detailKey ? 'sel-row' : '',
-              citedKey === attributedLine(d.line) ? 'cite-row' : '',
+              citedKey === stageCiteKey(d.line) ? 'cite-row' : '',
               // 多选中的行走 `.sel-row`，与单 Pod 面板同一枚 token：
               // 裸 `bg-info/10` 不挂 main.css 里那条「亮色行内把状态 / ANSI
               // 变量加深一档」的规则，亮色主题下 warning / error 文字跌破 AA。

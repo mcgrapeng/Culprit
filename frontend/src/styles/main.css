@@ -1460,18 +1460,6 @@
     transform: translate3d(8%, 6%, 0) scale(1.08);
   }
 }
-/*
- * 双向往返：慢慢移到一端再回来。位移是百分比（相对自身宽度），所以窄屏上
- * 扫过的绝对距离也跟着缩，不会顶出视口。
- */
-@keyframes glass-ribbon-drift {
-  from {
-    transform: translate3d(-6%, 0, 0) rotate(var(--ribbon-angle, -7deg));
-  }
-  to {
-    transform: translate3d(6%, 0, 0) rotate(var(--ribbon-angle, -7deg));
-  }
-}
 :root:not(.dark) .glass-ambient__glow {
   opacity: 0.14;
 }
@@ -1482,6 +1470,24 @@
  * 底色上，最上面一截发白、读不清。86% 的底 + GlassCard 的 tint=0.82 让卡片
  * 即使在最坏情况下（背景捕获成白页）也保持深色。
  */
+@keyframes glass-panel-beam {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+
+
+/*
+ * 这些类在 `@layer components` 里 —— 不是随手放的。
+ *
+ * 层外的规则**压过** Tailwind 的工具类（无论 `bg-*` 出现得多早）——
+ * 于是 `glass-chip` 上的 `hover:bg-state-hover` 永远不会生效，悬停
+ * 时那块玻璃不响应，读起来就是「按不动的控件」。
+ *
+ * 放进 `components` 层之后：components < utilities，Tailwind 的
+ * `hover:` / `focus-visible:` 照旧压得住它。
+ */
+@layer components {
+
 .login-glass-card {
   overflow: hidden;
   border: 1px solid hsl(var(--foreground) / 0.14);
@@ -1516,10 +1522,6 @@
   );
   background-size: 200% 100%;
   animation: glass-panel-beam 7s linear infinite;
-}
-@keyframes glass-panel-beam {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
 }
 
 /* ── Shell glass chrome ─────────────────────────────────────────────────── */
@@ -1585,17 +1587,6 @@
   box-shadow: inset 0 1px 0 hsl(var(--foreground) / 0.1);
 }
 
-/*
- * 这些类在 `@layer components` 里 —— 不是随手放的。
- *
- * 层外的规则**压过** Tailwind 的工具类（无论 `bg-*` 出现得多早）——
- * 于是 `glass-chip` 上的 `hover:bg-state-hover` 永远不会生效，悬停
- * 时那块玻璃不响应，读起来就是「按不动的控件」。
- *
- * 放进 `components` 层之后：components < utilities，Tailwind 的
- * `hover:` / `focus-visible:` 照旧压得住它。
- */
-@layer components {
 /*
  * ── Glass surfaces below the shell ────────────────────────────────────────
  *
@@ -1802,10 +1793,6 @@
   }
   @keyframes exit {
     to { opacity: var(--tw-exit-opacity, 1); }
-  }
-  @keyframes value-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
   }
   /* 按下反馈是缩放，属于运动。 */
   button:not(:disabled):active {
