@@ -20,12 +20,12 @@
 **A self-hosted Kubernetes console that names the culprit, and tells you why.**
 
 <p align="center">
-  <a href="https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4">
-    <img src="assets/video/culprit-demo-poster.jpg" width="100%" alt="The demo video: a pod's live log stream beside an AI answer that cites the log lines it rests on.">
+  <a href="https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro.mp4">
+    <img src="assets/video/culprit-intro-poster.jpg" width="100%" alt="The intro video: the Culprit log viewer on the left, and the AI analysis panel on the right showing the excerpt, the model and the masked credentials before anything is sent.">
   </a>
 </p>
 
-<sub>▶ **[Watch the 60-second demo](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)** — live logs, the query language, a cited AI answer, aggregated logs, checks.</sub>
+<sub>▶ **[Watch the 2-minute-47-second intro](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro.mp4)** — narrated in English with Chinese and English subtitles on screen. It covers the whole product: the verdict layer, live logs and the query language, history search, aggregated logs, the 38 deterministic checks, the change timeline, the evidence pack, AI models and what gets sent, the read-only MCP endpoint, sign-in, sessions, the two languages, accessibility and the architecture. [The 60-second demo](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4) stays for the short version.</sub>
 
 `kubectl` tells you what is happening. A dashboard tells you where it is. Culprit works out which pod is at fault, says what is wrong with it, and shows the log lines behind that claim.
 

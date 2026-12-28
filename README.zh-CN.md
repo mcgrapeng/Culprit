@@ -20,12 +20,12 @@
 **一个自托管的 Kubernetes 控制台：指名道姓，并告诉你为什么。**
 
 <p align="center">
-  <a href="https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4">
-    <img src="assets/video/culprit-demo-poster.jpg" width="100%" alt="演示视频：左边是一个 Pod 的实时日志流，右边是一份引用了日志行的 AI 答案。">
+  <a href="https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro.mp4">
+    <img src="assets/video/culprit-intro-poster.jpg" width="100%" alt="介绍视频：左边是 Culprit 的日志面板，右边是 AI 分析面板 —— 发送之前先显示片段、模型和被遮蔽的凭据。">
   </a>
 </p>
 
-<sub>▶ **[看 60 秒演示视频](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)** —— 实时日志、查询语法、带引用的 AI 答案、聚合日志、检查器。</sub>
+<sub>▶ **[看 2 分 47 秒介绍视频](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro.mp4)** —— 英文旁白，屏幕上有中英双语字幕。覆盖整个产品：判定层、实时日志与查询语法、历史检索、聚合日志、38 条确定性检查、变更时间线、证据包、AI 模型与发送内容、只读 MCP 端点、登录、会话、双语、可访问性与架构。[60 秒演示视频](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)保留为短版。</sub>
 
 `kubectl` 告诉你正在发生什么，仪表盘告诉你它在哪里。Culprit 负责找出是哪个 Pod 出的问题、它坏在哪里，并把支撑这个结论的日志行摆出来。
 
