@@ -17,12 +17,31 @@ export default {
   },
   content: [
     './index.html',
+    // `__tests__` 必须排除：闸门自己的**坏样本**字符串（`fontScale.spec.ts` 的
+    // `text-[9px]`、`designBans.spec.ts` 的 `min-h-screen` 等）会被 Tailwind 当成
+    // 真类名扫进去，于是产物里生成了「这个项目已经删掉的档位」的 CSS —— 一条
+    // 断言反而把自己要禁的东西变成了真的。
     './src/**/*.{vue,js,ts,jsx,tsx}',
-    // Liquid-glass ships component templates that rely on Tailwind utilities.
-    // Its own bundle targets Tailwind v4 and collides with our Tailwind 3
-    // utilities (`-translate-x-1/2` once shifted a fixed dialog), so we let
-    // Tailwind 3 generate only the classes the package actually uses.
-    './node_modules/@thegw/liquidglass-vue/dist-lib/**/*.js',
+    '!./src/**/__tests__/**',
+  ],
+  // liquidglass 的类用 safelist 显式列，不用 content 扫它的 dist。
+  //
+  // 扫整个 dist 会把**它所有 size 档**的字号都带进产物：`text-[13px]`（本项目
+  // 已删的档）、`text-[17px]`、`text-[20px]`（字号阶梯里没有的档）。而我们只
+  // 渲染 `GlassActionButton size="lg"`（→ `text-[15px]`）与 `GlassCard`，其余
+  // 三档永远不会被实例化 —— 扫进来的是纯死代码。
+  //
+  // content 收窄不到组件级（size 是运行时选的，Tailwind 3 的 content 只能按
+  // 文件路径扫），所以只能反过来：content 不看 dist，用到的类在这里点名。
+  //
+  // **换 size、换组件、或 liquidglass 升级改了类串时，回来核对这一份。**
+  // 漏一个类的症状是那块玻璃的样式悄悄丢了（按钮没高度、图标没尺寸），而
+  // `fontScale` / `designBans` 闸门不会发现 —— 它们只看 `src/`。
+  safelist: [
+    // GlassActionButton size="lg"
+    'h-12', 'gap-2', 'px-6', 'text-[15px]',
+    // GlassActionButton / GlassCard 基础（材质、图标尺寸）
+    'size-[18px]', 'rounded-[28px]',
   ],
   theme: {
     // **整体替换默认表，不是 extend。** Tailwind 默认自带 `sm`（0.875rem =

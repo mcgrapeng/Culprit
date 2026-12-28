@@ -63,6 +63,32 @@ def strip_app_prefix(line: str) -> str:
     return line
 
 
+def split_log_lines(raw: str) -> list[str]:
+    """把一段原始日志切成行 —— **只认 `\\n`**。
+
+    为什么不用 `str.splitlines()`：它除了 `\\n` 还会在 `\\r`、`\\x0b`、
+    `\\x0c`、`\\x1c`–`\\x1e`、`\\x85`、`\\u2028`、`\\u2029` 处断行，而这些
+    在日志里是**内容**，不是换行：
+
+    - 进度条用 `\\r` 覆盖写同一行（`10%\\r20%\\r30%`）。按 `\\r` 切开会把
+      一行切成几十个片段，片段各自没有时间戳 —— `parse_log_line` 于是回落到
+      `now`，流式去重键每轮都变，同一段每 2 秒重复上屏一次。
+    - `\\x0c`（换页）、`\\x1c`（文件分隔符）、`\\x85`（NEL）、`\\u2028`
+      （行分隔符）会出现在序列化过的消息体里，把一行 JSON 切成两半。
+
+    前端 `frontend/src/domain/services/logFormat.ts` 的 `splitLogLines` 只按
+    `\\n` 切 —— 两端必须同一个语义，否则后端切出来的「行」到了界面上又被
+    切成别的行。
+
+    `\\r\\n` 归一成 `\\n`（它确实是换行）；孤立的 `\\r` 留在行内（覆盖写）。
+    空行**不丢** —— 两条读路各自决定要不要跳过（读历史跳空行，流式跳纯空白
+    行），判据不同就各判各的。
+    """
+    if not raw:
+        return []
+    return raw.replace("\r\n", "\n").split("\n")
+
+
 def parse_timestamp(ts: str) -> datetime | None:
     """Parse a timestamp the app emitted or received. None if unparseable."""
     text = ts[:-1] + "+00:00" if ts.endswith("Z") else ts

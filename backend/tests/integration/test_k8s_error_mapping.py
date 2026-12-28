@@ -102,14 +102,31 @@ def test_an_upstream_401_is_403_not_a_lost_culprit_session(client_for):
     """The browser treats every 401 as "session gone" and bounces to login.
 
     An apiserver rejecting the session's cluster token (401 from K8s) must
-    therefore surface as a permission error, or a wrong target token logs
-    the reader out of Culprit instead of showing the failure.
+    therefore surface as 403, or a wrong target token logs the reader out of
+    Culprit instead of showing the failure.
     """
     client = client_for(_api_exception(401))
     for path in ("/api/v1/pods", "/api/v1/pods/default/p"):
         r = client.get(path)
         assert r.status_code == 403, f"{path} -> {r.status_code} {r.text}"
-        assert "权限" in r.json()["detail"] or "无权" in r.json()["detail"]
+
+
+def test_an_upstream_401_says_the_credentials_were_rejected_not_denied(client_for):
+    """401 与 403 是两件事，措辞不能混。
+
+    两者都答 403（上游 401 透传成 401 会被浏览器当成「Culprit 会话没了」而
+    把人弹回登录页），但读者要做的事完全不同：403 是去要权限，401 是重新
+    登录 —— Teleport 证书或 exec 插件的令牌在会话中途过期属于后者。把它
+    说成「没有权限」会让人去找权限管理员要一份他本来就有的权限。
+    """
+    client = client_for(_api_exception(401))
+    detail = client.get("/api/v1/pods").json()["detail"]
+    assert detail["code"] == "credentials_rejected"
+    assert "重新登录" in detail["message"]
+    assert "没有权限" not in detail["message"]
+
+    denied = client_for(_api_exception(403)).get("/api/v1/pods").json()["detail"]
+    assert "没有权限" in denied
 
 
 @pytest.mark.parametrize(

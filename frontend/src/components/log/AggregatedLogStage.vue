@@ -10,6 +10,7 @@ import type { AggregatedLineOut } from '@/api/types'
 import { isUnknownSeverity } from '@/composables/useLogSeverityCounts'
 import { buildTraceIdMap } from '@/lib/logTrace'
 import { summarizeTraces, traceIdColor } from '@/lib/traceList'
+import { severityAcuityClass } from '@/lib/severityAcuity'
 import {
   STAGE_ROW_HEIGHT,
   compileStageHighlight,
@@ -53,7 +54,17 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-function attributedLine(l: AggregatedLineOut): string {
+/**
+ * 引用角标的行键：**只是定位用的 key，不是发给模型的证据行**。
+ *
+ * `AggregatedLogsView.vue` 里同名的 `attributedLine` 产出的是**带完整前缀**
+ * 的整行（`<ISO> [<LEVEL>] [<pod>/<container>] <content>`），那是发给模型的
+ * 格式；这里的 key 只用于 `:data-cite-key` 与 `citedKey` 的相等比较，契约
+ * 由 `composables/useLogCitationReveal.ts` 持有 —— 改格式必须两边同步，
+ * 否则引用角标跳不到行。名字改成 `stageCiteKey` 正是为了不再和那份证据
+ * 行格式共用一个名字。
+ */
+function stageCiteKey(l: AggregatedLineOut): string {
   return `[${l.pod}/${l.container}] ${l.content}`
 }
 
@@ -323,11 +334,7 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 function acuityClass(sev: string): string {
-  const s = sev.toLowerCase()
-  if (isErrorSeverity(s)) return 'bg-error'
-  if (s === 'warn' || s === 'warning') return 'bg-warning'
-  if (isUnknownSeverity(s)) return 'bg-muted-foreground/40'
-  return 'bg-success'
+  return severityAcuityClass(sev)
 }
 
 function sevLabel(sev: string): string {
@@ -394,7 +401,7 @@ defineExpose({ jumpError, jumpToHit, moveSelection })
 
 <template>
   <div
-    class="agg-stage rounded-card border border-border bg-card overflow-hidden"
+    class="agg-stage rounded-card border border-border bg-card overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     tabindex="0"
     role="region"
     :aria-label="t('aggregatedLogs.stageRegionLabel')"
@@ -509,7 +516,7 @@ defineExpose({ jumpError, jumpToHit, moveSelection })
     <!-- 数据表面：实心 bg-background，固定表头 + 窗口化 tbody -->
     <div
       ref="scroller"
-      class="log-scroll max-h-[68vh] overflow-auto bg-background"
+      class="log-scroll max-h-[68dvh] overflow-auto bg-background"
       @scroll.passive="onScroll"
     >
       <table class="w-full border-collapse text-xs font-mono table-fixed">
@@ -538,7 +545,10 @@ defineExpose({ jumpError, jumpToHit, moveSelection })
               'h-8 border-t border-border/60 select-none cursor-default align-middle',
               d.key === detailKey ? 'sel-row' : '',
               citedKey === attributedLine(d.line) ? 'cite-row' : '',
-              props.selectedLines.has(d.line) && d.key !== detailKey ? 'bg-info/10' : '',
+              // 多选中的行走 `.sel-row`，与单 Pod 面板同一枚 token：
+              // 裸 `bg-info/10` 不挂 main.css 里那条「亮色行内把状态 / ANSI
+              // 变量加深一档」的规则，亮色主题下 warning / error 文字跌破 AA。
+              props.selectedLines.has(d.line) && d.key !== detailKey ? 'sel-row' : '',
               d.idx === activeErrorIdx && d.key !== detailKey ? 'lamp-row' : '',
             ]"
             @click="onRowClick($event, d, d.idx)"
@@ -562,7 +572,7 @@ defineExpose({ jumpError, jumpToHit, moveSelection })
                 <button
                   v-if="d.traceId"
                   type="button"
-                  class="inline-flex items-center justify-center size-6 shrink-0 rounded-sm hover:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  class="inline-flex items-center justify-center size-6 shrink-0 rounded-sm hover:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   :title="t('log.filterTraceTitle', { traceId: d.traceId })"
                   :aria-label="t('log.filterTraceLabel', { traceId: d.traceId })"
                   @click.stop="emit('filterTrace', d.traceId!)"
@@ -589,7 +599,7 @@ defineExpose({ jumpError, jumpToHit, moveSelection })
                 >{{ sevLabel(d.line.severity) }}</span>
               </span>
               <span class="text-foreground align-middle">
-                <span v-for="(sp, si) in d.segParts" :key="si" :class="sp.cls"><template v-for="(part, pi) in sp.parts" :key="pi"><mark v-if="part.hit" class="bg-warning/30 text-foreground rounded-sm px-0.5">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
+                <span v-for="(sp, si) in d.segParts" :key="si" :class="sp.cls"><template v-for="(part, pi) in sp.parts" :key="pi"><mark v-if="part.hit" class="hit-mark">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span>
               </span>
               <span v-if="d.summary && d.summary.fields.length" class="ml-2 inline-flex items-center gap-1.5 font-sans align-middle">
                 <span

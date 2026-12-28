@@ -230,7 +230,7 @@
     --ansi-black: var(--muted-foreground);     /* 30/90 — 终端的「黑」= 默认前景的暗端 */
     --ansi-red: 0 72% 49%;                     /* #D72323 — 4.60:1 on muted */
     --ansi-green: 142 58% 31%;                 /* #217D43 — 4.68:1 */
-    --ansi-yellow: 38 90% 31%;                 /* #966208 — 4.72:1 */
+    --ansi-yellow: 38 90% 29%;                 /* #8D5C07 — 4.58:1 on muted */
     --ansi-blue: 217 91% 50%;                  /* #0B64F4 — 4.61:1 */
     --ansi-magenta: 300 55% 46%;               /* #B635B6 — 4.58:1 */
     --ansi-cyan: 190 70% 32%;                  /* #18788B — 4.66:1 */
@@ -738,6 +738,46 @@
   .glass-field {
     background: hsl(var(--background));
   }
+  /*
+   * 五个漏掉的类。
+   *
+   * `glass-panel`（AI 面板）、shell 的顶栏 / 侧栏 / 抽屉、`glass-card` 与
+   * `login-glass-card` 原来都不在这条路径上：对半透明敏感的读者，AI 面板
+   * 停在 94% 的底上、登录卡停在 86% 上、shell 停在 58–84% 上，而它们背后
+   * 是还在动的彩带。`DESIGN.md` 写的是「所有玻璃退成实心表面」—— 那句话
+   * 对这五个类不成立。
+   *
+   * 这里给的是**实心底**，不是「调淡一点」：一块 70% 不透明的板上面压着
+   * 一层还在动的背景，读者要穿过两层内容才读到字。
+   */
+  .glass-panel,
+  .shell-glass-drawer {
+    background: hsl(var(--background));
+  }
+  .shell-glass-header {
+    background: hsl(var(--background));
+    border-color: hsl(var(--foreground) / 0.12);
+  }
+  .shell-glass-sidebar {
+    background: hsl(var(--sidebar-background));
+    border-right-color: hsl(var(--foreground) / 0.1);
+  }
+  .glass-card {
+    background: hsl(var(--card));
+    border-color: hsl(var(--foreground) / 0.14);
+  }
+  .login-glass-card {
+    background: hsl(var(--background));
+    border: 1px solid hsl(var(--foreground) / 0.14);
+  }
+  /*
+   * 背景彩带本身：对半透明敏感的读者要的是「背后没有东西在动」，所以它
+   * 整个不画，而不是画成更淡的一层。
+   */
+  .glass-ambient,
+  .glass-ambient--shell {
+    display: none;
+  }
 }
 
 @layer utilities {
@@ -869,6 +909,35 @@
 
   .sel-row {
     background-color: var(--sel-row-bg);
+  }
+
+  /*
+   * 搜索命中片段 —— **下划线，不是底色填充**。
+   *
+   * 两个日志界面（LogViewer / AggregatedLogStage）共用这一枚。
+   *
+   * 为什么不用底色：命中片段里的 ANSI 彩色文字在 `bg-warning/30` 上实测
+   * 亮色最差 3.34:1、**暗色最差 1.54:1**（ansi-blue）。把 alpha 降到 0.06
+   * 也只到 3.40/3.66，而那个程度底色已经不像「命中」了。另一条路是在命中
+   * 片段内把 ANSI token 加深（与下面 `.lamp-row` 同一手法）—— 暗色需要提到
+   * 93–97% 亮度才达标，那等于把命中片段洗成白色、颜色编码全丢，而读者搜的
+   * 往往正是带颜色的那一段。
+   *
+   * 所以命中不碰底色：文字留在原表面上（ANSI 保持各自的 ≥4.5:1），命中用
+   * 一道 2px 警示色下划线标出。下划线是图形指示器，WCAG 1.4.11 要 3:1 ——
+   * 实测亮色 4.41:1、暗色 10.17:1。
+   *
+   * `<mark>` 的浏览器默认样式是黄底，那正是这里要避免的东西，所以底色与
+   * 前景色都要显式归零。
+   */
+  .hit-mark {
+    background-color: transparent;
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: hsl(var(--warning));
+    text-decoration-thickness: 2px;
+    text-underline-offset: 2px;
+    border-radius: 2px;
   }
 
   :root:not(.dark) .lamp-row,
@@ -1656,7 +1725,7 @@
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .shell-glass-header {
-    background: hsl(var(--background) / 0.97);
+    background: hsl(var(--background));
   }
   .shell-glass-sidebar,
   .shell-glass-drawer {
@@ -1666,6 +1735,14 @@
     background: hsl(var(--card));
   }
   .login-glass-card {
+    background: hsl(var(--background));
+  }
+  /*
+   * `glass-panel`（AI 面板）原来漏在这条路径外：没有 backdrop-filter 的
+   * 浏览器上它停在 94% 的底上，而那层模糊没了 —— 底既不够实、背后又没被
+   * 模糊掉，是最坏的一种组合：读者要穿过没糊掉的彩带读字。
+   */
+  .glass-panel {
     background: hsl(var(--background));
   }
   /* 没有 backdrop-filter 就退回实心表面 —— 半透明会让文字没有底。 */
@@ -1700,9 +1777,9 @@
  *   1. **过渡只留颜色与透明度。** `transition-property` 收成一份白名单，
  *      位置 / 尺寸 / 阴影的变化直接到位、不再渐变。颜色和透明度保留 ——
  *      它们不产生运动，却告诉读者「有什么东西变了」。
- *   2. **动画去掉位移与缩放。** tailwindcss-animate 的 `enter` / `exit`
- *      和 `value-in` 在这里重定义成只有 opacity 的同名 keyframes（同名后定义
- *      者胜），于是浮层照旧淡入，只是不再滑、不再缩放。
+ *   2. **动画去掉位移与缩放。** tailwindcss-animate 的 `enter` / `exit` 在这里
+ *      重定义成只有 opacity 的同名 keyframes（同名后定义者胜），于是浮层照旧
+ *      淡入，只是不再滑、不再缩放。
  *   3. **旋转与无限循环去掉。** `animate-spin` 是纯运动；`iteration-count: 1`
  *      留着 —— 只压 duration 而不压迭代次数的话，无限动画会变成一圈空转，
  *      画面不动而 CPU 照转。

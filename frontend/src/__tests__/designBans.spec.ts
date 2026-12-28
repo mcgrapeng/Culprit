@@ -140,7 +140,27 @@ function codeOnly(text: string): string {
   return out.join('')
 }
 
-const CODE = SOURCES.map(({ file, text }) => ({ file, lines: codeOnly(text).split('\n') }))
+/**
+ * `index.html` 也要扫 —— 它的启动兜底页有一份**内联** `<style>` 和两处
+ * `style=` 属性，而两个闸门原来都只扫 `src/`，所以那七处 `100vh` / `13px`
+ * 一直没人管：兜底页是 `main.ts` 那个 chunk 下载失败时唯一能看到的页面，
+ * 而 iOS Safari 上 `100vh` 会顶到工具栏下面、13px 档在这个项目里已经删了。
+ *
+ * 不能把它喂给 `codeOnly`：那是 TypeScript 的 scanner，不认 HTML —— 属性值里
+ * 的 `//` 会被当成注释开始，`style="…"` 里的内容会被整段吃掉或错判。所以
+ * 这里只剥 HTML 注释（`<!-- -->`），内联 CSS 与属性值原样保留。
+ */
+const INDEX_HTML = {
+  file: 'index.html',
+  lines: readFileSync(resolve('index.html'), 'utf8')
+    .replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '))
+    .split('\n'),
+}
+
+const CODE = [
+  ...SOURCES.map(({ file, text }) => ({ file, lines: codeOnly(text).split('\n') })),
+  INDEX_HTML,
+]
 
 /** Lucide 图标：PascalCase 标签或带 `:size=`。图标上的 opacity 不是文字层级。 */
 const ICON_SIGNAL_RE = /<[A-Z]\w*|:size=/
@@ -422,7 +442,14 @@ describe('DESIGN.md 的禁令：实现里真的零命中', () => {
 
 describe('DESIGN.md 的布局禁令', () => {
   it('不用 100vh / h-screen（用 100dvh）', () => {
-    expectBan(/\b100vh\b|\bh-screen\b|\bmin-h-screen\b/, '100vh / h-screen', ['min-h-screen'])
+    // 正则要同时抓 Tailwind 类名与**内联 CSS**（`min-height: 100vh`）：兜底页
+    // 用的是后者，而这条禁令原来只认类名 —— `index.html` 里那两处 100vh 因此
+    // 一直没人管。iOS Safari 上 100vh 会顶到工具栏下面。
+    expectBan(
+      /\b100vh\b|\bh-screen\b|\bmin-h-screen\b/,
+      '100vh / h-screen',
+      ['min-height: 100vh'],
+    )
     // 而 dvh 必须真的在用，否则这条禁令的正面（用什么）没有落地。
     expect(css).toContain('dvh')
   })
@@ -432,7 +459,14 @@ describe('DESIGN.md 的布局禁令', () => {
   })
 
   it('没有 13px 档，也没有低于 12px 的字号', () => {
-    expectBan(/text-\[(?:1[01](?:\.\d+)?|13)px\]/, '13px 档或低于 12px 的字号', ['text-[11px]'])
+    // 同样要抓内联 CSS：13px 中间档在这个项目里已经删了（12/13/14 相邻不到
+    // 2px，层级只能靠字重区分），而 `font-size: 13px` 写在内联样式里时原来
+    // 没有任何闸门会发现。
+    expectBan(
+      /text-\[(?:1[01](?:\.\d+)?|13)px\]|font-size:\s*(?:1[01](?:\.\d+)?|13)px/,
+      '13px 档或低于 12px 的字号',
+      ['font-size: 13px'],
+    )
   })
 
   it('圆角只有 sm / md / card 三个名字', () => {

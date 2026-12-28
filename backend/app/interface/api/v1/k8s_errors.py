@@ -23,11 +23,15 @@ T = TypeVar("T")
 def k8s_http_error(e: ApiException, *, what: str = "查询失败") -> HTTPException:
     """Turn a Kubernetes `ApiException` into the answer it deserves.
 
-    - 401/403 → 403: the session's kubeconfig cannot read this object.
-      Never pass an upstream 401 through as 401 — that status is reserved for
-      "the Culprit session is gone", and the browser interceptor logs the
-      reader out on it. A cluster rejecting its token is a permission error,
-      not a lost login.
+    - 401 → 403 with its own wording: the cluster rejected the session's
+      credentials, which is a different fact from "you may not read this".
+      Both map to 403 (never pass an upstream 401 through as 401 — that status
+      is reserved for "the Culprit session is gone", and the browser
+      interceptor logs the reader out on it), but a reader whose Teleport
+      certificate or exec-plugin token expired mid-session must be told to
+      sign in again, not sent to an administrator to ask for permissions they
+      already have.
+    - 403 → 403: the session's kubeconfig cannot read this object.
     - 404 → 404: the object is gone.
     - 429 → 429, with `Retry-After` when the apiserver sent one.
     - anything else → 502: the cluster did not answer properly.
@@ -35,7 +39,15 @@ def k8s_http_error(e: ApiException, *, what: str = "查询失败") -> HTTPExcept
     Unknown context (409) and "no credentials" (503) are raised by the
     client pool, not here — they never reach this function.
     """
-    if e.status in (401, 403):
+    if e.status == 401:
+        return HTTPException(
+            status_code=403,
+            detail={
+                "code": "credentials_rejected",
+                "message": f"{what}：集群拒绝了当前凭证，请重新登录",
+            },
+        )
+    if e.status == 403:
         return HTTPException(status_code=403, detail=f"没有权限{what}")
     if e.status == 404:
         return HTTPException(status_code=404, detail=f"{what}：资源不存在")

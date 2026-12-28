@@ -19,7 +19,10 @@ from app.application.dto import (
     AIResourceContextOut,
     AISnippetIn,
 )
-from app.application.services.ai_context import ClusterContextBuilder
+from app.application.services.ai_context import (
+    ClusterContextBuilder,
+    build_pod_context,
+)
 from app.application.services.node_context import (
     build_node_context_for_ai,
     render_node_context,
@@ -29,6 +32,7 @@ from app.application.services.resource_context import (
     build_resource_context,
 )
 from app.application.use_cases.ai import AIUseCases, SingleActiveProviderError
+from app.application.use_cases.events import EventUseCases
 from app.domain.entities.ai import AIProviderConfig
 from app.domain.services.log_redact import prepare_evidence
 from app.domain.value_objects.enums import WORKLOAD_KINDS
@@ -38,6 +42,7 @@ from app.infrastructure.logging import get_logger
 from app.interface.api.v1.dependencies import (
     ai_uc,
     current_session,
+    event_uc,
     k8s_repo,
 )
 from app.interface.api.v1.k8s_errors import k8s_call
@@ -58,6 +63,33 @@ def _llm_failure(exc: Exception) -> HTTPException:
         status_code=502,
         detail="模型调用失败，请检查 API Key、模型名与模型地址（详情见服务端日志）",
     )
+
+def _usage_payload(usage) -> dict:
+    """The `usage` SSE frame's data.
+
+    Shape: `{"input_tokens": int | null, "output_tokens": int | null}`.
+
+    `null` means "the provider did not report it" — it is never 0. A zero
+    would be a claim about this call that we cannot back up.
+    """
+    input_tokens, output_tokens = usage
+    return {"input_tokens": input_tokens, "output_tokens": output_tokens}
+
+
+def _usage_frame(uc) -> dict | None:
+    """The optional `usage` frame to yield just before `done`.
+
+    `None` when the provider reported no usage — a client that has not seen
+    this frame must read "unknown", not "zero tokens".
+    """
+    usage = getattr(uc, "last_stream_usage", None)
+    if usage is None:
+        return None
+    return {
+        "event": "usage",
+        "data": json.dumps(_usage_payload(usage), ensure_ascii=False),
+    }
+
 
 # sqlite INTEGER is int64 — a path id beyond it overflows the driver and
 # turned into a 500 (found by API fuzzing). Out-of-range ids are a 422.
@@ -565,6 +597,10 @@ async def analyze_node(
     return AIAnalyzeOut(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
+        # 遮蔽计数也要回传：节点事实里的 message（kubelet 的原话、事件原文）
+        # 同样过了遮蔽那道门，而「本次遮蔽了几处」是读者唯一能当场核对的数。
+        # 漏掉它等于让这条路上的遮蔽变成不可验证的承诺。
+        redacted_count=result.redacted_count,
     )
 
 

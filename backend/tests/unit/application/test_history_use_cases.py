@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from app.application.ports.historical_logs import (
     HistoryBackendUnavailable,
+    HistoryPage,
     HistoryQuery,
 )
 from app.application.use_cases.history_logs import HistoryUseCases
@@ -23,24 +24,36 @@ from app.domain.value_objects.primitives import ResourceRef
 class _FakeBackend:
     name = "fake"
 
-    def __init__(self, entries=None, error: Exception | None = None, available=True):
+    def __init__(
+        self, entries=None, error: Exception | None = None, available=True,
+        has_more: bool = False, trace_match: str = "",
+    ):
         self._entries = entries or []
         self._error = error
         self._available = available
+        self._has_more = has_more
+        self._trace_match = trace_match
         self.queries: list[HistoryQuery] = []
 
     async def available(self) -> bool:
         return self._available
 
-    async def search(self, query: HistoryQuery) -> list[LogEntry]:
+    async def search(self, query: HistoryQuery) -> HistoryPage:
         self.queries.append(query)
         if self._error is not None:
             raise self._error
-        return self._entries
+        return HistoryPage(
+            entries=tuple(self._entries),
+            has_more=self._has_more,
+            trace_match=self._trace_match,
+        )
 
 
-def _entry(content: str = "boom", ts: str = "2026-12-12T10:00:00.000Z") -> LogEntry:
-    return LogEntry(timestamp=ts, content=content, container="app")
+def _entry(
+    content: str = "boom", ts: str = "2026-12-12T10:00:00.000Z",
+    pod: str | None = None,
+) -> LogEntry:
+    return LogEntry(timestamp=ts, content=content, container="app", pod=pod)
 
 
 # ── 没配置后端 ─────────────────────────────────────────────────────────
@@ -68,6 +81,66 @@ async def test_returns_the_rows_when_the_backend_answers():
     assert out.total == 2
     assert out.backend == "fake"
     assert out.items[0].content == "first"
+
+
+async def test_every_row_carries_its_pod_attribution():
+    """跨 Pod 搜到一行错误，读者必须知道是哪个副本打的。
+
+    `total` / 级别 / 内容都对，却没有 `pod`，等于把「哪个副本出事了」
+    这个唯一有用的事实丢掉了。
+    """
+    backend = _FakeBackend([
+        _entry("boom", pod="web-1"),
+        _entry("boom", ts="2026-12-12T10:00:01.000Z", pod="web-2"),
+    ])
+    out = await HistoryUseCases(backend).search(namespace="prod")
+    assert [i.pod for i in out.items] == ["web-1", "web-2"]
+
+
+async def test_total_is_the_page_size_and_has_more_is_passed_through():
+    """`total` 是本页行数，**不是总数** —— 后端不给总数，我们不编一个。
+
+    「后面还有没有」是适配器多要一行换来的事实，原样透传，不在这里
+    重新推断。
+    """
+    backend = _FakeBackend([_entry("a"), _entry("b")], has_more=True)
+    out = await HistoryUseCases(backend).search(namespace="prod", limit=2)
+    assert out.total == 2
+    assert out.has_more is True
+
+
+async def test_an_empty_page_reports_no_more_rows():
+    backend = _FakeBackend([])
+    out = await HistoryUseCases(backend).search(namespace="prod")
+    assert out.total == 0
+    assert out.has_more is False
+
+
+async def test_the_trace_match_kind_is_passed_through():
+    """`trace:` 走的是字段精确匹配还是正文回落 —— 如实报出去。"""
+    backend = _FakeBackend([], trace_match="field")
+    out = await HistoryUseCases(backend).search(namespace="prod", query="trace:abc")
+    assert out.trace_match == "field"
+
+
+async def test_sort_reaches_the_backend_and_defaults_to_ascending():
+    """方向是适配器的事（它才懂后端怎么排），但用例必须把它传下去。"""
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    await uc.search(namespace="prod", sort="desc")
+    assert backend.queries[0].sort == "desc"
+
+    await uc.search(namespace="prod")
+    assert backend.queries[1].sort == "asc"
+
+
+async def test_an_unavailable_page_reports_no_has_more():
+    """读不到的那一次不能带 `has_more=True` —— 那不是「还有更多」，是没查到。"""
+    backend = _FakeBackend(error=HistoryBackendUnavailable("部分结果"))
+    out = await HistoryUseCases(backend).search(namespace="prod")
+    assert out.available is False
+    assert out.has_more is False
+    assert out.total == 0
 
 
 async def test_an_empty_result_is_available_and_zero():

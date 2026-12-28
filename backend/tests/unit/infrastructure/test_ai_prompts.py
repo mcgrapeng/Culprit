@@ -69,7 +69,8 @@ def test_a_workload_head_states_the_workload_not_a_pod():
     assert "do not assume they are one process" in p
     assert "MULTIPLE Pods" not in p
     assert "not from one Pod" not in p
-    assert "[pod/container]" in p
+    # 前缀的形状写在头里（`[<pod>/<container>]`），仍然只是「可能」。
+    assert "[<pod>/<container>]" in p
     assert "may begin with" in p
     assert "Each line begins with" not in p
     assert "attribution is unavailable" in p
@@ -172,3 +173,69 @@ def test_a_pasted_snippet_head_says_it_is_not_a_pod():
     assert "# Workload:" not in p
     assert "# Cluster: (none" in p
     assert "# Scope: source=pasted lines=1" in p
+
+
+# ── 归属行前缀（`<ISO> [<LEVEL>] [<归属>] <内容>`）────────────────────────
+#
+# 前端本轮开始发送带前缀的行。提示词必须说清三个字段各是什么，否则模型会把
+# 分类器给的 LEVEL 当成应用自己写的级别，或者把时间戳当成别的意思。
+
+
+def test_the_system_prompt_documents_the_attribution_prefix_shape():
+    from app.infrastructure.ai.prompts.templates import SYSTEM_PROMPT
+
+    flat = " ".join(SYSTEM_PROMPT.split())
+    assert "<ISO-8601 timestamp> [<LEVEL>] [<container>] <content>" in flat
+    # 三个字段各自的含义都说了。
+    assert "the moment the line happened" in flat
+    assert "classifier assigned" in flat
+    assert "the container" in flat
+    # 没有前缀就是没有归属 —— 不许猜。
+    assert "attribution is unavailable" in flat
+
+
+def test_the_system_prompt_requires_quoting_the_whole_line_verbatim():
+    """引用角标靠整行精确相等挂行号 —— 模型必须逐字引用整行。"""
+    from app.infrastructure.ai.prompts.templates import SYSTEM_PROMPT
+
+    flat = " ".join(SYSTEM_PROMPT.split()).lower()
+    assert "quote each line in full" in flat
+    assert "attribution prefix included" in flat
+    assert "exact equality" in flat
+
+
+def test_a_single_pod_head_documents_the_container_prefix():
+    p = build_user_prompt("why?", _Ref(), ["2026-12-28T10:00:00.000Z [error] [app] boom"])
+    flat = " ".join(p.split())
+    assert "<ISO-8601 timestamp> [<LEVEL>] [<container>] <content>" in flat
+    assert "may begin with" in flat
+    # 单 Pod 那一档不能说成 `[pod/container]` —— 那会让模型去找一个不存在的 Pod 名。
+    assert "[<pod>/<container>]" not in flat
+    # 前缀说明在日志之前。
+    assert flat.index("attribution prefix") < flat.index("## Logs")
+
+
+def test_a_workload_head_documents_the_pod_container_prefix():
+    ref = _Ref()
+    ref.kind = "Deployment"
+    ref.name = "web"
+    p = build_user_prompt("why?", ref, ["[web-0/app] boom"])
+    flat = " ".join(p.split())
+    assert "<ISO-8601 timestamp> [<LEVEL>] [<pod>/<container>] <content>" in flat
+
+
+def test_the_prefix_note_does_not_claim_every_line_has_one():
+    """后端不保证每行都带前缀 —— 提示词只能说「可能」。"""
+    p = build_user_prompt("why?", _Ref(), ["boom"])
+    flat = " ".join(p.split())
+    assert "may begin with" in flat
+    assert "Each line begins with" not in flat
+    assert "every line begins with" not in flat.lower()
+
+
+def test_an_attributed_line_reaches_the_prompt_byte_for_byte():
+    """角标依赖整行精确相等 —— 前缀不能被改写、截断或重新排版。"""
+    line = "2026-12-28T10:00:00.000Z [error] [web-0/app] \x1b[31mboom\x1b[0m"
+    p = build_user_prompt("why?", _Ref(), [line])
+    assert f"- {line}" in p
+

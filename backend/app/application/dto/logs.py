@@ -11,6 +11,10 @@ class LogStreamParams(BaseModel):
     content: str
     container: str
     severity: str = "unknown"
+    #: 这一行来自哪个 Pod。历史检索（跨 Pod）填它 —— 否则搜到一行错误，
+    #: 读者无从知道是哪个副本打的。apiserver 那条路是 `None`：那次读本来就
+    #: 只有一个 Pod（名字在 URL 里），再重复一遍只会让人以为它是别的来源。
+    pod: str | None = None
 
 
 class LogHistoryOut(BaseModel):
@@ -37,8 +41,18 @@ class HistorySearchOut(BaseModel):
     available: bool = True
     #: 用不了的原因（人话）。可用时为空串。
     unavailable_reason: str = ""
-    #: 查到的行数（本页）。
+    #: **本页**的行数 —— 不是总数。后端（LogsQL）不给总数，我们也不编一个：
+    #: 「总数为 N」会让读者以为翻完这一页就翻完了。要判断「后面还有没有」，
+    #: 看 `has_more`。
     total: int = 0
+    #: 本页之外还有没有行。这是事实而不是猜测：适配器向后端多要一行，
+    #: 拿到就说明确实还有。
+    has_more: bool = False
+    #: `trace:` 条件实际走的是哪条路：`"field"`（后端把 trace id 存在独立
+    #: 字段里，精确匹配那个字段）、`"message"`（没配字段，回落在正文里做
+    #: 子串匹配）、`""`（这次查询没有 `trace:` 条件）。回落不是等价语义 ——
+    #: OTel 集群把 trace 放在独立字段里，正文里根本没有 —— 所以如实报出去。
+    trace_match: str = ""
     #: 本页跳过了多少行。
     offset: int = 0
     #: 读者要的时间窗太宽、被收窄了 —— 这是提到的原始起点（ISO）。

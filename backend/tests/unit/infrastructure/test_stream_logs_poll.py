@@ -112,6 +112,52 @@ def test_consecutive_polls_do_not_resend_overlapping_lines(monkeypatch):
     assert got == ["line-a", "line-b"]
 
 
+def test_a_progress_bar_is_one_line_and_is_not_resent_every_poll(monkeypatch):
+    """The symptom: `10%\\r20%\\r30%` re-appeared every 2 seconds.
+
+    `splitlines()` cut it at every `\\r`, and the fragments carried no
+    timestamp, so `parse_log_line` fell back to "now" — a NEW dedup key on
+    every poll, so the same bytes were emitted again and again. Splitting
+    only on `\\n` keeps the stamp on the line and the key stable.
+
+    The generator is consumed past a SECOND poll on purpose: stopping after
+    the first line (the old shape of this test) never sees the duplicate.
+    """
+    monkeypatch.setattr(adapter_mod.time, "sleep", lambda s: None)
+    body = "2026-01-01T00:00:00Z downloading 10%\r20%\r30%\n"
+    api = _Api([body] * 6)
+    repo = _repo(api)
+    stop = threading.Event()
+
+    emitted: list[str] = []
+    polls_after_first = 0
+
+    def run():
+        nonlocal polls_after_first
+        # Every container ends its poll with a `None` flush marker, so
+        # "how many polls completed" is countable from the output itself.
+        for e in repo.stream_logs(REF, None, 200, stop_event=stop):
+            if e is None:
+                polls_after_first += 1
+                if polls_after_first >= 3:
+                    return
+                continue
+            emitted.append(e.content)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    deadline = time.monotonic() + 5.0
+    while polls_after_first < 3 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    stop.set()
+    t.join(timeout=5)
+
+    # One line, with its own stamp — not three fragments stamped "now",
+    # and NOT re-emitted by the second and third polls.
+    assert polls_after_first >= 3, "the follow loop must have completed 3 polls"
+    assert emitted == ["downloading 10%\r20%\r30%"]
+
+
 def test_read_window_covers_the_longest_backoff():
     """The invariant the quiet-pod line loss came from.
 
@@ -141,16 +187,18 @@ def test_the_read_window_shrinks_with_the_poll_interval():
     assert adapter_mod._window_seconds(adapter_mod._STREAM_MIN_INTERVAL) < adapter_mod._STREAM_SINCE_SECONDS
 
 
-def test_a_poll_is_capped_at_the_panels_own_buffer(monkeypatch):
+def test_a_poll_is_capped_by_the_requested_tail(monkeypatch):
     """The apiserver answers with the last N lines OF the window.
 
     So a poll that asks for no tail at all hands back EVERY line the pod
     wrote inside the window — a pod writing megabytes a second turns one
-    poll into megabytes, over and over. The tail is what bounds it.
+    poll into megabytes, over and over. The tail is what bounds it, and it
+    is **the caller's** tail: the port's argument must not be dropped for a
+    constant (a parameter the server accepts and ignores is a lie about what
+    the client asked for).
 
-    The cap is the panel's own buffer size, so the reader loses nothing:
-    the panel keeps the newest 10k lines and no more, so the lines this
-    tail discards are exactly the ones the panel would have discarded.
+    The panel keeps its own bounded buffer, so a smaller cap loses nothing:
+    it drops only the lines the panel would have discarded anyway.
     """
     monkeypatch.setattr(adapter_mod.time, "sleep", lambda s: None)
     api = _Api(["2026-01-01T00:00:00Z x\n"] * 5)
@@ -158,14 +206,48 @@ def test_a_poll_is_capped_at_the_panels_own_buffer(monkeypatch):
     _drive(_repo(api), threading.Event(), want=1)
 
     assert api.kwargs, "no polls were made"
+    # `_drive` follows with tail=200 — exactly what the caller asked for.
+    assert {kw.get("tail_lines") for kw in api.kwargs} == {200}
+
+
+def test_the_requested_tail_cannot_be_inflated_past_the_panel_buffer(monkeypatch):
+    """The cap is bounded above: one poll must never become unbounded.
+
+    `tail_lines` is the caller's request; `_STREAM_MAX_TAIL` is the ceiling
+    we can afford (the panel's own buffer). A bogus/absurd value is clamped,
+    not honoured literally.
+    """
+    monkeypatch.setattr(adapter_mod.time, "sleep", lambda s: None)
+    api = _Api(["2026-01-01T00:00:00Z x\n"] * 5)
+    stop = threading.Event()
+
+    box = []
+
+    def run():
+        for e in _repo(api).stream_logs(REF, None, 10_000_000, stop_event=stop):
+            if e is not None:
+                box.append(e)
+                return
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    deadline = time.monotonic() + 5.0
+    while not box and time.monotonic() < deadline:
+        time.sleep(0.02)
+    stop.set()
+    t.join(timeout=5)
+
+    assert api.kwargs, "no polls were made"
     assert {kw.get("tail_lines") for kw in api.kwargs} == {
         adapter_mod._STREAM_MAX_TAIL
     }
 
 
-def test_the_dedup_covers_a_whole_poll():
-    """The next poll re-reads the window, so everything the previous poll
-    sent has to still be remembered — or it comes back as a duplicate."""
+def test_the_dedup_window_covers_the_largest_possible_poll():
+    """The next poll re-reads the window, so everything a poll sent has to
+    still be remembered — or it comes back as a duplicate. The largest a poll
+    can be is `_STREAM_MAX_TAIL`, so the dedup window has to cover at least
+    that."""
     assert adapter_mod._STREAM_DEDUP_WINDOW >= adapter_mod._STREAM_MAX_TAIL
 
 

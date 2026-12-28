@@ -280,6 +280,10 @@ async def test_login_reports_a_missing_tsh_binary(plugin, tmp_path, monkeypatch)
     monkeypatch.setattr(
         "app.infrastructure.auth.plugins.teleport.tsh_available", lambda *a, **k: False,
     )
+    # 运维把 TSH_BINARY 配成了一条绝对路径：这条消息会回到**未认证**的登录
+    # 调用方，回显它等于把服务端目录结构告诉对方。
+    monkeypatch.setenv("TSH_BINARY", "/opt/teleport/bin/tsh")
+    get_settings.cache_clear()
 
     async def fake_run(cmd, lines, *, env=None, timeout=60.0, **_kw):
         raise AssertionError("tsh must not be run when it is not installed")
@@ -288,7 +292,9 @@ async def test_login_reports_a_missing_tsh_binary(plugin, tmp_path, monkeypatch)
     with pytest.raises(AuthError) as ei:
         await plugin.login("bob", {"password": "pw", "otp": ""}, tmp_path)
     assert ei.value.code == "unavailable"
-    assert "PATH" in ei.value.message
+    assert "tsh" in ei.value.message
+    assert "/opt/teleport/bin/tsh" not in ei.value.message
+    get_settings.cache_clear()
 
 
 async def test_list_clusters_reports_kube_ls_failure_as_unavailable(

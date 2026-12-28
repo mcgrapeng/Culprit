@@ -210,6 +210,171 @@ async def test_a_streaming_timeout_gets_a_name_the_route_can_answer(monkeypatch)
         await _drain(repo, _cfg(), _req())
 
 
+# ── 流式用量 ────────────────────────────────────────────────────────────
+#
+# 流式那条路是面板实际用的路，而它此前**完全没有 usage** —— 读者看不到这次
+# 花了多少 token，运营者也没有对账的依据。
+
+
+def _usage_chunk(prompt=11, completion=3):
+    """OpenAI 的 `include_usage` 结尾块：没有 choices，只有 usage。"""
+    return SimpleNamespace(
+        choices=[],
+        usage=SimpleNamespace(prompt_tokens=prompt, completion_tokens=completion),
+    )
+
+
+def _text_chunk(text="hi"):
+    return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text))])
+
+
+def _fake_stream_module(monkeypatch, chunks, calls=None):
+    async def acompletion(**kwargs):
+        if calls is not None:
+            calls.append(kwargs)
+
+        async def gen():
+            for c in chunks:
+                yield c
+
+        return gen()
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+    return module
+
+
+async def test_the_stream_asks_for_usage(monkeypatch):
+    calls: list[dict] = []
+    _fake_stream_module(monkeypatch, [_text_chunk(), _usage_chunk()], calls)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    await _drain(repo, _cfg(), _req())
+
+    assert calls[0]["stream_options"] == {"include_usage": True}
+
+
+async def test_the_extra_dict_cannot_switch_usage_off(monkeypatch):
+    """`extra` 是 provider 参数的透传，不是「不要 usage」的开关。"""
+    calls: list[dict] = []
+    _fake_stream_module(monkeypatch, [_text_chunk()], calls)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    await _drain(repo, _cfg(extra={"stream_options": '{"include_usage": false}'}), _req())
+
+    assert calls[0]["stream_options"] == {"include_usage": True}
+
+
+async def test_the_usage_chunk_is_recorded_and_is_not_answer_text(monkeypatch):
+    _fake_stream_module(monkeypatch, [_text_chunk("hi"), _usage_chunk(11, 3)])
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    pieces = [t async for t in repo.stream_analyze(_cfg(), _req())]
+
+    assert pieces == ["hi"]
+    assert repo.last_stream_usage == (11, 3)
+
+
+async def test_a_provider_that_reports_no_usage_leaves_it_unknown(monkeypatch):
+    """没有 usage 就是没有 —— 不能报成 0（那是关于这次调用的假事实）。"""
+    _fake_stream_module(monkeypatch, [_text_chunk()])
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    await _drain(repo, _cfg(), _req())
+
+    assert repo.last_stream_usage is None
+
+
+async def test_a_previous_stream_usage_does_not_leak_into_the_next(monkeypatch):
+    """上一次调用的用量不能被当成本次的。"""
+    _fake_stream_module(monkeypatch, [_text_chunk(), _usage_chunk(11, 3)])
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    await _drain(repo, _cfg(), _req())
+    assert repo.last_stream_usage == (11, 3)
+
+    _fake_stream_module(monkeypatch, [_text_chunk()])
+    await _drain(repo, _cfg(), _req())
+    assert repo.last_stream_usage is None
+
+
+async def test_a_provider_that_rejects_stream_options_still_streams(monkeypatch):
+    """**不认这个参数的 provider 不能让整条流挂掉。**
+
+    自建网关 / 老版本会把它当未知参数拒掉。去掉它重发一次，答案照常出来。
+    """
+    calls: list[dict] = []
+
+    class BadRequestError(Exception):
+        status_code = 400
+
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        if "stream_options" in kwargs:
+            raise BadRequestError("Unknown parameter: 'stream_options'")
+
+        async def gen():
+            yield _text_chunk("still answering")
+
+        return gen()
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    pieces = [t async for t in repo.stream_analyze(_cfg(), _req())]
+
+    assert pieces == ["still answering"]
+    assert len(calls) == 2
+    assert "stream_options" not in calls[1]
+    assert repo.last_stream_usage is None
+
+
+async def test_a_rate_limit_is_not_retried_without_stream_options(monkeypatch):
+    """只有**请求形状**被拒才重发。限流 / 鉴权 / 超时重发就是重复计费。"""
+    calls: list[dict] = []
+
+    class RateLimitError(Exception):
+        status_code = 429
+
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        raise RateLimitError("quota exceeded: unknown parameter")
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    with pytest.raises(Exception):
+        await _drain(repo, _cfg(), _req())
+
+    assert len(calls) == 1
+
+
+async def test_a_400_that_has_nothing_to_do_with_stream_options_is_not_retried(monkeypatch):
+    """400 本身不足以触发重发 —— 那可能是一次真正失败的调用。"""
+    calls: list[dict] = []
+
+    class BadRequestError(Exception):
+        status_code = 400
+
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        raise BadRequestError("maximum context length exceeded")
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    with pytest.raises(Exception):
+        await _drain(repo, _cfg(), _req())
+
+    assert len(calls) == 1
+
+
 async def test_the_wrapper_forwards_every_provider_method():
     """包装类必须转发 port 的每个方法 —— 少一个就落到 Protocol 的空壳上。
 
@@ -373,7 +538,7 @@ def test_a_workload_request_reaches_the_prompt_as_a_workload():
     # 条件是「可能」：行到底来自几个 Pod、带不带前缀，后端不知道。
     assert "may come from several Pods" in user
     assert "MULTIPLE Pods" not in user
-    assert "[pod/container]" in user
+    assert "[<pod>/<container>]" in user
     assert "may begin with" in user
 
 

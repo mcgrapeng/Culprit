@@ -48,7 +48,13 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
     question: string
     signal?: AbortSignal
     history?: AIHistoryTurn[]
-  }): Promise<{ answer: string; model: string }> {
+  }): Promise<{
+    answer: string
+    model: string
+    /** `null` = provider 没报（不是 0）。 */
+    inputTokens: number | null
+    outputTokens: number | null
+  }> {
     const res = await aiApi.analyzeNode(
       args.cluster,
       args.name,
@@ -57,7 +63,12 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
       args.signal,
       args.history,
     )
-    return { answer: res.answer, model: res.model }
+    return {
+      answer: res.answer,
+      model: res.model,
+      inputTokens: res.input_tokens ?? null,
+      outputTokens: res.output_tokens ?? null,
+    }
   }
 
   return { isNode, submitNode }

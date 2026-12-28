@@ -17,7 +17,11 @@ from typing import Deque, Iterator, Optional
 from fastapi.concurrency import run_in_threadpool
 from kubernetes.client.exceptions import ApiException
 
-from app.domain.services.log_parser import parse_log_line, parse_timestamped_line
+from app.domain.services.log_parser import (
+    parse_log_line,
+    parse_timestamped_line,
+    split_log_lines,
+)
 from app.domain.services.no_previous_instance import NoPreviousInstanceError
 # `since` / `until` 的解析住在 domain（用例层要在并发读 Pod 之前校验它们）。
 # 这里保留私有名：单测与集成测试都按这个名字导入。
@@ -155,7 +159,7 @@ def _decode_sdk_log_content(value: object) -> str:
     its strict text decode fails on a single non-UTF-8 byte in the response
     body (e.g. an ANSI ESC ``\\x1b`` mid-stream). The fallback is
     lossless but the resulting string is unusable: ``\\n`` is two characters
-    (backslash + n), not a newline, so downstream ``splitlines()`` returns a
+    (backslash + n), not a newline, so downstream line splitting returns a
     single "line" containing the whole log blob.
 
     This helper unwraps both raw ``bytes`` and the ``repr`` string form, so
@@ -232,6 +236,20 @@ class KubernetesAdapter(K8sRepositoryPort):
         result = await run_in_threadpool(
             lambda: api.list_namespace(_request_timeout=self._timeout)
         )
+        # 与 list_nodes 同一个形状，但这里的信号比节点强得多：**一个集群不可能
+        # 没有命名空间**。apiserver 自己创建 `default` 与 `kube-system`（还有
+        # `kube-public`），删掉它们是运维的极端动作而不是常态。所以空列表
+        # 只有一个解释：Teleport 的 kubernetes_resources 按角色裁剪了
+        # namespaces，而它**不回 403，回空数组**。
+        #
+        # 不这么做的话，前端会如实渲染「这个集群没有命名空间」，并把命名空间
+        # 选择器静默禁用 —— 一个运维工具把权限边界说成了集群状态，读者会
+        # 以为集群是空的（PRODUCT.md 的原则 2：读不到要说读不到）。
+        #
+        # 抛 403 而不是自己合成一句提示：前端的 403 处理已经会把它变成
+        # 「没有权限查询命名空间」，而权限错误该由它说。
+        if not result.items:
+            raise ApiException(status=403, reason="Forbidden", http_resp=None)
         return map_namespaces_batch(result.items, cluster=ctx)
 
     # ── pods ─────────────────────────────────────────────────
@@ -702,7 +720,9 @@ class KubernetesAdapter(K8sRepositoryPort):
         # content would show the time twice. Keeping content as the parsed
         # remainder also makes it comparable with the follow-stream's lines.
         entries = []
-        for line in (content or "").splitlines():
+        # 只按 `\n` 切 —— 见 `split_log_lines` 的文档：progress bar 的 `\r`、
+        # `\x0c`、`\x1c`、`\x85`、`\u2028` 是内容，不是换行。
+        for line in split_log_lines(content or ""):
             if not line:
                 continue
             ts, rest, moment = parse_timestamped_line(line)
@@ -742,21 +762,17 @@ class KubernetesAdapter(K8sRepositoryPort):
         behaviour it described is what produced a stream that lived exactly as
         long as its read timeout: every ~30s the upstream raised
         ReadTimeoutError, the producer logged it and finished, and the SSE
-        response closed only to be reconnected by the browser. An idle pod — the
-        common case — therefore pinned an executor thread and a session slot in
-        a guaranteed-crash cycle.
+        response closed only to be reconnected by the browser. An idle pod —
+        the common case — therefore pinned an executor thread and a session
+        slot in a guaranteed-crash cycle.
 
         A preloaded read is self-terminating and returns in about a second, so
-        this loop never blocks in a socket read. It sleeps between polls, and
-        the interval backs off when a pod is quiet: 2s while lines are
-        arriving (so a live tail still feels live), up to 8s once it goes
-        quiet. An idle log panel costs one API call every 8s instead of a
-        permanently held connection.
-
-        The re-read window (`_STREAM_SINCE_SECONDS`) is deliberately wider
-        than the longest gap between two polls (the read plus the sleep), so
-        a line written into a quiet gap is still inside the window the next
-        poll reads. See the constants block above for the invariant.
+        this loop never blocks in a socket read. It sleeps between polls and
+        backs off when a pod is quiet: 2s while lines arrive (a live tail feels
+        live), up to 8s once quiet — one API call every 8s instead of a held
+        connection. The re-read window covers one whole poll (read + sleep +
+        skew) so a line written into a quiet gap is still inside the next
+        poll's window; see the constants block above for the invariant.
 
         Dedup happens HERE, over a bounded recent window, because consecutive
         polls overlap by design (`since_seconds` re-reads the tail). Doing it
@@ -766,18 +782,28 @@ class KubernetesAdapter(K8sRepositoryPort):
         or when `stop_event` is set, which is what lets the SSE endpoint send a
         real `end` instead of dying of a timeout.
 
-        `tail_lines` is part of the port's signature, and the follow poll
-        asks the apiserver for `_STREAM_MAX_TAIL` lines — the panel's own
-        buffer size. The node answers with the last `tail` lines OF the
-        window, so a tail is a cap on the response: without it a pod that
-        writes megabytes a second makes every poll megabytes. The cap costs
-        the reader nothing, because the panel drops the overflow itself —
-        it keeps the newest 10k lines and no more, so the lines this tail
-        discards are the lines the panel would have discarded anyway. The
-        client's tail contract is honoured by the history backfill
-        (`read_logs`), which is where the panel's initial lines come from.
+        `tail_lines` IS honoured: each poll asks the apiserver for exactly that
+        many lines per container. The node answers with the last N lines OF the
+        window, so it is a cap on one response — without it a pod writing
+        megabytes a second makes every poll megabytes. `_STREAM_MAX_TAIL` is
+        only a safety ceiling for an absurd value, never what a poll sends: a
+        parameter the port accepts and drops would be a lie about what the
+        caller asked for. A cap smaller than the panel's buffer loses nothing
+        (the panel drops overflow itself). The client's "last N lines" contract
+        is honoured by the history backfill (`read_logs`), which is where the
+        panel's initial lines come from.
         """
         api, _ = self._pool.get(self._session_token, self._kubeconfig_path, ref.cluster or None)
+
+        # One poll's response cap, per container. Bounded above by the
+        # panel's own buffer so a caller cannot ask for an unbounded read,
+        # and bounded below by 1 so a bogus 0/negative cannot make the
+        # apiserver answer with nothing at all (a silent empty stream).
+        poll_tail = max(1, min(int(tail_lines or _STREAM_MAX_TAIL), _STREAM_MAX_TAIL))
+        # The dedup window has to cover what a poll can hand back: the next
+        # poll re-reads the window, so every line this poll sent must still
+        # be remembered, or it comes back as a duplicate.
+        dedup_window = max(_STREAM_DEDUP_WINDOW, poll_tail)
 
         # ponytail: 同 read_logs —— 没指定容器时，跟这个 Pod 的所有容器。
         # 之前 container=None 直接进 apiserver，多容器 Pod 上它回 400，
@@ -809,11 +835,11 @@ class KubernetesAdapter(K8sRepositoryPort):
                     raw = api.read_namespaced_pod_log(
                         name=ref.name, namespace=ref.namespace,
                         container=target,
-                        # The tail is the panel's own buffer size: it bounds
-                        # the response (the node answers with the last N
-                        # lines OF the window) and drops only the lines the
-                        # panel would have dropped anyway.
-                        tail_lines=_STREAM_MAX_TAIL,
+                        # The cap on THIS poll's response: what the caller
+                        # asked for (`tail_lines`), not a constant. The node
+                        # answers with the last N lines OF the window, so a
+                        # chatty pod cannot turn one poll into megabytes.
+                        tail_lines=poll_tail,
                         # The window has to cover one whole poll: the sleep
                         # plus the read, plus skew between the apiserver and
                         # the node. It shrinks with the interval, so an
@@ -849,7 +875,10 @@ class KubernetesAdapter(K8sRepositoryPort):
                     # "no new lines" rather than ending the stream.
                     continue
 
-                for line in _decode_sdk_log_content(raw).splitlines():
+                # 只按 `\n` 切，与读历史那条路同一个函数（`split_log_lines`）——
+                # 两端切法必须一致，否则同一段输出在历史里是一行、在流里是
+                # 十几段。`\r` 的覆盖写留在行内。
+                for line in split_log_lines(_decode_sdk_log_content(raw)):
                     if not line.strip():
                         continue
                     # Split the apiserver's stamp off the line, exactly as
@@ -865,7 +894,7 @@ class KubernetesAdapter(K8sRepositoryPort):
                     sig = hash((ts, target, line))
                     if sig in seen:
                         continue
-                    if len(seen) >= _STREAM_DEDUP_WINDOW:
+                    if len(seen) >= dedup_window:
                         seen.discard(recent.popleft())
                     seen.add(sig)
                     recent.append(sig)

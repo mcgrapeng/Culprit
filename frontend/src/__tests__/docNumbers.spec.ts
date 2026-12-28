@@ -20,11 +20,22 @@
  * 代码，不是文档自己。
  */
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { EXPLAINED_TERMS } from '@/lib/k8sTerms'
 
 const read = (p: string) => readFileSync(resolve(p), 'utf8')
+
+/** `src/` 下的源码文件，跳过 `__tests__`（闸门自己的坏样本不算源码）。 */
+function sourceFiles(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    if (name === '__tests__' || name === 'node_modules') continue
+    const p = join(dir, name)
+    if (statSync(p).isDirectory()) sourceFiles(p, out)
+    else if (/\.(vue|ts|css)$/.test(name) && !name.endsWith('.d.ts')) out.push(p)
+  }
+  return out
+}
 
 const DESIGN = read('../DESIGN.md')
 const PRODUCT = read('../PRODUCT.md')

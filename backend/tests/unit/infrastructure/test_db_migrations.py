@@ -41,7 +41,7 @@ def test_the_owner_column_is_added_to_an_existing_table(tmp_path):
         version = conn.execute(text("PRAGMA user_version")).scalar_one()
 
     assert "owner" in columns
-    assert version == 2  # v1 (owner) + v2 (unique index)
+    assert version == 3  # v1 (owner) + v2 (unique index) + v3 (drop roles/app_users)
 
 
 def test_the_migration_is_idempotent(tmp_path):
