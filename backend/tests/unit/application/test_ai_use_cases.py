@@ -820,3 +820,81 @@ async def test_a_rejected_provider_leaves_no_usage_behind(uc):
         await _stream_once(uc, saved.id)
     assert uc.last_stream_usage is None
 
+
+
+# ── 流式截断 ────────────────────────────────────────────────────────────
+#
+# `finish_reason == "length"` = 回答在 `max_tokens` 处被切断了。截断的
+# 「根因 + 下一步」读起来和完整答案一模一样，所以「有没有被截断」必须
+# 回到读者手里 —— 而它和 usage 是同一条纪律：不报就是不知道，上一轮的
+# 也不能当这一轮的。
+
+
+class _FinishReasonRepo(FakeAIRepo):
+    """An adapter that reports a finish reason the way the LiteLLM one does."""
+
+    def __init__(self, reason):
+        super().__init__()
+        self._reason = reason
+
+    async def stream_analyze(self, cfg, req):
+        self.analysis_calls.append((cfg, req))
+        self.last_stream_finish_reason = ""
+        yield "answer"
+        self.last_stream_finish_reason = self._reason
+
+
+async def _truncation_uc(reason):
+    repo = _FinishReasonRepo(reason)
+    uc = AIUseCases(repo)
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    await _stream_once(uc, saved.id)
+    return uc, repo
+
+
+async def test_a_stream_cut_off_at_max_tokens_is_reported_as_truncated():
+    uc, _ = await _truncation_uc("length")
+    assert uc.last_stream_truncated is True
+
+
+async def test_a_stream_that_finished_normally_is_not_truncated():
+    uc, _ = await _truncation_uc("stop")
+    assert uc.last_stream_truncated is False
+
+
+async def test_a_provider_that_reports_no_finish_reason_is_not_truncated():
+    """不报 ≠ 被截断：没读到 `length` 就不能声称截断。"""
+    uc, _ = await _truncation_uc("")
+    assert uc.last_stream_truncated is False
+
+
+async def test_a_port_without_finish_reason_support_is_not_truncated(uc):
+    """端口只产出文本 —— 一个不记录 finish reason 的适配器不能被当成截断。"""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    await _stream_once(uc, saved.id)
+    assert uc.last_stream_truncated is False
+
+
+async def test_a_stale_truncation_from_a_previous_stream_is_not_reported_again():
+    """上一次调用被截断不能当成本次的 —— 每次开流先清空。"""
+    uc, repo = await _truncation_uc("length")
+    assert uc.last_stream_truncated is True
+
+    repo._reason = "stop"
+    await _stream_once(uc, (await uc.list_providers())[0].id)
+    assert uc.last_stream_truncated is False
+
+
+async def test_a_rejected_provider_leaves_no_truncation_behind(uc):
+    """provider 校验失败时流根本没开 —— 不能留下一个上一轮标记。"""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k", enabled=False,
+    ))
+    uc.last_stream_truncated = True  # 上一轮留下的
+    with pytest.raises(ValueError):
+        await _stream_once(uc, saved.id)
+    assert uc.last_stream_truncated is False
