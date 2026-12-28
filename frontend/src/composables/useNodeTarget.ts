@@ -51,6 +51,7 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
   }): Promise<{
     answer: string
     model: string
+    truncated: boolean
     /** `null` = provider 没报（不是 0）。 */
     inputTokens: number | null
     outputTokens: number | null
@@ -66,6 +67,7 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
     return {
       answer: res.answer,
       model: res.model,
+      truncated: res.truncated ?? false,
       inputTokens: res.input_tokens ?? null,
       outputTokens: res.output_tokens ?? null,
     }

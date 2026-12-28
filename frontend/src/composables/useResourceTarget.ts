@@ -28,6 +28,7 @@ export function useResourceTarget(pod: () => { kind?: string; resourceKind?: str
     answer: string
     model: string
     redactedCount: number
+    truncated: boolean
     /** `null` = provider 没报（不是 0）。 */
     inputTokens: number | null
     outputTokens: number | null
@@ -41,6 +42,7 @@ export function useResourceTarget(pod: () => { kind?: string; resourceKind?: str
       answer: res.answer,
       model: res.model,
       redactedCount: res.redacted_count,
+      truncated: res.truncated ?? false,
       inputTokens: res.input_tokens ?? null,
       outputTokens: res.output_tokens ?? null,
     }

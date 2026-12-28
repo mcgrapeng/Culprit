@@ -836,6 +836,10 @@ async function runRequest(): Promise<void> {
       // 节点这条不是流式的 —— 一次拿回完整答案，直接写进结果。
       result.value = res.answer
       answerModel.value = res.model
+      if (res.truncated) {
+        truncated.value = true
+        error.value = t('ai.streamTruncatedByLength')
+      }
       usage.value = {
         inputTokens: res.inputTokens ?? null,
         outputTokens: res.outputTokens ?? null,
@@ -866,6 +870,10 @@ async function runRequest(): Promise<void> {
       result.value = res.answer
       answerModel.value = res.model
       redactedCount.value = res.redactedCount
+      if (res.truncated) {
+        truncated.value = true
+        error.value = t('ai.streamTruncatedByLength')
+      }
       usage.value = {
         inputTokens: res.inputTokens,
         outputTokens: res.outputTokens,
