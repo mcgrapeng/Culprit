@@ -13,10 +13,6 @@ export default {
       credentials: 'Cluster credentials',
       jumpserver: 'JumpServer',
     },
-    // Login methods that are not ready yet: greyed tab + "Coming soon"
-    // (see COMING_SOON_PROVIDER_IDS in LoginView).
-    providerComingSoon: 'Coming soon',
-    providerComingSoonHint: 'JumpServer sign-in is still being built — use another method for now',
     preflight: {
       ready: 'Preconditions look good',
       blockedCount: '{n} preparation item(s) left',

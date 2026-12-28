@@ -13,10 +13,6 @@ export default {
       credentials: '集群凭据',
       jumpserver: 'JumpServer',
     },
-    // 还没做好的登录方式：标签置灰 + 「敬请期待」（见 LoginView 的
-    // COMING_SOON_PROVIDER_IDS）。
-    providerComingSoon: '敬请期待',
-    providerComingSoonHint: 'JumpServer 登录还在开发中，先用其它方式登录',
     preflight: {
       ready: '登录前置检查通过',
       blockedCount: '还有 {n} 项前置准备未完成',
