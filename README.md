@@ -25,7 +25,7 @@
   </a>
 </p>
 
-<sub>▶ **[Watch the 2-minute-47-second intro](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro.mp4)** — narrated in English with Chinese and English subtitles on screen. It covers the whole product: the verdict layer, live logs and the query language, history search, aggregated logs, the 38 deterministic checks, the change timeline, the evidence pack, AI models and what gets sent, the read-only MCP endpoint, sign-in, sessions, the two languages, accessibility and the architecture. [The 60-second demo](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4) stays for the short version.</sub>
+<sub>▶ **[Watch the 2-minute-47-second intro](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro.mp4)** — narrated in English with Chinese and English subtitles on screen. It covers the whole product: the verdict layer, live logs and the query language, history search, aggregated logs, the 38 deterministic checks, the change timeline, the evidence pack, AI models and what gets sent, the read-only MCP endpoint, sign-in, sessions, the two languages, accessibility and the architecture. **[中文旁白版 / Chinese-narration version](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro-zh.mp4)** is the same cut with a Chinese voice. [The 60-second demo](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4) stays for the short version.</sub>
 
 `kubectl` tells you what is happening. A dashboard tells you where it is. Culprit works out which pod is at fault, says what is wrong with it, and shows the log lines behind that claim.
 
