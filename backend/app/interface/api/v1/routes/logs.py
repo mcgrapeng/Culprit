@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from typing import AsyncIterator, Optional
+from typing import Annotated, AsyncIterator, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from kubernetes.client.exceptions import ApiException
@@ -283,8 +283,14 @@ async def stream(
     container: Optional[str] = Query(default=None),
     tail_lines: int = Query(default=200, ge=10, le=5000),
     keepalive_seconds: int = Query(default=15, ge=5, le=60),
-    since: Optional[str] = Query(default=None),
-    until: Optional[str] = Query(default=None),
+    # `Annotated`, not `= Query(default=None)`: a `Query` instance is truthy and
+    # has no `.strip()`, so calling this function directly — which the SSE
+    # termination tests do, to drive the producer without a client — left
+    # `until` holding a `Query` object and `until.strip()` raised AttributeError.
+    # Annotated keeps the declaration in the annotation and leaves the runtime
+    # default a real `None`.
+    since: Annotated[Optional[str], Query()] = None,
+    until: Annotated[Optional[str], Query()] = None,
     uc: LogUseCases = Depends(log_uc),
     s: Session = Depends(current_session),
 ) -> EventSourceResponse:
