@@ -117,14 +117,20 @@ async def read_history(
     context: Optional[str] = Query(default=None),
     container: Optional[str] = Query(default=None),
     tail_lines: int = Query(default=500, ge=10, le=5000),
-    since: Optional[str] = Query(
-        default=None, description="ISO timestamp or short form like 5m / 1h / 7d",
-    ),
-    until: Optional[str] = Query(
-        default=None, max_length=64,
+    # `Annotated`, not `= Query(default=None)`: a `Query` instance is truthy and
+    # has no `.strip()`, so calling this function directly left `until` holding
+    # a `Query` object and `until.strip()` raised AttributeError. Annotated
+    # keeps the declaration in the annotation and leaves the runtime default a
+    # real `None`. (The stream route below has the same shape, for the same
+    # reason.)
+    since: Annotated[Optional[str], Query(
+        description="ISO timestamp or short form like 5m / 1h / 7d",
+    )] = None,
+    until: Annotated[Optional[str], Query(
+        max_length=64,
         description="ISO timestamp or short form like 5m / 1h / 7d — the upper "
                     "bound of the window; lines newer than it are trimmed",
-    ),
+    )] = None,
     previous: bool = Query(
         default=False,
         description="读上一个实例（崩溃前）的日志 —— kubectl logs --previous",
@@ -213,10 +219,12 @@ async def search_history(
     namespace: str = Query(..., min_length=1, max_length=253),
     pod: Optional[str] = Query(default=None, max_length=253),
     container: Optional[str] = Query(default=None, max_length=253),
-    since: Optional[str] = Query(
-        default=None, description="ISO timestamp or short form like 5m / 1h / 7d",
-    ),
-    until: Optional[str] = Query(default=None, description="ISO timestamp"),
+    since: Annotated[Optional[str], Query(
+        description="ISO timestamp or short form like 5m / 1h / 7d",
+    )] = None,
+    until: Annotated[Optional[str], Query(
+        description="ISO timestamp",
+    )] = None,
     keyword: Optional[str] = Query(default=None, max_length=200),
     query: Optional[str] = Query(
         default=None, max_length=500,
