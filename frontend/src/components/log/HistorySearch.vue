@@ -24,6 +24,9 @@ import type { HistorySearchOut, LogLineOut } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { isFetchNetworkError, readApiError } from '@/lib/apiError'
+import { getAnsiSegmentsFor } from '@/utils/ansiToHtml'
+import { severityAcuityClass } from '@/lib/severityAcuity'
+import { isUnknownSeverity } from '@/composables/useLogSeverityCounts'
 import { useAiStore } from '@/stores/ai'
 import { attributedEvidenceLine } from '@/domain/services/aiCitations'
 
@@ -45,8 +48,12 @@ const podInput = ref(props.pod ?? '')
 const containerInput = ref(props.container ?? '')
 const keywordInput = ref('')
 const queryInput = ref('')
-const sinceInput = ref('')
+// 默认给一个有界窗口（最近 24h）：不带下界的检索等于扫全表，而历史后端的
+// 时间窗上限是 30 天；读者要更早的范围自己改。
+const sinceInput = ref('24h')
 const untilInput = ref('')
+// 值班时最想看的是「最近那段」—— 默认倒序（最新在前）。
+const sortInput = ref<'asc' | 'desc'>('desc')
 
 const PAGE_SIZE = 500
 const offset = ref(0)
@@ -60,8 +67,12 @@ const rows = computed<LogLineOut[]>(() => result.value?.items ?? [])
 /** 后端此刻通不通。null = 还没查过。 */
 const available = computed<boolean | null>(() => result.value?.available ?? null)
 
-/** 这一页是不是还有下一页（满页 = 可能还有）。 */
-const hasMore = computed(() => rows.value.length >= PAGE_SIZE)
+/**
+ * 这一页后面还有没有 —— 读后端 `has_more`（适配器多要一行换来的事实），
+ * 不再用「满页 = 可能还有」去猜：满页而恰好没有更多时下一页按钮会点出一个
+ * 空页，而最后一页不满 500 行却可能还有下一页。
+ */
+const hasMore = computed(() => result.value?.has_more === true)
 
 // PodDetailView is reused across /pods/ns/a -> /pods/ns/b navigation, so the
 // props change without remounting. Initializing once left the search pinned
@@ -88,6 +99,7 @@ async function fetchPage(nextOffset: number): Promise<void> {
       query: queryInput.value.trim() || null,
       since: sinceInput.value.trim() || null,
       until: untilInput.value.trim() || null,
+      sort: sortInput.value,
       limit: PAGE_SIZE,
       offset: nextOffset,
     })
@@ -137,7 +149,11 @@ function analyzeWithAi(): void {
       `source=history namespace=${props.namespace}`,
       podInput.value.trim() ? `pod=${podInput.value.trim()}` : '',
       queryInput.value.trim() ? `search=${queryInput.value.trim()}` : '',
+      sinceInput.value.trim() ? `since=${sinceInput.value.trim()}` : '',
+      untilInput.value.trim() ? `until=${untilInput.value.trim()}` : '',
+      `offset=${offset.value}`,
       `page=${rows.value.length}`,
+      `sort=${sortInput.value}`,
     ].filter(Boolean).join(' '),
   })
 }
@@ -218,12 +234,38 @@ function analyzeWithAi(): void {
           class="w-28 font-mono"
         />
       </div>
+      <div class="flex flex-col gap-1">
+        <label for="history-sort" class="text-xs text-muted-foreground">
+          {{ t('history.sort') }}
+        </label>
+        <select
+          id="history-sort"
+          v-model="sortInput"
+          class="h-9 rounded-md border border-input bg-background px-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <option value="desc">{{ t('history.sortDesc') }}</option>
+          <option value="asc">{{ t('history.sortAsc') }}</option>
+        </select>
+      </div>
       <Button :disabled="loading" @click="search">
         <Loader2 v-if="loading" :size="14" class="animate-spin" aria-hidden="true" />
         <Search v-else :size="14" aria-hidden="true" />
         {{ t('history.search') }}
       </Button>
     </div>
+
+    <!--
+      `trace:` 查询走了正文子串回落而不是独立字段的精确匹配 —— 说清这件事，
+      否则读者会把「正文里碰巧带这段」当成「所有链路匹配」。
+    -->
+    <p
+      v-if="available === true && result?.trace_match === 'message'"
+      class="flex items-start gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground"
+      role="status"
+    >
+      <AlertTriangle :size="14" :stroke-width="1.75" class="mt-px shrink-0" aria-hidden="true" />
+      <span>{{ t('history.traceMessageFallback') }}</span>
+    </p>
 
     <!-- 查询语法：与实时日志面板同一门语言 -->
     <div class="flex flex-col gap-1">
@@ -326,8 +368,26 @@ function analyzeWithAi(): void {
           class="flex gap-2 border-b border-border/40 py-0.5"
         >
           <span class="shrink-0 text-muted-foreground">{{ row.timestamp }}</span>
+          <span
+            v-if="row.pod"
+            class="shrink-0 text-info"
+          >{{ row.pod }}</span>
           <span class="shrink-0 text-muted-foreground/70">{{ row.container }}</span>
-          <span class="min-w-0 break-all whitespace-pre-wrap">{{ row.content }}</span>
+          <span class="inline-flex shrink-0 items-center gap-1">
+            <span class="acuity-cell" :class="severityAcuityClass(row.severity)" aria-hidden="true" />
+            <span
+              v-if="!isUnknownSeverity(row.severity)"
+              class="text-xs font-medium"
+              :class="severityAcuityClass(row.severity) === 'bg-error' ? 'text-error'
+                : severityAcuityClass(row.severity) === 'bg-warning' ? 'text-warning'
+                  : 'text-muted-foreground'"
+            >{{ row.severity.toUpperCase() }}</span>
+          </span>
+          <span class="min-w-0 break-all whitespace-pre-wrap"><span
+            v-for="(seg, si) in getAnsiSegmentsFor(row)"
+            :key="si"
+            :class="seg.cls"
+          >{{ seg.text }}</span></span>
         </div>
       </div>
     </div>

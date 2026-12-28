@@ -205,6 +205,7 @@ export const logsApi = {
       until?: string | null
       keyword?: string | null
       query?: string | null
+      sort?: 'asc' | 'desc'
       limit?: number
       offset?: number
     },
@@ -218,6 +219,7 @@ export const logsApi = {
         until: params?.until || undefined,
         keyword: params?.keyword || undefined,
         query: params?.query || undefined,
+        sort: params?.sort || undefined,
         limit: params?.limit ?? 500,
         offset: params?.offset ? params.offset : undefined,
       },
