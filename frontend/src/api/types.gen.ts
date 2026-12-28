@@ -3434,6 +3434,8 @@ export interface operations {
                 container?: string | null;
                 tail_lines?: number;
                 keepalive_seconds?: number;
+                since?: string | null;
+                until?: string | null;
             };
             header?: never;
             path: {

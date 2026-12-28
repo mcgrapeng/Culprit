@@ -22,6 +22,12 @@ describe('logsApi.streamUrl', () => {
     expect(url).toContain(encodeURIComponent('my ns/x'))
     expect(url).toContain(encodeURIComponent('pod#1'))
   })
+
+  it('carries since/until bounds so the live stream honours the window end', () => {
+    const url = logsApi.streamUrl(null, 'ns', 'p', null, 200, '6h', '2026-01-02T03:00:00Z')
+    expect(url).toContain('since=6h')
+    expect(url).toContain(encodeURIComponent('2026-01-02T03:00:00Z'))
+  })
 })
 
 describe('logsApi.aggregate', () => {
