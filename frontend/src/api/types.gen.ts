@@ -487,6 +487,12 @@ export interface paths {
          *     `kubectl logs --previous` 的那份。OOMKilled 的根因证据在那里面：
          *     当前实例的日志是重启后的新输出，崩溃现场已经被换掉了。
          *
+         *     `until` 是时间窗的**上界**，与 `GET /logs/aggregate` 同一个口径（ISO
+         *     时间戳或 `5m` / `1h` 短格式）。kubelet 只认 `sinceSeconds`，所以上界由
+         *     适配器按每行的时间戳裁 —— 解析不了、或上界早于 `since`，都是 400，而且
+         *     发生在读任何容器之前。**没有时间戳的行不会被 `until` 丢掉**：我们不知道
+         *     它的时间，就不能假装它晚于上界。
+         *
          *     权限不变（`pods.logs`）：崩溃前的日志同样是日志。
          */
         get: operations["read_history_api_v1_pods__namespace___name__logs_get"];
@@ -515,10 +521,20 @@ export interface paths {
          *
          *     跨 Pod 检索是这里的核心：apiserver 只知道一个 Pod 的当前实例（加上
          *     `--previous` 的上一轮），而历史后端知道整个命名空间里所有 Pod 留下
-         *     的所有行 —— 包括早就不在容器里的那些。
+         *     的所有行 —— 包括早就不在容器里的那些。每一行都带 `pod` 归属：搜到一行
+         *     错误，读者必须知道是哪个副本打的。
+         *
+         *     `pod` / `container` 是**精确等值**（不是前缀、不是正则）：读者要的是
+         *     「这个副本」，猜错一个字符就是另一个副本的日志。
          *
          *     `query` 与实时日志面板同一门查询语法；`offset` 用于分页；读者要的
          *     时间窗比上限宽时 `narrowed_from` 会带上原始起点，不静默收窄。
+         *
+         *     `sort=desc` 把最新的一行放在最前面 —— 值班时最想看的是「最近那段」，
+         *     正序把它放在最后一页。默认 `asc`（与 apiserver 那条路同约定）。
+         *
+         *     `total` 是**本页**行数，**不是总数**：后端（LogsQL）不给总数，我们也不
+         *     编一个。「后面还有没有」看 `has_more`。
          *
          *     权限不变（`pods.logs`）：历史日志同样是日志。
          */
@@ -544,6 +560,15 @@ export interface paths {
          *
          *     Wire format: `{"event": "log", "data": "<json-array-of-entries>"}` —
          *     frontend splits arrays into lines.
+         *
+         *     `tail_lines` is the cap on **one poll's** response (per container). It is
+         *     deliberately **not** a "send me the last N lines" backfill — the panel's
+         *     initial lines come from `GET /pods/{ns}/{name}/logs`, which honours the
+         *     same number for real. A follow poll re-reads a rolling window, so asking
+         *     it for `tail_lines` is asking for a bound on one response; the panel keeps
+         *     at most that many lines anyway. It is passed through rather than ignored:
+         *     a parameter the server accepts and drops is a lie about what the client
+         *     asked for.
          */
         get: operations["stream_api_v1_pods__namespace___name__logs_stream_get"];
         put?: never;
@@ -965,6 +990,62 @@ export interface paths {
          *     与 GET 同一个 `k8s_call` 口径。
          */
         post: operations["analyze_resource_api_v1_ai_resources__kind___namespace___name__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/pods/{namespace}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a question about one Pod, grounded in server-read Pod facts
+         * @description 就**一个 Pod** 提问 —— 证据由**后端**读集群组装。
+         *
+         *     与 `/ai/nodes/{name}`、`/ai/resources/{kind}/{ns}/{name}` 同一条纪律：
+         *     客户端在 body 里塞的 `log_lines` / `context` / `target_kind` **一个字节
+         *     都不进提示词**。证据是服务端读出来的：
+         *
+         *     - Pod 判定（`pod_verdict` —— 与 Pod 列表 / 详情**同一份**判定函数）；
+         *     - 每个容器的 state / reason / 重启次数 / started_at；
+         *     - Pod conditions（读不到就是读不到，不写成「没有条件」）；
+         *     - 这个 Pod 的事件原文（`involved` 精确过滤，与 Pod 详情页事件页签同口径）。
+         *
+         *     Pod 不存在 → 404；顶层读不到 → 403/502（`k8s_call`）。**「读不到」与
+         *     「没有」不互相冒充。**
+         */
+        post: operations["analyze_pod_api_v1_ai_pods__namespace___name__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/pods/{namespace}/{name}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a question about one Pod, streaming the answer
+         * @description 流式版 Pod 事实提问。证据与 `POST /ai/pods/{ns}/{name}` 完全同一份。
+         *
+         *     SSE 协议与 `/ai/analyze/{ns}/{name}/stream` 一致：`evidence` → `delta`* →
+         *     （可选）`usage` → `done`。provider 在开流前就校验，所以缺失 / 停用的模型
+         *     是 400，而不是一条流到一半死掉。
+         */
+        post: operations["analyze_pod_stream_api_v1_ai_pods__namespace___name__stream_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1796,6 +1877,16 @@ export interface components {
              */
             total: number;
             /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /**
+             * Trace Match
+             * @default
+             */
+            trace_match: string;
+            /**
              * Offset
              * @default 0
              */
@@ -1886,6 +1977,8 @@ export interface components {
              * @default unknown
              */
             severity: string;
+            /** Pod */
+            pod?: string | null;
         };
         /**
          * LoginIn
@@ -3246,6 +3339,8 @@ export interface operations {
                 tail_lines?: number;
                 /** @description ISO timestamp or short form like 5m / 1h / 7d */
                 since?: string | null;
+                /** @description ISO timestamp or short form like 5m / 1h / 7d — the upper bound of the window; lines newer than it are trimmed */
+                until?: string | null;
                 /** @description 读上一个实例（崩溃前）的日志 —— kubectl logs --previous */
                 previous?: boolean;
             };
@@ -3293,6 +3388,8 @@ export interface operations {
                 query?: string | null;
                 limit?: number;
                 offset?: number;
+                /** @description asc (oldest first, default) or desc (newest first) */
+                sort?: string;
             };
             header?: never;
             path?: never;
@@ -4034,6 +4131,84 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AIAnalyzeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_pod_api_v1_ai_pods__namespace___name__post: {
+        parameters: {
+            query?: {
+                /** @description 集群（kubeconfig context）名 */
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                namespace: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIAnalyzeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIAnalyzeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_pod_stream_api_v1_ai_pods__namespace___name__stream_post: {
+        parameters: {
+            query?: {
+                /** @description 集群（kubeconfig context）名 */
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                namespace: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIAnalyzeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
