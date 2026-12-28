@@ -81,7 +81,7 @@ Culprit 是一个自托管的 Kubernetes 控制台。`kubectl` 告诉你**正在
 
 ## Accessibility & Inclusion
 
-- **门禁标准**：axe-core 按 WCAG 2.0 A + AA 规则扫描 7 个页面 × 明暗双主题；任何 `critical` 或 `serious` 违规让 CI 失败。
+- **门禁标准**：axe-core 按 WCAG 2.0 A + AA 规则扫描 8 个页面 × 明暗双主题；任何 `critical` 或 `serious` 违规让 CI 失败。
 - **对比度**：token 层按各自表面色标定对比度——状态色在 `--muted` 表面上也要 ≥4.5:1（不是只在白底上）。
 - **读屏**：状态不能只靠颜色传达。容器状态点、严重度芯片、故障原因都要带可读的名字（`role="img"` + `aria-label`），日志流状态要区分"实时 / 已暂停 / 连接已断开"三态。
 - **中日韩排版**：自托管字体只下 latin 子集，中文回落 PingFang SC；`font-synthesis: none` 关掉合成粗体，否则中文标题会比同级英文标题看着更重。中文不使用 12px 以下的字号。

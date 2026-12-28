@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from app.infrastructure.auth import session as session_store
 from app.infrastructure.cache.ttl_cache import invalidate_scope
 from app.infrastructure.config.settings import REMOVED_HOST_IDENTITY, get_settings, is_open_mode
+from app.infrastructure.crypto.secret_box import SecretBoxError
 from app.infrastructure.k8s.client.pool import (
     CredentialUnavailableError,
     UnknownContextError,
@@ -234,7 +235,7 @@ async def lifespan(_: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(
         title=_settings.app_name,
-        version="3.3.0",
+        version="3.4.0",
         description="Clean Architecture K8s viewer + AI log analysis (via LiteLLM).",
         lifespan=lifespan,
     )
@@ -315,6 +316,32 @@ def create_app() -> FastAPI:
             content={
                 "detail": "会话凭证不可用，请重新登录（Teleport 凭证或会话已过期）",
             },
+        )
+
+    @app.exception_handler(SecretBoxError)
+    async def _secret_box(_: Request, e: SecretBoxError) -> JSONResponse:
+        # The master key that sealed stored AI keys is missing or different
+        # (SECRET_KEY vs data/.secret_key). Without this every provider read
+        # was a bare 500; the operator needs to know which key is wrong, not
+        # "Internal Server Error".
+        log.error("ai.secret_box.unreadable", error=str(e))
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "已保存的模型凭据无法解密：主密钥（SECRET_KEY 或 data/.secret_key）与写入时不一致",
+            },
+        )
+
+    @app.exception_handler(Exception)
+    async def _unhandled(_: Request, e: Exception) -> JSONResponse:
+        # 没有被前面任何一层接住的异常：FastAPI 默认返回纯文本
+        # "Internal Server Error"，前端读不出 detail，日志里也没有堆栈 ——
+        # 读者只看到 "Request failed with status code 500"。这里记一条带
+        # 堆栈的结构化日志，回一个与其余错误同形状的 JSON。
+        log.exception("http.unhandled_error", path=str(_.url.path))
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "服务端内部错误，请查看服务端日志"},
         )
 
     @app.get("/healthz", tags=["health"])
