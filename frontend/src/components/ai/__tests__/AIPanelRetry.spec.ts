@@ -193,5 +193,9 @@ describe('AIPanel — 重试不粘连半截旧答案', () => {
     expect(block!.textContent).not.toContain('第 1 次的半截')
     expect(block!.textContent).toContain('第 2 次的半截')
     expect(block!.textContent).toContain('第 4 次的半截')
+    // 序号是那一次未完成尝试的真实序号：滑窗裁掉最老的之后，剩下的不该
+    // 从「第 1 次」重新编号（否则「第 2 次」的标签会出现在第 3 次上）。
+    expect(block!.textContent).toContain('第 4 次未完成的尝试')
+    expect(block!.textContent).not.toContain('第 1 次未完成的尝试')
   })
 })

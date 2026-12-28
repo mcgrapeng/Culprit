@@ -492,6 +492,8 @@ interface LastExchange {
   result: string
   answerModel: string
   elapsedMs: number | null
+  /** Earlier completed turns so a reopened panel keeps the conversation. */
+  history: AIHistoryTurn[]
 }
 const lastExchange = ref<LastExchange | null>(null)
 
@@ -508,7 +510,9 @@ const lastExchange = ref<LastExchange | null>(null)
  *
  * 旧段**不给角标**：它的行号属于它自己那一次发出去的片段，而坐标系已经换了。
  */
-const previousAttempts = ref<string[]>([])
+const previousAttempts = ref<Array<{ seq: number; text: string }>>([])
+/** 未完成尝试的累计序号：滑窗裁掉旧段之后序号不能重新从 1 数起。 */
+const previousAttemptSeq = ref(0)
 
 const currentTargetKey = computed(() => {
   const p = ai.pod
@@ -565,6 +569,7 @@ function rememberExchange(): void {
     result: result.value,
     answerModel: answerModel.value,
     elapsedMs: elapsedMs.value,
+    history: [...history.value],
   }
 }
 
@@ -578,6 +583,7 @@ function restoreExchange(): void {
   answerModel.value = last.answerModel
   elapsedMs.value = last.elapsedMs
   answerTargetKey.value = last.targetKey
+  history.value = [...last.history]
   ai.setLastAnswer(last.result, last.answerModel)
   restored.value = true
 }
@@ -588,6 +594,7 @@ function startNewQuestion(): void {
   restored.value = false
   history.value = []
   previousAttempts.value = []
+  previousAttemptSeq.value = 0
   askedQuestion.value = ''
   result.value = ''
   question.value = ''
@@ -638,6 +645,7 @@ watch(
     // 未完成的尝试跟着上一轮面板走：重开是一次新的阅读，把旧半截堆在新的
     // 提问上面，读起来像是这个新问题的答案。
     previousAttempts.value = []
+    previousAttemptSeq.value = 0
     askedQuestion.value = ''
     result.value = ''
     error.value = ''
@@ -713,6 +721,7 @@ async function submit(): Promise<void> {
   restored.value = false
   lastExchange.value = null
   previousAttempts.value = []
+  previousAttemptSeq.value = 0
   result.value = ''
   answerModel.value = ''
   elapsedMs.value = null
@@ -737,8 +746,11 @@ async function submit(): Promise<void> {
  */
 async function retry(): Promise<void> {
   if (result.value) {
-    previousAttempts.value = [...previousAttempts.value, result.value]
-      .slice(-PREVIOUS_ATTEMPTS_MAX)
+    previousAttemptSeq.value += 1
+    previousAttempts.value = [
+      ...previousAttempts.value,
+      { seq: previousAttemptSeq.value, text: result.value },
+    ].slice(-PREVIOUS_ATTEMPTS_MAX)
   }
   result.value = ''
   answerModel.value = ''
@@ -1594,15 +1606,15 @@ function originalLineFor(text: string): string {
           :aria-label="t('ai.previousAttemptsLabel')"
         >
           <details
-            v-for="(attempt, idx) in previousAttempts"
-            :key="idx"
+            v-for="attempt in previousAttempts"
+            :key="attempt.seq"
             class="rounded-md border border-border bg-muted/30"
           >
             <summary class="cursor-pointer select-none px-2.5 py-2 text-xs font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md">
-              {{ t('ai.previousAttempt', { n: idx + 1 }) }}
+              {{ t('ai.previousAttempt', { n: attempt.seq }) }}
             </summary>
             <div class="border-t border-border px-2.5 py-2 text-base">
-              <MarkdownAnswer :text="attempt" :pods="linkablePods" />
+              <MarkdownAnswer :text="attempt.text" :pods="linkablePods" />
             </div>
           </details>
         </section>
