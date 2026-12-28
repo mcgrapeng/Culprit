@@ -782,24 +782,28 @@ class KubernetesAdapter(K8sRepositoryPort):
         or when `stop_event` is set, which is what lets the SSE endpoint send a
         real `end` instead of dying of a timeout.
 
-        `tail_lines` IS honoured: each poll asks the apiserver for exactly that
-        many lines per container. The node answers with the last N lines OF the
-        window, so it is a cap on one response — without it a pod writing
-        megabytes a second makes every poll megabytes. `_STREAM_MAX_TAIL` is
-        only a safety ceiling for an absurd value, never what a poll sends: a
-        parameter the port accepts and drops would be a lie about what the
-        caller asked for. A cap smaller than the panel's buffer loses nothing
-        (the panel drops overflow itself). The client's "last N lines" contract
-        is honoured by the history backfill (`read_logs`), which is where the
-        panel's initial lines come from.
+        `tail_lines` is the caller's **backfill** size, not the poll's cap.
+        Each poll asks the apiserver for `_STREAM_MAX_TAIL` lines: the node
+        answers with the last `tail` lines OF the window, so a poll whose tail
+        is smaller than the window silently drops the lines before it — they
+        never reach the client and the next poll's window has already moved
+        past them. With the SSE default of `tail_lines=200` and a 14–20s
+        window, a pod writing 500 lines in that window lost 300 of them, and
+        the panel's 10k buffer cannot recover what it never received.
+
+        So the poll reads the whole window (bounded by `_STREAM_MAX_TAIL`, so
+        a pod writing megabytes a second still cannot turn one poll into
+        megabytes), and the caller's number is honoured where the contract
+        actually lives: `read_logs`, the backfill the panel's initial lines
+        come from.
         """
         api, _ = self._pool.get(self._session_token, self._kubeconfig_path, ref.cluster or None)
 
-        # One poll's response cap, per container. Bounded above by the
-        # panel's own buffer so a caller cannot ask for an unbounded read,
-        # and bounded below by 1 so a bogus 0/negative cannot make the
-        # apiserver answer with nothing at all (a silent empty stream).
-        poll_tail = max(1, min(int(tail_lines or _STREAM_MAX_TAIL), _STREAM_MAX_TAIL))
+        # One poll's response cap, per container: the whole window, so nothing
+        # inside it is truncated away. Bounded below by 1 so a bogus 0/negative
+        # cannot make the apiserver answer with nothing at all (a silent empty
+        # stream).
+        poll_tail = max(1, _STREAM_MAX_TAIL)
         # The dedup window has to cover what a poll can hand back: the next
         # poll re-reads the window, so every line this poll sent must still
         # be remembered, or it comes back as a duplicate.
@@ -835,10 +839,10 @@ class KubernetesAdapter(K8sRepositoryPort):
                     raw = api.read_namespaced_pod_log(
                         name=ref.name, namespace=ref.namespace,
                         container=target,
-                        # The cap on THIS poll's response: what the caller
-                        # asked for (`tail_lines`), not a constant. The node
-                        # answers with the last N lines OF the window, so a
-                        # chatty pod cannot turn one poll into megabytes.
+                        # The cap on THIS poll's response: the whole window,
+                        # never the caller's backfill size. The node answers
+                        # with the last N lines OF the window, so a smaller
+                        # tail drops the lines before it for good.
                         tail_lines=poll_tail,
                         # The window has to cover one whole poll: the sleep
                         # plus the read, plus skew between the apiserver and
