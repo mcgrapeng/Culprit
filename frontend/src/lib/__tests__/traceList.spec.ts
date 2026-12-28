@@ -2,7 +2,13 @@
  * trace 聚合的行为契约：列表是导航不是报表 —— 按最近活动排序、限量截尾。
  */
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { summarizeTraces, traceIdColor } from '../traceList'
+
+const css = readFileSync(resolve('src/styles/main.css'), 'utf8')
+const rootBlock = css.slice(css.indexOf(':root {'), css.indexOf('.dark {'))
+const darkBlock = css.slice(css.indexOf('.dark {'), css.indexOf('.dark .overlay-scrim'))
 
 const A = '11111111-2222-3333-4444-555555555555'
 const B = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
@@ -55,23 +61,25 @@ describe('summarizeTraces', () => {
 describe('traceIdColor', () => {
   it('同一 trace 永远同一颜色（行竖条与列表色块共用）', () => {
     expect(traceIdColor(A)).toBe(traceIdColor(A))
-    expect(traceIdColor(B)).toMatch(/^light-dark\(/)
+    expect(traceIdColor(B)).toMatch(/^hsl\(\d+ 65% var\(--trace-l, 33%\)\)$/)
   })
 
-  // 竖条是**非文字图形指示器**，WCAG 1.4.11 要求 3:1。旧写法（一个亮度 +
-  // 调用方叠 `opacity-40/50`）实测 72 个色相全部低于 3:1，暗色下最深的
-  // 一批只有 1.4:1 —— 读者看到的是「有的行有竖条有的没有」，而那是「有的
-  // 竖条看不见」。所以现在亮度按主题分档，由 `light-dark()` 选，色相不动
-  // （色相是身份）。
-  it('两个主题各给一个亮度，色相相同（色相是身份，亮度只是可读性）', () => {
+  // 竖条是**非文字图形指示器**，WCAG 1.4.11 要求 3:1。亮度按主题由 main.css
+  // 的 --trace-l 给出（亮 33% / 暗 64%），不用 light-dark()：不支持的浏览器
+  // 会把它渲染成透明。色相是身份，不随主题变。
+  it('色相固定、亮度交给主题变量，并带回退值', () => {
     const m = traceIdColor(A).match(
-      /^light-dark\(hsl\((\d+) 65% (\d+)%\), hsl\((\d+) 65% (\d+)%\)\)$/,
+      /^hsl\((\d+) 65% var\(--trace-l, (\d+)%\)\)$/,
     )
     expect(m).not.toBeNull()
-    const [, lightHue, lightL, darkHue, darkL] = m!.map(Number)
-    expect(lightHue).toBe(darkHue)
-    // 亮底上要够暗、暗底上要够亮 —— 不存在一个亮度同时满足两个主题。
-    expect(lightL).toBeLessThan(darkL)
+    const [, hue, fallbackL] = m!.map(Number)
+    expect(hue).toBeGreaterThanOrEqual(0)
+    expect(fallbackL).toBe(33)
+  })
+
+  it('main.css 在两个主题下都定义了 --trace-l', () => {
+    expect(rootBlock).toContain('--trace-l: 33%')
+    expect(darkBlock).toContain('--trace-l: 64%')
   })
 
   it('不同 trace 拿到不同色相（分不清比不够亮更伤这个功能）', () => {

@@ -51,7 +51,10 @@ export function traceIdColor(tid: string): string {
     h = ((h << 5) - h + tid.charCodeAt(i)) | 0
   }
   const hue = Math.abs(h) % 360
-  return `light-dark(hsl(${hue} 65% 33%), hsl(${hue} 65% 64%))`
+  // `--trace-l` 由 main.css 按主题给出（亮 33% / 暗 64%），这里只固定色相与
+  // 饱和度。不用 `light-dark()`：它需要较新的浏览器，不支持的浏览器会把整条
+  // 竖条渲染成透明 —— 不如 CSS 变量 + 亮色回退值可靠。
+  return `hsl(${hue} 65% var(--trace-l, 33%))`
 }
 
 /**

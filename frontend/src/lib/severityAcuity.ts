@@ -13,8 +13,12 @@
  * 分档与 `useLogSeverityCounts` 的五个桶（error / warn / info / debug /
  * unknown）同源：error 桶红、warn 桶琥珀、info 桶绿，**debug 桶与 unknown
  * 桶都是灰** —— 两档都只是「这一行没有需要人看的级别」，区别在计数器里，
- * 不在格子的颜色里。unknown 比 debug 再暗一档（25% vs 40%）：那是「分类器
+ * 不在格子的颜色里。unknown 比 debug 再暗一档（65% vs 80%）：那是「分类器
  * 根本没读出级别」，比「读出来了，是 debug」更弱一档。
+ *
+ * 两档不透明度按 WCAG 1.4.11 的非文字对比度 ≥3:1 标定：旧写法 40% / 25%
+ * 在亮色 muted 表面上实测 1.86:1 / 1.42:1，等于看不见。80% / 65% 在最差的
+ * 三个表面（background / card / muted）上、两个主题下均 ≥3:1。
  *
  * 只给行级严重度用。Pod / 容器 / 节点这些**对象**的格子走各自的判定
  * （`lib/podVerdict.ts` / `lib/container.ts`）：对象的判定读过 facts，与
@@ -37,6 +41,6 @@ export function severityAcuityClass(severity: string | null | undefined): string
   if (ERROR_SEVERITIES.has(s)) return 'bg-error'
   if (s === 'warn' || s === 'warning') return 'bg-warning'
   if (s === 'info' || s === 'notice') return 'bg-success'
-  if (s === 'trace' || s === 'debug') return 'bg-muted-foreground/40'
-  return 'bg-muted-foreground/25'
+  if (s === 'trace' || s === 'debug') return 'bg-muted-foreground/80'
+  return 'bg-muted-foreground/65'
 }
