@@ -47,11 +47,13 @@ export function usePodFactsTarget(pod: () => { kind?: string } | null) {
     onDelta: (text: string) => void
     onEvidence?: (info: AnalyzeEvidence) => void
     onUsage?: (usage: StreamUsage) => void
+    onTruncated?: () => void
   }): Promise<void> {
     await aiApi.analyzePodStream(
       args.cluster, args.namespace, args.name,
       args.providerId, args.question, args.scope ?? '',
       args.onDelta, args.signal, args.onEvidence, args.history, args.onUsage,
+      args.onTruncated,
     )
   }
 

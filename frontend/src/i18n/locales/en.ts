@@ -1265,6 +1265,7 @@ export default {
     // The connection is still open but not a single byte arrives (the idle
     // watchdog cut it): the answer is just as half-written.
     streamStalled: 'The model stopped sending data — what is below may be incomplete',
+    streamTruncatedByLength: 'The answer was cut off at the output length limit — the conclusion below is incomplete',
     // The reader pressed "stop" themselves: not a failure, but the answer is
     // just as half-written. Same boundary statement as streamTruncated — only
     // the cause differs (they pressed it / the tool dropped it), while what the
