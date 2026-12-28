@@ -25,7 +25,7 @@
     "@number-flow/vue": "0.5.2",
     "@thegw/liquidglass-vue": "0.7.1",
     "@vueuse/core": "15.1.0",
-    "axios": "^1.7.9",
+    "axios": "^1.23.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "dayjs": "^1.11.13",
@@ -34,7 +34,7 @@
     "reka-ui": "2.12.0",
     "tailwind-merge": "3.7.0",
     "vue": "^3.5.13",
-    "vue-i18n": "^11",
+    "vue-i18n": "^11.7.2",
     "vue-router": "^4.5.0",
     "vue-sonner": "2.1.0"
   },
