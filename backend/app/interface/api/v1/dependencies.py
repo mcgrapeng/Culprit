@@ -290,6 +290,7 @@ def history_uc() -> HistoryUseCases:
             namespace_field=settings.history_log_namespace_field,
             pod_field=settings.history_log_pod_field,
             container_field=settings.history_log_container_field,
+            trace_field=settings.history_log_trace_field,
         ))
     # 认不出来的后端名 = 没配好。说清楚，不装作没有。
     return HistoryUseCases(None)

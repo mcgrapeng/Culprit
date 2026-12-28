@@ -255,18 +255,21 @@ async def search_history(
 
     权限不变（`pods.logs`）：历史日志同样是日志。
     """
-    return await uc.search(
-        namespace=namespace,
-        pod=pod,
-        container=container,
-        since=since,
-        until=until,
-        keyword=keyword,
-        query=query,
-        limit=limit,
-        offset=offset,
-        sort=sort,
-    )
+    try:
+        return await uc.search(
+            namespace=namespace,
+            pod=pod,
+            container=container,
+            since=since,
+            until=until,
+            keyword=keyword,
+            query=query,
+            limit=limit,
+            offset=offset,
+            sort=sort,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 @router.get(
