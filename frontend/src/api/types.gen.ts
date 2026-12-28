@@ -1236,6 +1236,11 @@ export interface components {
              * @default 0
              */
             budget_dropped: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /**
          * AIContextOut
