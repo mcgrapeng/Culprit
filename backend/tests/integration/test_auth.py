@@ -152,6 +152,41 @@ def test_status_no_provider(monkeypatch):
     assert out["auth_required"] is False
 
 
+def test_a_plugin_whose_form_fields_raise_does_not_take_down_status(monkeypatch):
+    """第三方插件的 form_fields() 抛错只丢掉那一种方式，整页不 500。"""
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    class Broken:
+        id = "broken"
+        label = "Broken"
+        uses_username = True
+
+        def form_fields(self):
+            raise RuntimeError("broken plugin")
+
+    class Good:
+        id = "good"
+        label = "Good"
+        uses_username = True
+
+        def form_fields(self):
+            return [FormField(name="token", label="Token", type="password")]
+
+    monkeypatch.setattr(
+        "app.interface.api.v1.routes.auth.available_plugins",
+        lambda: [Broken(), Good()],
+    )
+    monkeypatch.setattr(
+        "app.interface.api.v1.routes.auth.configured_provider_ids",
+        lambda: ["broken", "good"],
+    )
+    r = TestClient(app).get("/api/v1/auth/status")
+    assert r.status_code == 200, r.text
+    ids = [p["id"] for p in r.json()["providers"]]
+    assert ids == ["good"]
+
+
 def test_status_client_session_bearer(fake_plugin, monkeypatch):
     monkeypatch.setenv("AUTH_PROVIDER", "token")
     monkeypatch.setenv("API_TOKEN", "s3cret")

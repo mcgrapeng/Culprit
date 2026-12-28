@@ -140,4 +140,35 @@ describe('AIPanel follow-up turns', () => {
     expect(calls.at(-1)![2]).toBe('q')
     expect(calls.at(-1)![14]).toEqual([])
   })
+
+  it('重开面板恢复上一条答案时，也恢复之前的轮次记忆', async () => {
+    const store = useAiStore()
+    let call = 0
+    const streamMock = (aiApi.analyzeStream as unknown as {
+      mockImplementation: (fn: (...args: unknown[]) => Promise<void>) => void
+    })
+    streamMock.mockImplementation(async (...args: unknown[]) => {
+      const onDelta = args[7] as (t: string) => void
+      call++
+      onDelta(call === 1 ? '第一轮答案' : call === 2 ? '第二轮答案' : '第三轮答案')
+    })
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    await ask('第一问')
+    await ask('第二问')
+
+    // Close and reopen the same target: the restored exchange must carry the
+    // earlier turns so a follow-up keeps the same conversation context.
+    store.close()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    await ask('第三问')
+
+    const calls = vi.mocked(aiApi.analyzeStream).mock.calls
+    expect(calls.at(-1)![14]).toEqual([
+      { question: '第一问', answer: '第一轮答案' },
+      { question: '第二问', answer: '第二轮答案' },
+    ])
+  })
 })

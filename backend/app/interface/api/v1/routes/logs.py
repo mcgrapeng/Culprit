@@ -283,6 +283,8 @@ async def stream(
     container: Optional[str] = Query(default=None),
     tail_lines: int = Query(default=200, ge=10, le=5000),
     keepalive_seconds: int = Query(default=15, ge=5, le=60),
+    since: Optional[str] = Query(default=None),
+    until: Optional[str] = Query(default=None),
     uc: LogUseCases = Depends(log_uc),
     s: Session = Depends(current_session),
 ) -> EventSourceResponse:
@@ -303,6 +305,24 @@ async def stream(
     if not _acquire_slot(s.token):
         raise HTTPException(status_code=429, detail="并发日志流已达上限，请稍后再试")
 
+    # 时间窗上界：与单 Pod 历史路径同一道校验 —— 坏 `until` 是 400，发生在
+    # 开流之前；之后每一行按时间戳裁掉晚于上界的行（没有时间戳的行保留）。
+    until_norm: Optional[str] = None
+    if until and until.strip():
+        try:
+            until_dt = until_to_datetime(until)
+            if since and since.strip() and until_dt <= since_cutoff(since):
+                raise ValueError("until 必须晚于 since")
+            until_norm = normalize_until(until)
+        except ValueError as e:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "until 无法解析，或时间窗的结束早于起点："
+                    "示例 5m / 2h / 24h / 2026-01-01T00:00:00Z"
+                ),
+            ) from e
+
     ref = ResourceRef(cluster=context or "", namespace=namespace, kind="Pod", name=name)
     stop_event = threading.Event()
     queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_MAX_BATCHES)
@@ -318,7 +338,10 @@ async def stream(
     async def producer() -> None:
         nonlocal stream_error
         try:
-            await asyncio.to_thread(_drain, loop, uc, ref, container, tail_lines, queue, stop_event)
+            await asyncio.to_thread(
+                _drain, loop, uc, ref, container, tail_lines, queue, stop_event,
+                since, until_norm,
+            )
         except ApiException as exc:
             if exc.status in (401, 403):
                 log.warning(
@@ -418,6 +441,8 @@ def _drain(
     tail_lines: int,
     queue: asyncio.Queue,
     stop_event: threading.Event,
+    since: Optional[str] = None,
+    until: Optional[str] = None,
 ) -> None:
     """Sync helper: drive the blocking sync generator in a worker thread.
 
@@ -427,7 +452,10 @@ def _drain(
     stays bounded and no lines are silently dropped.
     """
     batch: list[dict] = []
-    for entry in uc.stream(ref, container, tail_lines, stop_event=stop_event):
+    for entry in uc.stream(
+        ref, container, tail_lines, stop_event=stop_event,
+        since=since, until=until,
+    ):
         if stop_event.is_set():
             return
         if entry is None:

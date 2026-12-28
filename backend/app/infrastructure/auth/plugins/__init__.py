@@ -84,9 +84,47 @@ _PLUGIN_CACHE: dict[str, AuthPlugin] = {}
 _PLUGIN_LOCK = Lock()
 
 
+def _plugin_class(provider_id: str) -> type | None:
+    """Resolve a provider id to its class: built-ins first, then entry points.
+
+    An entry point's **name** and its class's `id` are two separate strings
+    and a third-party package can make them differ (`corp = pkg:CorpPlugin`
+    where `CorpPlugin.id == "corp_sso"`). `/auth/status` advertises the class
+    id, and login submits that id — so resolving must accept either: the
+    entry point name key, or a class whose `id` matches.
+    """
+    cls = REGISTRY.get(provider_id)
+    if cls is not None:
+        return cls
+    discovered = _discover_entry_points()
+    cls = discovered.get(provider_id)
+    if cls is not None:
+        return cls
+    return next(
+        (c for c in discovered.values() if getattr(c, "id", None) == provider_id),
+        None,
+    )
+
+
+def _is_configured(provider_id: str) -> bool:
+    """Whether `provider_id` names one of the configured login methods.
+
+    Both spellings count: the configured entry point name, and that plugin's
+    class id (which is what `/auth/status` hands the login page).
+    """
+    configured = configured_provider_ids()
+    if provider_id in configured:
+        return True
+    for pid in configured:
+        cls = _plugin_class(pid)
+        if cls is not None and getattr(cls, "id", None) == provider_id:
+            return True
+    return False
+
+
 def create_plugin(provider_id: str) -> AuthPlugin:
     """Instantiate a fresh plugin (tests / explicit construction)."""
-    cls = REGISTRY.get(provider_id) or _discover_entry_points().get(provider_id)
+    cls = _plugin_class(provider_id)
     if cls is None:
         raise ValueError(f"unknown auth provider: {provider_id!r}")
     return cls()
@@ -184,7 +222,7 @@ def plugin_for(provider_id: str | None) -> AuthPlugin | None:
     if not pid:
         avail = available_plugins()
         return avail[0] if len(avail) == 1 else None
-    if pid not in configured_provider_ids():
+    if not _is_configured(pid):
         # A built-in plugin is registered even when the operator did not
         # enable it. Resolving any known id here let an unauthenticated caller
         # pick a login method the deployment explicitly did not offer (e.g.

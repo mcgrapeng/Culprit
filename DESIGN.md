@@ -45,7 +45,7 @@ colors:
   daylight-ansi-black: "{colors.daylight-ink-dim}"
   daylight-ansi-red: "#D72323"
   daylight-ansi-green: "#217D43"
-  daylight-ansi-yellow: "#966208"
+  daylight-ansi-yellow: "#8D5C07"
   daylight-ansi-blue: "#0B64F4"
   daylight-ansi-magenta: "#B635B6"
   daylight-ansi-cyan: "#18788B"

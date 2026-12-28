@@ -248,6 +248,14 @@ def _resolve_session(request: Request):
 
 
 def _provider_info(plugin) -> ProviderInfoOut:
+    """Describe one login method for `/auth/status`.
+
+    `form_fields()` is third-party plugin code running on an unauthenticated
+    request. A plugin whose form declaration raises is skipped by the caller
+    (that one method disappears) rather than turning the whole login page
+    into a 500 — the same rule `_construct_or_none` already applies to the
+    constructor.
+    """
     return ProviderInfoOut(
         id=plugin.id,
         label=plugin.label,
@@ -430,12 +438,32 @@ async def preflight(provider: str | None = None) -> PreflightOut:
     response_model=PreflightOut,
     dependencies=[Depends(_limit_preflight)],
 )
-async def preflight_check(payload: PreflightIn) -> PreflightOut:
+async def preflight_check(payload: PreflightIn, request: Request) -> PreflightOut:
     """带表单上下文的前置检查（不修改服务端状态）。
 
     集群凭据靠它把「当前填的 API Server 地址 / 粘贴的 kubeconfig」带上来：
     地址能不能到、明文 http 允不允许、kubeconfig 的 exec 插件在不在。
+
+    **访问限制**：这个端点未认证且会对提交的地址发起 TCP 探测 —— 不限的话
+    它就是一个内网端口扫描器。与 prepare 同一个闸：只允许本机（loopback，
+    即现场通过 localhost 或 SSH 隧道打开登录页）或已带会话 / API_TOKEN 的
+    调用者；远程匿名请求 403。
     """
+    if not (_client_is_loopback(request) or _caller_is_authenticated(request)):
+        proxied = _has_forwarded_headers(request)
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "local_only",
+                "message": (
+                    "请求经过了反向代理，服务端无法确认调用方在本机。前置检查会"
+                    "对填写的地址发起探测：请通过 SSH 隧道在服务器上直接打开"
+                    "登录页，或先登录后再执行。"
+                    if proxied else
+                    "前置检查会对填写的地址发起探测，仅接受本机或已登录的请求。"
+                ),
+            },
+        )
     plugin = _preflight_plugin(payload.provider)
     checks = await _run_preflight(plugin, payload.params)
     return _preflight_out(plugin, checks)
@@ -505,7 +533,12 @@ async def preflight_prepare(payload: PreflightIn, request: Request) -> Preflight
 async def status(request: Request) -> StatusOut:
     s = get_settings()
     plugins = _configured_plugins_or_503()
-    providers = [_provider_info(p) for p in plugins]
+    providers: list[ProviderInfoOut] = []
+    for p in plugins:
+        try:
+            providers.append(_provider_info(p))
+        except Exception:  # noqa: BLE001 — 一个坏插件不拖垮整张登录页
+            log.exception("auth.plugin.describe_failed", provider=getattr(p, "id", "?"))
     sess = _resolve_session(request)
     # Culprit 是自托管单用户：没有“这个人能做什么”的权限清单可报。
     # 他能从集群读到什么，由集群自己的 RBAC / Teleport 角色决定。

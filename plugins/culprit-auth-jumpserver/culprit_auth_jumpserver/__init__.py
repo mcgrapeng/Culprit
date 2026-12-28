@@ -34,7 +34,13 @@ from app.infrastructure.auth.plugins.base import (
     AuthError, FormField, Identity, Kubeconfig,
 )
 from app.infrastructure.auth.plugins.credentials import _TRUTHY, _validate_server
+from app.infrastructure.config.settings import get_settings
 from app.infrastructure.logging import get_logger
+from app.infrastructure.net.target_guard import (
+    TargetPolicy,
+    UnsafeTargetError,
+    check_target,
+)
 
 from .api import (
     JumpServerClient,
@@ -80,12 +86,32 @@ _HOOK_REGISTERED = False
 def _evict(session_dir: Path) -> None:
     """会话被丢弃时关桥、关 SSH 连接（同步上下文）。"""
     s = _SESSIONS.pop(str(session_dir), None)
-    if s is not None and s.bridge is not None:
+    if s is None:
+        return
+    if s.bridge is not None:
         try:
             s.bridge.close()
         except Exception:  # noqa: BLE001 — 清理不许把删除炸掉
             pass
         s.bridge = None
+    # 明文密码只活到登录那一步：客户端为 MFA / 登录确认重试保留过它，
+    # 会话结束时连同 HTTP 连接一起释放，不能常驻进程内存。
+    try:
+        s.client._password = ""
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        import asyncio as _asyncio
+        try:
+            loop = _asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None:
+            loop.create_task(s.client.aclose())
+        else:
+            _asyncio.run(s.client.aclose())
+    except Exception:  # noqa: BLE001 — 清理不许把删除炸掉
+        pass
 
 
 def _register_hook() -> None:
@@ -236,13 +262,28 @@ def _koko_target(url: str, fields: Mapping[str, str]) -> tuple[str, int]:
         raise AuthError("invalid_credentials", "填不出 KoKo 的 SSH 主机：请填写 JumpServer 地址或 KoKo SSH 主机")
     raw_port = (fields.get("koko_port") or "").strip()
     if not raw_port:
-        return host, DEFAULT_KOKO_PORT
+        port = DEFAULT_KOKO_PORT
+    else:
+        try:
+            port = int(raw_port)
+        except ValueError:
+            port = 0
+        if not 1 <= port <= 65535:
+            raise AuthError("invalid_credentials", f"KoKo SSH 端口不是一个有效端口：{raw_port}")
+    # KoKo 主机是读者填的地址，服务端会去连它 —— 与 API Server 地址同一条
+    # 地址闸（挡住云 metadata / link-local；私网由 credentials 的开关决定）。
+    # 地址闸只认 http(s) 形状，所以把主机名与端口拼成 https URL 交给它判定
+    # （判的是主机，不是真的发请求）。
     try:
-        port = int(raw_port)
-    except ValueError:
-        port = 0
-    if not 1 <= port <= 65535:
-        raise AuthError("invalid_credentials", f"KoKo SSH 端口不是一个有效端口：{raw_port}")
+        check_target(
+            f"https://{host}:{port}",
+            policy=TargetPolicy(
+                allow_private=get_settings().credentials_allow_private_network,
+                label="KoKo SSH 地址",
+            ),
+        )
+    except (UnsafeTargetError, ValueError) as e:
+        raise AuthError("invalid_credentials", str(e)) from None
     return host, port
 
 

@@ -30,6 +30,14 @@ def test_without_trusted_proxies_forwarded_headers_are_off(monkeypatch):
     assert cfg.port == 8002
 
 
+def test_wildcard_trusted_proxy_is_dropped(monkeypatch):
+    """`TRUSTED_PROXY_IPS=*` 不能让任何人伪造 X-Forwarded-For。"""
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", "*")
+    get_settings.cache_clear()
+    cfg = build_config()
+    assert cfg.proxy_headers is False
+
+
 def test_overrides_win_over_the_defaults(monkeypatch):
     monkeypatch.setenv("TRUSTED_PROXY_IPS", "10.0.0.1")
     get_settings.cache_clear()

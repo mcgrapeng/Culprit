@@ -170,8 +170,19 @@ class Settings(BaseSettings):
 
     @property
     def trusted_proxy_list(self) -> list[str]:
-        """For `ProxyHeadersMiddleware.forwarded_allow_ips`."""
-        return [o.strip() for o in self.trusted_proxy_ips.split(",") if o.strip()]
+        """For `ProxyHeadersMiddleware.forwarded_allow_ips`.
+
+        `*` is dropped rather than forwarded: uvicorn treats it as "trust
+        every peer", which lets any caller spoof `X-Forwarded-For` and makes
+        the loopback check in the auth preflight gate meaningless.
+        """
+        out = []
+        for entry in self.trusted_proxy_ips.split(","):
+            item = entry.strip()
+            if not item or item == "*":
+                continue
+            out.append(item)
+        return out
 
     @property
     def credentials_exec_bin_dir_list(self) -> list[str]:

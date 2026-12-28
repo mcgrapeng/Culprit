@@ -150,8 +150,13 @@ class AggregateLogUseCases:
                 items=[],
             )
 
+        # 把 selector 下推给 apiserver：只拉这个工作负载的 Pod，而不是先拉整个
+        # 命名空间再在内存里筛（200 副本 × 每次刷新 = 一次几百行的列表）。
+        # 本地 `pods_for` 仍按同一份 selector 复核：假仓库/不支持下推的后端
+        # 仍会返回全部 Pod，且标签匹配口径只应有一份实现。
         pods = await self._repo.list_pods(
-            cluster, namespace, LabelSelector(), None, None,
+            cluster, namespace, LabelSelector(pairs=dict(target.selector_labels)),
+            None, None,
         )
         mine = pods_for(target.selector_labels, pods)
 

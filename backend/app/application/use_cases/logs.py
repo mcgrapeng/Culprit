@@ -7,6 +7,7 @@ from app.application.dto import LogStreamParams
 from app.application.ports.outbound import K8sRepositoryPort
 from app.domain.services.log_classifier import get_classifier
 from app.domain.services.log_parser import parse_timestamp, strip_app_prefix
+from app.domain.services.since import since_cutoff, until_to_datetime
 from app.domain.value_objects.enums import LogSeverity
 from app.domain.value_objects.primitives import LogFilter, ResourceRef
 
@@ -33,7 +34,28 @@ class LogUseCases:
     def stream(
         self, ref: ResourceRef, container: str | None, tail: int,
         stop_event=None,
+        since: str | None = None,
+        until: str | None = None,
     ) -> Iterator[LogStreamParams]:
+        """Follow a pod's logs, optionally bounded to `[since, until]`.
+
+        A past `until` means the reader asked for a closed window, not a live
+        tail: lines after the bound must not roll into the panel. Lines with
+        an unparseable timestamp are kept (we don't know when they were
+        written — dropping them would turn "unknown" into "absent").
+        """
+        lo = None
+        hi = None
+        if since and since.strip():
+            try:
+                lo = since_cutoff(since)
+            except ValueError:
+                lo = parse_timestamp(since)
+        if until and until.strip():
+            try:
+                hi = until_to_datetime(until)
+            except ValueError:
+                hi = parse_timestamp(until)
         for entry in self._repo.stream_logs(ref, container, tail, stop_event=stop_event):
             # `None` is the repo's poll-boundary marker (this poll is done,
             # flush what it produced). It carries no content and must not be
@@ -41,6 +63,13 @@ class LogUseCases:
             if entry is None:
                 yield None  # type: ignore[misc]
                 continue
+            if lo is not None or hi is not None:
+                moment = parse_timestamp(entry.timestamp)
+                if moment is not None:
+                    if lo is not None and moment < lo:
+                        continue
+                    if hi is not None and moment > hi:
+                        continue
             yield self._enrich(entry)
 
     def _enrich(self, entry) -> LogStreamParams:

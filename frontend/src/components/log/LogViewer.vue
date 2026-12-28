@@ -1380,7 +1380,7 @@ function innerRowControls(line: DecoratedLine): RowControl[] {
  * 移到**这一行**的下一个控件。
  */
 function innerRowKey(groupKey: string, line: DecoratedLine): string {
-  return `${groupKey} ${lineId(line.raw)}`
+  return `${groupKey}\u0000${lineId(line.raw)}`
 }
 
 /**

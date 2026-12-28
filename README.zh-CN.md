@@ -42,7 +42,7 @@
 ## 动态
 
 - **[未发布]** 历史检索接上了查询语法、分页和窗口上限（收窄时会说清是从哪里收窄的）；AI 新增证据预算、粘贴片段分析，以及日志面板里按 trace 提问的入口。
-- **[未发布]** 登录前置检查改成一张清单，并且能自动补好它有权补的项；JumpServer 做完之前在登录页置灰。
+- **[未发布]** 登录前置检查改成一张清单，并且能自动补好它有权补的项；所有已配置的登录方式（含 JumpServer）在登录页并列可选。
 - **[2026.12.21]** v3.3.2 让徽标动起来，把登录指引收进弹层，并修掉 Teleport 插件在 Windows 上的一处 Unix-only 导入。
 - **[2026.12.21]** v3.3.1 修掉说错话的登录徽标，以及被顶栏切掉的飘带。
 - **[2026.12.21]** v3.3.0 带来玻璃外壳、看得见的动效反馈、加固过的 Teleport 与会话范围流程，以及 CI 里扫全历史的密钥扫描。
@@ -268,7 +268,7 @@ Kubernetes Dashboard 已于 2026 年 1 月归档，Kubernetes 项目发布了迁
 |---|---|---|
 | 集群原生凭据 | `AUTH_PROVIDER=credentials` | 用集群自己认的凭据登录：粘贴 kubeconfig（证书 / Token / exec 凭据插件 / 账号密码都行），或填 API Server + Bearer Token、API Server + 账号密码。按会话隔离，不写日志，也不会回落到运维自己的 kubeconfig。 |
 | Teleport | `TELEPORT_PROXY`、`TELEPORT_AUTH`、`AUTH_PROVIDER=teleport` | 每个浏览器会话自己跑一次 `tsh login`，拿到自己的 kubeconfig。真正的按用户 RBAC。 |
-| JumpServer | `AUTH_PROVIDER=jumpserver` | 插件包 [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver)：账号密码（+ 一次性码）登录 JumpServer，用**连接令牌**经 KoKo 进入该 k8s 资产的会话，ServiceAccount token 不出 JumpServer。只读，桥只放行 GET。**还有别的登录方式可用时，它在登录页置灰标「敬请期待」** —— 插件在仓库里、装得上，但还没做完。 |
+| JumpServer | `AUTH_PROVIDER=jumpserver` | 插件包 [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver)：账号密码（+ 一次性码）登录 JumpServer，用**连接令牌**经 KoKo 进入该 k8s 资产的会话，ServiceAccount token 不出 JumpServer。只读，桥只放行 GET。登录页与其他登录方式并列可选。 |
 
 两种部署形态不算登录方式：**开放模式**（`AUTH_PROVIDER` 与 `API_TOKEN` 都留空，不登录，读服务端 kubeconfig）与 **`API_TOKEN`**（脚本用的 `Authorization: Bearer` 访问闸，它决定谁能进来，不决定谁能看到什么）。开放模式和服务端 kubeconfig 是同一个 Kubernetes 身份；需要按用户区分 RBAC 时，用上面三种之一。
 

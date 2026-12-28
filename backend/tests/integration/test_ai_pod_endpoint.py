@@ -129,6 +129,7 @@ class _FakeAI:
     async def stream_analyze(self, cfg, req):
         self.requests.append(req)
         self.last_stream_usage = None
+        self.last_stream_finish_reason = getattr(self, "_finish_reason", "")
         yield "because"
         self.last_stream_usage = self._usage
 
@@ -426,6 +427,33 @@ def test_the_streaming_route_sends_no_usage_frame_when_unknown(fake, events, ai,
         body = "".join(resp.iter_text())
     assert "event: done" in body
     assert "event: usage" not in body
+
+
+def test_the_streaming_route_announces_a_length_cut_before_done(fake, events, client):
+    """finish_reason=length → `truncated` 帧（在 done 之前）。
+
+    截断的根因结论不能看起来像完整结论。
+    """
+    repo = _FakeAI()
+    repo._finish_reason = "length"
+    app.dependency_overrides[ai_repo] = lambda: repo
+    try:
+        with client.stream(
+            "POST", "/api/v1/ai/pods/web/web-abc/stream", json=BODY,
+        ) as resp:
+            body = "".join(resp.iter_text())
+    finally:
+        app.dependency_overrides.pop(ai_repo, None)
+    assert "event: truncated" in body
+    assert body.index("event: truncated") < body.index("event: done")
+
+
+def test_the_streaming_route_has_no_truncated_frame_when_the_answer_completed(
+    fake, events, ai, client,
+):
+    with client.stream("POST", "/api/v1/ai/pods/web/web-abc/stream", json=BODY) as resp:
+        body = "".join(resp.iter_text())
+    assert "event: truncated" not in body
 
 
 def test_the_streaming_evidence_frame_reports_the_real_redaction_count(

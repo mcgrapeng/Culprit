@@ -65,7 +65,7 @@ COPY frontend/package.json frontend/pnpm-lock.yaml* ./
 # 那正是「本地好好的，镜像里白屏」的一类原因。
 RUN corepack enable \
  && corepack prepare pnpm@9.15.9 --activate \
- && (pnpm install --frozen-lockfile || pnpm install --no-frozen-lockfile)
+ && pnpm install --frozen-lockfile
 
 COPY frontend/ ./
 
@@ -87,13 +87,17 @@ WORKDIR /wheels
 
 # 只有依赖清单进这一层：源码改动不会让依赖重装。
 COPY backend/requirements.txt ./
+# JumpServer 认证插件随镜像构建安装（第三方 entry point 包，不在
+# requirements.txt 里）；只读根文件系统下运行期不能补装。
+COPY plugins/culprit-auth-jumpserver ./plugins/culprit-auth-jumpserver
 
 # 二进制 wheel —— 需要编译（cryptography、asyncssh 的部分后端），所以在
 # 这一层装 gcc，编译完的 wheel 带走，runtime 层不需要编译器。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential \
  && rm -rf /var/lib/apt/lists/* \
- && pip wheel --wheel-dir /wheels -r requirements.txt
+ && pip wheel --wheel-dir /wheels -r requirements.txt \
+ && pip wheel --wheel-dir /wheels --no-deps ./plugins/culprit-auth-jumpserver
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -134,6 +138,7 @@ COPY backend/requirements.txt /tmp/requirements.txt
 # `--no-index --find-links` 只从本地 wheel 装：不联网，不在运行期拉一个
 # 与构建时不同的版本。现场离线是常态。
 RUN pip install --no-index --find-links=/wheels -r /tmp/requirements.txt \
+ && pip install --no-index --find-links=/wheels culprit-auth-jumpserver \
  && rm -rf /wheels /tmp/requirements.txt
 
 # 后端代码 —— 保持仓库的目录形状（见文件头的「目录形状是契约」）。

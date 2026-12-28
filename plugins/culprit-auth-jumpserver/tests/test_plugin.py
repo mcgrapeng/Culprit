@@ -200,6 +200,16 @@ async def test_a_bad_koko_port_is_refused(tmp_path: Path):
     assert ei.value.code == "invalid_credentials"
 
 
+async def test_a_metadata_koko_host_is_refused(tmp_path: Path):
+    """KoKo 主机是读者填的地址，服务端会去连它 —— 云 metadata 地址必须拒绝。"""
+    plugin = _plugin()
+    with pytest.raises(AuthError) as ei:
+        await plugin.login(
+            "alice", {**GOOD, "koko_host": "169.254.169.254", "koko_port": "2222"}, tmp_path,
+        )
+    assert ei.value.code == "invalid_credentials"
+
+
 # ── 集群列表 ─────────────────────────────────────────────────────────
 
 async def test_list_clusters_turns_asset_names_into_selector_safe_names(tmp_path: Path):

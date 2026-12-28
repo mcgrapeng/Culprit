@@ -48,7 +48,7 @@ describe('severityAcuityClass：四个颜色只说四件事', () => {
     for (const s of DEBUG_KEYS) {
       expect(severityAcuityClass(s), `${s} 不应当是绿的（那是「稳定」）`).not.toBe('bg-success')
       expect(severityAcuityClass(s), `${s} 应当是灰的（没有级别）`).toBe(
-        'bg-muted-foreground/40',
+        'bg-muted-foreground/80',
       )
     }
   })
@@ -59,21 +59,21 @@ describe('severityAcuityClass：四个颜色只说四件事', () => {
     for (const s of ['unknown', '', 'garbage', 'noticeable']) {
       expect(severityAcuityClass(s), `${JSON.stringify(s)} 不应当是绿的`).not.toBe('bg-success')
       expect(severityAcuityClass(s), `${JSON.stringify(s)} 应当是未知那一档灰`).toBe(
-        'bg-muted-foreground/25',
+        'bg-muted-foreground/65',
       )
     }
   })
 
   it('空值与 null 不猜成绿 —— 没有级别不是「稳定」', () => {
-    expect(severityAcuityClass(null)).toBe('bg-muted-foreground/25')
-    expect(severityAcuityClass(undefined)).toBe('bg-muted-foreground/25')
+    expect(severityAcuityClass(null)).toBe('bg-muted-foreground/65')
+    expect(severityAcuityClass(undefined)).toBe('bg-muted-foreground/65')
   })
 
   it('大小写不敏感（后端给的级别词不保证大小写）', () => {
     expect(severityAcuityClass('ERROR')).toBe('bg-error')
     expect(severityAcuityClass('Warning')).toBe('bg-warning')
     expect(severityAcuityClass('INFO')).toBe('bg-success')
-    expect(severityAcuityClass('Debug')).toBe('bg-muted-foreground/40')
+    expect(severityAcuityClass('Debug')).toBe('bg-muted-foreground/80')
   })
 
   it('debug / trace 与 unknown 都是灰 —— 两个界面因此同色', () => {

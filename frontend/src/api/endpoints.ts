@@ -205,6 +205,7 @@ export const logsApi = {
       until?: string | null
       keyword?: string | null
       query?: string | null
+      sort?: 'asc' | 'desc'
       limit?: number
       offset?: number
     },
@@ -218,6 +219,7 @@ export const logsApi = {
         until: params?.until || undefined,
         keyword: params?.keyword || undefined,
         query: params?.query || undefined,
+        sort: params?.sort || undefined,
         limit: params?.limit ?? 500,
         offset: params?.offset ? params.offset : undefined,
       },
@@ -226,11 +228,14 @@ export const logsApi = {
   streamUrl: (
     cluster: string | null | undefined, namespace: string, name: string,
     container?: string | null, tail = 200,
+    since?: string | null, until?: string | null,
   ) => {
     const qs = new URLSearchParams()
     if (cluster) qs.set('context', cluster)
     if (container) qs.set('container', container)
     qs.set('tail_lines', String(tail))
+    if (since) qs.set('since', since)
+    if (until) qs.set('until', until)
     return `/api/v1/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/logs/stream?${qs.toString()}`
   },
 
