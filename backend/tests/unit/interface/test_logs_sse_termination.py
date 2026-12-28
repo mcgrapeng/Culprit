@@ -41,7 +41,10 @@ class _UseCase:
         self.thread: threading.Thread | None = None
         self.unwound = False
 
-    def stream(self, ref, container, tail, stop_event=None):
+    def stream(self, ref, container, tail, stop_event=None, **_kw):
+        # `**_kw`: the route now passes since/until (the window bounds). The
+        # fake does not care about them; it must not reject the call.
+
         self.thread = threading.current_thread()
         try:
             for i in range(self.n):
@@ -183,7 +186,10 @@ class _FloodUseCase:
     def __init__(self, n: int) -> None:
         self.n = n
 
-    def stream(self, ref, container, tail, stop_event=None):
+    def stream(self, ref, container, tail, stop_event=None, **_kw):
+        # `**_kw`: the route now passes since/until (the window bounds). The
+        # fake does not care about them; it must not reject the call.
+
         for i in range(self.n):
             if stop_event is not None and stop_event.is_set():
                 return
@@ -249,7 +255,10 @@ class _DeniedUseCase:
     def __init__(self, status: int = 403) -> None:
         self.status = status
 
-    def stream(self, ref, container, tail, stop_event=None):
+    def stream(self, ref, container, tail, stop_event=None, **_kw):
+        # `**_kw`: the route now passes since/until (the window bounds). The
+        # fake does not care about them; it must not reject the call.
+
         from kubernetes.client.exceptions import ApiException
         raise ApiException(status=self.status, reason="Forbidden")
         yield  # pragma: no cover
