@@ -277,6 +277,8 @@ async def test_login_reports_a_missing_tsh_binary(plugin, tmp_path, monkeypatch)
     The fixture stubs the binary check for every other test in this file,
     so without this one the branch would go untested.
     """
+    from app.infrastructure.config.settings import get_settings
+
     monkeypatch.setattr(
         "app.infrastructure.auth.plugins.teleport.tsh_available", lambda *a, **k: False,
     )

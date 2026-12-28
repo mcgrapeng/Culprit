@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import ipaddress
 import os
-import secrets
 import time
 from threading import Lock
 
@@ -242,7 +241,7 @@ def _resolve_session(request: Request):
     """
     s = get_settings()
     header = request.headers.get("authorization", "")
-    if s.api_token and secrets.compare_digest(header, f"Bearer {s.api_token}"):
+    if session_store.bearer_matches(header, s.api_token):
         return session_store.dev_session()
     cookie_token = request.cookies.get(session_store.COOKIE_NAME)
     return session_store.get_session(cookie_token)
@@ -402,7 +401,7 @@ def _caller_is_authenticated(request: Request) -> bool:
     """
     s = get_settings()
     header = request.headers.get("authorization", "")
-    if s.api_token and secrets.compare_digest(header, f"Bearer {s.api_token}"):
+    if session_store.bearer_matches(header, s.api_token):
         return True
     token = request.cookies.get(session_store.COOKIE_NAME)
     return session_store.get_session(token) is not None

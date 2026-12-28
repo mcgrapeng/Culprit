@@ -172,3 +172,86 @@ def test_v2_is_idempotent(tmp_path):
         _apply_migrations(conn)
         _apply_migrations(conn)
         assert _indexes(conn).get("uq_favorites_owner_resource") is True
+
+
+# ── v3: the permission system's tables are gone ───────────────────────────
+#
+# Culprit has no roles and no users: what a caller may read is decided by the
+# cluster (kubeconfig / Teleport role). The code that read these tables was
+# removed in `ca6b851f`, but `DROP TABLE` is not something a refactor does —
+# so every database created before that commit still carries them, and an
+# auditor reading the schema sees a permission system that contradicts the
+# product's stated position.
+
+_LEGACY_PERMISSION_TABLES = (
+    "CREATE TABLE roles (id INTEGER PRIMARY KEY, name VARCHAR(64), "
+    "description TEXT, permissions TEXT, builtin BOOLEAN, created_at DATETIME)",
+    "CREATE TABLE app_users (id INTEGER PRIMARY KEY, username VARCHAR(64), "
+    "disabled BOOLEAN)",
+)
+
+
+def _tables(conn) -> set[str]:
+    return {
+        row[0] for row in conn.execute(
+            text("SELECT name FROM sqlite_master WHERE type = 'table'")
+        )
+    }
+
+
+def test_v3_drops_the_legacy_permission_tables(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    with engine.begin() as conn:
+        conn.execute(text(OLD_FAVORITES))
+        for ddl in _LEGACY_PERMISSION_TABLES:
+            conn.execute(text(ddl))
+        conn.execute(
+            text(
+                "INSERT INTO roles (name, description, permissions, builtin)"
+                " VALUES ('admin', 'all', '[\"roles.manage\",\"users.manage\"]', 1)"
+            )
+        )
+        conn.execute(text("PRAGMA user_version = 2"))
+
+    with engine.begin() as conn:
+        _apply_migrations(conn)
+        tables = _tables(conn)
+        version = conn.execute(text("PRAGMA user_version")).scalar_one()
+
+    assert "roles" not in tables
+    assert "app_users" not in tables
+    assert version == 3
+    # The tables this product actually owns survive.
+    assert "favorites" in tables
+
+
+def test_v3_is_a_noop_on_a_fresh_database(tmp_path):
+    """A database that never had the permission system must not gain or lose
+    anything — and must not fail, because the app runs the list on every start."""
+    engine = create_engine(f"sqlite:///{tmp_path / 'fresh.db'}")
+    with engine.begin() as conn:
+        conn.execute(text(OLD_FAVORITES))
+
+    with engine.begin() as conn:
+        _apply_migrations(conn)
+        tables = _tables(conn)
+
+    assert "roles" not in tables
+    assert "app_users" not in tables
+    assert "favorites" in tables
+
+
+def test_v3_is_idempotent(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'twice.db'}")
+    with engine.begin() as conn:
+        conn.execute(text(OLD_FAVORITES))
+        for ddl in _LEGACY_PERMISSION_TABLES:
+            conn.execute(text(ddl))
+
+    with engine.begin() as conn:
+        _apply_migrations(conn)
+        _apply_migrations(conn)
+        tables = _tables(conn)
+
+    assert "roles" not in tables
+    assert "app_users" not in tables

@@ -169,8 +169,8 @@ components:
 - **石墨字** (`#EEF1F6` 暗色 / `#18181B` 亮色)：正文与标题。
 - **石墨次字** (`#A6ADB9` 暗色 / `#4E4E56` 亮色)：次要文字。两边都在自己的表面上过 4.5:1。
 - **石墨线** (`#2B323B` 暗色 / `#E4E4E7` 亮色)：所有边框。
-- **悬停灰** (`#29313D` 暗色 / `#F4F4F5` 亮色)：`--accent`，outline 按钮 / 芯片 / 导航项的 hover 底（12 处 `hover:bg-accent`）。
-- **交互态叠层** (`hsl(--foreground / 0.08)` 悬停 / `0.12` 按下)：`--state-hover-bg` / `--state-press-bg`，列表行与密集控件的 hover / focus-visible / active 底（18 + 8 + 9 处）。**不写死颜色** —— 见下面那条规则。
+- **悬停灰** (`#29313D` 暗色 / `#F4F4F5` 亮色)：`--accent`，outline 按钮 / 芯片 / 导航项的 hover 底（16 处 `hover:bg-accent`）。
+- **交互态叠层** (`hsl(--foreground / 0.08)` 悬停 / `0.12` 按下)：`--state-hover-bg` / `--state-press-bg`，列表行与密集控件的 hover / focus-visible / active 底（40 + 10 + 10 处）。**不写死颜色** —— 见下面那条规则。
 - **次级灰** (`#252C37` 暗色 / `#F4F4F5` 亮色)：`--secondary`，Dialog / Sheet 关闭按钮的 hover 底。**`variant="secondary"` 零调用** —— Button 组件有这个变体，全项目没有一处用它。
 - **承诺色轨** (`#10151E` 暗色 / `#FFFFFF` 亮色)：侧边栏。**外壳必须有颜色，不能又一块灰** —— 导航在这里，产品的工作面在墨底上，两者一眼分得开。
 
@@ -387,7 +387,7 @@ components:
 | 登录页交互网格（Inspira UI `InteractiveGridPattern`，MIT，已本地化） | 登录页背景 + 卡片入场 | 指针跟随的径向光斑与所在格点亮；卡片一次 520ms 淡入上浮；无常驻循环动画，reduced-motion 下只保留静态网格与淡入 |
 | `animate-log-flash`（400ms） | 新到达的 ERROR 行 | SSE 推来的新错误和历史行长得一模一样，读者不知道自己错过了什么 |
 | `animate-pulse` | 日志「实时」圆点、行首「最新一行」的点、AI 流式光标 | **只有三处**，全部是「此刻有数据在流动」 |
-| **品牌层循环**（`glass-ambient-drift` 40s / `glass-ribbon-drift` 26s、34s / `glass-panel-beam` 7s） | 登录页与外壳的背景彩带、环境光斑、面板顶边的那道光 | **登记在案的例外**（见下方「品牌层的循环」一节）——它们只出现在登录页与外壳这类「背后没有数据」的地方 |
+| **品牌层循环**（`glass-ambient-drift` 40s / `glass-panel-beam` 7s） | 登录页与外壳的环境光斑、面板顶边的那道光 | **登记在案的例外**（见下方「品牌层的循环」一节）——它们只出现在登录页与外壳这类「背后没有数据」的地方 |
 | `animate-spin` | 刷新按钮、按钮 loading 态、LoadingState | 「正在等」 |
 | **灯点亮**（`igniteLamp`，200ms `scaleY` 0→1 + 淡入） | 「下一个」光标跳到新行（`g` / `G` / 点分布条 / 点「下一个」/ 引用跳转） | 那道光是全产品唯一的签名动作，而它跳过去的时候原本是两次硬切（旧行那根瞬间消失、新行那根瞬间出现）。点亮给了它一个落下的瞬间 |
 | 浮层 enter/exit | Dialog / Popover / Sheet 四个基座 | 面板出现与消失。命令面板、AI 侧滑、移动抽屉自己**没有**动画类，它们分别走 `CommandDialog` / `Sheet` / `Sheet`，动画来自基座 |
@@ -398,7 +398,9 @@ components:
 
 **标志的扫描不走 WAAPI。** `motion-v` 的 `opacity` 在 motion-dom 的 `acceleratedValues` 里，于是走 WAAPI 加速路径，而 happy-dom 21 的 WAAPI 垫片在动画结束时会抛（`onNativeFinish` 读一个已经清空的 `native.tracks`）。这不是 motion-v 的 bug，但会落到本仓库头上：顶栏与登录页都挂着 `LogoMark`，于是每个渲染它们的测试都会多一条 unhandled error。所以标志的**环变暗**走 CSS 过渡（一个 200ms 的颜色变化，不需要 WAAPI），而**扫描线**与**方块弹起**仍然走 motion——`pathLength` 与 `scale` 不在加速集里，而那里需要的是弧长归一化与关键帧数组，CSS 做不了。
 
-**品牌层的循环（登记在案的例外）。** 三处常驻循环：`glass-ambient-drift`（40s，环境光斑缓缓漂）、`glass-ribbon-drift`（26s / 34s，登录页的两条品牌色动线，品牌渐变，与标志同一套颜料）、`glass-panel-beam`（7s，面板顶边那道光扫过）。
+**品牌层的循环（登记在案的例外）。** 两处常驻循环：`glass-ambient-drift`（40s，环境光斑缓缓漂）、`glass-panel-beam`（7s，面板顶边那道光扫过）。
+
+（`glass-ribbon-drift` 原来登记在这里，但它**没有任何 `animation` 引用** —— 彩带改成了静态的 1px 细线，keyframes 留着是纯死代码，已删。删掉的还有 `value-in` 与 `culpritGlassOptics`：前者零引用，后者是「仪表盘那张卡」的光学参数，而仪表盘早已改成显式实心底。）
 
 它们与「不要常驻循环动效」那条禁令不矛盾，因为**它们只出现在背后没有数据的地方** —— 登录页背景、外壳背景、浮层面板的顶边。禁令的理由是「一屏几百行的时候，背后透上来一层会动的东西，等于给每行字加一层底噪」；而这三处的背后要么是登录页的渐变，要么是外壳的空底，要么是浮层自己。数据表面（表格 / 日志）背后**没有**这三样东西。
 
@@ -425,7 +427,7 @@ components:
 
 **The Transform-Only Rule.** 动效主体只走 `transform` 与 `opacity`。日志行里的 trace 竖条在一屏 500 行里最多有 500 个实例，所以它每帧的代价不是一次而是五百次 —— 那根竖条的 hover 加宽走 `scale-x-150`（`transform-origin: left`，左缘钉住不动），不走 `width`。单个主位数字的 `number-pulse` 额外允许一次性、共 720ms 的 `filter: brightness` 提亮，只作用在一个元素上；页面切换与事件到达同时过渡颜色/透明度，表达的是状态变化而不是装饰。
 
-**The Lamp-Ignites-Once Rule.** 灯的展开动画由**跳转**触发，不由**那一行存在**触发 —— 所以它是 Web Animations API（`LogViewer` 的 `igniteLamp`），不是 `.next-cursor` 上的一条 CSS `animation`。CSS 动画在每次挂载时重播，而日志行是虚拟滚动的：光标指向的那一行滚出缓冲区再滚回来就要重新挂载一次，于是每滚回来一次灯都再亮一遍 —— 那不是动效，是闪烁。首次挂载时 `focusKey` 由 `watch(groups)` 选定，那条路径不经过 `flashFocus`，所以开面板时灯是静的；与 `value-in` 同一条取舍：**进场不播，数据变化才播**（`PhaseBar` 的首次增长是页面切换的一部分，单列在允许动效表里）。
+**The Lamp-Ignites-Once Rule.** 灯的展开动画由**跳转**触发，不由**那一行存在**触发 —— 所以它是 Web Animations API（`LogViewer` 的 `igniteLamp`），不是 `.next-cursor` 上的一条 CSS `animation`。CSS 动画在每次挂载时重播，而日志行是虚拟滚动的：光标指向的那一行滚出缓冲区再滚回来就要重新挂载一次，于是每滚回来一次灯都再亮一遍 —— 那不是动效，是闪烁。首次挂载时 `focusKey` 由 `watch(groups)` 选定，那条路径不经过 `flashFocus`，所以开面板时灯是静的；与 `PhaseBar` 同一条取舍：**进场不播，数据变化才播**（`PhaseBar` 的首次增长是页面切换的一部分，单列在允许动效表里）。
 
 **灯不做位移。** 真正的前后一致是「旧行那根滑到新行那根的位置」，而光标跳过去的同时视口在滚动飞行中，起点终点都在变，两段动画叠在一起是抖的。原地展开不依赖任何位置，谁也带不歪它。
 
@@ -451,7 +453,7 @@ components:
 
 **遮罩与浮层内容用不同的类**（`overlay-scrim-enter/exit` vs `overlay-enter/exit`）：遮罩只淡入淡出；它是全屏的，一旦带 transform 就是整页缩放。
 
-**The Reduced-Motion Rule.** `prefers-reduced-motion: reduce` 下做**三件事**（`main.css` 的实现）：① 过渡白名单只保留颜色与透明度（位移 / 缩放 / 变形一律去掉）；② 浮层的 `enter` / `exit` 与 `value-in` 在这个媒体查询里重定义为 opacity-only（状态反馈不消失，只去掉动的部分）；页面切换、数字脉冲、新事件到达和阶段条扫光同样有 opacity/color-only 的替代；③ `animation-iteration-count` 压到 1 —— 只压时长不压迭代次数的话，无限动画会变成一圈的空转：画面不动，CPU 照转。**曾经的方案是全局压到 0.01ms**，它把新 ERROR 行的到达闪光这类状态反馈一起砍没了（回归过一次）；「更少、更温和、不是零」才是这条规则要的。JS 侧也有对应判断：日志滚动与 ERROR 行闪烁在 reduced motion 下改走瞬时 / 静态底色。
+**The Reduced-Motion Rule.** `prefers-reduced-motion: reduce` 下做**三件事**（`main.css` 的实现）：① 过渡白名单只保留颜色与透明度（位移 / 缩放 / 变形一律去掉）；② 浮层的 `enter` / `exit` 在这个媒体查询里重定义为 opacity-only（状态反馈不消失，只去掉动的部分）；页面切换、数字脉冲、新事件到达和阶段条扫光同样有 opacity/color-only 的替代；③ `animation-iteration-count` 压到 1 —— 只压时长不压迭代次数的话，无限动画会变成一圈的空转：画面不动，CPU 照转。**曾经的方案是全局压到 0.01ms**，它把新 ERROR 行的到达闪光这类状态反馈一起砍没了（回归过一次）；「更少、更温和、不是零」才是这条规则要的。JS 侧也有对应判断：日志滚动与 ERROR 行闪烁在 reduced motion 下改走瞬时 / 静态底色。
 
 **The Tooltip-Intent Rule.** 纯图标按钮的说明走 `components/ui/tooltip` 的 `<Tooltip>`，**不用原生 `title=`** —— 原生 title 延迟固定（约 700ms 起）、不可样式化、触屏上完全不出现，而工具栏上密集的小图标按钮恰恰都是这三种毛病。
 
@@ -563,7 +565,7 @@ components:
 - **Background:** 暗色下 `#151A23`，亮色下 `#FFFFFF`。
 - **Shadow Strategy:** 无阴影（见 Elevation）。深度来自与页面底的色差。
 - **Border:** 1px `--border`。
-- **Internal Padding:** 表格类卡片是 `p-0`（内容自己排版，16 处）；内容型卡片 16px（`p-4`）到 20px（`p-5`）。
+- **Internal Padding:** 表格类卡片是 `p-0`（内容自己排版，52 处）；内容型卡片 16px（`p-4`）到 20px（`p-5`）。
 
 ### Inputs / Fields
 
@@ -748,7 +750,7 @@ AI 面板那块滚动区跟随答案的尾部：答案流式长出来时，视�
 - **不要三列等宽卡片做卖点展示。** 收藏夹的 `lg:grid-cols-3` 是**数据列表的响应式网格**（卡片数量由收藏数决定，1–2 个时是一列 / 两列），不是「三个特性」那种套路 —— 这是有意识的例外。
 - **不要重叠元素。** 每个元素占自己的空间；没有绝对定位堆叠。
 - **不要居中 hero。** 这个产品没有 hero —— 首屏是分诊板，一块回答「先看谁」的板。
-- **不要 flexbox 百分比计算。** `calc()` 全项目 5 处，**没有一处是百分比口算布局**：一个 token 定义（`--app-chrome-h`）、三处 `100dvh` 减外壳高度（AI 面板、Pod 详情、Pod 列表 —— 那是 dvh Rule 的实现）、一个日志行缩进参考线的 `background-image`（`1.2em`，用 em 所以跟字号缩放）。
+- **不要 flexbox 百分比计算。** `calc()` 全项目 18 处，**没有一处是百分比口算布局**：token 定义与顶栏偏移（`--app-header-h` / `--app-chrome-h`）、四处 `100dvh` 减外壳高度（AI 面板、Pod 详情、Pod 列表、登录页 —— 那是 dvh Rule 的实现）、一处日志行缩进参考线的 `background-image`（`1.2em`，用 em 所以跟字号缩放）、以及 `--hit-slop` 的居中扩边 `(44px - 100%) / 2`。
 - **不要 `h-screen` / `100vh`。** 用 `100dvh`（见 Responsive 的 dvh Rule）。
 - **不要在移动端横向溢出。** 见 Responsive 的 No-Horizontal-Overflow Rule。
 

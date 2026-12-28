@@ -1061,3 +1061,43 @@ def test_stateful_plugin_state_survives_across_requests(monkeypatch):
     finally:
         pmod._reset_plugin_cache()
         get_settings.cache_clear()
+
+
+# ── 会话 Cookie 的属性 ────────────────────────────────────────────────────
+#
+# 这三个属性没有测试断言过，改坏了不会有任何门禁发现 —— 而它们各自挡的是
+# 一类真实的事：`HttpOnly` 挡 XSS 读走 token，`SameSite=Strict` 挡跨站携带，
+# `Secure` 挡明文链路上泄漏（反代后面它依赖 uvicorn 看到 https scheme）。
+
+def _login_cookie_header(fake_plugin, monkeypatch, *, base_url: str = "http://testserver") -> str:
+    monkeypatch.setenv("AUTH_PROVIDER", "token")
+    get_settings.cache_clear()
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client = TestClient(app, base_url=base_url)
+    r = client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "fields": {"token": "any"}},
+        headers={"origin": base_url, "sec-fetch-site": "same-origin"},
+    )
+    assert r.status_code == 200, r.text
+    return r.headers["set-cookie"]
+
+
+def test_the_session_cookie_is_httponly_and_samesite_strict(fake_plugin, monkeypatch):
+    header = _login_cookie_header(fake_plugin, monkeypatch)
+    assert "culprit_session=" in header
+    assert "HttpOnly" in header
+    assert "SameSite=strict" in header.replace("samesite", "SameSite")
+    assert "Path=/" in header
+
+
+def test_the_session_cookie_is_not_secure_over_plain_http(fake_plugin, monkeypatch):
+    """明文链路上带 Secure 等于不发 Cookie —— 登录会「成功」但每个请求 401。"""
+    header = _login_cookie_header(fake_plugin, monkeypatch)
+    assert "Secure" not in header
+
+
+def test_the_session_cookie_is_secure_over_https(fake_plugin, monkeypatch):
+    header = _login_cookie_header(fake_plugin, monkeypatch, base_url="https://console.example")
+    assert "Secure" in header

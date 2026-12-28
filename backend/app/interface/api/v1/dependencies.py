@@ -6,7 +6,6 @@ wiring lives here.
 """
 from __future__ import annotations
 
-import secrets
 from pathlib import Path
 
 from fastapi import Depends, HTTPException, Request
@@ -54,7 +53,7 @@ def require_auth(request: Request) -> None:
     """
     s = get_settings()
     header = request.headers.get("authorization", "")
-    if s.api_token and secrets.compare_digest(header, f"Bearer {s.api_token}"):
+    if session_store.bearer_matches(header, s.api_token):
         return
     if session_store.get_session(request.cookies.get(session_store.COOKIE_NAME)) is not None:
         return
@@ -75,7 +74,7 @@ def current_session(request: Request) -> Session:
     """
     s = get_settings()
     header = request.headers.get("authorization", "")
-    if s.api_token and secrets.compare_digest(header, f"Bearer {s.api_token}"):
+    if session_store.bearer_matches(header, s.api_token):
         return session_store.dev_session()
     cookie_token = request.cookies.get(session_store.COOKIE_NAME)
     sess = session_store.get_session(cookie_token)
