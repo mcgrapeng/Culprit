@@ -1110,6 +1110,8 @@ export default {
     fieldModel: 'Model',
     fieldApiKey: 'API key',
     fieldBaseUrl: 'Base URL (optional)',
+    customProvider: 'Custom provider (any LiteLLM provider name)',
+    customProviderHint: 'Type the LiteLLM provider prefix when it is not listed — e.g. openrouter / groq / bedrock / mistral.',
     customOpenaiCompat: 'Custom OpenAI-compatible endpoint (gateway / vLLM / LiteLLM proxy)',
     customOpenaiCompatHint: 'Sends via the OpenAI protocol (provider=openai) to your gateway. Base URL is required; model name is passed through verbatim.',
     formSetDefault: 'Set as the default provider',

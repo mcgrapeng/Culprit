@@ -1127,6 +1127,8 @@ export default {
     fieldModel: '模型',
     fieldApiKey: 'API 密钥',
     fieldBaseUrl: 'Base URL（可选）',
+    customProvider: '自定义服务商（任意 LiteLLM provider 名）',
+    customProviderHint: '选不到的服务商在这里填 LiteLLM 的 provider 前缀，例如 openrouter / groq / bedrock / mistral。',
     customOpenaiCompat: '自定义 OpenAI 兼容端点（企业网关 / vLLM / LiteLLM Proxy）',
     customOpenaiCompatHint: '勾选后以 OpenAI 兼容协议（provider=openai）连接你的网关，Base URL 必填，模型名原样发送。',
     formSetDefault: '设为默认 provider',
