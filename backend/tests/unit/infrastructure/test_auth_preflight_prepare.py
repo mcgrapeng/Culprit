@@ -471,6 +471,31 @@ def test_preflight_rejects_unknown_provider_and_oversized_params(monkeypatch):
     assert r.status_code == 413
 
 
+def test_preflight_check_from_remote_unauthenticated_is_refused(monkeypatch):
+    """preflight/check 会对填写的地址发起探测 —— 远程匿名调用必须 403。"""
+    plugin = _Plugin("credentials")
+    client = _client(monkeypatch, [plugin], client=("10.0.0.9", 50000))
+    r = client.post(
+        "/api/v1/auth/preflight/check",
+        json={"provider": "credentials", "params": {"server": "https://10.0.0.5:6443"}},
+    )
+    assert r.status_code == 403
+    assert plugin.seen == []
+
+
+def test_preflight_check_from_remote_with_bearer_is_allowed(monkeypatch):
+    plugin = _Plugin("credentials")
+    monkeypatch.setenv("API_TOKEN", "s3cret")
+    get_settings.cache_clear()
+    client = _client(monkeypatch, [plugin], client=("10.0.0.9", 50000))
+    r = client.post(
+        "/api/v1/auth/preflight/check",
+        headers={"Authorization": "Bearer s3cret"},
+        json={"provider": "credentials", "params": {"server": "https://10.0.0.5:6443"}},
+    )
+    assert r.status_code == 200
+
+
 def test_prepare_from_remote_unauthenticated_is_refused(monkeypatch):
     """远程匿名调用不能改服务端 .env —— 即使处于开放模式。"""
     plugin = _Plugin("teleport")
