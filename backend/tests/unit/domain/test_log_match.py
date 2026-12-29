@@ -89,21 +89,47 @@ class TestJsonTerms:
         assert m.matches(_line('{"result":"success"}'))
         assert not m.matches(_line('{"result":"successful"}'))
 
-    def test_a_non_json_line_never_matches(self):
+    def test_a_non_json_line_is_kept_not_hidden(self):
         """这一行不是 JSON —— 它的「result」是什么没人知道。
 
-        把它留下等于把「不知道」说成「匹配」。
+        **保留**这一行，不是排除它：读者写 `result=success` 时心里是
+        「这条的结果是成功」，而一行纯文本根本不是结构化日志 —— 它的
+        「result」是什么没人知道。把它留下等于把「不知道」说成「匹配」；
+        把它丢掉等于**藏证据**，而藏证据比说错更坏。
+
+        与前端 `useLogFilters.ts` 的 `jsonFieldMatchForLine(l, ...) !== 'miss'`
+        同一口径 —— `unknown` 这一态对正条件与排除条件都是「不构成理由」。
         """
         m = LogQueryMatcher.parse("result=success")
-        assert not m.matches(_line("result=success plain text"))
+        assert m.matches(_line("result=success plain text"))
 
     def test_dotted_path_reads_nested_fields(self):
         m = LogQueryMatcher.parse("http.status=500")
         assert m.matches(_line('{"http":{"status":500}}'))
 
-    def test_a_missing_field_never_matches(self):
+    def test_a_missing_field_is_kept_not_hidden(self):
+        """这一行是 JSON，但没有 `result` 这个字段 → 同样保留。
+
+        理由与上面那条一样：`unknown` 不构成排除的理由。字段**读得出来
+        但值不等**（`miss`）才排除。
+        """
         m = LogQueryMatcher.parse("result=success")
-        assert not m.matches(_line('{"other":"success"}'))
+        assert m.matches(_line('{"other":"success"}'))
+
+    def test_a_field_whose_value_differs_is_excluded(self):
+        """`miss` 才是真的不匹配 —— 值不等就排除。"""
+        m = LogQueryMatcher.parse("result=success")
+        assert not m.matches(_line('{"result":"failed"}'))
+
+    def test_a_key_that_is_not_a_field_of_this_batch_falls_back_to_substring(self):
+        """`a=b` 可能是 base64 的一段 —— 不是这批日志的字段名就按子串找。
+
+        前端 `jsonKeyIsField` 是同一件事（前端**知道**这批日志有哪些字段名，
+        所以那个判断是有依据的）。
+        """
+        m = LogQueryMatcher.parse("a=b").with_json_keys(frozenset({"result"}))
+        assert m.matches(_line("payload a=b here"))
+        assert not m.matches(_line("nothing to see"))
 
     def test_ansi_wrapped_json_is_still_json(self):
         """日志库常给 JSON 着色 —— 那恰恰是最该读懂的 JSON 行。"""
@@ -149,11 +175,34 @@ class TestBareWordsAndLegacy:
         m = LogQueryMatcher.parse("Timeout")
         assert m.matches(_line("upstream TIMEOUT after 30s"))
 
+    def test_a_bare_word_also_matches_the_container_and_the_severity(self):
+        """裸词匹配 **content / container / severity** 三个字段。
+
+        前端 `makeTextMatcher` 是这么做的（`useLogFilters.ts:86-102`）。
+        少一个字段，同一个查询在两个页面给出的行数就不同 —— 而这两个页面
+        用的是同一门语言。
+        """
+        m = LogQueryMatcher.parse("app")
+        assert m.matches(_line("nothing here", container="app"))
+        m2 = LogQueryMatcher.parse("error")
+        assert m2.matches(_line("nothing here", container="c", severity="error"))
+
     def test_an_unparseable_query_falls_back_to_a_substring_over_the_whole_string(self):
         """悬空引号 → 整串按子串匹配（与前端同一条线）。"""
         m = LogQueryMatcher.parse('"unclosed')
         assert m.matches(_line('say "unclosed here'))
         assert not m.matches(_line("nothing to see"))
+
+    def test_the_legacy_fallback_also_covers_container_and_severity(self):
+        """legacy（悬空引号那条路）与裸词是同一套字段口径。
+
+        needle 是**整串原文**（含那个没闭合的引号）—— 与前端
+        `compileText(legacy, o)` 同一件事。
+        """
+        m = LogQueryMatcher.parse('"unclosed')
+        assert m.matches(_line('say "unclosed here'))
+        assert m.matches(_line("nothing here", container='"unclosed'))
+        assert m.matches(_line("nothing here", container="c", severity='"unclosed'))
 
     def test_an_empty_query_matches_everything(self):
         m = LogQueryMatcher.parse("")

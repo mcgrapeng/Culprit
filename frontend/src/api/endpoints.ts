@@ -262,6 +262,14 @@ export const logsApi = {
     since?: string | null
     until?: string | null
     tailLines?: number
+    /**
+     * 查询语法（`level:err`、`container:app`、`pod:xxx`、`trace:…`、
+     * `key=value`）—— 与日志面板、历史检索同一门语言。
+     *
+     * **服务端筛**（不是字面子串）：轴是每个 Pod 的 tail，筛选发生在
+     * 服务端，所以 `total` 是「符合条件且读到的行数」。
+     */
+    query?: string | null
   }) =>
     http.get<AggregatedLogsOut>('/logs/aggregate', {
       params: {
@@ -273,6 +281,7 @@ export const logsApi = {
         since: params.since || undefined,
         until: params.until || undefined,
         tail_lines: params.tailLines || undefined,
+        query: params.query || undefined,
       },
     }).then((r) => r.data),
 }

@@ -517,6 +517,8 @@ export default {
     // 「筛后剩几行 / 轴上一共几行」。缺了它，一个筛选后的子集就会被读成整
     // 条轴（同「只读了 2 个副本」那一类谎）。
     subtitleLines: '显示 {shown} / {total} 行',
+    // 有查询时补一句：分母说的是「符合条件的行数」，不是「轴上一共多少行」。
+    subtitleFiltered: '按「{query}」筛过',
     subtitleUnreadable: '{n} 个读不到',
     subtitleSkipped: '{n} 个被跳过',
     subtitleTruncated: '只显示最近 {shown} 行',

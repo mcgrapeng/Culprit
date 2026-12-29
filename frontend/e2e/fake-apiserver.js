@@ -301,6 +301,39 @@ const ROUTES = [
     }])),
   },
   { match: (p) => p.endsWith('/events'), send: (res) => send(res, 200, list('EventList', EVENTS)) },
+  {
+    // 工作负载（Deployment）—— 聚合日志页要它。
+    //
+    // 聚合那条路是「按 selector 找 Pod」：`list_workloads` 拿到 Deployment
+    // 的 selector，再拿 selector 去列 Pod。没有这条路由，聚合端点会
+    // 404（`apps/v1` 组整个不存在），于是聚合页在 e2e 里根本走不到
+    // 「按查询筛」那一步。
+    //
+    // selector 与 `pod()` 贴的标签一致（`app: <pod 名>`），所以这个
+    // Deployment 选中的是 PRIMARY_NS 里那个 pod。
+    match: (p) => p.endsWith('/deployments'),
+    send: (res) => send(res, 200, list('DeploymentList', [{
+      apiVersion: 'apps/v1',
+      kind: 'Deployment',
+      metadata: {
+        name: `${shortName}-app`,
+        namespace: PRIMARY_NS,
+        uid: `uid-${shortName}-app`,
+        resourceVersion: '1',
+        creationTimestamp: '2026-01-01T00:00:00Z',
+        labels: { app: `${shortName}-app` },
+      },
+      spec: {
+        replicas: 1,
+        selector: { matchLabels: { app: `${shortName}-pod-a` } },
+        template: {
+          metadata: { labels: { app: `${shortName}-pod-a` } },
+          spec: { containers: [{ name: 'app', image: 'app:1' }] },
+        },
+      },
+      status: { replicas: 1, readyReplicas: 1, availableReplicas: 1 },
+    }])),
+  },
 ]
 
 function send(res, code, payload, contentType = 'application/json') {

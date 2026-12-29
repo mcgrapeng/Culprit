@@ -318,6 +318,29 @@ def test_query_filters_lines_case_insensitively_server_side():
     assert [i["content"] for i in body["items"]] == ["request failed"]
 
 
+def test_the_query_parameter_understands_the_query_language():
+    """`level:err` 是**级别条件**，不是「找写着 level:err 的行」。
+
+    以前这里是字面子串 → 0 行 → 读者以为「这个工作负载没有 ERROR」。
+    那是**一句关于集群的假事实**，而它由一个看起来很正常的筛选框造成。
+    """
+    c, _ = _filter_client()
+    body = c.get(URL + "&query=level:err").json()
+    # 样本里有一行 ERROR、两行非 ERROR → 只留那一行。
+    assert [i["content"] for i in body["items"]] == ["request failed"]
+    # 分母是**符合条件且读到的行数** —— 不是「轴上一共多少行」。
+    assert body["total"] == 1
+
+
+def test_a_query_that_matches_nothing_reports_zero_not_an_error():
+    c, _ = _filter_client()
+    body = c.get(URL + "&query=no-such-string-anywhere").json()
+    assert body["total"] == 0
+    assert body["items"] == []
+    # 读到了（0 行命中 ≠ 读不到）。
+    assert body["pods_read"] == 1
+
+
 def test_an_unknown_level_is_a_400_before_any_pod_is_read():
     c, k8s = _filter_client()
     r = c.get(URL + "&level=bogus")

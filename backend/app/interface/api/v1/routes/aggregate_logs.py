@@ -45,7 +45,7 @@ async def aggregate_logs(
     ),
     query: str | None = Query(
         default=None, max_length=200,
-        description="case-insensitive literal substring filter on line content",
+        description="query language filter (level:err, container:app, pod:xxx, trace:…, key=value); case-insensitive bare words match content, container or severity",
     ),
     uc: AggregateLogUseCases = Depends(aggregate_log_uc),
 ):

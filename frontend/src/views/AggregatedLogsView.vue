@@ -78,6 +78,12 @@ const fetchHandle = useCachedFetch<AggregatedLogsOut | null>({
     // null = 不限；发出去时不带这个参数（同 container）。
     since: since.value ?? undefined,
     until: until.value ?? undefined,
+    // **查询下推到服务端**：轴是每个 Pod 的 tail，筛选在服务端做，
+    // 所以 `total` 是「符合条件且读到的行数」。
+    //
+    // 正则 / 区分大小写开着时**不发** —— 后端这门语言没有这两个维度，
+    // 那种模式下由前端自己筛（见 `useLogFilters` 的 `serverAppliedSearch`）。
+    query: serverQuery.value || undefined,
   }),
   data,
   loading,
@@ -116,6 +122,8 @@ const filter = useAggregatedLogFilter(items, filterKey, axisKey)
 const {
   visibleLines, clearAllFilters,
   appliedSearch, caseSensitive, regexMode, traceIdOf,
+  /** 发给服务端的查询（空 = 不筛）。见组合式里的说明。 */
+  serverQuery,
 } = filter
 
 // ── 舞台交互状态 ─────────────────────────────────────────────────
@@ -223,6 +231,29 @@ watch(() => cluster.activeCluster, load)
 watch(() => [name.value, namespace.value, kind.value], () => { void load() }, { flush: 'post' })
 
 /**
+ * 换查询 = 换一份证据（不是把已经回来的行再筛一遍）。
+ *
+ * **为什么必须重新拉**：筛选现在在**服务端**做。屏幕上的那几行是上一次
+ * 那个查询的结果 —— 留着它们就是把「按旧条件找到的行」摆在「按新条件筛
+ * 过」的页面下，一句关于证据的假事实。
+ *
+ * 顺带把轴丢掉（`data.value = null`）：旧轴的行不属于新查询。
+ *
+ * `axisKey` 一起清掉 —— 与换时间窗是同一条路。
+ *
+ * **`serverQuery` 而不是 `appliedSearch`**：正则 / 区分大小写开着时
+ * 服务端不筛（那两种维度后端没有），那种模式下**不重新拉** ——
+ * 前端自己筛就够了，重新拉只会白读一次集群。
+ */
+watch(serverQuery, (v, old) => {
+  if (v === old) return
+  data.value = null
+  axisKey.value = null
+  stale.reset()
+  void load()
+}, { flush: 'post' })
+
+/**
  * 换时间窗 = 换一份证据（不是把已经回来的行再筛一遍）。
  *
  * 屏幕上那几行属于**旧窗口**，不能留在新窗口的副标题下 —— 一句关于时间的
@@ -284,15 +315,22 @@ const subtitle = computed(() => {
   if (since.value || until.value) {
     parts.push(t('aggregatedLogs.subtitleWindow', { window: windowLabel.value }))
   }
-  // 「筛后剩几行 / 轴上一共几行」与四个 Pod 计数并列 —— 一个筛选后的子集被读成
-  // 整条轴，和「只读了 2 个副本」说的是同一类谎。
+  // 「筛后剩几行 / 符合条件的一共几行」与四个 Pod 计数并列 —— 一个筛选后的
+  // 子集被读成整条轴，和「只读了 2 个副本」说的是同一类谎。
   //
-  // 分母是 `data.total`（截断**前**的轴上总行数）：用 `items.length` 的话，
-  // 截断时页面会写「显示 1 / 1 行」再说「只显示最近 1 行」—— 前半句是假事实。
+  // 分母是 `data.total`：**没有查询时**它是轴上总行数（截断**前**），**有
+  // 查询时**它是「符合条件且读到的行数」（服务端筛过的那个数）。用
+  // `items.length` 的话，截断时页面会写「显示 1 / 1 行」再说「只显示最近
+  // 1 行」—— 前半句是假事实。
   parts.push(t('aggregatedLogs.subtitleLines', {
     shown: formatNumber(visibleLines.value.length),
     total: formatNumber(data.value.total),
   }))
+  // 有查询时，分母说的是「符合条件的行数」，不是「轴上一共多少行」——
+  // 两者不同，不说清楚就成了另一句假事实。
+  if (serverQuery.value) {
+    parts.push(t('aggregatedLogs.subtitleFiltered', { query: serverQuery.value }))
+  }
   if (data.value.unreadable_pods?.length) {
     parts.push(t('aggregatedLogs.subtitleUnreadable', { n: data.value.unreadable_pods.length }))
   }
