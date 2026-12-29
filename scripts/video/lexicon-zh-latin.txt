@@ -1,0 +1,55 @@
+# The Latin words the Chinese narration says, in the phonemes Kokoro wants.
+#
+# The Chinese lexicon that ships with the Kokoro multi-lang model covers
+# Chinese only -- it has no Latin entries at all. The English lexicon has
+# English but not the product's own words (Kubernetes, kubeconfig, LiteLLM
+# and the rest are not dictionary words).
+#
+# So the Chinese cut needs both: the model's Chinese lexicon for the
+# Chinese, and this file for the Latin that is mixed into the sentences.
+#
+# The build script merges the two into one lexicon before synthesis. Each
+# line is a word followed by its IPA phonemes, exactly as the model's own
+# lexicon formats them. Matching is case-insensitive, so the capitalisation
+# here is only for readability.
+#
+# Where a word is a real English word the entry is lifted from the model's
+# own English lexicon, so it is pronounced the way that lexicon says. The
+# product's own words are spelled out phonetically here, in the same IPA
+# the English lexicon uses.
+
+culprit k ˈ ʌ l p ɹ ə t
+kubernetes k ˈ uː b ə ɹ n ɛ t ɪ s
+kubeconfig k ˈ uː b ɪ k ˌ k ɔ n f ɪ ɡ
+kubectl k ˈ j uː b ˈ k ʌ t ə l
+pod p ˈ ɑ d
+container k ə n tˈ ɛ n ə ɹ
+crashloopbackoff k ɹ ˈ æ ʃ l uː p ˈ b æ k ɔ f
+litellm l ˈ aɪ t ɛ l ˌ ɛ l ˈ ɛ m
+openai ˈ O p ə n ˌ ɛ l ˈ ɪ
+anthropic æ n θ ɹˈɒ p ɪ k
+azure ˈ æ ʒ ə ɹ
+gemini ˈ dʒ ɛ m ɪ n i
+ollama ə lˈɑ m ə
+deepseek d ˈ iː p s ˈ iː k
+fastapi f ˈ æ s t ˈ eɪ p i
+mcp ˌ ɛ m s ˈ iː p i
+pvc p iː v iː s iː
+hpa ˈ eɪ tʃ p iː ˈ eɪ
+html ˈ eɪ tʃ t iː ˈ ɛ m ˈ ɛ l
+sse ˌ ɛ s ˈ iː
+vue v uː
+jumpserver ˈ dʒ ʌ m p ˈ s ɜ ɹ v ə ɹ
+ansi ˈ æ n s i
+code k ˈ O d
+codex k ˈ O d ˌ ɛ k s
+claude k l ˈ ɔ d
+teleport t ˈ ɛ l ə p ɔ ɹ t
+axe-core ˈ æ k s k ɔ ɹ
+ci s ˌ i ˈ I
+root ɹ ˈ u t
+running ɹ ˈ ʌ n ɪ ŋ
+level l ˈ ɛ v ᵊ l
+phase f ˈ A z
+ingress ˈ ɪ n ɡ ɹ ˌ ɛ s
+service s ˈ ɜ ɹ v ə s
