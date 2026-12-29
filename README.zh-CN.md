@@ -25,7 +25,7 @@
   </a>
 </p>
 
-<sub>▶ **[看 2 分 47 秒介绍视频（中文旁白）](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro-zh.mp4)** —— 中文旁白，屏幕上有中英双语字幕。覆盖整个产品：判定层、实时日志与查询语法、历史检索、聚合日志、38 条确定性检查、变更时间线、证据包、AI 模型与发送内容、只读 MCP 端点、登录、会话、双语、可访问性与架构。**[English-narration version](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro.mp4)** is the same cut with an English voice. [60 秒演示视频](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)保留为短版。</sub>
+<sub>▶ **[看 2 分 47 秒介绍视频（中文旁白）](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro-zh.mp4)** —— 中文旁白，屏幕上有中英双语字幕。覆盖整个产品：判定层、实时日志与查询语法、历史检索、聚合日志、38 条确定性检查、变更时间线、证据包、AI 模型与发送内容、只读 MCP 端点、登录、会话、双语、可访问性与架构。**[英文旁白版](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro.mp4)**是同一份片子，换成英文旁白。 [60 秒演示视频](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4)保留为短版。</sub>
 
 `kubectl` 告诉你正在发生什么，仪表盘告诉你它在哪里。Culprit 负责找出是哪个 Pod 出的问题、它坏在哪里，并把支撑这个结论的日志行摆出来。
 
