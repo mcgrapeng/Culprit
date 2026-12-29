@@ -56,6 +56,8 @@ from app.application.dto.ai import (
     AIProviderIn,
     AIProviderOut,
     AIResourceContextOut,
+    AIRetrievalIn,
+    AIRetrievalOut,
     AISnippetIn,
 )
 from app.application.dto.timeline import TimelineFactOut, TimelineOut
@@ -82,6 +84,8 @@ __all__ = [
     "AIContextOut",
     "AINodeContextOut",
     "AIResourceContextOut",
+    "AIRetrievalIn",
+    "AIRetrievalOut",
     "AIProviderIn",
     "AIProviderOut",
     "ClusterSelectIn",

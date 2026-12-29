@@ -14,12 +14,12 @@ import {
   SheetDescription,
 } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/input'
+import { Input, Textarea } from '@/components/ui/input'
 import { useAiStore } from '@/stores/ai'
 import MarkdownAnswer from './MarkdownAnswer.vue'
 import { useClusterStore } from '@/stores/cluster'
 import { aiApi } from '@/api/endpoints'
-import type { AIHistoryTurn } from '@/api/types'
+import type { AIHistoryTurn, AIRetrievalIn } from '@/api/types'
 import { useNodeTarget } from '@/composables/useNodeTarget'
 import { useResourceTarget } from '@/composables/useResourceTarget'
 import { usePodFactsTarget } from './usePodFactsTarget'
@@ -356,6 +356,58 @@ const excerptLines = ref<number>(readStoredExcerptLines())
 watch(excerptLines, (v) => {
   writeItem('local', STORAGE_KEYS.appAiExcerptLines, String(v))
 })
+
+/**
+ * 服务端取证：让**后端**自己去集群取日志证据。
+ *
+ * **为什么要有它**：面板能发的证据是「屏幕上这几行」—— 同一个 Pod 的。
+ * 想让模型看「另一个 Pod 的日志」「三小时前那段」「某个 trace 在别处的
+ * 出现」，人得先在 UI 里筛出来，而 UI 只能筛当前这一个 Pod。取证把这条
+ * 窄路拆了：**条件由读者给，执行由服务端做**，模型不参与决定检索什么。
+ *
+ * **为什么不让模型自己调工具**：provider 无保证（任意 OpenAI 兼容端点
+ * 可能不支持 tools）、不可观测（每次工具调用都是一次打集群）、循环无界、
+ * 信任边界扩张（模型能指定 namespace/pod = 一次幻觉就是一次真实读取）。
+ * 见后端 `application/use_cases/ai_retrieval.py` 的模块文档。
+ *
+ * **默认关**：不打开它，请求与以前逐字不变。
+ */
+const retrievalOn = ref(false)
+/** 取证的查询条件 —— 与日志面板同一门语言（`level:err`、`container:app`…）。 */
+const retrievalQuery = ref('')
+/** 取证的时间窗起点。空 = 不限。 */
+const retrievalSince = ref('')
+/** 取证只读这一个 Pod。空 = 该命名空间的全部 Pod。 */
+const retrievalPod = ref('')
+
+/**
+ * 取证能用的命名空间 —— 当前上下文的那个。
+ *
+ * 取证是**跨 Pod**的，所以默认范围是该命名空间的全部 Pod；读者想收窄就
+ * 自己填 Pod 名。
+ */
+const retrievalNamespace = computed(() => ai.pod?.namespace ?? '')
+
+/** 取证的条件包。`retrievalOn` 关时是 `undefined`（请求与以前逐字不变）。 */
+const retrievalRequest = computed<AIRetrievalIn | undefined>(() => {
+  if (!retrievalOn.value) return undefined
+  const ns = retrievalNamespace.value
+  // 没有命名空间就没有取证可做 —— 不能发一个空的 namespace 过去。
+  if (!ns) return undefined
+  return {
+    namespace: ns,
+    query: retrievalQuery.value.trim(),
+    since: retrievalSince.value.trim(),
+    until: '',
+    container: '',
+    pod: retrievalPod.value.trim(),
+    tail_lines: 200,
+    limit: 200,
+  }
+})
+
+/** 取证是否真的能被发出去（没有命名空间时不能）。 */
+const canRetrieve = computed(() => !!retrievalNamespace.value)
 
 const logExcerpt = computed(() => {
   // 空内容 = 0 行，不是 1 行：`''.split('\n')` 给的是 `['']`，直接拿它当
@@ -994,6 +1046,8 @@ async function runRequest(): Promise<void> {
         historyPayload,
         usageCb,
         truncatedCb,
+        // 服务端取证：给了就**后端**自己去集群取这一份证据。
+        retrievalRequest.value,
       )
     }
     // 流的最后一段不能留在缓冲里等下一帧 —— 答案已经写完了。
@@ -1542,6 +1596,98 @@ function originalLineFor(text: string): string {
             >{{ t('ai.contextAsOf', { time: dayjs(contextTakenAt).format('HH:mm:ss') }) }}</p>
             <pre tabindex="0" class="text-xs font-mono bg-muted p-3 rounded-md overflow-auto max-h-[240px] whitespace-pre-wrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{{ ai.pod.context }}</pre>
           </div>
+          <!--
+            服务端取证。
+
+            **它是「证据从哪来」的第二条路**，与上面的日志片段并列：
+            片段是「屏幕上这几行」（同一个 Pod 的），取证是「后端按我给的
+            条件去集群取的」（可以是别的 Pod、别的时间段）。
+
+            **默认关** —— 不打开它，请求与以前逐字不变。打开它之后，读者
+            给的是**条件**，不是内容：模型不参与决定检索什么。
+          -->
+          <div
+            v-if="canRetrieve"
+            class="rounded-md border border-border bg-muted/30 p-2.5"
+          >
+            <button
+              type="button"
+              class="w-full flex items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+              :aria-expanded="retrievalOn"
+              aria-controls="ai-retrieval-fields"
+              @click="retrievalOn = !retrievalOn"
+            >
+              <ChevronRight
+                v-if="!retrievalOn"
+                class="size-3.5 shrink-0 text-muted-foreground"
+                :class="'transition-transform ease-app dur-fast'"
+              />
+              <ChevronDown
+                v-else
+                class="size-3.5 shrink-0 text-muted-foreground"
+                :class="'transition-transform ease-app dur-fast'"
+              />
+              <span class="text-xs font-semibold text-foreground label-caps">
+                {{ t('ai.retrievalLabel') }}
+              </span>
+              <span class="text-xs text-muted-foreground">
+                {{ retrievalOn ? t('ai.retrievalOn') : t('ai.retrievalOff') }}
+              </span>
+            </button>
+
+            <div
+              v-if="retrievalOn"
+              id="ai-retrieval-fields"
+              class="mt-2.5 space-y-2"
+            >
+              <p class="text-xs text-muted-foreground">
+                {{ t('ai.retrievalHint') }}
+              </p>
+              <div class="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <label
+                    for="ai-retrieval-query"
+                    class="text-xs text-muted-foreground mb-1 block"
+                  >{{ t('ai.retrievalQueryLabel') }}</label>
+                  <Input
+                    id="ai-retrieval-query"
+                    v-model="retrievalQuery"
+                    :placeholder="t('ai.retrievalQueryPlaceholder')"
+                    :aria-label="t('ai.retrievalQueryLabel')"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="ai-retrieval-pod"
+                    class="text-xs text-muted-foreground mb-1 block"
+                  >{{ t('ai.retrievalPodLabel') }}</label>
+                  <Input
+                    id="ai-retrieval-pod"
+                    v-model="retrievalPod"
+                    :placeholder="t('ai.retrievalPodPlaceholder')"
+                    :aria-label="t('ai.retrievalPodLabel')"
+                  />
+                </div>
+              </div>
+              <div>
+                <label
+                  for="ai-retrieval-since"
+                  class="text-xs text-muted-foreground mb-1 block"
+                >{{ t('ai.retrievalSinceLabel') }}</label>
+                <Input
+                  id="ai-retrieval-since"
+                  v-model="retrievalSince"
+                  placeholder="5m / 2h / 24h"
+                  :aria-label="t('ai.retrievalSinceLabel')"
+                />
+              </div>
+              <p class="text-xs text-muted-foreground font-mono">
+                {{ t('ai.retrievalScopeLabel') }}
+                <span class="text-foreground">{{ retrievalNamespace }}</span>
+              </p>
+            </div>
+          </div>
+
           <!--
             分析什么 —— 读者也可以自己定。
             默认问题（根因/异常/建议）只是 placeholder：时间段、级别、

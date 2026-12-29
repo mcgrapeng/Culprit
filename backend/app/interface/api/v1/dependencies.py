@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.use_cases.ai import AIUseCases
+from app.application.use_cases.ai_retrieval import AIRetrievalUseCases
 from app.application.use_cases.clusters import ClusterUseCases
 from app.application.use_cases.dashboard import DashboardUseCases
 from app.application.use_cases.events import EventUseCases
@@ -306,6 +307,17 @@ def ai_uc(ai: LiteLLMAIRepository = Depends(ai_repo)) -> AIUseCases:
         allow_insecure_api_base=get_settings().ai_allow_insecure_api_base,
         address_checker=_check_ai_address,
     )
+
+
+def ai_retrieval_uc(
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+) -> AIRetrievalUseCases:
+    """取证用例 —— **后端自己去集群取**日志证据。
+
+    复用单 Pod 的 `LogUseCases`（它已经做了容器展开、时间戳、严重度分类），
+    与 `aggregate_log_uc` / `evidence_uc` 同一形状。
+    """
+    return AIRetrievalUseCases(k8s, LogUseCases(k8s))
 
 
 def _check_ai_address(api_base: str) -> None:

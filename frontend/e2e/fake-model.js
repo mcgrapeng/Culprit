@@ -79,11 +79,17 @@ function answerFor(messages) {
   const m = content.match(/# Cluster context\s*\n([\s\S]*)/)
   const context = m ? m[1].trim() : ''
   const q = (content.match(/# Question\s*\n([\s\S]*?)(?:\n#|$)/) || [])[1] || ''
+  // The server-side retrieval section, echoed back so a spec can see it in
+  // the rendered answer — the panel shows what the model said.
+  const r = content.match(/# Retrieved evidence\s*\n([\s\S]*?)(?:\n## Retrieved logs\n|$)/)
+  const retrieval = r ? r[1].trim() : ''
   return (
     `Fake model answer.\n` +
     `question: ${q.trim()}\n` +
     `context-seen: ${context.slice(0, 200)}\n` +
-    `context-length: ${context.length}`
+    `context-length: ${context.length}\n` +
+    `retrieval-seen: ${retrieval.slice(0, 400)}\n` +
+    `retrieval-length: ${retrieval.length}`
   )
 }
 
@@ -104,6 +110,16 @@ const server = http.createServer(async (req, res) => {
       object: 'list',
       data: [{ id: 'fake-model', object: 'model', owned_by: 'fake' }],
     })
+  }
+
+  // What actually arrived — so a spec can assert on the **request that was
+  // really sent**, not on what the browser believes it sent.
+  //
+  // This is the only way to check the retrieval path end to end: the point
+  // of server-side retrieval is that the *backend* fetches the evidence, so
+  // the evidence has to be visible in the payload that reached the model.
+  if (path.endsWith('/received')) {
+    return send(res, 200, { received })
   }
 
   if (!path.endsWith('/chat/completions')) {

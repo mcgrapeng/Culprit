@@ -1,7 +1,7 @@
 import { http } from './client'
 import { readSSE, TruncatedStreamError } from './sse'
 import type {
-  AIAnalyzeOut, AIHistoryTurn, AIContextOut, AINodeContextOut, AIResourceContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
+  AIAnalyzeOut, AIHistoryTurn, AIRetrievalIn, AIContextOut, AINodeContextOut, AIResourceContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
   EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
   NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
   IngressListOut, PVCListOut, HPAListOut,
@@ -555,7 +555,17 @@ export const aiApi = {
               */
             targetKind?: string,
             evidenceWindow?: string,
-            history?: AIHistoryTurn[]) =>
+            history?: AIHistoryTurn[],
+            /**
+             * 服务端取证：让**后端**自己去集群取日志证据。
+             *
+             * 给了就后端去读 —— 条件由读者给，执行由服务端做，模型不参与
+             * 决定检索什么（provider 无保证、不可观测、循环无界、信任边界
+             * 扩张 —— 见后端 `ai_retrieval.py` 的模块文档）。
+             *
+             * 不传 = 行为与以前逐字不变。
+             */
+            retrieval?: AIRetrievalIn) =>
     http.post<AIAnalyzeOut>(
       `/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
       {
@@ -567,6 +577,7 @@ export const aiApi = {
         target_kind: targetKind || undefined,
         evidence_window: evidenceWindow || undefined,
         history: history?.length ? history : undefined,
+        retrieval: retrieval || undefined,
       },
       { params: { context: cluster || undefined }, timeout: 90_000, signal },
     ).then((r) => r.data),
@@ -687,6 +698,13 @@ export const aiApi = {
     onUsage?: (usage: StreamUsage) => void,
     /** `truncated` 帧：答案在 max_tokens 处被截断。 */
     onTruncated?: () => void,
+    /**
+     * 服务端取证：让**后端**自己去集群取日志证据。
+     *
+     * 条件由读者给，执行由服务端做，模型不参与决定检索什么。不传 = 行为
+     * 与以前逐字不变。
+     */
+    retrieval?: AIRetrievalIn,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/analyze/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -704,6 +722,7 @@ export const aiApi = {
           target_kind: targetKind || undefined,
           evidence_window: evidenceWindow || undefined,
           history: history?.length ? history : undefined,
+          retrieval: retrieval || undefined,
         }),
         signal,
       },

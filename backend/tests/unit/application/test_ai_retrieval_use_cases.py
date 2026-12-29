@@ -1,0 +1,288 @@
+"""AI 服务端取证用例：条件 → 集群里的行。
+
+这些测试钉住的是**取证该有的诚实性**：
+
+- 读不到 ≠ 没有日志（两者必须分开报）；
+- 级别是服务端筛的，不是集群认的；
+- 坏输入在**读集群之前**被拒；
+- 遮蔽在服务端发生（客户端能改自己发来的东西）。
+"""
+from __future__ import annotations
+
+import pytest
+
+from app.application.use_cases.ai_retrieval import (
+    AIRetrievalUseCases,
+    RetrievalRequest,
+)
+from app.application.use_cases.logs import LogUseCases
+from app.domain.entities.resources import LogEntry, Pod
+
+
+class FakeRepo:
+    def __init__(self, *, pods=(), logs=None, fail_logs=()):
+        self._pods = list(pods)
+        #: pod name → list[LogEntry]
+        self._logs = logs or {}
+        self._fail_logs = set(fail_logs)
+        self.read_calls: list[tuple[str, str | None, int, str | None]] = []
+        self.list_calls: list[str | None] = []
+
+    async def list_pods(self, cluster, namespace, label_selector, search, status):
+        self.list_calls.append(search)
+        if search:
+            return [p for p in self._pods if p.name == search]
+        return list(self._pods)
+
+    async def read_logs(self, ref, container, tail_lines, since, previous=False,
+                        until=None):
+        self.read_calls.append((ref.name, container, tail_lines, since))
+        if ref.name in self._fail_logs:
+            raise RuntimeError("forbidden")
+        return list(self._logs.get(ref.name, []))
+
+    # Protocol 其余部分
+    async def list_clusters(self): return []
+    def current_cluster(self): return None
+    async def list_namespaces(self, cluster): return []
+    async def get_pod(self, ref): raise KeyError(ref.name)
+    async def list_events(self, *a, **kw): return []
+    async def list_nodes(self, cluster): return []
+    async def list_services(self, cluster, namespace): return []
+    async def list_workloads(self, cluster, namespace, kind): return []
+    async def list_ingresses(self, cluster, namespace): return []
+    async def list_pvcs(self, cluster, namespace): return []
+    async def list_hpas(self, cluster, namespace): return []
+    def stream_logs(self, *a, **kw): return iter([])
+
+
+def _pod(name, ns="default"):
+    return Pod(
+        name=name, namespace=ns, phase="Running", node="n1", pod_ip="10.0.0.1",
+        age_seconds=60, created_at=None, labels={},
+    )
+
+
+def _entry(content="line", ts="2026-01-01T00:00:01Z", container="app"):
+    return LogEntry(timestamp=ts, content=content, container=container,
+                    severity="info")
+
+
+def _uc(repo: FakeRepo) -> AIRetrievalUseCases:
+    return AIRetrievalUseCases(repo, LogUseCases(repo))
+
+
+class TestReading:
+    async def test_it_reads_the_namespace_and_returns_attributed_lines(self):
+        repo = FakeRepo(
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("boom", container="app")]},
+        )
+        out = await _uc(repo).retrieve(None, RetrievalRequest(namespace="default"))
+        assert out.pods_total == 1
+        assert out.pods_read == 1
+        assert len(out.lines) == 1
+        # 归属前缀让模型知道这行来自哪个 Pod。
+        assert "web-1/app" in out.lines[0]
+        assert "boom" in out.lines[0]
+
+    async def test_a_named_pod_reads_only_that_pod(self):
+        repo = FakeRepo(
+            pods=[_pod("web-1"), _pod("web-2")],
+            logs={"web-1": [_entry("one")], "web-2": [_entry("two")]},
+        )
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", pod="web-2"),
+        )
+        assert out.pods_total == 1
+        assert "two" in out.lines[0]
+        assert "one" not in "".join(out.lines)
+
+    async def test_it_reads_every_pod_in_the_namespace_when_none_is_named(self):
+        repo = FakeRepo(
+            pods=[_pod("web-1"), _pod("web-2")],
+            logs={"web-1": [_entry("one")], "web-2": [_entry("two")]},
+        )
+        out = await _uc(repo).retrieve(None, RetrievalRequest(namespace="default"))
+        assert out.pods_total == 2
+        assert out.pods_read == 2
+
+    async def test_the_container_is_pushed_down_to_the_read(self):
+        repo = FakeRepo(pods=[_pod("web-1")], logs={"web-1": [_entry()]})
+        await _uc(repo).retrieve(
+            None,
+            RetrievalRequest(namespace="default", container="sidecar"),
+        )
+        assert repo.read_calls[0][1] == "sidecar"
+
+    async def test_the_tail_is_pushed_down_to_the_read(self):
+        repo = FakeRepo(pods=[_pod("web-1")], logs={"web-1": [_entry()]})
+        await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", tail_lines=50),
+        )
+        assert repo.read_calls[0][2] == 50
+
+
+class TestUnreadableIsNotEmpty:
+    """「读不到」与「没有日志」是两件事（PRODUCT.md 原则 2）。"""
+
+    async def test_a_failing_pod_is_reported_by_name(self):
+        repo = FakeRepo(
+            pods=[_pod("web-1"), _pod("web-2")],
+            logs={"web-1": [_entry("ok")]},
+            fail_logs={"web-2"},
+        )
+        out = await _uc(repo).retrieve(None, RetrievalRequest(namespace="default"))
+        assert "web-2" in out.unreadable_pods
+        # 其它 Pod 的行照常给。
+        assert len(out.lines) == 1
+
+    async def test_a_namespace_with_no_pods_reports_zero_not_an_error(self):
+        repo = FakeRepo(pods=[])
+        out = await _uc(repo).retrieve(None, RetrievalRequest(namespace="empty"))
+        assert out.pods_total == 0
+        assert out.pods_read == 0
+        assert out.lines == ()
+
+
+class TestFiltering:
+    async def test_the_query_filters_the_lines(self):
+        repo = FakeRepo(
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("all good"), _entry("ERROR boom")]},
+        )
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", query="level:error"),
+        )
+        assert out.matched == 1
+        # 应用自己的 `<LEVEL>` 前缀被剥掉了，级别进了归属前缀 ——
+        # 与前端那条路一样（`LogUseCases._enrich`）。
+        assert "boom" in out.lines[0]
+        assert "[error]" in out.lines[0]
+        assert "all good" not in "".join(out.lines)
+
+    async def test_scanned_and_matched_are_counted_separately(self):
+        """「扫描 5 行命中 0 行」与「扫描 0 行」是两件事。"""
+        repo = FakeRepo(
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("a"), _entry("b"), _entry("c")]},
+        )
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", query="level:error"),
+        )
+        assert out.total_scanned == 3
+        assert out.matched == 0
+
+    async def test_the_limit_caps_the_returned_lines_but_not_the_match_count(self):
+        repo = FakeRepo(
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry(f"e{i}") for i in range(30)]},
+        )
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", limit=10),
+        )
+        assert len(out.lines) == 10
+        assert out.matched == 30
+        assert out.truncated is True
+
+
+class TestFilteringHappensBeforeTruncation:
+    """取证是「**先筛后截**」—— 聚合那条路是「先合并成轴再截」。
+
+    若先截再筛，一段三小时前的 ERROR（明明在扫描范围里）会被悄悄丢掉，
+    模型看到的就少了证据 —— 而模型还会说「按这个条件没有」。
+    """
+
+    async def test_an_older_matching_line_is_not_lost_to_the_scan_cap(self):
+        """匹配行落在「最近 5000 行」之外，但在扫描上限之内。
+
+        合并那条路**先合并成轴再截**（`merge` 保留**最新**的 N 行），
+        而取证要「**先筛后截**」—— 否则一段两小时前的 ERROR 会被悄悄
+        丢掉，模型看不到却还要回答「按这个条件没有」。
+        """
+        # 6000 行：最旧的那一行是 ERROR，其余 5999 行都是普通 INFO。
+        # 先截到 5000 行（保留最新）→ 最旧那行没了 → 命中 0。
+        # 先筛后截（6000 < 扫描上限）→ 扫了 6000 行 → 命中 1。
+        entries = [_entry("OLD ERROR", ts="2026-01-01T00:00:01Z")]
+        entries += [
+            _entry(f"plain-{i}", ts=f"2026-01-01T01:{i // 60:02d}:{i % 60:02d}Z")
+            for i in range(5999)
+        ]
+        repo = FakeRepo(pods=[_pod("web-1")], logs={"web-1": entries})
+
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", query="level:error"),
+        )
+        # 那行被扫到了，也命中了 —— 证据在模型手上。
+        assert out.matched == 1
+        assert "OLD ERROR" in out.lines[0]
+        # 没有任何行没被看过。
+        assert out.scan_dropped == 0
+
+    async def test_lines_beyond_the_scan_cap_are_reported_as_not_scanned(self):
+        """扫描上限砍掉的行是**没看过**，不是「看过而没命中」。
+
+        说错了就是一句关于集群的假事实 —— 模型会说「按这个条件没有」。
+        """
+        from app.application.use_cases.ai_retrieval import MAX_SCANNED_LINES
+
+        many = [
+            _entry(f"new-{i}", ts=f"2026-01-01T02:{i // 60:02d}:{i % 60:02d}Z")
+            for i in range(MAX_SCANNED_LINES + 10)
+        ]
+        repo = FakeRepo(pods=[_pod("web-1")], logs={"web-1": many})
+
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", query="level:error"),
+        )
+        assert out.matched == 0
+        assert out.scan_dropped > 0
+
+
+class TestBadInputIsRejectedBeforeTheClusterIsRead:
+    """坏输入一路传到 adapter 才抛，会被 `gather_pods` 渲染成「读不到」。"""
+
+    async def test_a_bad_since_is_rejected(self):
+        repo = FakeRepo(pods=[_pod("web-1")])
+        with pytest.raises(ValueError, match="since"):
+            await _uc(repo).retrieve(
+                None, RetrievalRequest(namespace="default", since="yesterday"),
+            )
+        assert repo.read_calls == []
+
+    async def test_a_bad_until_is_rejected(self):
+        repo = FakeRepo(pods=[_pod("web-1")])
+        with pytest.raises(ValueError, match="until"):
+            await _uc(repo).retrieve(
+                None, RetrievalRequest(namespace="default", until="not-a-time"),
+            )
+        assert repo.read_calls == []
+
+    async def test_an_until_before_the_since_is_rejected(self):
+        repo = FakeRepo(pods=[_pod("web-1")])
+        with pytest.raises(ValueError, match="until"):
+            await _uc(repo).retrieve(
+                None,
+                RetrievalRequest(
+                    namespace="default",
+                    since="2026-01-02T00:00:00Z",
+                    until="2026-01-01T00:00:00Z",
+                ),
+            )
+        assert repo.read_calls == []
+
+
+class TestOrdering:
+    async def test_lines_come_back_in_time_order(self):
+        repo = FakeRepo(
+            pods=[_pod("web-1")],
+            logs={
+                "web-1": [
+                    _entry("second", ts="2026-01-01T00:00:02Z"),
+                    _entry("first", ts="2026-01-01T00:00:01Z"),
+                ],
+            },
+        )
+        out = await _uc(repo).retrieve(None, RetrievalRequest(namespace="default"))
+        assert "first" in out.lines[0]
+        assert "second" in out.lines[1]

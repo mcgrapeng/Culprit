@@ -67,6 +67,19 @@ hold:
   it come from a fixed map, never from the input. AI answers are parsed into a
   node tree and built as elements; there is no HTML string on that path. A way to
   get script to execute through either one is in scope.
+- **Server-side retrieval that reads more than it says.** The AI panel can ask
+  the backend to fetch evidence itself (`retrieval` on `/ai/analyze`): a
+  namespace, a query, a time window, an optional pod. The backend then reads
+  the cluster and sends what it found to the same model provider as the
+  on-screen lines. Two properties have to hold: the retrieved lines go through
+  the **same masking and budgeting** as the browser-supplied ones (a retrieval
+  that skipped the masker would be a path that ships a credential the console
+  would have masked), and the retrieval cannot reach outside the namespace it
+  was given — the backend's own credentials decide, so a request that names a
+  namespace the reader cannot read has to fail as "cannot read", never as an
+  empty result. A way to get an unmasked credential into the prompt, or to make
+  the retrieval reach a resource the reader could not reach through the panel,
+  is in scope.
 - **A model provider that talks somewhere other than where it says.** The
   provider's `api_base` is where the API key and the log excerpts go, and the
   interface shows that address. A provider setting that changes the

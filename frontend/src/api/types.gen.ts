@@ -1120,6 +1120,9 @@ export interface paths {
          *     证据有两种形态：`log_lines`（日志行）与 `context`（事件原文等）。
          *     至少要有一份 —— 两份都空的话，模型只能凭问题里的字编答案，而那正是
          *     这个产品要避免的（「关于集群的假事实」）。
+         *
+         *     **服务端取证**（`payload.retrieval`）：给了就**后端自己去集群取**这份
+         *     证据 —— 条件由读者给，执行由服务端做，模型不参与决定检索什么。
          */
         post: operations["analyze_logs_api_v1_ai_analyze__namespace___name__post"];
         delete?: never;
@@ -1146,6 +1149,10 @@ export interface paths {
          *     losing the whole answer. The provider is checked before the response
          *     starts, so a missing or disabled provider is a 400 rather than a
          *     stream that dies halfway through.
+         *
+         *     **服务端取证**（`payload.retrieval`）：与 `/ai/analyze` 同一条路 ——
+         *     取证在**开流之前**做完，所以读集群失败是 400/502 而不是一条开了头
+         *     才死的流。
          */
         post: operations["analyze_stream_api_v1_ai_analyze__namespace___name__stream_post"];
         delete?: never;
@@ -1213,6 +1220,7 @@ export interface components {
             evidence_window: string;
             /** History */
             history?: components["schemas"]["AIHistoryTurn"][];
+            retrieval?: components["schemas"]["AIRetrievalIn"] | null;
         };
         /** AIAnalyzeOut */
         AIAnalyzeOut: {
@@ -1450,6 +1458,59 @@ export interface components {
             unavailable?: string[];
             /** Prompt */
             prompt: string;
+        };
+        /**
+         * AIRetrievalIn
+         * @description 一次**服务端取证**的请求条件。
+         *
+         *     **条件由人给，执行由服务端做。** 模型不参与决定检索什么 ——
+         *     理由见 `application/use_cases/ai_retrieval.py` 的模块文档（provider
+         *     无保证、不可观测、循环无界、信任边界扩张）。
+         *
+         *     **只读**：取证只调 `read_logs` / `list_pods`，不碰任何写集群的 API。
+         *
+         *     **上限都在这里**，不是在用例里：坏输入要在**读集群之前**被拒 ——
+         *     `gather_pods` 把每个 Pod 的异常都记成「读不到」，所以一路传到
+         *     adapter 才抛的坏参数，会被渲染成「我们读不到日志」。
+         */
+        AIRetrievalIn: {
+            /** Namespace */
+            namespace: string;
+            /**
+             * Query
+             * @default
+             */
+            query: string;
+            /**
+             * Since
+             * @default
+             */
+            since: string;
+            /**
+             * Until
+             * @default
+             */
+            until: string;
+            /**
+             * Container
+             * @default
+             */
+            container: string;
+            /**
+             * Pod
+             * @default
+             */
+            pod: string;
+            /**
+             * Tail Lines
+             * @default 200
+             */
+            tail_lines: number;
+            /**
+             * Limit
+             * @default 200
+             */
+            limit: number;
         };
         /**
          * AISnippetIn

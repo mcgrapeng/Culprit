@@ -40,6 +40,64 @@ class AIHistoryTurn(BaseModel):
     answer: str = Field(default="", max_length=8000)
 
 
+class AIRetrievalIn(BaseModel):
+    """一次**服务端取证**的请求条件。
+
+    **条件由人给，执行由服务端做。** 模型不参与决定检索什么 ——
+    理由见 `application/use_cases/ai_retrieval.py` 的模块文档（provider
+    无保证、不可观测、循环无界、信任边界扩张）。
+
+    **只读**：取证只调 `read_logs` / `list_pods`，不碰任何写集群的 API。
+
+    **上限都在这里**，不是在用例里：坏输入要在**读集群之前**被拒 ——
+    `gather_pods` 把每个 Pod 的异常都记成「读不到」，所以一路传到
+    adapter 才抛的坏参数，会被渲染成「我们读不到日志」。
+    """
+
+    #: 在哪个命名空间找。取证是**跨 Pod**的（同一工作负载的其它副本，
+    #: 或者同命名空间的别的服务），所以命名空间是必填的。
+    namespace: str = Field(min_length=1, max_length=253)
+    #: 查询语法串 —— 与日志面板同一门语言（`domain/services/log_query.py`）。
+    #: 空 = 只要时间窗里的全部行。
+    query: str = Field(default="", max_length=200)
+    #: 时间窗的起点。`5m` / `2h` / ISO 串。空 = 不限。
+    since: str = Field(default="", max_length=64)
+    #: 时间窗的终点。ISO 串。空 = 读到最新。
+    until: str = Field(default="", max_length=64)
+    #: 容器名。空 = 全部容器（含 init 容器）。
+    container: str = Field(default="", max_length=253)
+    #: 指定一个 Pod。空 = 该命名空间里的全部 Pod。
+    pod: str = Field(default="", max_length=253)
+    #: 每个 Pod 取多少行。与 `/pods/{ns}/{name}/logs` 同一个区间。
+    tail_lines: int = Field(default=200, ge=10, le=5000)
+    #: 最多带回多少行。取证的行会与浏览器那份一起进 prompt，两份加起来
+    #: 要过字符预算（32,000），所以这里给一个独立的界。
+    limit: int = Field(default=200, ge=10, le=500)
+
+
+class AIRetrievalOut(BaseModel):
+    """一次取证的结果 —— 「找过什么、找到多少」这些事实。
+
+    **这些事实要一起看**：只看 `lines` 会让读者以为「这个条件就是这个
+    范围」。`unreadable_pods` 里的那些 Pod 是**读不到**（不是没有日志），
+    `skipped_pods` 里的是**没读**（超过上限）—— 两者都不是「没有」。
+    """
+
+    lines: list[str] = Field(default_factory=list)
+    pods_total: int = 0
+    pods_read: int = 0
+    unreadable_pods: list[str] = Field(default_factory=list)
+    skipped_pods: list[str] = Field(default_factory=list)
+    #: 扫描了多少行（取回来之后按查询筛之前）。
+    total_scanned: int = 0
+    #: 命中查询条件的行数（可能大于 `lines` 的长度 —— 被 limit 裁了）。
+    matched: int = 0
+    #: 取回的行被 limit 裁过。
+    truncated: bool = False
+    #: 服务端遮蔽了几处疑似凭据。与其它出口同一个数。
+    redacted_count: int = 0
+
+
 class AISnippetIn(BaseModel):
     """一段**粘贴**进来的日志片段 —— 不挂在任何 Pod 上。
 
@@ -97,6 +155,11 @@ class AIAnalyzeIn(BaseModel):
     # too). They are context, not evidence: the model must still ground its
     # answer in the evidence of this request.
     history: list[AIHistoryTurn] = Field(default_factory=list, max_length=8)
+    # 服务端取证（可选）。给了就**后端自己去集群取**这份证据，条件由
+    # 读者给 —— 模型不参与决定检索什么。
+    #
+    # `None` = 不取证，行为与以前逐字不变（`log_lines` 仍是唯一的证据）。
+    retrieval: AIRetrievalIn | None = None
 
 
 class AIContextOut(BaseModel):

@@ -121,6 +121,11 @@ class AIAnalysisRequest:
     # Earlier turns ((question, answer), oldest first), already redacted and
     # bounded by the use case. Sent as messages before the current prompt.
     history: tuple[tuple[str, str], ...] = ()
+    # 服务端取证取到的那段证据（**独立的一段**，不与 `log_lines` 混排 ——
+    # 两者的行号不在同一个坐标系里，混排会让引用角标指向错的行）。
+    #
+    # 空 = 没取证，prompt 与以前逐字不变。
+    retrieval_prompt: str = ""
 
 
 @dataclass(frozen=True, slots=True)
