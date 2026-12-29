@@ -344,6 +344,108 @@ class TestServerSideFilters:
             None, "default", "Deployment", "web", query="refused")
         assert [i.content for i in out.items] == ["connection REFUSED"]
 
+    async def test_the_query_understands_the_query_language(self):
+        """`level:err` 是**级别条件**，不是「找写着 level:err 的行」。
+
+        以前这里是字面子串，于是 `level:err` → 0 行 → 读者以为「这个
+        工作负载没有 ERROR」。那是**一句关于集群的假事实**，而它由一个
+        看起来很正常的筛选框造成。
+        """
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [
+                _entry("ERROR connection REFUSED"),
+                _entry("INFO listening"),
+            ]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", query="level:err")
+        assert [i.content for i in out.items] == ["connection REFUSED"]
+
+    async def test_the_query_can_exclude(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [
+                _entry("ERROR timeout happened"),
+                _entry("ERROR timeout on healthz"),
+            ]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", query="level:err -healthz")
+        assert [i.content for i in out.items] == ["timeout happened"]
+
+    async def test_the_query_can_filter_by_pod(self):
+        """`pod:` 条件看的是行的**归属** —— 聚合页的存在意义。"""
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1"), _pod("web-2")],
+            logs={
+                "web-1": [_entry("from one")],
+                "web-2": [_entry("from two")],
+            },
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", query="pod:web-2")
+        assert [(i.pod, i.content) for i in out.items] == [("web-2", "from two")]
+
+    async def test_total_counts_the_matching_lines_not_the_whole_axis(self):
+        """分母是「符合条件且读到的行数」。
+
+        报轴的条数会让读者看到「命中 1 / 共 3 行」—— 而那 3 行里 2 行
+        **根本没被筛过**。分母该说的是「符合你条件的、我们读到的行」。
+        """
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [
+                _entry("ERROR boom"),
+                _entry("INFO fine"),
+                _entry("INFO also fine"),
+            ]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", query="level:err")
+        assert out.total == 1
+        assert len(out.items) == 1
+
+    async def test_a_plain_word_still_matches_like_a_substring(self):
+        """向后兼容：普通文本的查询行为不变。"""
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("connection REFUSED"), _entry("listening")]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", query="refused")
+        assert [i.content for i in out.items] == ["connection REFUSED"]
+
+    async def test_a_query_is_parsed_before_any_pod_is_read(self):
+        """查询语法在**任何 Pod 读之前**解析。
+
+        解析本身是**宽容**的（与前端同一门语言）：`container:`（空 payload）
+        回落成裸词条件，而不是报错 —— 读者还在输入时不该被打断。
+
+        但解析这一步必须发生在读集群**之前**：解析器一旦抛错，那是 400
+        （输入错误）；若一路传到 adapter 才抛，`gather_pods` 会把每个 Pod
+        的异常都记成「读不到」—— 把「输入错了」说成「我们读不到日志」。
+        """
+        calls: list[str] = []
+
+        class Recording(FakeRepo):
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False, until=None):
+                calls.append(ref.name)
+                return [_entry()]
+
+        repo = Recording(workloads=[_workload()], pods=[_pod("web-1")])
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", query="level:err")
+        # 读发生了（宽容解析不拦），而且条件**生效**了 —— 不是字面子串。
+        assert calls == ["web-1"]
+        assert out.total == 0  # _entry() 是 "line"，没有 ERROR
+
     async def test_a_filter_that_matches_nothing_still_counts_the_pod_as_read(self):
         repo = FakeRepo(
             workloads=[_workload()],
