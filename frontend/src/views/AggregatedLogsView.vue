@@ -82,7 +82,7 @@ const fetchHandle = useCachedFetch<AggregatedLogsOut | null>({
     // 所以 `total` 是「符合条件且读到的行数」。
     //
     // 正则 / 区分大小写开着时**不发** —— 后端这门语言没有这两个维度，
-    // 那种模式下由前端自己筛（见 `useLogFilters` 的 `serverAppliedSearch`）。
+    // 那种模式下由前端自己筛（见 `useAggregatedLogFilter` 的 `serverQuery`）。
     query: serverQuery.value || undefined,
   }),
   data,
