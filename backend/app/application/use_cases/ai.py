@@ -188,6 +188,7 @@ class AIUseCases:
         context: str = "", context_is_user_supplied: bool = False,
         evidence_window: str = "",
         history: list[tuple[str, str]] | None = None,
+        retrieval_prompt: str = "",
     ) -> AIAnalyzeOut:
         cfg = await self._repo.get_provider(provider_id)
         if cfg is None:
@@ -213,6 +214,7 @@ class AIUseCases:
             evidence_window=evidence_window,
             denoised_count=evidence.denoised_count,
             history=self._prepare_history(history),
+            retrieval_prompt=retrieval_prompt,
         )
         result = await self._repo.analyze(cfg, req)
         return AIAnalyzeOut(
@@ -326,6 +328,20 @@ class AIUseCases:
         """
         return prepare_evidence(log_lines, context, denoise=True)
 
+    def prepare_retrieval_evidence(
+        self, log_lines: list[str],
+    ) -> PreparedEvidence:
+        """取证取回的行也要过净化 —— 与浏览器那份**同一条链路**。
+
+        遮蔽必须在服务端：日志片段是浏览器读出来 POST 上来的，客户端能改；
+        服务端自取的行同样是日志，同样可能带着凭据。
+
+        `gather_pods` 已经遮蔽过一次（它按 Pod 分组做，跨行 PEM 块才不漏）。
+        这里**再**走一遍 `prepare_evidence` —— 幂等，所以计数不会翻倍（见
+        `log_redact.py` 的幂等测试）。
+        """
+        return prepare_evidence(log_lines, "", denoise=True)
+
     async def check_analyze(self, provider_id: int) -> AIProviderConfig:
         """Validate the provider BEFORE the stream starts.
 
@@ -340,6 +356,7 @@ class AIUseCases:
         context: str = "", context_is_user_supplied: bool = False,
         evidence_window: str = "",
         history: list[tuple[str, str]] | None = None,
+        retrieval_prompt: str = "",
     ) -> AsyncIterator[str]:
         """The same analysis as `analyze_logs`, yielding text as it arrives.
 
@@ -377,6 +394,7 @@ class AIUseCases:
             evidence_window=evidence_window,
             denoised_count=evidence.denoised_count,
             history=self._prepare_history(history),
+            retrieval_prompt=retrieval_prompt,
         )
         async for text in self._repo.stream_analyze(cfg, req):
             yield text

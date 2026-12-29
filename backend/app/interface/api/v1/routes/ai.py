@@ -17,6 +17,7 @@ from app.application.dto import (
     AIProviderIn,
     AIProviderOut,
     AIResourceContextOut,
+    AIRetrievalIn,
     AISnippetIn,
 )
 from app.application.services.ai_context import (
@@ -32,14 +33,20 @@ from app.application.services.resource_context import (
     build_resource_context,
 )
 from app.application.use_cases.ai import AIUseCases, SingleActiveProviderError
+from app.application.use_cases.ai_retrieval import (
+    AIRetrievalUseCases,
+    RetrievalRequest,
+)
 from app.application.use_cases.events import EventUseCases
 from app.domain.entities.ai import AIProviderConfig
 from app.domain.services.log_redact import prepare_evidence
 from app.domain.value_objects.enums import WORKLOAD_KINDS
 from app.domain.value_objects.primitives import ResourceRef
+from app.infrastructure.ai.prompts.templates import build_retrieval_prompt
 from app.infrastructure.ai.providers.litellm_provider import LLMProviderError, LLMTimeoutError
 from app.infrastructure.logging import get_logger
 from app.interface.api.v1.dependencies import (
+    ai_retrieval_uc,
     ai_uc,
     current_session,
     event_uc,
@@ -252,6 +259,46 @@ def _target_kind(raw: str) -> str:
             detail="target_kind 只接受 " + " / ".join(_ACCEPTED_TARGET_KINDS),
         )
     return raw
+
+
+async def _retrieve_prompt(
+    uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
+    cluster: str, req: AIRetrievalIn,
+) -> str:
+    """去集群取证，造出那段 prompt。
+
+    **净化在服务端**：取回来的行也是日志，同样可能带着凭据 —— 它们要过
+    与浏览器那份**同一条**遮蔽链路（`AIUseCases.prepare_retrieval_evidence`）。
+
+    **坏输入在这里被拒**：时间窗解析失败、until ≤ since 之类，都要**在读
+    集群之前**报错 —— `gather_pods` 把每个 Pod 的异常都记成「读不到」，
+    所以一路传到 adapter 才抛的坏参数会被渲染成「我们读不到日志」。
+    """
+    request = RetrievalRequest(
+        namespace=req.namespace,
+        query=req.query,
+        since=req.since or None,
+        until=req.until or None,
+        container=req.container or None,
+        pod=req.pod or None,
+        tail_lines=req.tail_lines,
+        limit=req.limit,
+    )
+    result = await retrieval_uc.retrieve(cluster or None, request)
+    prepared = uc.prepare_retrieval_evidence(list(result.lines))
+    return build_retrieval_prompt(
+        query=req.query,
+        namespace=req.namespace,
+        lines=prepared.log_lines,
+        pods_total=result.pods_total,
+        pods_read=result.pods_read,
+        unreadable_pods=list(result.unreadable_pods),
+        skipped_pods=list(result.skipped_pods),
+        total_scanned=result.total_scanned,
+        matched=result.matched,
+        truncated=result.truncated,
+        scan_dropped=result.scan_dropped,
+    )
 
 
 #: 资源级提问的 kind 白名单（精确大小写）—— 与 `resource_context.RESOURCE_KINDS`
@@ -1021,28 +1068,46 @@ async def analyze_logs(
     payload: AIAnalyzeIn,
     context: str | None = None,
     uc: AIUseCases = Depends(ai_uc),
+    retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
 ):
     """带着证据问一个 Pod —— 或一个工作负载的几个 Pod —— 的问题。
 
     证据有两种形态：`log_lines`（日志行）与 `context`（事件原文等）。
     至少要有一份 —— 两份都空的话，模型只能凭问题里的字编答案，而那正是
     这个产品要避免的（「关于集群的假事实」）。
+
+    **服务端取证**（`payload.retrieval`）：给了就**后端自己去集群取**这份
+    证据 —— 条件由读者给，执行由服务端做，模型不参与决定检索什么。
     """
-    if not payload.log_lines and not payload.context.strip():
+    if not payload.log_lines and not payload.context.strip() and not payload.retrieval:
         raise HTTPException(
             status_code=400,
-            detail="没有证据可分析 —— 至少要有一段日志或一份事件原文",
+            detail="没有证据可分析 —— 至少要有一段日志、一份事件原文，或一次服务端取证",
         )
     ref = ResourceRef(
         cluster=context or "", namespace=namespace,
         kind=_target_kind(payload.target_kind), name=name,
     )
+    retrieval_prompt = ""
+    try:
+        if payload.retrieval:
+            retrieval_prompt = await _retrieve_prompt(
+                uc, retrieval_uc, context or "", payload.retrieval,
+            )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001 — cluster read failures become 502
+        log.error("ai.analyze.retrieval.failed", error_type=type(e).__name__)
+        raise HTTPException(
+            status_code=502, detail="取证时读集群失败",
+        ) from e
     try:
         result = await uc.analyze_logs(
             payload.provider_id, ref, payload.log_lines, payload.question,
             payload.scope, payload.context, True,
             payload.evidence_window,
             [(t.question, t.answer) for t in payload.history],
+            retrieval_prompt,
         )
     except LLMTimeoutError as e:
         raise _llm_failure(e) from e
@@ -1077,6 +1142,7 @@ async def analyze_stream(
     payload: AIAnalyzeIn,
     context: str | None = None,
     uc: AIUseCases = Depends(ai_uc),
+    retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
 ):
     """The same answer as `/ai/analyze`, delivered token by token.
 
@@ -1085,11 +1151,15 @@ async def analyze_stream(
     losing the whole answer. The provider is checked before the response
     starts, so a missing or disabled provider is a 400 rather than a
     stream that dies halfway through.
+
+    **服务端取证**（`payload.retrieval`）：与 `/ai/analyze` 同一条路 ——
+    取证在**开流之前**做完，所以读集群失败是 400/502 而不是一条开了头
+    才死的流。
     """
-    if not payload.log_lines and not payload.context.strip():
+    if not payload.log_lines and not payload.context.strip() and not payload.retrieval:
         raise HTTPException(
             status_code=400,
-            detail="没有证据可分析 —— 至少要有一段日志或一份事件原文",
+            detail="没有证据可分析 —— 至少要有一段日志、一份事件原文，或一次服务端取证",
         )
     ref = ResourceRef(
         cluster=context or "", namespace=namespace,
@@ -1099,6 +1169,22 @@ async def analyze_stream(
         await uc.check_analyze(payload.provider_id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+
+    # 取证在**开流之前**做完 —— 读集群失败要是一个能说清的状态码，而不是
+    # 一条开了头才死的流。
+    retrieval_prompt = ""
+    try:
+        if payload.retrieval:
+            retrieval_prompt = await _retrieve_prompt(
+                uc, retrieval_uc, context or "", payload.retrieval,
+            )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001 — cluster read failures become 502
+        log.error("ai.analyze.stream.retrieval.failed", error_type=type(e).__name__)
+        raise HTTPException(
+            status_code=502, detail="取证时读集群失败",
+        ) from e
 
     # 遮蔽在流开始前做，因为**遮蔽了几处、哪几行变了**要先告诉读者。
     # 幂等，所以 `uc.analyze_stream` 内部再算一次不会翻倍。
@@ -1151,6 +1237,7 @@ async def analyze_stream(
                 payload.context, True,
                 payload.evidence_window,
                 [(t.question, t.answer) for t in payload.history],
+                retrieval_prompt,
             ):
                 yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
         except LLMTimeoutError as exc:

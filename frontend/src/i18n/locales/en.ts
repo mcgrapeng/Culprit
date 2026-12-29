@@ -1256,6 +1256,17 @@ export default {
     eventsAnalyzePrompt: 'What do these events say, and what should be done about them',
     eventsQuestionHint: 'Leave empty for the default event analysis. Or ask anything about these events — a reason, a message, a pattern.',
     scopeLabel: 'Scope:',
+    // Server-side retrieval — the backend fetches the evidence itself.
+    retrievalLabel: 'Server-side retrieval',
+    retrievalOn: 'On — the backend will fetch evidence from the cluster',
+    retrievalOff: 'Off — only the logs on screen',
+    retrievalHint: 'Give the conditions and the backend fetches them. Same query language as the log panel (level:err, container:app, trace:…).',
+    retrievalQueryLabel: 'Query',
+    retrievalQueryPlaceholder: 'level:err',
+    retrievalPodLabel: 'Limit to Pod',
+    retrievalPodPlaceholder: 'empty = every Pod in the namespace',
+    retrievalSinceLabel: 'Window start',
+    retrievalScopeLabel: 'Namespace:',
     analyzeFailed: 'The analysis failed',
     // A proxy cut the stream cleanly (no done frame): what is on screen may
     // be half an answer.

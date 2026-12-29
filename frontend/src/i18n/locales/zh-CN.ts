@@ -1258,6 +1258,17 @@ export default {
     eventsAnalyzePrompt: '这些事件说明了什么，该怎么处理',
     eventsQuestionHint: '留空则默认分析事件。也可以就这些事件提问——某个 reason、某条 message、某种规律。',
     scopeLabel: '范围：',
+    // 服务端取证 —— 让后端自己去集群取证据。
+    retrievalLabel: '服务端取证',
+    retrievalOn: '已开启 —— 后端会自己去集群取证据',
+    retrievalOff: '关闭 —— 只用屏幕上的日志',
+    retrievalHint: '给出条件，后端自己去集群取。查询语法与日志面板相同（level:err、container:app、trace:…）。',
+    retrievalQueryLabel: '查询',
+    retrievalQueryPlaceholder: 'level:err',
+    retrievalPodLabel: '限定 Pod',
+    retrievalPodPlaceholder: '留空 = 该命名空间的全部 Pod',
+    retrievalSinceLabel: '时间窗起点',
+    retrievalScopeLabel: '命名空间：',
     analyzeFailed: '分析失败',
     // 流被代理干净掐断（无 done 帧）：答案在屏上，但可能只写了一半。
     streamTruncated: '连接在答案写完之前断开 —— 下面的答案可能不完整',

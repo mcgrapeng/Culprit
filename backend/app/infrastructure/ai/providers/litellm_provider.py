@@ -396,6 +396,17 @@ class LiteLLMAIRepository(AIRepositoryPort):
     @staticmethod
     def _build_messages(req: AIAnalysisRequest) -> list[dict]:
         history = LiteLLMAIRepository._history_messages(req)
+        # 取证的那段**附在后面**，独立成段 —— 它与浏览器那份行不在同一个
+        # 坐标系里，混排会让引用角标指向错的行。
+        #
+        # 三条路径（纯日志 / 日志+context / 纯 context）都要附上它：取证
+        # 与「有没有 context」是两件事。
+        #
+        # `getattr` 而不是直接取属性：调用方可能传一个**旧的**请求对象
+        # （测试里的替身、还没升级的调用点）—— 缺这个字段就当没取证，
+        # 而不是让整条分析抛 AttributeError。
+        retrieval_prompt = getattr(req, "retrieval_prompt", "") or ""
+        retrieval = f"\n\n{retrieval_prompt}" if retrieval_prompt else ""
         if req.context:
             # 证据是**另一种形态**（事件原文、节点快照），不是日志行。
             #
@@ -420,23 +431,24 @@ class LiteLLMAIRepository(AIRepositoryPort):
                 return [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     *history,
-                    {"role": "user", "content": body},
+                    {"role": "user", "content": body + retrieval},
                 ]
             return [
                 {"role": "system", "content": ASK_SYSTEM_PROMPT},
                 *history,
                 {"role": "user", "content": build_context_prompt(
                     req.question, req.context, req.context_is_user_supplied, req.scope,
-                )},
+                ) + retrieval},
             ]
+        body = build_user_prompt(
+            req.question, req.pod_ref, req.log_lines, req.scope,
+            evidence_window=req.evidence_window,
+            denoised_count=req.denoised_count,
+        )
         return [
             {"role": "system", "content": SYSTEM_PROMPT},
             *history,
-            {"role": "user", "content": build_user_prompt(
-                req.question, req.pod_ref, req.log_lines, req.scope,
-                evidence_window=req.evidence_window,
-                denoised_count=req.denoised_count,
-            )},
+            {"role": "user", "content": body + retrieval},
         ]
 
     @staticmethod
