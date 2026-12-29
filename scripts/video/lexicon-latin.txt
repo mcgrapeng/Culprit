@@ -1,0 +1,48 @@
+; Latin words the English narration uses that the model's own lexicon does
+; not carry. The Kokoro lexicon *replaces* the built-in one, so these are
+; merged into it rather than used on their own.
+;
+; Phonemes are ordinary IPA, one per space-separated token, which is easier
+; to read and to keep correct by hand. The build translates them into the
+; model's own token spelling (see _normalise_phonemes in the builder).
+;
+; Format: <word> <phoneme> <phoneme> ...
+
+backend b ɛ k ɛ n d
+budgets b ʌ dʒ ɪ t s
+credentials k r ə d ɛ n ʃ ə l z
+describes d ɪ s k r aɪ b z
+events ɪ v ɛ n t s
+e2e iː t uː iː
+exclusions ɪ k s k l u ʒ ə n z
+explained ɪ k s p l eɪ n d
+exposes ɪ k s p oʊ z z
+non n ɒ n
+opens oʊ p ə n z
+plugin p l ʌ g ɪ n
+quoted k w oʊ t ɪ d
+reports r ɪ p ɔ r t s
+revisions r ɪ v ɪ ʒ ə n z
+selected s ə l ɛ k t ɪ d
+html eɪ tʃ t i ɛ m ɛ l
+vue v uː
+mcp ɛ m s iː p iː
+pvc p iː v iː s iː
+hpa eɪ tʃ p iː eɪ
+sse ɛ s ɛ s
+sso ɛ s s oʊ
+
+; The product's own names: the platform it diagnoses, the API it serves,
+; the AI gateway it talks through, and the auth plugin it ships.
+CrashLoopBackOff k r ʌ ʃ l uː p b æ k ɔ f
+DeepSeek d iː p s iː k
+FastAPI f æ s t eɪ p iː
+JumpServer dʒ ʌ m p s ɜː v ə
+Kubernetes k ʊ b ə r n ɛ t ɪ s
+LiteLLM l aɪ t ɛ l ɛ l ɛ m
+Ollama ɔ l ɑː m ə
+OpenAI oʊ p ə n eɪ
+becomes b ɪ k ʌ m z
+inline ɪ n l aɪ n
+kubeconfig k uː b ɪ k ɔ n f ɪ g
+kubectl k ʊ b ɛ k t l
