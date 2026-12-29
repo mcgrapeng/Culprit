@@ -1670,12 +1670,17 @@ function jumpToBottom(instant = false) {
 
 // 范围声明：过滤态 → 一句查询式 token 串，供 AI 分析当范围元数据。
 // 面板预览和模型 prompt 头用同一句话，读者与模型看到同一个范围。
+//
+// `until` 也要进来：它和 `since` 是同一扇窗的两端，而后端真的按它裁
+// （`logs.py` 的 `until_to_datetime` + `adapter.py` 的逐行比较）。只报
+// `since=` 时，模型会把「到那一刻为止的窗口」当成「到此刻为止的窗口」。
 const logScope = computed(() => buildLogScope({
   search: appliedSearch.value,
   minSeverity: minSeverity.value,
   unknownOnly: unknownOnly.value,
   container: selectedContainer.value,
   since: props.since ?? null,
+  until: props.until ?? null,
 }))
 watch(logScope, (v) => emit('update:scope', v), { immediate: true })
 

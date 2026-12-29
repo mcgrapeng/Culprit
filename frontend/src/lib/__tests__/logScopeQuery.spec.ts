@@ -115,9 +115,13 @@ describe('buildLogScope — 组合查询的范围声明', () => {
       .toBe('level>=error search="\\"dangling"')
   })
 
-  it('since 始终排最后；与结构化 token 共存', () => {
+  it('窗口事实在结构化 token 之后；search= 之前', () => {
+    // 窗口事实排在结构化 token（trace= / pod= / container=）之后，但在
+    // `search=` 之前 —— 它是范围事实，search= 是「剩下的裸词」。
     expect(buildLogScope({ ...clean, search: `trace:${uuid}`, since: '1h' }))
       .toBe(`trace=${uuid} since=1h`)
+    expect(buildLogScope({ ...clean, search: `trace:${uuid} timeout`, since: '1h' }))
+      .toBe(`trace=${uuid} since=1h search=timeout`)
   })
 })
 
