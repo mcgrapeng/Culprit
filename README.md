@@ -41,6 +41,7 @@ It runs on your own machine and reads the kubeconfig `kubectl` already uses, so 
 
 ## News
 
+- **[Unreleased]** The single-Pod log viewer now declares the **upper bound** of its time window to the model: with a closed window (`since` + `until`), the AI is told where the evidence ends instead of being told only where it starts — it no longer reads a window that ended hours ago as one that runs to now.
 - **[Unreleased]** Log search gets a query language, pagination and a time-window cap that says when it narrowed the window; AI gets an evidence budget, pasted-snippet analysis and a trace-scoped entry in the log viewer.
 - **[Unreleased]** A login preflight that reads as a checklist and can repair what it is allowed to repair, with every configured sign-in method selectable, including JumpServer.
 - **[2026.12.21]** v3.3.2 animates the mark, moves the sign-in guide into a dialog, and guards a Unix-only import in the Teleport plugin on Windows.

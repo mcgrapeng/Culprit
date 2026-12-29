@@ -30,6 +30,22 @@ export interface LogFilterState {
   container: string | null
   /** 时间窗口（`5m` / `1h` 等短格式）：它是证据窗口，也是范围的一部分。 */
   since?: string | null
+  /**
+   * 同一个窗口的**上界**（ISO 时间戳）；null = 读到最新。
+   *
+   * 它和 `since` 是一扇窗的两端 —— 后端确实按它裁（`logs.py` 的
+   * `until_to_datetime` + `adapter.py` 的逐行时间戳比较），所以屏幕上的行
+   * 真的只到那一刻为止。
+   *
+   * **不声明它就是一句关于证据的假话。** 只报 `since=5m` 时，模型会把
+   * 「最近五分钟」当成「到此刻为止的五分钟」—— 而读者要看的其实是
+   * 「到三小时前那一刻为止的五分钟」。模型于是会把窗口外的事说成
+   * 窗口内的事：它不知道那些行根本不在证据里。
+   *
+   * 聚合日志页一直有它（`aggregatedLogScope.ts` 的 `until=`），单 Pod
+   * 面板缺的那一块就是这里。
+   */
+  until?: string | null
 }
 
 /** 档位 → 档位名（search 里的 level 条件与 state.minSeverity 共用这张表）。 */
@@ -94,8 +110,9 @@ export function buildLogScope(state: LogFilterState): string {
   if (legacy !== null) {
     // 悬空引号等：整串不构成语法，完全保持旧行为（整串一个 search= token）。
     if (state.container) tokens.push(`container=${quoteToken(state.container)}`)
-    tokens.push(`search=${quoteToken(state.search.trim())}`)
     if (state.since) tokens.push(`since=${state.since}`)
+    if (state.until) tokens.push(`until=${quoteToken(state.until)}`)
+    tokens.push(`search=${quoteToken(state.search.trim())}`)
     return tokens.join(' ')
   }
 
@@ -129,11 +146,24 @@ export function buildLogScope(state: LogFilterState): string {
     }
   }
 
-  // 顺序与既有断言兼容：级别 → 容器（芯片先于 search 里的容器条件）→
-  // pod / trace → search=（剩余）→ since。
+  // 顺序：级别 → 容器（芯片先于 search 里的容器条件）→ pod / trace →
+  // **窗口（since / until）→ search=（剩余）**。
+  //
+  // 窗口事实排在 `search=` **前面**，不是为了好看，是为了让它们活得下来：
+  // `search=` 是唯一可能很长的一段（裸词 + 排除项 + JSON 字段，长查询能
+  // 上百字符），而范围声明整体有 500 字上限，超了是从**尾部**截的。
+  //
+  // 窗口事实排在尾部时，一条长查询会把它们拦腰截断 ——
+  // `until=2026-01-01T00:00:00Z` 被截成 `until=2026-01`。那不是「少了
+  // 一个上界」，那是一个**看起来合法的时间戳**：模型会拿它当上界，
+  // 于是读到一段根本没被取过的证据。
+  //
+  // 聚合日志页也是这个优先级（`aggregatedLogScope.ts`：窗口在
+  // `pod=` / `search=` 之前，且它自己写了「截尾时不能先丢它」）。
   if (state.container) tokens.push(`container=${quoteToken(state.container)}`)
   tokens.push(...containerTokens, ...podTokens, ...traceTokens)
-  if (leftover.length) tokens.push(`search=${quoteToken(leftover.join(' '))}`)
   if (state.since) tokens.push(`since=${state.since}`)
+  if (state.until) tokens.push(`until=${quoteToken(state.until)}`)
+  if (leftover.length) tokens.push(`search=${quoteToken(leftover.join(' '))}`)
   return tokens.join(' ')
 }
