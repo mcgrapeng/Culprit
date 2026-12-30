@@ -21,6 +21,8 @@
 | 中文旁白 | `https://github.com/user-attachments/assets/aa631f3b-85cb-4eb4-b756-c0f85f0878e7` |
 | 60 秒短版 | `https://github.com/user-attachments/assets/bcd7ad11-4abc-4c4b-b4ca-031dc7096e7c` |
 
+这三个地址是 `scripts/video/attachments.json` 里记着的当前值。**别手抄** —— 重新生成了片子就跑脚本，它自己上传、自己改这三个文件。
+
 ### 地址要**单独一行写**，外层套 `<div>`，不能套 `<p>`
 
 这一条是硬要求，写错了就播不出来。
@@ -65,15 +67,26 @@ https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d
 | Gist raw | `text/plain` | 不播 | 下载 |
 | **附件存储** | **`video/mp4`** | **播** | **直接播** |
 
-**代价是这几个 URL 得手工维护。** 附件存储没有 API，脚本生不出这个 URL，只能在 issue 里上传一次、然后把地址抄进 README。重新生成了片子就重复一遍这个动作：
+**代价是这几个 URL 原本得手工维护。** GitHub 没有公开的附件上传 API，网页上传走的是浏览器会话 + CSRF，脚本没法直接用 —— 但网页背后那个端点本身是认 token 的。`scripts/upload-video-attachments.py` 把整条链路包起来了：
 
-1. 打开仓库的 "New issue" 页
-2. 把新的 MP4 拖到描述框上（或点「Paste, drop, or click to add files」选文件）
-3. 上传完描述框里会留下 `https://github.com/user-attachments/assets/<uuid>`
-4. 提交 issue —— 附件必须挂在一个已存在的 issue 上才会落地，上传完的那几秒去取会 404
-5. 把新 URL 抄回 `README.md` 和 `README.zh-CN.md`
+```bash
+python3 scripts/upload-video-attachments.py --check     # 只报告，不上传
+python3 scripts/upload-video-attachments.py --lang en    # 只处理这一支
+```
 
-**承载附件的 issue 可以关掉。** 关掉之后附件照样能取 —— 实测过：关掉 issue #98 再去下载，URL 仍然 302 到 S3、返回 `video/mp4`、字节数与仓库里那份一致。所以那个 issue 只是上传时的落脚点，不是附件的依赖；关掉不影响 README 里的视频播放。
+脚本做三件事：
+
+1. **上传**到 `uploads.github.com/user-attachments/assets`（`gh` CLI 的 `--attach` 走的就是这个端点），拿到 `https://github.com/user-attachments/assets/<uuid>`。
+2. **落地**。刚上传的附件会回 404，直到 GitHub 上有个东西指向它 —— 网页上传的"描述框里留下一个链接"就是这个作用。脚本建一个正文就是该地址的 issue，等附件真的能取了，再把 issue 关掉。**关掉不影响附件**：实测过，关掉 issue #98 之后地址照样 302 到 S3、返回 `video/mp4`、字节数一致。那个 issue 只是上传时的落脚点，不是附件的依赖。
+3. **改地址**。把旧地址换成新的，三个文件一起改：`README.md`、`README.zh-CN.md`、`assets/video/README.md`，同时更新清单 `scripts/video/attachments.json`。
+
+地址在 `scripts/video/attachments.json` 里。哪个文件对应哪个地址、当前地址是什么，都以它为准。
+
+**文件没变就什么都不做。** 脚本先比对本地文件和当前地址上的字节，一致就跳过上传 —— 重复跑一次不花钱，也不会在 GitHub 上多留一份附件。
+
+**换掉的旧附件删不掉。** GitHub 没有删除附件的接口，`DELETE` 会回 404 但资源还在。旧地址没人引用了，就是一份没人引用的垃圾 —— 这是换地址的固有代价，不是脚本能绕过的。
+
+需要 token：`GH_TOKEN` 或 `GITHUB_TOKEN` 环境变量，或者 PATH 上有 `gh`（`gh auth token`）。token 需要能在这个仓库里建 issue 的权限。
 
 **仓库里的 MP4 仍然保留。** 它是构建脚本的产物和基线：`--check` 靠它逐字节比对，`git clone` 之后不用连网也能拿到片子。README 里的链接现在都指向附件，但仓库里的文件还在 —— 想直接下载原始文件的人照样能从 `assets/video/` 拿。
 
@@ -166,3 +179,4 @@ TTS 模型不进仓库（太大）。脚本会从 sherpa-onnx 的 release 下载
 - 不要手改 MP4。改了就在源码里改，然后重跑脚本。
 - 不要把字幕改成和 `narration.json` 不一致的两份。
 - 不要在 `--check` 失败时改基线。`--check` 失败说明输入变了，重新生成、重新提交，让 diff 说话。
+- **不要手抄附件地址。** 地址归 `scripts/upload-video-attachments.py` 管，它同时改三个文件和清单。手抄会漏掉其中一处 —— 而漏掉的那一处就是下次视频播不出来的那一处。
