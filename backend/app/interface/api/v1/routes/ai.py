@@ -957,6 +957,7 @@ async def analyze_snippet(
             payload.provider_id, ref, payload.log_lines, payload.question,
             payload.scope, payload.context, True,
             history=[(t.question, t.answer) for t in payload.history],
+            explicit_selection=payload.explicit_selection,
         )
     except LLMTimeoutError as e:
         raise _llm_failure(e) from e
@@ -1032,6 +1033,7 @@ async def analyze_snippet_stream(
                 payload.context, True,
                 "",
                 [(t.question, t.answer) for t in payload.history],
+                explicit_selection=payload.explicit_selection,
             ):
                 yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
         except LLMTimeoutError as exc:
@@ -1110,6 +1112,7 @@ async def analyze_logs(
             payload.evidence_window,
             [(t.question, t.answer) for t in payload.history],
             retrieval_prompt,
+            explicit_selection=payload.explicit_selection,
         )
     except LLMTimeoutError as e:
         raise _llm_failure(e) from e
@@ -1240,6 +1243,7 @@ async def analyze_stream(
                 payload.evidence_window,
                 [(t.question, t.answer) for t in payload.history],
                 retrieval_prompt,
+                explicit_selection=payload.explicit_selection,
             ):
                 yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
         except LLMTimeoutError as exc:

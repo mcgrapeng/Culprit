@@ -28,14 +28,22 @@ TRUNCATION_MARK = " …[truncated]"
 def fit_lines_budget(
     log_lines: list[str],
     max_chars: int = DEFAULT_EVIDENCE_BUDGET_CHARS,
+    keep_head: bool = False,
 ) -> tuple[list[str], int]:
-    """从尾部保留若干行，使总字符数不超过 `max_chars`。
+    """保留若干行，使总字符数不超过 `max_chars`。
 
-    返回 `(保留的行, 从前面裁掉的行数)`。
+    返回 `(保留的行, 裁掉的行数)`。
 
     - 预算足够 → 原样返回，裁掉 0 行。
-    - 连最后一行都超预算 → 截断那一行本身（保留开头，加可见标记），
+    - 保尾模式下连最后一行都超预算 → 截断那一行本身（保留开头，加可见标记），
       而不是返回空列表让模型以为「没有日志」。
+
+    `keep_head=False`（默认）保**尾部**：故障排查通常在看刚发生的事，而日志尾部
+    是连锁症状出现的时刻。
+
+    `keep_head=True` 保**头部** —— 读者**逐行选中**的行根因在前面：框选 800 行
+    是为了让模型看从首次报错开始的那一段，保尾会把它丢掉、只留一串连锁症状的
+    尾巴。裁掉的量照旧如实返回（行数闸 `_bounded` 同样不裁选中行）。
     """
     if not log_lines:
         return [], 0
@@ -44,20 +52,23 @@ def fit_lines_budget(
 
     total = 0
     kept: list[str] = []
-    for line in reversed(log_lines):
+    # 保头时从前往后累加、保留头部；保尾时反过来。
+    ordered = log_lines if keep_head else list(reversed(log_lines))
+    for line in ordered:
         cost = len(line) + 1  # 换行
         if total + cost <= max_chars:
             kept.append(line)
             total += cost
             continue
         if not kept:
-            # 最后一行自己就超预算：截断它，保证非空。
+            # 第一条要保留的行自己就超预算：截断它，保证非空。
             room = max_chars - len(TRUNCATION_MARK)
             if room <= 0:
                 kept.append(TRUNCATION_MARK[-(max_chars):])
             else:
                 kept.append(line[:room] + TRUNCATION_MARK)
         break
-    kept.reverse()
+    if not keep_head:
+        kept.reverse()
     dropped = len(log_lines) - len(kept)
     return kept, dropped

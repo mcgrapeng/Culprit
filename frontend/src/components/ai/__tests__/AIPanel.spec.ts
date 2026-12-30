@@ -1188,3 +1188,79 @@ describe('AIPanel 取证 —— 上一轮', () => {
     w.unmount()
   })
 })
+
+
+// ── 读者显式选中的行不能被摘录档位切尾 ────────────────────────────────
+//
+// 「我就想问这几行」是最直接的分析范围 —— 读者框选 800 行是为了让模型看
+// 从首次报错开始的那一段，而默认档位 200 只发最后 200 行：根因行在**客户端**
+// 就被丢掉了，模型看到的是一串连锁症状的尾巴。
+//
+// 而 `effectiveScope` 还把 `selection=800` 改写成实发行数 `selection=200` ——
+// 读者连「少了 600 行」都看不出来。
+//
+// 粘贴路径同理：对话框显示「2000 行」，面板默认只发最后 200 行，无任何提示。
+
+describe('AIPanel —— 选中行不被摘录档位切尾', () => {
+  function mountWithSelection(lineCount: number) {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({
+      namespace: 'default',
+      name: 'p',
+      logContent: Array.from({ length: lineCount }, (_, i) => `line-${i}`).join('\n'),
+      scope: `selection=${lineCount} buffer=${lineCount}`,
+      // 与 `PodDetailView.openAIAnalyzer` 一致：选中行时标记。
+      explicitSelection: true,
+    })
+    return { store, w }
+  }
+
+  async function submitAndCapture(w: ReturnType<typeof mountPanel>) {
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+    const call = (aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    return { lines: call[4] as string[], scope: call[6] as string }
+  }
+
+  it('选中的 800 行全部发出去，不被 200 档位切尾', async () => {
+    const { w } = mountWithSelection(800)
+    const { lines } = await submitAndCapture(w)
+    expect(lines.length, `选中 800 行必须全发，实际只发了 ${lines.length} 行`).toBe(800)
+    expect(lines[0]).toBe('line-0')
+    expect(lines[799]).toBe('line-799')
+    w.unmount()
+  })
+
+  it('第一条选中行（首次报错）必须在发出去的片段里', async () => {
+    const { w } = mountWithSelection(800)
+    const { lines } = await submitAndCapture(w)
+    expect(lines).toContain('line-0')
+    w.unmount()
+  })
+
+  it('scope 不把 selection 改写成实发行数来掩盖丢弃', async () => {
+    const { w } = mountWithSelection(800)
+    const { scope } = await submitAndCapture(w)
+    // 选中模式下不该出现 window=last —— 那句是「尾部窗口」，而读者要的是全选。
+    expect(scope).not.toContain('window=last')
+    w.unmount()
+  })
+
+  it('未选中（普通筛选）时照旧按档位切尾', async () => {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({
+      namespace: 'default',
+      name: 'p',
+      logContent: Array.from({ length: 800 }, (_, i) => `line-${i}`).join('\n'),
+      scope: 'buffer=800',
+    })
+    const { lines } = await submitAndCapture(w)
+    expect(lines.length).toBe(200)
+    expect(lines[lines.length - 1]).toBe('line-799')
+    w.unmount()
+  })
+})

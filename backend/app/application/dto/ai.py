@@ -117,6 +117,8 @@ class AISnippetIn(BaseModel):
         default_factory=list, max_length=2000,
     )
     scope: str = Field(default="", max_length=500)
+    #: 粘贴的是读者**特意选出来**的一段 —— 不按尾部窗口裁（见 `AIAnalyzeIn`）。
+    explicit_selection: bool = False
     context: str = Field(default="", max_length=20000)
     context_is_user_supplied: bool = False
     history: list[AIHistoryTurn] = Field(default_factory=list, max_length=8)
@@ -132,6 +134,15 @@ class AIAnalyzeIn(BaseModel):
     # 范围声明：这些行是怎么筛出来的（level>=error · trace=…）。它进 prompt
     # 头 —— 不说清范围，模型会把「只有 error 行」误当成「日志只有 error」。
     scope: str = Field(default="", max_length=500)
+    #: 这些行是读者**逐行选中**的（不是筛出来的尾部窗口）。
+    #:
+    #: 选中行的根因在**前面**：读者框选 800 行是为了让模型看从首次报错开始的
+    #: 那一段。按尾部窗口裁（`_bounded` 的 `[-500:]` + `fit_lines_budget` 保尾）
+    #: 会把根因行丢掉，只留一串连锁症状的尾巴。
+    #:
+    #: 所以选中模式下服务端**不按行数裁**（DTO 的 2000 行上限仍然守着传输），
+    #: 只受字符预算约束 —— 而预算裁剪会如实报出裁了多少行。
+    explicit_selection: bool = False
     # 这些日志行属于一个 Pod 还是一个工作负载。
     #
     # - 空 = 一个 Pod（默认，与以前的请求一致）；

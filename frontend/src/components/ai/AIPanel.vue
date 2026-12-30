@@ -419,6 +419,17 @@ const retrievalRequest = computed<AIRetrievalIn | undefined>(() => {
 /** 取证是否真的能被发出去（没有命名空间时不能）。 */
 const canRetrieve = computed(() => !!retrievalNamespace.value)
 
+/**
+ * 这些行是读者**逐行选中**的（或特意粘贴的一段），不是筛出来的尾部窗口。
+ *
+ * 摘录档位（100/200/500）是为「屏幕上有一大段日志」准备的：读者要的是
+ * **最近**那段，保尾是对的。而读者框选 800 行时，他要的是**从首次报错开始的
+ * 那一整段** —— 保尾会把根因行在客户端就丢掉，模型只看到一串连锁症状的尾巴。
+ *
+ * 粘贴同理：对话框显示「2000 行」，默认档位只发最后 200 行，读者无从知道。
+ */
+const explicitSelection = computed(() => ai.pod?.explicitSelection === true)
+
 const logExcerpt = computed(() => {
   // 空内容 = 0 行，不是 1 行：`''.split('\n')` 给的是 `['']`，直接拿它当
   // 行数会把「屏幕上 0 行」写成「日志片段（最近 1 行 / 0 字符）」—— 一条
@@ -426,7 +437,8 @@ const logExcerpt = computed(() => {
   const content = ai.pod?.logContent ?? ''
   if (content === '') return { text: '', lines: 0, chars: 0 }
   const lines = content.split('\n')
-  const excerpt = lines.slice(-excerptLines.value)
+  // 选中 / 粘贴模式不切尾 —— 档位对它没有意义（它管的是「发多少最近日志」）。
+  const excerpt = explicitSelection.value ? lines : lines.slice(-excerptLines.value)
   return { text: excerpt.join('\n'), lines: excerpt.length, chars: excerpt.join('\n').length }
 })
 
@@ -437,7 +449,13 @@ const logExcerpt = computed(() => {
 const effectiveScope = computed(() => {
   const base = (ai.pod?.scope ?? '').trim()
   if (!ai.pod?.logContent) return base.slice(0, 500)
-  // 选中行模式下 `selection=N` 说的是开启 AI 时选了多少行，而面板只发
+  // 选中 / 粘贴模式：行**全发**，所以 `selection=N` 就是实发行数（改写它是
+  // 在掩盖丢弃），也没有尾部窗口可声明。
+  if (explicitSelection.value) {
+    const sent = logExcerpt.value.lines
+    return base.replace(/\bselection=\d+\b/, `selection=${sent}`).slice(0, 500)
+  }
+  // 筛选模式（保尾）下 `selection=N` 说的是开启 AI 时选了多少行，而面板只发
   // 摘录档位以内的行 —— 选 800 发 500 时 scope 仍写 800 是一句假话。
   // 改成实发行数（未截断时两者相等）。
   const sent = logExcerpt.value.lines
@@ -1032,6 +1050,7 @@ async function runRequest(): Promise<void> {
         historyPayload,
         usageCb,
         truncatedCb,
+        explicitSelection.value,
       )
     } else {
       await aiApi.analyzeStream(
@@ -1056,6 +1075,8 @@ async function runRequest(): Promise<void> {
         historyPayload,
         usageCb,
         truncatedCb,
+        // 选中 / 粘贴的行不按尾部窗口裁（两端都是）。
+        explicitSelection.value,
         // 服务端取证：给了就**后端**自己去集群取这一份证据。
         retrievalRequest.value,
       )

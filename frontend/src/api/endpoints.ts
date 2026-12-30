@@ -724,6 +724,11 @@ export const aiApi = {
     /** `truncated` 帧：答案在 max_tokens 处被截断。 */
     onTruncated?: () => void,
     /**
+     * 这些行是读者逐行选中的 / 特意粘贴的 —— 后端不按尾部窗口裁。
+     * 不传 = 行为与从前逐字不变。
+     */
+    explicitSelection?: boolean,
+    /**
      * 服务端取证：让**后端**自己去集群取日志证据。
      *
      * 条件由读者给，执行由服务端做，模型不参与决定检索什么。不传 = 行为
@@ -748,6 +753,7 @@ export const aiApi = {
           evidence_window: evidenceWindow || undefined,
           history: history?.length ? history : undefined,
           retrieval: retrieval || undefined,
+          explicit_selection: explicitSelection || undefined,
         }),
         signal,
       },
@@ -769,6 +775,8 @@ export const aiApi = {
     history?: AIHistoryTurn[],
     onUsage?: (usage: StreamUsage) => void,
     onTruncated?: () => void,
+    /** 粘贴的是读者特意选出的一段 —— 后端不按尾部窗口裁。 */
+    explicitSelection?: boolean,
   ): Promise<void> => {
     const resp = await fetch('/api/v1/ai/analyze-snippet/stream', {
       method: 'POST',
@@ -781,6 +789,7 @@ export const aiApi = {
         context: context || undefined,
         context_is_user_supplied: contextIsUserSupplied,
         history: history?.length ? history : undefined,
+        explicit_selection: explicitSelection || undefined,
       }),
       signal,
     })
