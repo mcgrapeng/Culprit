@@ -72,6 +72,7 @@ https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d
 ```bash
 python3 scripts/upload-video-attachments.py --check     # 只报告，不上传
 python3 scripts/upload-video-attachments.py --lang en    # 只处理这一支
+python3 scripts/upload-video-attachments.py --retire     # 合并之后再跑
 ```
 
 脚本做三件事：
@@ -79,7 +80,14 @@ python3 scripts/upload-video-attachments.py --lang en    # 只处理这一支
 1. **上传**到 `uploads.github.com/user-attachments/assets`（`gh` CLI 的 `--attach` 走的就是这个端点），拿到 `https://github.com/user-attachments/assets/<uuid>`。
 2. **落地**。刚上传的附件会回 404，直到 GitHub 上有个东西指向它 —— 网页上传的"描述框里留下一个链接"就是这个作用。脚本建一个正文就是该地址的 issue，等附件真的能取了，再把 issue 关掉。**关掉不影响附件**：实测过，关掉 issue #98 之后地址照样 302 到 S3、返回 `video/mp4`、字节数一致。那个 issue 只是上传时的落脚点，不是附件的依赖 —— 但**删掉**它就不行了，见下面「退场」。
 3. **改地址**。把旧地址换成新的，三个文件一起改：`README.md`、`README.zh-CN.md`、`assets/video/README.md`，同时更新清单 `scripts/video/attachments.json`。
-4. **让旧附件退场**。GitHub 没有删除附件的接口，但附件一旦没人引用就不再对外提供 —— 把承载它的 issue 正文改掉，附件就跟着没了。脚本换完地址会做这一步。
+
+**被替换掉的旧附件要等合并之后再退场。** 上传这一步**不会**顺手把它停掉 —— 那会让 master 上的 README 在 PR 还没合并的整段时间里指向一个 404。旧地址被记进 `scripts/video/pending-retire.json`，带着当时关闭的那个 issue 编号；等改地址的 PR 合并进来，再跑 `--retire`：
+
+```bash
+python3 scripts/upload-video-attachments.py --retire
+```
+
+它只退役**没人再引用**的那些：地址还出现在任何 README 里，就说明改动还没有合并到当前检出，它会把那条留着、报告出来、退出 1。地址还活着但没人引用，才真的停掉它。
 
 地址在 `scripts/video/attachments.json` 里。哪个文件对应哪个地址、当前地址是什么，都以它为准。
 
@@ -89,7 +97,7 @@ python3 scripts/upload-video-attachments.py --lang en    # 只处理这一支
 
 **退场有两种做法，结果不一样。**
 
-- **改掉引用**（脚本做的）：编辑承载附件的那个 issue，把正文里的地址去掉。附件随即不再对外提供 —— 实测过，编辑后十几秒到几分钟内，公开地址从 302 变成 404。
+- **改掉引用**（脚本做的）：编辑承载附件的那个 issue，把正文里的地址删掉。附件随即不再对外提供 —— 实测过，编辑后十几秒到几分钟内，公开地址从 302 变成 404。**只删这一个地址**：一个 issue 可以同时放着好几条地址，比如 issue #98 里就有英文版和中文版两条 —— 整段正文替换掉会把另一支视频一起带下去。
 - **删掉承载的 issue**：附件**照样还在**，而且变成了谁也清不掉的孤儿。这个区别很要紧 —— 所以脚本只关那个 issue，从不删它。
 
 另外，**上传者自己带 token 去取**，永远拿得到 —— 哪怕附件对别人已经没了。判断附件还在不在，要用不带 token 的公开请求去看：活着是 302，死了是 404。
@@ -189,3 +197,4 @@ TTS 模型不进仓库（太大）。脚本会从 sherpa-onnx 的 release 下载
 - 不要在 `--check` 失败时改基线。`--check` 失败说明输入变了，重新生成、重新提交，让 diff 说话。
 - **不要手抄附件地址。** 地址归 `scripts/upload-video-attachments.py` 管，它同时改三个文件和清单。手抄会漏掉其中一处 —— 而漏掉的那一处就是下次视频播不出来的那一处。
 - **不要删掉承载附件的 issue。** 删了，附件就变成谁也清不掉的孤儿：它还在对外提供，而没有任何接口能收回来。脚本只**关**那个 issue。
+- **不要在合并之前退役旧附件。** 旧的还活着，master 上的 README 就还能播；先退役再等 PR 合并，那段时间里 master 上点开就是 404。上传只把旧地址记进 `pending-retire.json`，退役留给合并之后的 `--retire`。
