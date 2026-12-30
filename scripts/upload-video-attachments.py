@@ -5,8 +5,7 @@ The README plays its videos from GitHub's *attachment* storage, not from the
 repository. That is not a stylistic choice -- it is the only place GitHub
 serves an MP4 as ``video/mp4``. A file committed under ``assets/video/`` comes
 back as ``application/octet-stream`` with ``Content-Disposition: attachment``,
-so a reader who clicks it gets a file download instead of the video. The
-attachment storage serves ``video/mp4`` and plays inline.
+so a reader who clicks it gets a file download instead of the video.
 
 GitHub documents no API for this, so the URL used to have to be produced by
 hand: open a new issue, drop the file on the comment box, copy the URL out of
@@ -22,13 +21,18 @@ For each video in the manifest:
    GitHub refers to it. The script opens a throwaway issue whose body *is* the
    attachment URL, waits for the attachment to resolve, then closes the issue.
    Closing it does not deactivate the attachment -- measured, not assumed.
-3. Rewrite the old URL with the new one everywhere it appears in the README.
+3. Rewrite the old URL with the new one everywhere it appears.
 
 The old attachment is *not* deleted. GitHub exposes no way to delete one, and
 a replaced attachment is inert: nothing links to it any more. Every upload
 therefore leaves one unreachable copy behind. The script skips the upload
 entirely when the file on disk is byte-identical to what the current URL
 serves, so re-running it costs nothing.
+
+A URL in the README that the manifest does not know about is adopted rather
+than uploaded again: if the bytes it serves match a local video, that is the
+video it is, and the manifest learns the URL. That repairs the one failure
+mode hand-editing used to have.
 
 ## Usage
 
@@ -37,7 +41,8 @@ serves, so re-running it costs nothing.
     python3 scripts/upload-video-attachments.py --lang en --lang zh
 
 ``--check`` reports which videos differ from the ones the README points at,
-without uploading anything. It exits 1 when a video is out of date.
+without uploading anything. It exits 1 when a video is out of date or when the
+README names a URL that matches no video.
 
 ## Needs
 
@@ -118,20 +123,7 @@ def repo_id(tok: str) -> str:
 
 def _request(url: str, tok: str, *, data: bytes | None = None,
              method: str = "GET", content_type: str | None = None) -> tuple:
-    """One HTTP call. Returns (status, headers, body).
-
-    Two things this has to get right.
-
-    Some Python installs ship a CA store that does not cover GitHub. When
-    that happens, fall back to certifi's bundle rather than turning
-    verification off -- the same fallback `build-intro-video.py` uses.
-
-    The attachment URL redirects to S3 with a signed query string. urllib
-    carries the Authorization header across the redirect, and S3 rejects
-    a presigned request that also carries one -- it answers 400. So the
-    redirect is followed by hand, without the header, when it leaves
-    GitHub.
-    """
+    """One HTTP call. Returns (status, headers, body)."""
     req = urllib.request.Request(url, data=data, method=method)
     req.add_header("Authorization", f"token {tok}")
     req.add_header("Accept", "application/vnd.github+json")
@@ -144,17 +136,15 @@ def _request(url: str, tok: str, *, data: bytes | None = None,
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Stop urllib from following redirects on its own.
 
-    urllib's own redirect handling copies every header onto the new
-    request, Authorization included. The attachment URL redirects to S3
-    with a presigned query string, and S3 refuses a request that carries
-    both -- it answers "Only one auth mechanism allowed". Following the
-    redirect here instead keeps the token on GitHub and off S3.
+    Its own redirect handling copies every header onto the new request,
+    Authorization included.
     """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 
+@functools.lru_cache(maxsize=1)
 def _opener() -> urllib.request.OpenerDirector:
     """An opener that uses certifi's CA bundle.
 
@@ -173,7 +163,13 @@ def _opener() -> urllib.request.OpenerDirector:
 
 
 def _open(req: urllib.request.Request, tok: str) -> tuple:
-    """Perform the request, following redirects with the token kept on GitHub."""
+    """Perform the request, following redirects with the token kept on GitHub.
+
+    The attachment URL redirects to S3 with a signed query string. The
+    token has to stay behind: S3 refuses a presigned request that also
+    carries an Authorization header -- "Only one auth mechanism allowed",
+    HTTP 400.
+    """
     opener = _opener()
     for _ in range(5):
         try:
@@ -204,9 +200,6 @@ def upload(path: Path, rid: str, tok: str) -> str:
 
     The endpoint is undocumented; ``gh`` itself uses it for ``--attach``. It
     answers 201 with ``{"url": "https://github.com/user-attachments/assets/..."}``.
-
-    The file is sent as the request body, so it is held in memory once. A
-    few megabytes of video is not worth a hand-rolled chunked upload.
     """
     query = (f"?name={urllib.parse.quote(path.name)}"
              f"&content_type=video%2Fmp4"
@@ -280,14 +273,6 @@ def anchor(url: str, tok: str) -> int:
     return number
 
 
-def fetch_size(url: str, tok: str) -> int:
-    """The byte length the attachment URL serves, or -1 if it is not live."""
-    status, _, body = _request(url, tok)
-    if status != 200:
-        return -1
-    return len(body)
-
-
 def digest_of_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -337,6 +322,59 @@ def rewrite_urls(mapping: dict[str, str]) -> list[Path]:
     return changed
 
 
+def urls_in_docs() -> dict[str, list[str]]:
+    """Every attachment URL that appears in the README files, per file."""
+    found = {}
+    for name in (*READMES, DOC):
+        text = (REPO_ROOT / name).read_text()
+        found[name] = re.findall(
+            r"https://github\.com/user-attachments/assets/[0-9a-f-]+", text
+        )
+    return found
+
+
+def adopt_stray_urls(entries: list[dict], tok: str) -> list[dict]:
+    """Fold README URLs that the manifest does not know about back into it.
+
+    A URL can end up in the README without reaching the manifest -- that is
+    what hand-editing used to cause. The link is still good, so the script
+    adopts it instead of insisting on a new upload: if the bytes it serves
+    match a local video, that is the video it is, and the manifest learns
+    the URL. A URL that matches nothing is reported and left alone.
+    """
+    known = {e["url"] for e in entries}
+    strays = set()
+    for urls in urls_in_docs().values():
+        strays.update(u for u in urls if u not in known)
+    if not strays:
+        return entries
+
+    local_digests = {}
+    for entry in entries:
+        local = VIDEO_DIR / entry["file"]
+        if local.exists():
+            local_digests[digest_of_file(local)] = entry["file"]
+
+    for url in sorted(strays):
+        digest = digest_of_url(url, tok)
+        if digest is None:
+            print(f"{url} is in the README but not live and not in the "
+                  f"manifest -- leaving it alone")
+            continue
+        name = local_digests.get(digest)
+        if name is None:
+            print(f"{url} is in the README but not in the manifest, and it "
+                  f"matches no local video -- leaving it alone")
+            continue
+        for entry in entries:
+            if entry["file"] == name:
+                print(f"{url} is in the README; adopting it for {name} "
+                      f"(replacing the manifest's URL)")
+                entry["url"] = url
+                break
+    return entries
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -360,6 +398,11 @@ def main() -> int:
 
     tok = token()
 
+    # A URL can be in the README without being in the manifest. Adopt it
+    # first, so the comparison below is against what the README actually
+    # points at.
+    entries = adopt_stray_urls(entries, tok)
+
     stale = []
     for entry in entries:
         local = VIDEO_DIR / entry["file"]
@@ -372,6 +415,22 @@ def main() -> int:
         if not same:
             stale.append(entry)
 
+    # The manifest and the README have to name the same URLs. A mismatch is
+    # what hand-editing used to cause, and it is invisible until a video
+    # fails to play. Anything still unaccounted for above was neither live
+    # nor a known video, so it needs a human.
+    known = {e["url"] for e in entries}
+    stray = set()
+    for name, urls in urls_in_docs().items():
+        for url in urls:
+            if url not in known:
+                stray.add(url)
+                print(f"{name}: {url} is not in {MANIFEST.name}")
+    if stray:
+        print(f"\n{len(stray)} attachment URL(s) in the README could not be "
+              f"matched to a video.\nCheck them by hand before publishing.")
+        return 1
+
     if args.check:
         if stale:
             print(f"\n{len(stale)} video(s) out of date:")
@@ -380,6 +439,14 @@ def main() -> int:
             return 1
         print("\nall videos match the attached copies")
         return 0
+
+    # An adopted URL has to reach the manifest even when nothing needs
+    # uploading, so write it back before deciding what else to do.
+    if entries != read_manifest():
+        MANIFEST.write_text(
+            json.dumps(entries, indent=2, ensure_ascii=False) + "\n"
+        )
+        print(f"updated {MANIFEST.relative_to(REPO_ROOT)}")
 
     if not stale:
         print("\nnothing to upload")
@@ -402,11 +469,13 @@ def main() -> int:
         number = anchor(new_url, tok)
         print(f"  anchored via issue #{number} (closed)")
 
-        served = fetch_size(new_url, tok)
-        if served != local.stat().st_size:
+        # What S3 serves has to be the file that was sent, not merely
+        # something of the same length.
+        served = digest_of_url(new_url, tok)
+        if served != digest_of_file(local):
             raise SystemExit(
-                f"{entry['file']}: attachment serves {served} bytes, "
-                f"local file is {local.stat().st_size}"
+                f"{entry['file']}: the attachment does not serve the bytes "
+                f"that were uploaded -- check {new_url} by hand"
             )
         mapping[entry["url"]] = new_url
 
@@ -414,11 +483,12 @@ def main() -> int:
     for path in changed:
         print(f"\nupdated {path.relative_to(REPO_ROOT)}")
 
-    manifest = read_manifest()
-    for entry in manifest:
+    # `entries` may have been rewritten by adopt_stray_urls, so it -- not the
+    # copy on disk -- is what gets written back.
+    for entry in entries:
         if entry["url"] in mapping:
             entry["url"] = mapping[entry["url"]]
-    MANIFEST.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
+    MANIFEST.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n")
     print(f"updated {MANIFEST.relative_to(REPO_ROOT)}")
 
     print("\nThe old attachments are still on GitHub's storage and cannot be "
