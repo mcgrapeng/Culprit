@@ -19,7 +19,7 @@
 |---|---|
 | 英文旁白 | `https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d` |
 | 中文旁白 | `https://github.com/user-attachments/assets/aa631f3b-85cb-4eb4-b756-c0f85f0878e7` |
-| 60 秒短版 | `https://github.com/user-attachments/assets/bcd7ad11-4abc-4c4b-b4ca-031dc7096e7c` |
+| 60 秒短版 | `https://github.com/user-attachments/assets/ec167289-e925-4b80-aafe-7f2e3f0845d6` |
 
 这三个地址是 `scripts/video/attachments.json` 里记着的当前值。**别手抄** —— 重新生成了片子就跑脚本，它自己上传、自己改这三个文件。
 

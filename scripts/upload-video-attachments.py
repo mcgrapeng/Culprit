@@ -325,14 +325,16 @@ def main() -> int:
                     help="upload without asking for confirmation")
     args = ap.parse_args()
 
-    entries = read_manifest()
+    manifest = read_manifest()
     if args.lang:
         wanted = set(args.lang)
-        unknown = wanted - {e["lang"] for e in entries}
+        unknown = wanted - {e["lang"] for e in manifest}
         if unknown:
             ap.error(f"unknown language(s): {', '.join(sorted(unknown))}")
-        entries = [e for e in entries if e["lang"] in wanted]
-    if not entries:
+        selected = [e for e in manifest if e["lang"] in wanted]
+    else:
+        selected = manifest
+    if not selected:
         ap.error("nothing to do")
 
     tok = github_api.token()
@@ -340,10 +342,16 @@ def main() -> int:
     # A URL can be in the README without being in the manifest. Adopt it
     # first, so the comparison below is against what the README actually
     # points at.
-    entries = adopt_stray_urls(entries, tok)
+    #
+    # This works on the whole manifest, not just the selected videos: a
+    # URL belonging to another language is still a known URL, and treating
+    # it as unknown would either rewrite it or drop it from the manifest.
+    manifest = adopt_stray_urls(manifest, tok)
+    selected = [e for e in manifest if e["lang"] in wanted] if args.lang \
+        else manifest
 
     stale = []
-    for entry in entries:
+    for entry in selected:
         local = VIDEO_DIR / entry["file"]
         if not local.exists():
             raise SystemExit(f"missing video file: {local}")
@@ -358,7 +366,7 @@ def main() -> int:
     # what hand-editing used to cause, and it is invisible until a video
     # fails to play. Anything still unaccounted for above was neither live
     # nor a known video, so it needs a human.
-    known = {e["url"] for e in entries}
+    known = {e["url"] for e in manifest}
     stray = set()
     for name, urls in urls_in_docs().items():
         for url in urls:
@@ -381,9 +389,9 @@ def main() -> int:
 
     # An adopted URL has to reach the manifest even when nothing needs
     # uploading, so write it back before deciding what else to do.
-    if entries != read_manifest():
+    if manifest != read_manifest():
         MANIFEST.write_text(
-            json.dumps(entries, indent=2, ensure_ascii=False) + "\n"
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
         )
         print(f"updated {MANIFEST.relative_to(REPO_ROOT)}")
 
@@ -428,12 +436,12 @@ def main() -> int:
     for path in changed:
         print(f"\nupdated {path.relative_to(REPO_ROOT)}")
 
-    # `entries` may have been rewritten by adopt_stray_urls, so it -- not the
-    # copy on disk -- is what gets written back.
-    for entry in entries:
+    # `manifest` may have been rewritten by adopt_stray_urls, so it -- not
+    # the copy on disk -- is what gets written back.
+    for entry in manifest:
         if entry["url"] in mapping:
             entry["url"] = mapping[entry["url"]]
-    MANIFEST.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n")
+    MANIFEST.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
     print(f"updated {MANIFEST.relative_to(REPO_ROOT)}")
 
     # The replaced attachment is no longer referenced by anything. Retire it
