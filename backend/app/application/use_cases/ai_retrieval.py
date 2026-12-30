@@ -157,6 +157,9 @@ class RetrievedEvidence:
     pods_total: int = 0
     pods_read: int = 0
     unreadable_pods: tuple[str, ...] = ()
+    #: **没有上一轮**的 Pod —— 读成功了，答案是「它从未重启过」。
+    #: 与 `unreadable_pods` 分开：那会变成 prompt 里的「日志读不到」。
+    no_previous_instance_pods: tuple[str, ...] = ()
     skipped_pods: tuple[str, ...] = ()
     total_scanned: int = 0
     matched: int = 0
@@ -266,6 +269,7 @@ class AIRetrievalUseCases:
             pods_total=gathered.pods_total,
             pods_read=gathered.pods_read,
             unreadable_pods=gathered.unreadable_pods,
+            no_previous_instance_pods=gathered.no_previous_instance_pods,
             skipped_pods=gathered.skipped_pods,
             total_scanned=scanned,
             matched=len(matched_lines),

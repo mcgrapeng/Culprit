@@ -295,6 +295,7 @@ async def _retrieve_prompt(
         pods_total=result.pods_total,
         pods_read=result.pods_read,
         unreadable_pods=list(result.unreadable_pods),
+        no_previous_instance_pods=list(result.no_previous_instance_pods),
         skipped_pods=list(result.skipped_pods),
         total_scanned=result.total_scanned,
         matched=result.matched,

@@ -54,6 +54,7 @@ import asyncio
 from dataclasses import dataclass
 
 from app.domain.services.log_redact import redact_lines
+from app.domain.services.no_previous_instance import NoPreviousInstanceError
 
 #: 同时读多少个 Pod 的日志。超过就排队。
 MAX_CONCURRENT_PODS = 8
@@ -100,6 +101,15 @@ class AggregatedLogs:
     pods_total: int = 0
     pods_read: int = 0
     unreadable_pods: tuple[str, ...] = ()
+    #: **没有上一轮**的 Pod（`previous=True` 时容器从未重启过）。
+    #:
+    #: 与 `unreadable_pods` 是两件事：那些是**读失败**（权限 / 超时 / 网络），
+    #: 这些是**读到了**，答案是「它从未重启过，没有上一轮可读」—— 一个关于
+    #: 这个 Pod 的事实，而且通常是好消息。
+    #:
+    #: 此前它落进 `unreadable_pods`，prompt 于是告诉模型「这些 Pod 的日志读
+    #: 不到」，模型据此答「日志读取失败」，读者去查一个不存在的权限问题。
+    no_previous_instance_pods: tuple[str, ...] = ()
     skipped_pods: tuple[str, ...] = ()
     #: 服务端遮蔽了几处疑似凭据。与 AI 证据那条路的 `redacted_count`
     #: 同一个数：读者要能核对「蔽了几处」，而不是被告知「已蔽」。
@@ -196,9 +206,14 @@ async def gather_pods(
                     )
                 else:
                     entries = await read_one(pod)
+            except NoPreviousInstanceError:
+                # **没有上一轮** —— 读成功了，答案是「它从未重启过」。
+                # 不能混进 `unreadable_pods`：那会让 prompt 说「日志读不到」，
+                # 读者去查一个不存在的权限/网络问题。
+                return pod.name, [], 0, True
             except Exception:
                 # 读失败/超时是事实 —— 但不该让整批失败。
-                return pod.name, None, 0
+                return pod.name, None, 0, False
             # 遮蔽在一份连续的文本上做（按 Pod 分组）：私钥块是跨行的，
             # 逐行蔽会漏掉 BEGIN 之后那些行。脱敏是纯 CPU 工作，放到
             # 线程里，别把事件循环钉住（其它 Pod/请求/SSE 还在等）。
@@ -212,21 +227,24 @@ async def gather_pods(
                 )
                 for e, content in zip(entries, masked)
             ]
-            return pod.name, out, count
+            return pod.name, out, count, False
 
     results = await asyncio.gather(*(_one(p) for p in targets))
 
     all_lines: list[AggregatedLine] = []
     unreadable: list[str] = []
+    no_previous: list[str] = []
     pods_read = 0
     redacted_total = 0
-    for name, entries, count in results:
+    for name, entries, count, lacks_previous in results:
         if entries is None:
             unreadable.append(name)
             continue
         pods_read += 1
         redacted_total += count
         all_lines.extend(entries)
+        if lacks_previous:
+            no_previous.append(name)
 
     merged = merge(all_lines, limit=max_lines)
     return AggregatedLogs(
@@ -235,6 +253,7 @@ async def gather_pods(
         pods_total=pods_total,
         pods_read=pods_read,
         unreadable_pods=tuple(unreadable),
+        no_previous_instance_pods=tuple(no_previous),
         skipped_pods=skipped,
         redacted_count=redacted_total,
     )

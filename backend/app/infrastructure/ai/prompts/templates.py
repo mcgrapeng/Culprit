@@ -295,6 +295,7 @@ def build_retrieval_prompt(
     query: str, namespace: str, lines: list[str],
     pods_total: int = 0, pods_read: int = 0,
     unreadable_pods: list[str] | None = None,
+    no_previous_instance_pods: list[str] | None = None,
     skipped_pods: list[str] | None = None,
     total_scanned: int = 0, matched: int = 0,
     truncated: bool = False,
@@ -335,6 +336,7 @@ def build_retrieval_prompt(
         return " ".join(str(text).split())
 
     unreadable = list(unreadable_pods or [])
+    no_previous = list(no_previous_instance_pods or [])
     skipped = list(skipped_pods or [])
     lines_out: list[str] = []
     lines_out.append("# Retrieved evidence")
@@ -375,6 +377,15 @@ def build_retrieval_prompt(
         lines_out.append(
             f"# These Pods could not be read (their logs are NOT known to be "
             f"empty): {_one_line(', '.join(unreadable))}"
+        )
+    if no_previous:
+        # 「没有上一轮」是**读成功**，答案是「它从未重启过」—— 通常是好消息。
+        # 混进 `unreadable_pods` 会让模型说「日志读取失败」，读者去查一个不
+        # 存在的权限/网络问题。
+        lines_out.append(
+            f"# These Pods have NO previous instance — they never restarted, so "
+            f"there is no earlier output to read. That is a fact about them, "
+            f"not a read failure: {_one_line(', '.join(no_previous))}"
         )
     if skipped:
         lines_out.append(
