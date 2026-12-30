@@ -20,12 +20,10 @@
 **A self-hosted Kubernetes console that names the culprit, and tells you why.**
 
 <p align="center">
-  <a href="https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro.mp4">
-    <img src="assets/video/culprit-intro-poster.jpg" width="100%" alt="The intro video: the Culprit log viewer on the left, and the AI analysis panel on the right showing the excerpt, the model and the masked credentials before anything is sent.">
-  </a>
+  <video controls width="100%" src="https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d"></video>
 </p>
 
-<sub>▶ **[Watch the 2-minute-47-second intro](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro.mp4)** — narrated in English with Chinese and English subtitles on screen. It covers the whole product: the verdict layer, live logs and the query language, history search, aggregated logs, the 38 deterministic checks, the change timeline, the evidence pack, AI models and what gets sent, the read-only MCP endpoint, sign-in, sessions, the two languages, accessibility and the architecture. **[中文旁白版 / Chinese-narration version](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-intro-zh.mp4)** is the same cut with a Chinese voice. [The 60-second demo](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4) stays for the short version.</sub>
+<sub>▶ **[Watch the 2-minute-47-second intro](https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d)** — narrated in English with Chinese and English subtitles on screen. It covers the whole product: the verdict layer, live logs and the query language, history search, aggregated logs, the 38 deterministic checks, the change timeline, the evidence pack, AI models and what gets sent, the read-only MCP endpoint, sign-in, sessions, the two languages, accessibility and the architecture. **[中文旁白版 / Chinese-narration version](https://github.com/user-attachments/assets/aa631f3b-85cb-4eb4-b756-c0f85f0878e7)** is the same cut with a Chinese voice. [The 60-second demo](https://github.com/mcgrapeng/Culprit/raw/HEAD/assets/video/culprit-demo.mp4) stays for the short version.</sub>
 
 `kubectl` tells you what is happening. A dashboard tells you where it is. Culprit works out which pod is at fault, says what is wrong with it, and shows the log lines behind that claim.
 

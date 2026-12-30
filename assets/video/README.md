@@ -11,6 +11,27 @@
 
 **两支片子是同一次剪辑。** 场景、字幕、画面完全一样，只有旁白和字幕卡里两行的主次换了：英文版英文在上，中文版中文在上。
 
+## README 里播的是哪一份
+
+仓库里的 MP4 **不是** README 直接播的那一份。README 的 `<video>` 指向 GitHub 的**附件存储**：
+
+| 版本 | README 里的地址 |
+|---|---|
+| 英文旁白 | `https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d` |
+| 中文旁白 | `https://github.com/user-attachments/assets/aa631f3b-85cb-4eb4-b756-c0f85f0878e7` |
+
+**为什么绕这一圈。** 放在仓库里的 MP4，GitHub 一律用 `content-type: application/octet-stream` 加上 `nosniff` 送出来，浏览器只肯下载、不肯播。实测过所有 GitHub 自己托管的位置 —— `raw/`、`blob/`、release 资产、GitHub Pages、jsDelivr、Gist —— 结果都一样。只有附件存储会返回 `video/mp4`，浏览器才肯当视频播。
+
+**代价是这两个 URL 得手工维护。** 附件存储没有 API，脚本生不出这个 URL，只能在 issue 里上传一次、然后把地址抄进 README。重新生成了片子就重复一遍这个动作：
+
+1. 打开仓库的 "New issue" 页
+2. 把新的 MP4 拖到描述框上（或点「Paste, drop, or click to add files」选文件）
+3. 上传完描述框里会留下 `https://github.com/user-attachments/assets/<uuid>`
+4. 提交 issue（附件要挂在一个已存在的 issue 上才会落地，刚上传时那几秒会 404）
+5. 把新 URL 抄回 `README.md` 和 `README.zh-CN.md`
+
+**仓库里的 MP4 仍然保留。** 它是构建脚本的产物和基线：`--check` 靠它逐字节比对，`git clone` 之后不用连网也能拿到片子。README 里点不动的那些旧链接（60 秒短版等）指向的也还是仓库里的文件 —— 那是下载，不是播放，两回事。
+
 ## 生成
 
 ```bash
@@ -20,7 +41,7 @@ python3 scripts/build-intro-video.py --lang zh
 
 脚本是**可复现**的：同一份输入（旁白脚本 + 截图 + 字体）渲染出同一个文件。`--check` 会重渲染一遍并逐字节比对已入库的 MP4，不一致就退出 1 —— 改了旁白或换了截图之后，用它确认要不要重新提交。
 
-封面帧（poster）也是脚本生成的，取「发送之前」那一帧：左边是日志面板，右边是写着片段、模型和目的地的分析面板 —— 一眼能看出这东西在做什么。README 在视频播之前先显示这一帧。
+封面帧（poster）也是脚本生成的，取「发送之前」那一帧：左边是日志面板，右边是写着片段、模型和目的地的分析面板 —— 一眼能看出这东西在做什么。GitHub 会剥掉 `<video>` 上的 `poster` 属性，所以这一帧在 README 里不直接用；但它是构建脚本的产物之一，和 MP4 一起入库。
 
 ```bash
 python3 scripts/build-intro-video.py --lang en --check
