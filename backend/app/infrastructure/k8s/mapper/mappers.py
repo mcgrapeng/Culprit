@@ -360,7 +360,32 @@ def map_node(
         pid_pressure=pid_pressure,
         network_unavailable=network_unavailable,
         not_ready_pod_count=not_ready_pod_count,
+        taints=_node_taints(node_obj),
     )
+
+
+def _node_taints(node_obj) -> tuple:
+    """`spec.taints[]` —— 空元组表示「没有 taint」，不是读不到。
+
+    用 `getattr` 兜住缺 `spec` / 缺 `taints` 的对象：老 apiserver 或精简的
+    列表响应可能不带这些，而一个缺失的调度字段不该让整个节点列表取不到。
+    """
+    from app.domain.entities.resources import NodeTaint
+
+    spec = getattr(node_obj, "spec", None)
+    raw = getattr(spec, "taints", None) if spec is not None else None
+    out = []
+    for taint in raw or ():
+        key = getattr(taint, "key", None)
+        if not key:
+            # 没有 key 的 taint 不是 taint —— 跳过它，而不是造一条空记录。
+            continue
+        out.append(NodeTaint(
+            key=str(key),
+            effect=str(getattr(taint, "effect", "") or ""),
+            value=str(getattr(taint, "value", "") or ""),
+        ))
+    return tuple(out)
 
 
 def map_event(ev_obj) -> K8sEvent:

@@ -964,3 +964,36 @@ def test_a_missing_last_state_never_crashes_a_pod_list():
     c = map_pod(pod, now=_NOW).containers[0]
     assert c.last_state is None
     assert c.exit_code == 137
+
+
+# ── 节点 taints：回答「为什么 Pod 没调度到这个节点」 ────────────────────
+#
+# 全仓 grep `taint` 零命中 —— 读者问「为什么我的 Pod 没调度到这个节点」，
+# 答案（`node.kubernetes.io/unschedulable`、专用节点 taint、NoSchedule /
+# NoExecute）模型一个字都看不到，只能靠 `pod_count` 猜。
+
+
+def test_map_node_reads_taints():
+    node = _node()
+    node.spec = NS(taints=[
+        NS(key="node.kubernetes.io/unschedulable", value=None, effect="NoSchedule"),
+        NS(key="dedicated", value="gpu", effect="NoExecute"),
+    ])
+    mapped = map_node(node)
+    assert len(mapped.taints) == 2
+    assert mapped.taints[0].key == "node.kubernetes.io/unschedulable"
+    assert mapped.taints[0].effect == "NoSchedule"
+    assert mapped.taints[1].value == "gpu"
+
+
+def test_map_node_without_taints_is_empty_not_unreadable():
+    """没有 taint 是事实（普通节点就是这样），空元组。"""
+    node = _node()
+    node.spec = NS(taints=None)
+    assert map_node(node).taints == ()
+
+
+def test_map_node_survives_a_node_without_a_spec():
+    """老 apiserver / 精简对象没有 `spec` —— 不能让整个节点列表 500。"""
+    node = _node()
+    assert map_node(node).taints == ()

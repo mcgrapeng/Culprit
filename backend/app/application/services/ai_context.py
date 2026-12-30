@@ -30,6 +30,7 @@ from app.domain.entities.resources import K8sEvent, Node, Pod
 from app.domain.services.log_parser import now_iso
 from app.domain.services.pod_verdict import (
     VerdictTone,
+    ContainerTone,
     container_tone,
     pod_needs_attention,
     pod_verdict_kind,
@@ -341,8 +342,13 @@ def _container_sections(pod: Pod) -> tuple[list[str], list[str]]:
     if not pod.containers:
         return ["## Containers", "- containers: unreadable"], ["containers"]
     lines = ["## Containers"]
+    # 单个容器读不到状态也要进 unavailable —— 此前只有「列表整体为空」才算，
+    # 于是一个 `state=unknown` 的容器被报成 neutral，模型会说「正常启动中」。
+    unreadable_dim: list[str] = []
     for c in pod.containers:
         tone = container_tone(c)
+        if tone is ContainerTone.UNREADABLE:
+            unreadable_dim.append("containers")
         lines += [
             f"- {_one_line(c.name)}",
             f"  image: {_one_line(c.image)}",
@@ -375,7 +381,7 @@ def _container_sections(pod: Pod) -> tuple[list[str], list[str]]:
             lines.append(f"  last_message: {_one_line(c.last_message or 'none')}")
             if c.last_exit_code is not None:
                 lines.append(f"  last_exit_code: {c.last_exit_code}")
-    return lines, []
+    return lines, unreadable_dim
 
 
 def _condition_section(pod: Pod) -> tuple[list[str], list[str]]:

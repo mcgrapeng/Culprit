@@ -172,6 +172,19 @@ def _node_line(node: Node) -> str:
     if node.roles:
         lines.append(f"  roles: {', '.join(node.roles)}")
 
+    # taints —— 回答「为什么我的 Pod 没调度到这个节点」的唯一凭据。
+    #
+    # 空元组是**事实**（「这个节点没有 taint」，普通节点就是这样），不是
+    # 「读不到」—— 写成 unreadable 会让模型以为调度约束没读到。
+    if node.taints:
+        rendered = ", ".join(
+            f"{t.key}={t.value}:{t.effect}" if t.value else f"{t.key}:{t.effect}"
+            for t in node.taints
+        )
+        lines.append(f"  taints: {rendered}")
+    else:
+        lines.append("  taints: none")
+
     lines.append(f"  verdict: {verdict.tone.value} / {_issue_label(node, verdict.issue)}")
     if verdict.unknown_dimensions:
         lines.append(

@@ -318,8 +318,12 @@ async def _backend_services(repo, cluster, namespace, backends):
             lines.append(f"- {_one_line(b)}: not found in namespace '{_one_line(namespace)}'")
             continue
         v = service_verdict(svc)
+        # 与 `_service_section` **同一口径** —— 此前这里只送 `endpoint_count`，
+        # 于是一个「3 就绪 + 7 未就绪」的后端在 Ingress 这条路上被读成正常。
+        # `unreadable` 与 0 也要分开（None 是没读到，0 是读到的事实）。
         lines.append(
             f"- {_one_line(b)}: endpoint_count={_num(svc.endpoint_count)} "
+            f"not_ready_endpoint_count={_num(svc.not_ready_endpoint_count)} "
             f"verdict: {v.tone.value} / {_issue_str(v)}"
         )
     return lines, None

@@ -84,6 +84,22 @@ class Pod:
 
 
 @dataclass(frozen=True, slots=True)
+class NodeTaint:
+    """一个节点 taint（`spec.taints[]`）。
+
+    回答「为什么我的 Pod 没调度到这个节点」靠的就是它：
+    `node.kubernetes.io/unschedulable`（运维手动封锁）、
+    `node.kubernetes.io/not-ready`、专用节点 taint（`dedicated=gpu:NoSchedule`）。
+
+    `value` 可以是空（多数系统 taint 没有 value）—— 那不是「读不到」。
+    """
+
+    key: str
+    effect: str
+    value: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class Node:
     name: str
     status: str  # NodeStatus
@@ -108,6 +124,8 @@ class Node:
     # NotReady 的原因（kubelet 给的 reason）：`KubeletNotReady`、
     # `NetworkUnavailable` 等。没就绪但拿不到 reason 时是 None。
     not_ready_reason: str | None = None
+    #: `spec.taints[]`。空元组 = 这个节点没有 taint（事实），**不是**读不到。
+    taints: tuple[NodeTaint, ...] = ()
     # NotReady 的详细说明（kubelet 的 message）。它通常是一整段有用的
     # 诊断文本 —— 「container runtime network not ready: …」。
     not_ready_message: str | None = None
