@@ -268,6 +268,9 @@ async function exportEvidence() {
       {
         aiAnswer: ai.lastAnswer,
         aiModel: ai.lastAnswerModel,
+        // 报告的数据流信息要说清「内容发到哪个端点」—— 此前没传，报告里
+        // 那一栏永远是空的。
+        aiEndpoint: ai.lastAnswerEndpoint,
       },
     )
     downloadTextFile(evidenceFilename(namespace.value, name.value), html)
