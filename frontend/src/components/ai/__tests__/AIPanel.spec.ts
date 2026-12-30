@@ -1407,3 +1407,192 @@ describe('AIPanel 取证 —— 时间窗上界 / 容器 / 行数', () => {
     w.unmount()
   })
 })
+
+
+// ── 失败语义：把一种失败说成另一种 ─────────────────────────────────────
+//
+// 三条都是「读者被引向错误的动作」：
+//
+// 1. provider 列表**加载失败**（后端 500 / 网关 502 / 断网）被显示成
+//    「还没配置模型」—— 读者跑去 AI 设置页，看到模型明明配好了，回来还是
+//    报错。而面板没有「重新加载」按钮，只能关掉重开赌下一次成功。
+// 2. 缺权限（403）也显示「重试」—— 重试不会授予权限。而 `canRetry` 只判
+//    `errorPermission` 有没有值，后端 403 的 `detail` 是**纯字符串**时
+//    `permission` 解析成 null，于是又给了重试。
+// 3. 首帧之前超时一律报「模型没有在时限内返回」—— 而开启服务端取证时，
+//    首帧前真正在跑的是**读集群日志**，卡住的是 K8s，不是模型。读者会去查
+//    模型 Key / 服务商。
+
+describe('AIPanel —— provider 列表加载失败', () => {
+  function openPanel() {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    return { store, w }
+  }
+
+  it('后端 500 时不说「还没配置模型」', async () => {
+    const err = Object.assign(new Error('boom'), {
+      response: { status: 500, data: { detail: 'internal' } },
+      isAxiosError: true,
+    })
+    ;(aiApi.listProviders as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(err)
+    const { w } = openPanel()
+    await flushPromises()
+
+    const text = document.body.textContent ?? ''
+    expect(text).not.toContain('请先在「AI 设置」中配置并启用一个模型'), (
+      '加载失败不是「没配置」—— 那是关于部署的一句假话'
+    )
+    w.unmount()
+  })
+
+  it('后端 500 时给出「重新加载」的动作', async () => {
+    const err = Object.assign(new Error('boom'), {
+      response: { status: 500, data: { detail: 'internal' } },
+      isAxiosError: true,
+    })
+    ;(aiApi.listProviders as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(err)
+    const { w } = openPanel()
+    await flushPromises()
+
+    const reload = Array.from(document.querySelectorAll('button'))
+      .find((b) => /重新加载|重试/.test(b.textContent ?? ''))
+    expect(reload, '没有重新加载的动作，读者只能关掉面板重开').toBeDefined()
+    w.unmount()
+  })
+
+  it('真的一个 provider 都没配时，照旧说「请先配置」', async () => {
+    ;(aiApi.listProviders as unknown as ReturnType<typeof vi.fn>).mockResolvedValue([])
+    const { w } = openPanel()
+    await flushPromises()
+
+    expect(document.body.textContent ?? '').toContain('请先在「AI 设置」中配置并启用一个模型')
+    w.unmount()
+  })
+
+  it('重新加载能救回来', async () => {
+    const err = Object.assign(new Error('boom'), {
+      response: { status: 502, data: { detail: 'bad gateway' } },
+      isAxiosError: true,
+    })
+    const spy = aiApi.listProviders as unknown as ReturnType<typeof vi.fn>
+    spy.mockRejectedValue(err)
+    const { w } = openPanel()
+    await flushPromises()
+
+    spy.mockResolvedValue([
+      { id: 1, name: 'OpenAI', provider: 'openai', model: 'gpt-4o-mini', enabled: true },
+    ])
+    const reload = Array.from(document.querySelectorAll('button'))
+      .find((b) => /重新加载|重试/.test(b.textContent ?? ''))
+    reload!.click()
+    await flushPromises()
+
+    expect(document.body.textContent ?? '').not.toContain('请先在「AI 设置」中配置并启用一个模型')
+    w.unmount()
+  })
+})
+
+describe('AIPanel —— 缺权限不给重试', () => {
+  it('403 的 detail 是纯字符串时也不给「重试」', async () => {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+
+    // `k8s_errors.py:51` 的 403 detail 是**纯字符串**「没有权限…」，
+    // `readApiError` 因此解析出 `permission: null`。
+    const err = Object.assign(new Error('forbidden'), {
+      response: { status: 403, data: { detail: '没有权限读取日志' } },
+      isAxiosError: true,
+    })
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(err)
+    analyzeButton().click()
+    await flushPromises()
+
+    const retry = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '重试')
+    expect(retry, '403 重试不会授予权限，不该给这个按钮').toBeUndefined()
+    w.unmount()
+  })
+
+  it('403 的 detail 是对象时同样不给「重试」（既有行为不变）', async () => {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+
+    const err = Object.assign(new Error('forbidden'), {
+      response: { status: 403, data: { detail: { code: 'x', permission: 'pods.logs', message: '没有权限' } } },
+      isAxiosError: true,
+    })
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(err)
+    analyzeButton().click()
+    await flushPromises()
+
+    const retry = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '重试')
+    expect(retry).toBeUndefined()
+    w.unmount()
+  })
+
+  it('500 照旧给「重试」', async () => {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+
+    const err = Object.assign(new Error('boom'), {
+      response: { status: 500, data: { detail: 'internal' } },
+      isAxiosError: true,
+    })
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(err)
+    analyzeButton().click()
+    await flushPromises()
+
+    const retry = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '重试')
+    expect(retry).toBeDefined()
+    w.unmount()
+  })
+})
+
+describe('AIPanel —— 首帧前超时不说「模型没返回」', () => {
+  it('开着服务端取证时，超时说清卡住的可能是读集群', async () => {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+
+    // 打开「服务端取证」—— 首帧之前后端要先读全命名空间的 Pod 日志。
+    const toggle = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.getAttribute('aria-expanded') !== null
+        && b.textContent?.includes('服务端取证'))
+    if (!toggle) throw new Error('no retrieval toggle')
+    toggle.click()
+    await flushPromises()
+
+    // 模拟**首帧之前**超时：`armDeadline` 到点 abort，fetch 以 AbortError reject，
+    // 于是走 `if (aborted)` 那一支（`userStopped` 为 false，所以会报超时）。
+    //
+    // 不能去 `signal.dispatchEvent(...)` —— 参数表里 signal 是第 9 项（0-based
+    // 的 8），而第 7 项是 scope 字符串；拿错下标会抛 TypeError，走的是另一支，
+    // 那条测试是假绿。
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      async () => {
+        const err = new Error('The operation was aborted')
+        err.name = 'AbortError'
+        throw err
+      },
+    )
+    analyzeButton().click()
+    await flushPromises()
+
+    const text = document.body.textContent ?? ''
+    expect(text).not.toContain('模型没有在时限内返回'), (
+      '开着取证时首帧前卡住的是读集群日志，不是模型 —— 那句话把读者引向模型 Key'
+    )
+    w.unmount()
+  })
+})

@@ -1303,6 +1303,11 @@ export default {
     citeBadgeTitle: '发给模型的第 {line} 行',
     citeBadgeLabel: '跳到日志里这一行（发给模型的第 {line} 行）',
     noProvider: '请先在「AI 设置」中配置并启用一个模型',
+    providerLoadFailed: '读取模型列表失败',
+    providerLoadFailedHint: '这是服务端或网络的问题，不是「还没配模型」。稍后重试，或查后端日志。',
+    providerReload: '重新加载',
+    askTimeoutWithRetrieval: '请求超时 —— 还没有收到模型的第一个字。开着服务端取证时，这一步后端要先读集群日志，卡住的可能是集群读取而不是模型。',
+
     // 配好之后能得到什么 —— 这两种问题的上下文来源不同（PRODUCT.md）：
     // 集群级的发集群快照，Pod 日志级的发日志片段。写在这里，让「去配置」
     // 这个动作值不值得做一眼可见。
