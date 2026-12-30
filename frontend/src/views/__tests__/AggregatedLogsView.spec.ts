@@ -696,6 +696,38 @@ describe('AggregatedLogsView 筛选', () => {
     expect(last?.[0]?.query).toBeUndefined()
   })
 
+  it('查询进缓存键 —— 两个查询各自一份快照，不会互相水合', async () => {
+    const w = await mountView()
+
+    await searchInput(w).setValue('boom')
+    await flushSearch()
+
+    const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+    const slots = keys.filter((k) => (k ?? '').startsWith('cached:agglogs:'))
+    // 不筛与按 boom 筛是两份证据 —— 两次读取的轴不同，必须是两个槽。
+    expect(slots.length, `查询没进缓存键：${JSON.stringify(slots)}`).toBe(2)
+  })
+
+  it('换查询后新请求失败：不能顶着新查询的副标题摆上一个查询的轴', async () => {
+    aggregate.mockImplementation((params: { query?: string }) => {
+      // 不带查询 = 整条轴；带 boom = 这次读取失败。
+      if (!params.query) return Promise.resolve(payload([line({ content: 'all-time-line' })]))
+      return Promise.reject(new Error('boom'))
+    })
+    const w = await mountView()
+    expect(w.text()).toContain('all-time-line')
+
+    await searchInput(w).setValue('boom')
+    await flushSearch()
+
+    // 新查询的读取失败了：屏幕上是「加载失败」，不能水合上一个查询（不筛）的
+    // 轴 —— 那份轴的 total / pods_read 都不是「按 boom 筛过」的数，副标题却写着
+    // 「按「boom」筛过」，一句关于证据的假事实。
+    expect(w.text()).toContain('加载失败')
+    expect(w.text()).not.toContain('all-time-line')
+    expect(w.text()).not.toContain('按「boom」筛过')
+  })
+
   it('级别芯片的计数是阈值累积数，点下去恰好剩那么多行', async () => {
     aggregate.mockResolvedValue(payload([
       line({ content: 'e1', severity: 'error' }),
