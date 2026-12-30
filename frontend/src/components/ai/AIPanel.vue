@@ -31,7 +31,7 @@ import { STORAGE_KEYS } from '@/storage-keys'
 import { isComposingEvent } from '@/composables/useKeyboardShortcuts'
 import { useAutoFollow } from '@/composables/useAutoFollow'
 import dayjs from '@/utils/dayjs'
-import { applyCollapse, originalFromCollapsed } from '@/domain/services/logDenoise'
+import { applyCollapse, collapseOrigins, isCollapsed, originalFromCollapsed } from '@/domain/services/logDenoise'
 
 /**
  * Docked beside the content instead of floating over it.
@@ -731,7 +731,6 @@ function restoreExchange(): void {
   answerTargetKey.value = last.targetKey
   history.value = [...last.history]
   ai.setLastAnswer(last.result, last.answerModel)
-  ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
   restored.value = true
   // **状态要跟着答案一起回来。**
   //
@@ -778,12 +777,6 @@ function onSheetOpenChange(open: boolean): void {
   rememberExchange()
   ai.close()
 }
-
-// 答案带着它的目标 —— 换 Pod / 换命名空间时清掉属于上一个对象的结论，
-// 否则导出会把上一个 Pod 的答案写进这个 Pod 的报告。
-watch(currentTargetKey, (k) => {
-  ai.bindLastAnswerTo(k)
-}, { immediate: true })
 
 watch(
   () => ai.requestId,
@@ -859,7 +852,6 @@ function flushDeltas(mine: number): void {
   deltaBuffer = ''
   // 导出按钮在别处读 store 里的这一份 —— 它必须与屏幕上的答案一致。
   ai.setLastAnswer(result.value, answerModel.value)
-  ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
 }
 
 function onDelta(text: string, mine: number): void {
@@ -1029,7 +1021,6 @@ async function runRequest(): Promise<void> {
       }
       elapsedMs.value = Date.now() - started
       ai.setLastAnswer(result.value, answerModel.value)
-      ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
       return
     }
     // 资源目标：后端在提交时重新实时读集群组装事实，前端只发问题与范围。
@@ -1064,7 +1055,6 @@ async function runRequest(): Promise<void> {
       }
       elapsedMs.value = Date.now() - started
       ai.setLastAnswer(result.value, answerModel.value)
-      ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
       return
     }
     const evidenceCb = (info: {
@@ -1121,7 +1111,6 @@ async function runRequest(): Promise<void> {
       answerModel.value = p.model
       elapsedMs.value = Date.now() - started
       ai.setLastAnswer(result.value, answerModel.value)
-      ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
       return
     }
     const excerptLines = logExcerpt.value.text
@@ -1181,7 +1170,6 @@ async function runRequest(): Promise<void> {
     answerModel.value = p.model
     elapsedMs.value = Date.now() - started
     ai.setLastAnswer(result.value, answerModel.value)
-    ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
   } catch (e: any) {
     if (mine !== answerSeq) return
     // fetch 断掉是 AbortError，axios 断掉是 CanceledError —— 同一个动作。
@@ -1432,18 +1420,28 @@ const citedExcerpt = computed<string>(() => {
  * 面板形状决定要不要剥（`stripEvidencePrefix`）。
  */
 function originalLineFor(text: string): string {
-  // 折叠过的那一行：把服务端加的 `  (xN)` 标记剥掉就回到原文（折叠时用的
-  // 正是那第一行）。遮蔽的那一行还要再映回原文。
-  const unCollapsed = originalFromCollapsed(text)
-  const entries = Object.entries(maskedLines.value)
   const lines = sentExcerpt.value.split('\n')
-  for (const [k, masked] of entries) {
-    if (masked.trim() === unCollapsed.trim()) {
-      const original = lines[Number(k)]
-      if (original !== undefined) return original
-    }
+  // 先把遮蔽过的行映回「发出去的那一行」（与 `citedExcerpt` 同一条链：
+  // 先遮蔽、再折叠）。模型引用的文本与折叠后的第几个元素相等，它就是
+  // 第几个元素 —— 按**位置**回推，不靠去猜文本里有没有 `  (xN)`。
+  const maskedLinesArr = lines.map((l, i) => maskedLines.value[String(i)] ?? l)
+  const folded = applyCollapse(maskedLinesArr, collapsed.value)
+  const origins = collapseOrigins(maskedLinesArr, collapsed.value)
+  const needle = text.trim()
+  const at = folded.findIndex((l) => l.trim() === needle)
+  if (at >= 0) {
+    const origin = origins[at]
+    if (origin !== undefined && lines[origin] !== undefined) return lines[origin]!
   }
-  return unCollapsed
+  // 兜底：没命中折叠后的那份（例如 restored 的旧答案，或模型引用的文本
+  // 与片段对不上）。仍然只在**确实是折叠行**时才剥 `  (xN)` —— 拿一段
+  // 自然以 `  (xN)` 结尾的日志去剥会把它改坏。
+  const idx = folded.findIndex((l) => originalFromCollapsed(l).trim() === needle)
+  if (idx >= 0 && isCollapsed(folded[idx]!)) {
+    const origin = origins[idx]
+    if (origin !== undefined && lines[origin] !== undefined) return lines[origin]!
+  }
+  return text
 }
 </script>
 

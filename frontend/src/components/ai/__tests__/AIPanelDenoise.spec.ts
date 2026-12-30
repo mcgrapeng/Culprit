@@ -60,6 +60,7 @@ vi.mock('@/api/endpoints', () => ({
 }))
 
 import AIPanel from '@/components/ai/AIPanel.vue'
+import { aiApi } from '@/api/endpoints'
 import { useAiStore } from '@/stores/ai'
 import { getI18n } from '@/i18n'
 
@@ -126,6 +127,42 @@ describe('AIPanel — 降噪之后引用仍可定位', () => {
 
     // 日志面板里是原始的 `boom` —— 送 `boom  (x3)` 过去找不到那一行。
     expect(store.citeLine).toBe('boom')
+  })
+
+  it('应用自己打印的 `  (xN)` 后缀不被当成折叠标记剥掉', async () => {
+    // 一条**没有**被折叠的日志，内容恰好以 `  (x3)` 结尾 —— 这是应用自己的
+    // 输出（重试计数之类），不是服务端加的标记。原样送回去才能定位到它。
+    const store = useAiStore()
+    const natural = 'retry budget exhausted  (x3)'
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      async (...args: unknown[]) => {
+        const onDelta = args[7] as ((text: string) => void) | undefined
+        const onEvidence = args[11] as ((info: {
+          redactedCount: number
+          maskedLines: Record<string, string>
+          denoisedCount: number
+          collapsed: [number, number][]
+        }) => void) | undefined
+        onEvidence?.({ redactedCount: 0, maskedLines: {}, denoisedCount: 0, collapsed: [] })
+        onDelta?.(`根因是这行：\`${natural}\``)
+      },
+    )
+    mountPanel()
+    store.openAnalyze({
+      namespace: 'default', name: 'p',
+      logContent: ['plain start', natural, 'plain end'].join('\n'),
+    })
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+
+    const badge = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === 'L2')
+    expect(badge, 'the L2 badge should exist').toBeTruthy()
+    badge!.click()
+    await flushPromises()
+
+    expect(store.citeLine).toBe(natural)
   })
 
   it('报出折掉了几行', async () => {
