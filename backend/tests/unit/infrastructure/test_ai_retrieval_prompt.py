@@ -162,3 +162,40 @@ def test_the_previous_note_is_absent_by_default():
     """默认读当前实例 —— 那句话不该出现（它会让模型以为证据是死进程的）。"""
     out = build_retrieval_prompt(query="", namespace="prod", lines=["ok"])
     assert "PREVIOUS container instance" not in out
+
+
+# ── 「没有上一轮」不是「读不到」 ────────────────────────────────────────
+#
+# `previous=True` 时，容器从未重启过的 Pod 会让 adapter 抛
+# `NoPreviousInstanceError`。它落进 `unreadable_pods` 的话，prompt 会说
+# 「这些 Pod 的日志读不到」，模型据此答「日志读取失败」，读者去查一个不存在的
+# 权限/网络问题 —— 而真相是「它从未重启过」，通常是好消息。
+
+
+def test_a_pod_without_a_previous_instance_is_not_called_unreadable():
+    out = build_retrieval_prompt(
+        query="", namespace="prod", lines=[], previous=True,
+        unreadable_pods=[], no_previous_instance_pods=["web-0"],
+    )
+    assert "NO previous instance" in out
+    assert "never restarted" in out
+    assert "web-0" in out
+    # 关键：**不能**把它说成读失败。
+    assert "could not be read" not in out
+
+
+def test_a_real_read_failure_is_still_reported_as_unreadable():
+    out = build_retrieval_prompt(
+        query="", namespace="prod", lines=[], unreadable_pods=["web-1"],
+    )
+    assert "could not be read" in out
+    assert "NO previous instance" not in out
+
+
+def test_both_can_appear_together_and_stay_distinct():
+    out = build_retrieval_prompt(
+        query="", namespace="prod", lines=[], previous=True,
+        unreadable_pods=["web-1"], no_previous_instance_pods=["web-0"],
+    )
+    assert "could not be read" in out and "web-1" in out
+    assert "NO previous instance" in out and "web-0" in out

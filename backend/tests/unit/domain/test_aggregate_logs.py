@@ -348,3 +348,69 @@ async def _tick():
     import asyncio
 
     await asyncio.sleep(0)
+
+
+# ── 「没有上一轮」不是「读不到」 ────────────────────────────────────────
+#
+# `previous=True` 时 adapter 会抛 `NoPreviousInstanceError`（容器从未重启过，
+# 没有上一轮可读）。而 `gather_pods` 的 `except Exception` 把它吞成
+# `unreadable_pods` —— prompt 于是告诉模型「这些 Pod 的日志读不到」，模型据此
+# 答「日志读取失败」，读者去查一个不存在的权限/网络问题。
+#
+# 真相是「它从未重启过」—— 一个关于这个 Pod 的**事实**，而且是好消息。
+
+
+class TestNoPreviousInstance:
+    async def test_a_pod_without_a_previous_instance_is_not_unreadable(self):
+        from app.domain.services.no_previous_instance import NoPreviousInstanceError
+
+        pods = [_pod("web-1"), _pod("web-2")]
+
+        async def read_one(pod):
+            if pod.name == "web-2":
+                raise NoPreviousInstanceError("app")
+            return [_entry("ok")]
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert out.unreadable_pods == (), (
+            "从未重启过不是「读不到」—— 它是关于这个 Pod 的事实"
+        )
+        assert "web-2" in out.no_previous_instance_pods
+        assert out.pods_read == 2, "它读到了：答案是「没有上一轮」"
+
+    async def test_a_real_failure_is_still_unreadable(self):
+        pods = [_pod("web-1")]
+
+        async def read_one(pod):
+            raise RuntimeError("forbidden")
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert out.unreadable_pods == ("web-1",)
+        assert out.no_previous_instance_pods == ()
+
+    async def test_a_timeout_is_still_unreadable(self):
+        pods = [_pod("web-1")]
+
+        async def read_one(pod):
+            raise TimeoutError()
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert out.unreadable_pods == ("web-1",)
+        assert out.no_previous_instance_pods == ()
+
+    async def test_the_two_are_reported_separately(self):
+        from app.domain.services.no_previous_instance import NoPreviousInstanceError
+
+        pods = [_pod("web-1"), _pod("web-2"), _pod("web-3")]
+
+        async def read_one(pod):
+            if pod.name == "web-1":
+                raise NoPreviousInstanceError("app")
+            if pod.name == "web-2":
+                raise RuntimeError("forbidden")
+            return [_entry("ok")]
+
+        out = await gather_pods(pods, read_one=read_one)
+        assert out.no_previous_instance_pods == ("web-1",)
+        assert out.unreadable_pods == ("web-2",)
+        assert out.pods_read == 2
