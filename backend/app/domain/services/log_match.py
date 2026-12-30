@@ -138,6 +138,65 @@ def json_field_value(fields: dict, key: str) -> str | None:
     return str(cur)
 
 
+def _trace_ids_in(content: str) -> list[str]:
+    """一行里出现的所有 trace id（按出现顺序，可能有重复）。
+
+    与前端 `lib/logTrace.ts` 的 `extractUuids` 同一份口径：**UUID 优先**（一行
+    里两者都有时 UUID 更具体），两种形态分别扫而不是合成一个交替分支 ——
+    交替会按位置而不是按具体度挑。
+    """
+    text = strip_ansi(content)
+    out: list[str] = []
+    seen: set[str] = set()
+    for pattern in (_TRACE_UUID_RE, _TRACE_HEX_RE):
+        for m in pattern.finditer(text):
+            tid = m.group(1).lower()
+            if tid not in seen:
+                seen.add(tid)
+                out.append(tid)
+    return out
+
+
+def build_trace_id_map(contents: list[str]) -> dict[str, str | None]:
+    """整批行 → 「这一行属于哪条 trace」。
+
+    ## 为什么需要它
+
+    一行 JSON 里常有**多个** UUID：`httpRequestId`（每请求唯一）与
+    `applicationSessionId`（跨行共享）。「哪几行属于同一次请求」要看**跨行
+    共享**的那一个。
+
+    规则与前端 `buildTraceIdMap` 逐条对齐：**出现次数最多的胜出**；并列时
+    取行内**最靠前**的那一个；一行里没有可识别的 trace id 时映射为 `None`。
+
+    没有这张映射时，`extract_trace_id` 取**行内第一个** UUID —— 于是同一个
+    `trace:` 查询在屏幕与取证里筛出不同的行。
+    """
+    per_line: dict[str, list[str]] = {}
+    freq: dict[str, int] = {}
+    for c in contents:
+        ids = _trace_ids_in(c)
+        per_line[c] = ids
+        for tid in ids:
+            freq[tid] = freq.get(tid, 0) + 1
+
+    out: dict[str, str | None] = {}
+    for c, ids in per_line.items():
+        if not ids:
+            out[c] = None
+            continue
+        chosen: str | None = None
+        chosen_freq = 0
+        for tid in ids:
+            f = freq.get(tid, 1)
+            # 严格大于：并列时保留行内更靠前的那一个。
+            if f > chosen_freq:
+                chosen = tid
+                chosen_freq = f
+        out[c] = chosen
+    return out
+
+
 def extract_trace_id(content: str) -> str | None:
     """从一行里找出 trace id。找不到 → None。
 
@@ -177,7 +236,7 @@ class LogQueryMatcher:
 
     __slots__ = (
         "_terms", "_legacy", "_exclude_terms", "_include_terms", "_classifier",
-        "_json_keys",
+        "_json_keys", "_trace_ids",
     )
 
     def __init__(self, query: ParsedQuery, json_keys: frozenset[str] | None = None):
@@ -192,6 +251,9 @@ class LogQueryMatcher:
         # 这批日志里真实存在的 JSON 字段名（小写）。`None` = 不知道
         # （逐行匹配时没有整批上下文）。
         self._json_keys = json_keys
+        # 「这一行属于哪条 trace」的整批映射（行内容 → trace id）。`None` = 没有
+        # 整批上下文，于是退回「行内第一个 UUID」。
+        self._trace_ids: dict[str, str | None] | None = None
 
     @classmethod
     def parse(
@@ -209,10 +271,47 @@ class LogQueryMatcher:
         字段名」—— 不是的话要回落成子串（`a=b` 可能是 base64 的一段）。
         那是**整批行**的上下文，逐行匹配时看不到。
         """
-        return LogQueryMatcher(
+        m = LogQueryMatcher(
             ParsedQuery(terms=self._terms, legacy=self._legacy),
             json_keys=json_keys,
         )
+        m._trace_ids = self._trace_ids
+        return m
+
+    def has_trace_term(self) -> bool:
+        """这条查询里有没有 `trace:` 条件。
+
+        跨行 trace 映射要整批扫一遍正则，只有真有 trace 条件时才值得算。
+        """
+        return any(t.field is TermField.TRACE for t in self._terms)
+
+    def with_trace_ids_from(self, contents: list[str]) -> "LogQueryMatcher":
+        """按**整批**行算出「这一行属于哪条 trace」，返回另一个 matcher。
+
+        与 `with_json_keys` 同一形状、同一理由：`LogQueryMatcher` 是无状态的
+        （可并发用），整批上下文不能塞进共享实例。
+
+        ## 为什么必须是整批，不能逐行
+
+        一行 JSON 里常有**多个** UUID：`httpRequestId`（每请求唯一）与
+        `applicationSessionId`（跨行共享）。「哪几行属于同一次请求」要看**跨行
+        共享**的那一个 —— 前端 `lib/logTrace.ts` 的 `buildTraceIdMap` 就是这么
+        选的（频次最高优先，并列取行内最靠前）。
+
+        而 `extract_trace_id` 取**行内第一个** UUID。于是同一个 `trace:` 查询在
+        屏幕与取证里筛出**不同的行**：读者点了 trace 竖条看到 5 行，拿去问
+        AI 时模型只拿到 1 行（或者反过来，把不相干的行拼成一条假链路）。
+
+        规则逐条对齐前端：出现次数最多的胜出；并列时取行内最靠前的那一个；
+        一行里没有可识别的 trace id 时该行映射为 `None`。
+        """
+        trace_of = build_trace_id_map(contents)
+        m = LogQueryMatcher(
+            ParsedQuery(terms=self._terms, legacy=self._legacy),
+            json_keys=self._json_keys,
+        )
+        m._trace_ids = trace_of
+        return m
 
     def matches(self, line: MatchableLine) -> bool:
         """这一行命中吗？
@@ -281,6 +380,10 @@ class LogQueryMatcher:
                 return False
             return line.pod.lower() == term.value.lower()
         if term.field is TermField.TRACE:
+            if self._trace_ids is not None:
+                # 有整批上下文 —— 用「跨行共享」的那一个（与前端同一口径）。
+                chosen = self._trace_ids.get(line.content)
+                return chosen == term.value.lower()
             return extract_trace_id(line.content) == term.value.lower()
         if term.field is TermField.JSON:
             # JSON 字段条件走**三态**那条路（`_include_matches` /

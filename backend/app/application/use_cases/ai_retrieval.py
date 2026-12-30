@@ -243,17 +243,22 @@ class AIRetrievalUseCases:
         )
 
         scanned = len(gathered.lines)
-        matched_lines = filter_lines(
-            [
-                MatchableLine(
-                    content=line.content, container=line.container,
-                    pod=line.pod, severity=line.severity,
-                    timestamp=line.timestamp,
-                )
-                for line in gathered.lines
-            ],
-            matcher,
-        )
+        candidates = [
+            MatchableLine(
+                content=line.content, container=line.container,
+                pod=line.pod, severity=line.severity,
+                timestamp=line.timestamp,
+            )
+            for line in gathered.lines
+        ]
+        # **跨行共享的 trace id** —— 与前端 `buildTraceIdMap` 同一口径。逐行取
+        # 「行内第一个 UUID」会把每请求唯一的 `httpRequestId` 当成 trace，于是
+        # 同一个 `trace:` 查询在屏幕（5 行）与取证（1 行）里筛出不同的行。
+        #
+        # 条件只在查询里真有 `trace:` 时才算 —— 整批扫一遍正则不是白做的。
+        if matcher.has_trace_term():
+            matcher = matcher.with_trace_ids_from([l.content for l in candidates])
+        matched_lines = filter_lines(candidates, matcher)
         # 按时间正序 —— 模型读的日志是时间序的（「most recent last」是
         # prompt 头的约定）。
         matched_lines.sort(key=lambda l: (l.timestamp, l.pod, l.container))

@@ -293,3 +293,84 @@ class TestTraceIdShapes:
         """认定不了就别当 trace —— 认错了会把无关的行拉进来。"""
         assert extract_trace_id("connection refused") is None
         assert extract_trace_id("status=deadbeefcafe") is None
+
+
+# ── 跨行 UUID：哪个 UUID 是「这条 trace」──────────────────────────────
+#
+# 一行 JSON 里常有多个 UUID：`httpRequestId`（每请求唯一）与
+# `applicationSessionId`（跨行共享）。「哪几行属于同一次请求」要看**跨行共享**
+# 的那个 —— 前端 `buildTraceIdMap` 就是这么选的（频次最高优先，并列取行内
+# 最靠前）。
+#
+# 而后端 `extract_trace_id` 取**行内第一个** UUID。于是同一个 `trace:` 查询在
+# 屏幕与取证里筛出**不同的行** —— 读者点了竖条看到 5 行，拿去问 AI 时模型
+# 只拿到 1 行。
+
+
+def _batch_matcher(query: str, lines: list[MatchableLine]):
+    """按整批行算出 trace 映射的 matcher —— 与前端 {trace:...} 同一口径。"""
+    return LogQueryMatcher.parse(query).with_trace_ids_from(
+        [l.content for l in lines]
+    )
+
+
+def test_a_shared_uuid_wins_over_a_per_request_uuid():
+    """每行一个唯一 httpRequestId + 一个跨行共享的 session id。
+
+    读者问 `trace:<session>` 时，这几行都该命中 —— 而不是「行内第一个 UUID
+    恰好等于 session」的那些行。
+    """
+    req = "11111111-1111-4111-8111-111111111111"
+    sess = "22222222-2222-4222-8222-222222222222"
+    lines = [
+        _line(f'{{"httpRequestId":"{req}","applicationSessionId":"{sess}","msg":"a"}}'),
+        _line(f'{{"httpRequestId":"33333333-3333-4333-8333-333333333333",'
+              f'"applicationSessionId":"{sess}","msg":"b"}}'),
+    ]
+    m = _batch_matcher(f"trace:{sess}", lines)
+    assert [m.matches(l) for l in lines] == [True, True], (
+        "跨行共享的那个 UUID 才是这条 trace —— 后端此前取行内第一个，"
+        "只命中第一行"
+    )
+
+
+def test_without_batch_context_it_still_takes_the_first_uuid():
+    """没有整批上下文时照旧取行内第一个（逐行匹配的老语义不变）。"""
+    req = "11111111-1111-4111-8111-111111111111"
+    sess = "22222222-2222-4222-8222-222222222222"
+    line = _line(f'{{"httpRequestId":"{req}","applicationSessionId":"{sess}"}}')
+    m = LogQueryMatcher.parse(f"trace:{sess}")
+    assert m.matches(line) is False, "没有批次上下文时取行内第一个（= req）"
+    m2 = LogQueryMatcher.parse(f"trace:{req}")
+    assert m2.matches(line) is True
+
+
+def test_a_tie_picks_each_line_first_uuid_in_line():
+    """频次并列时**每一行各自**取行内最靠前的那一个（前端 `choose` 同一规则）。
+
+    不是「全批统一取某个最高频」—— 并列就没有最高频，于是退回逐行取第一个。
+    """
+    a = "aaaaaaaa-1111-4111-8111-111111111111"
+    b = "bbbbbbbb-2222-4222-8222-222222222222"
+    lines = [
+        _line(f'{{"x":"{a}","y":"{b}"}}'),
+        _line(f'{{"x":"{b}","y":"{a}"}}'),
+    ]
+    # 两个 UUID 都出现 2 次 → 并列 → 第 1 行取 a（行内靠前），第 2 行取 b。
+    from app.domain.services.log_match import build_trace_id_map
+    mapping = build_trace_id_map([l.content for l in lines])
+    assert mapping[lines[0].content] == a
+    assert mapping[lines[1].content] == b
+
+
+def test_a_w3c_trace_id_still_matches_across_lines():
+    """32 位 hex 的 trace id 同样按跨行共享选（不是只对 UUID 生效）。"""
+    w3c = "4bf92f3577b34da6a3ce929d0e0e4736"
+    req = "11111111-1111-4111-8111-111111111111"
+    lines = [
+        _line(f'{{"httpRequestId":"{req}","traceId":"{w3c}"}}'),
+        _line(f'{{"httpRequestId":"33333333-3333-4333-8333-333333333333",'
+              f'"traceId":"{w3c}"}}'),
+    ]
+    m = _batch_matcher(f"trace:{w3c}", lines)
+    assert [m.matches(l) for l in lines] == [True, True]

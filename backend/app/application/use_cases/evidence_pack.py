@@ -59,6 +59,38 @@ def _esc(text: str) -> str:
     return html.escape(text, quote=True)
 
 
+def _ai_answer_html(answer: str) -> str:
+    """把模型的 markdown 答案渲染成报告里的 HTML。
+
+    ## 为什么不是 `<pre>`
+
+    报告是给第三个人看的离线 HTML。同一段答案在界面上是渲染好的
+    （`MarkdownAnswer.vue`），而在报告里此前是 `<pre>{_esc(text)}</pre>`
+    —— 模型写的表格、标题、粗体在报告里是**未渲染的字面量**（`|`、`##`、
+    `**`）。
+
+    ## 三条安全约束（报告是「零外链、无脚本、离线可打开」）
+
+    1. **原始 HTML 必须转义。** markdown-it 默认 `html=True` 会把
+       `<script>alert(1)</script>` 原样输出 —— 所以显式 `html: False`。
+    2. **图片不渲染。** `<img src="http://…">` 会让离线报告在打开时去拉远程
+       资源，破坏「零外链」。与前端 `utils/markdown.ts` 同一条policy：模型
+       回答集群问题时不需要拉任何东西。
+    3. **只有 http(s) 链接可变 href。** `javascript:` / `data:` 之类不能被
+       渲染成可点的链接。与前端 `safeHref`（`^https?://`）同一口径。
+
+    `linkify: False` 还有一层作用：gfm-like 预设的 linkify 会把裸 URL 自动
+    成链接，而它需要 `linkify-it-py` —— 一个我们没声明的依赖。关掉它就不
+    需要那个包（与前端「不自动链接裸 URL」也一致）。
+    """
+    from markdown_it import MarkdownIt
+
+    md = MarkdownIt("gfm-like", {"html": False, "linkify": False})
+    md.disable("image")
+    md.validateLink = lambda url: url.lower().startswith(("http://", "https://"))
+    return md.render(answer)
+
+
 def _verdict_text(pod, tone) -> str:
     """把 Pod 判定翻成一句人话。
 
@@ -203,7 +235,9 @@ class EvidencePackUseCases:
             redacted += r.count
             sections.append(EvidenceSection(
                 "AI 结论",
-                f"<pre>{_esc(r.text)}</pre>"
+                # markdown 渲染成真 HTML —— 模型写的表格 / 标题 / 粗体此前在
+                # 报告里是未渲染的字面量。安全约束见 `_ai_answer_html`。
+                f"<div class=\"ai-answer\">{_ai_answer_html(r.text)}</div>"
                 f"<p class=\"meta\">模型：{_esc(ai_model or '—')}</p>",
             ))
 

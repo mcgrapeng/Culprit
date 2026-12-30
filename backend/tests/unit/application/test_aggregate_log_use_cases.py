@@ -473,3 +473,40 @@ class TestServerSideFilters:
                 None, "default", "Deployment", "web", level="bogus")
         assert calls == []
         assert "level" in str(exc.value)
+
+
+class TestCrossPodTraceSelection:
+    """聚合日志页也按**跨行共享**的 trace id 筛（与前端同一口径）。
+
+    一行 JSON 里常有多个 UUID：`httpRequestId`（每请求唯一）与
+    `applicationSessionId`（跨行共享）。前端 `buildTraceIdMap` 按跨行频次选，
+    后端此前逐行取**行内第一个** —— 同一个 `trace:` 查询筛出不同的行。
+
+    跨 Pod 才有意义：同一个 session 的行可能分散在几个副本上（聚合页最多
+    40 个 Pod），频次要跨 Pod 数。
+    """
+
+    SESS = "22222222-2222-4222-8222-222222222222"
+    REQ = "11111111-1111-4111-8111-111111111111"
+
+    def _json_entry(self, req: str, sess: str, pod_msg: str):
+        return _entry(
+            f'{{"httpRequestId":"{req}","applicationSessionId":"{sess}","msg":"{pod_msg}"}}',
+        )
+
+    async def test_a_cross_pod_shared_trace_id_matches_every_pod(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1"), _pod("web-2")],
+            logs={
+                "web-1": [self._json_entry(self.REQ, self.SESS, "one")],
+                "web-2": [self._json_entry(
+                    "33333333-3333-4333-8333-333333333333", self.SESS, "two")],
+            },
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", query=f"trace:{self.SESS}")
+        assert sorted(i.pod for i in out.items) == ["web-1", "web-2"], (
+            "跨 Pod 共享的 trace id 要在两个副本上都命中 —— 逐行取行内第一个 "
+            "UUID 只会命中第一行"
+        )

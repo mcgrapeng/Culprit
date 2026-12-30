@@ -16,6 +16,11 @@ kubernetes>=31.0.0,<38
 # sse-starlette — 上限挡住 4.x：v4 是 major release，有 breaking change，
 # 而 pip 会直接装 v4（`>=` 没有上界）。当前已装 3.5.0，不受影响。
 sse-starlette>=2.1.0,<4
+# markdown-it-py — 把导出的证据包里的 AI 结论渲染成 HTML（模型写的表格 /
+# 标题 / 粗体）。此前它已在 venv 里，但只是 rich/textual 的传递依赖、没被
+# 声明 —— 那样 fresh install 不保证有它。
+# 上限挡住 5.x：解析器的大版本可能改输出形状，而报告要稳定可预测。
+markdown-it-py>=3.0.0,<5
 sqlalchemy>=2.0.0
 aiosqlite>=0.20.0
 greenlet>=3.1.0
