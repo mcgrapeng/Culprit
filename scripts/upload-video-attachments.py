@@ -184,17 +184,25 @@ def upload(path: Path, rid: str, tok: str) -> str:
 
     The endpoint is undocumented; ``gh`` itself uses it for ``--attach``. It
     answers 201 with ``{"url": "https://github.com/user-attachments/assets/..."}``.
+
+    The file is sent as the request body, so it is held in memory once. A
+    few megabytes of video is not worth a hand-rolled chunked upload.
     """
     query = (f"?name={urllib.parse.quote(path.name)}"
              f"&content_type=video%2Fmp4"
              f"&repository_id={rid}")
-    status, _, body = _request(
+    size = path.stat().st_size
+    req = urllib.request.Request(
         f"{UPLOAD_HOST}/user-attachments/assets{query}",
-        tok,
         data=path.read_bytes(),
         method="POST",
-        content_type="application/octet-stream",
     )
+    req.add_header("Authorization", f"token {tok}")
+    req.add_header("Accept", "application/vnd.github+json")
+    req.add_header("X-GitHub-Api-Version", "2022-11-28")
+    req.add_header("Content-Type", "application/octet-stream")
+    req.add_header("Content-Length", str(size))
+    status, _, body = _open(req, tok)
     if status != 201:
         raise SystemExit(
             f"upload of {path.name} -> HTTP {status}: {body[:300]!r}"
