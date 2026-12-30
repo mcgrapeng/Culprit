@@ -72,6 +72,14 @@ const result = ref('')
 const error = ref('')
 const loading = ref(false)
 const noProvider = ref(false)
+/**
+ * **读模型列表失败**（后端 500 / 网关 502 / 断网）—— 与「还没配」是两件事。
+ *
+ * 此前一律当成「没配」：读者被告知「请先配置模型」并被指向设置页，而模型
+ * 明明配好了 —— 他去查一个不存在的问题。`providerLoadFailed` 让这条路径
+ * 说清是服务端/网络的问题，并给一个「重新加载」。
+ */
+const providerLoadFailed = ref(false)
 const showRawContext = ref(false)
 const copied = ref(false)
 const elapsedMs = ref<number | null>(null)
@@ -301,6 +309,14 @@ let answerAbort: AbortController | null = null
  * 不该出「重试」）。写它的只有四处，全在本文件里。
  */
 const userStopped = ref(false)
+/**
+ * 这次失败是 **403**（缺权限）—— 重试不会授予权限，所以不给「重试」。
+ *
+ * 不能只判 `errorPermission` 有没有值：`k8s_errors.py` 的 403 `detail` 是
+ * **纯字符串**（「没有权限…」），`readApiError` 因此解析出 `permission: null`，
+ * 于是那条路上又给了重试 —— 一个永远授不了权的空头承诺。
+ */
+const forbidden = ref(false)
 /**
  * 这次失败是**请求本身被拒**（422：payload 超了 DTO 上限），不是瞬时故障。
  *
@@ -554,13 +570,25 @@ async function loadProvider(): Promise<void> {
     provider.value = providers.find((p) => p.enabled) ?? null
     noProvider.value = !provider.value
     providerPermission.value = null
+    providerLoadFailed.value = false
   } catch (e) {
     if (mine !== providerSeq) return
     provider.value = null
     const { status, permission } = readApiError(e)
     providerPermission.value = status === 403 ? permission : null
-    noProvider.value = providerPermission.value === null
+    // 三种成因，三种动作：
+    //   403      → 权限（`providerPermission` 有值时）—— 去要权限；
+    //   其它失败  → **加载失败**（服务端/网络）—— 重新加载，不是去配模型；
+    //   403 但 detail 是纯字符串 → `permission` 为 null，同样算加载失败，
+    //              因为我们说不出缺哪个权限，不能把它说成「没配」。
+    providerLoadFailed.value = providerPermission.value === null
+    noProvider.value = false
   }
+}
+
+/** 重新拉一次模型列表 —— 加载失败那条路上唯一的出路。 */
+function reloadProviders(): void {
+  void loadProvider()
 }
 
 // The panel is opened by the command palette, by the pod detail page, or by
@@ -753,6 +781,7 @@ watch(
     context.value = ''
     provider.value = null
     noProvider.value = false
+    providerLoadFailed.value = false
     providerPermission.value = null
     showRawContext.value = false
     copied.value = false
@@ -907,6 +936,7 @@ async function runRequest(): Promise<void> {
   error.value = ''
   errorPermission.value = null
   rejected.value = false
+  forbidden.value = false
   truncated.value = false
   const started = Date.now()
   try {
@@ -1113,12 +1143,20 @@ async function runRequest(): Promise<void> {
     const aborted = e?.name === 'AbortError' || e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED'
     if (aborted) {
       // 读者自己按了「停止」：那不是失败，也不用报错。
-      if (!userStopped.value) error.value = t('ai.askTimeout')
+      if (!userStopped.value) {
+        // 首帧之前超时，**开着服务端取证时**后端要先读全命名空间的 Pod 日志
+        // —— 卡住的可能是集群读取，不是模型。一律说「模型没有在时限内返回」
+        // 会把读者引向模型 Key / 服务商，而该查的是 K8s。
+        error.value = retrievalRequest.value
+          ? t('ai.askTimeoutWithRetrieval')
+          : t('ai.askTimeout')
+      }
     } else {
       // 后端的 detail 在权限拒绝时是一个对象
       // （{code, permission, message}）——直接塞进界面会渲染出原始 JSON。
       const { status, message, permission } = readApiError(e)
       errorPermission.value = permission
+      forbidden.value = status === 403
       if (status === 422) {
         // 请求本身被拒（payload 超了 DTO 上限）—— 重发同样的载荷必然再 422。
         // 所以既不给「重试」（`canRetry` 读 `rejected`），也不亮 FastAPI 的
@@ -1202,6 +1240,7 @@ function stop(): void {
 const canRetry = computed(() =>
   !!error.value && !errorPermission.value && !userStopped.value && !scopeStale.value
   && !rejected.value
+  && !forbidden.value
   && !(isWorkloadTarget.value && !ai.pod?.workloadKind),
 )
 
@@ -1517,7 +1556,24 @@ function originalLineFor(text: string): string {
           的那两种问题），然后只给一个动作。告警色只留给真出了错的时刻。
         -->
         <div
-          v-if="noProvider"
+          v-if="providerLoadFailed"
+          class="flex items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs"
+          role="alert"
+        >
+          <Bot :size="14" :stroke-width="1.75" class="mt-px shrink-0 text-muted-foreground" />
+          <span class="leading-relaxed">
+            <span class="font-medium text-foreground">{{ t('ai.providerLoadFailed') }}</span>
+            <span class="block mt-1 text-muted-foreground">{{ t('ai.providerLoadFailedHint') }}</span>
+            <button
+              type="button"
+              data-reload-providers
+              class="mt-1 inline-flex items-center min-h-6 underline underline-offset-2 text-foreground rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              @click="reloadProviders"
+            >{{ t('ai.providerReload') }}</button>
+          </span>
+        </div>
+        <div
+          v-else-if="noProvider"
           class="flex items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs"
           role="status"
         >

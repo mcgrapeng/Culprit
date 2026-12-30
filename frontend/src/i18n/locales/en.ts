@@ -1305,6 +1305,11 @@ export default {
     citeBadgeTitle: 'Line {line} of what was sent to the model',
     citeBadgeLabel: 'Jump to this line in the log (line {line} of what was sent to the model)',
     noProvider: 'Configure and enable a model in AI settings first',
+    providerLoadFailed: 'Could not read the model list',
+    providerLoadFailedHint: 'This is a server or network problem, not a missing model. Retry later, or check the backend logs.',
+    providerReload: 'Reload',
+    askTimeoutWithRetrieval: 'Timed out before the model sent its first word. With server-side retrieval on, the backend reads cluster logs first — the cluster read may be what is stuck, not the model.',
+
     // What it does once configured — PRODUCT.md names these two questions,
     // and their context sources differ (a cluster snapshot vs a log excerpt).
     // No subject: the panel opens for a pod, a workload or a node — naming
