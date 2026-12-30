@@ -35,13 +35,15 @@
 | Gist raw | `text/plain` | 不播 | 下载 |
 | **附件存储** | **`video/mp4`** | **播** | **直接播** |
 
-**代价是这两个 URL 得手工维护。** 附件存储没有 API，脚本生不出这个 URL，只能在 issue 里上传一次、然后把地址抄进 README。重新生成了片子就重复一遍这个动作：
+**代价是这几个 URL 得手工维护。** 附件存储没有 API，脚本生不出这个 URL，只能在 issue 里上传一次、然后把地址抄进 README。重新生成了片子就重复一遍这个动作：
 
 1. 打开仓库的 "New issue" 页
 2. 把新的 MP4 拖到描述框上（或点「Paste, drop, or click to add files」选文件）
 3. 上传完描述框里会留下 `https://github.com/user-attachments/assets/<uuid>`
-4. 提交 issue（附件要挂在一个已存在的 issue 上才会落地，刚上传时那几秒会 404）
+4. 提交 issue —— 附件必须挂在一个已存在的 issue 上才会落地，上传完的那几秒去取会 404
 5. 把新 URL 抄回 `README.md` 和 `README.zh-CN.md`
+
+**承载附件的 issue 可以关掉。** 关掉之后附件照样能取 —— 实测过：关掉 issue #98 再去下载，URL 仍然 302 到 S3、返回 `video/mp4`、字节数与仓库里那份一致。所以那个 issue 只是上传时的落脚点，不是附件的依赖；关掉不影响 README 里的视频播放。
 
 **仓库里的 MP4 仍然保留。** 它是构建脚本的产物和基线：`--check` 靠它逐字节比对，`git clone` 之后不用连网也能拿到片子。README 里的链接现在都指向附件，但仓库里的文件还在 —— 想直接下载原始文件的人照样能从 `assets/video/` 拿。
 
