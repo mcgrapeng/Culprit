@@ -2,16 +2,19 @@
   {
     "lang": "en",
     "file": "culprit-intro.mp4",
-    "url": "https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d"
+    "url": "https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d",
+    "anchor_issue": 98
   },
   {
     "lang": "zh",
     "file": "culprit-intro-zh.mp4",
-    "url": "https://github.com/user-attachments/assets/aa631f3b-85cb-4eb4-b756-c0f85f0878e7"
+    "url": "https://github.com/user-attachments/assets/aa631f3b-85cb-4eb4-b756-c0f85f0878e7",
+    "anchor_issue": 98
   },
   {
     "lang": "demo",
     "file": "culprit-demo.mp4",
-    "url": "https://github.com/user-attachments/assets/bcd7ad11-4abc-4c4b-b4ca-031dc7096e7c"
+    "url": "https://github.com/user-attachments/assets/bcd7ad11-4abc-4c4b-b4ca-031dc7096e7c",
+    "anchor_issue": 100
   }
 ]

@@ -18,21 +18,18 @@ For each video in the manifest:
 
 1. Upload the file to ``uploads.github.com/user-attachments/assets``.
 2. Anchor it. A freshly uploaded attachment answers ``404`` until something on
-   GitHub refers to it. The script opens a throwaway issue whose body *is* the
+   GitHub refers to it. The script opens an issue whose body *is* the
    attachment URL, waits for the attachment to resolve, then closes the issue.
-   Closing it does not deactivate the attachment -- measured, not assumed.
-3. Rewrite the old URL with the new one everywhere it appears.
-
-The old attachment is *not* deleted. GitHub exposes no way to delete one, and
-a replaced attachment is inert: nothing links to it any more. Every upload
-therefore leaves one unreachable copy behind. The script skips the upload
-entirely when the file on disk is byte-identical to what the current URL
-serves, so re-running it costs nothing.
+3. Rewrite the old URL with the new one everywhere it appears, and retire the
+   attachment it replaced -- see ``retire`` for how that is done.
 
 A URL in the README that the manifest does not know about is adopted rather
 than uploaded again: if the bytes it serves match a local video, that is the
 video it is, and the manifest learns the URL. That repairs the one failure
 mode hand-editing used to have.
+
+A file that already matches the attached copy is skipped, so re-running the
+script costs nothing and leaves no extra copy on GitHub's storage.
 
 ## Usage
 
@@ -56,16 +53,16 @@ import argparse
 import functools
 import hashlib
 import json
-import os
 import re
-import ssl
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import github_api  # noqa: E402  (needs the path above)
 
 REPO = "mcgrapeng/Culprit"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -94,105 +91,9 @@ def repo_slug() -> str:
     return match.group(1) if match else REPO
 
 
-def token() -> str:
-    """The GitHub token to authenticate with."""
-    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
-        value = os.environ.get(name, "").strip()
-        if value:
-            return value
-    try:
-        out = subprocess.run(
-            ["gh", "auth", "token"],
-            capture_output=True, text=True, check=True,
-        ).stdout
-    except (OSError, subprocess.CalledProcessError):
-        raise SystemExit(
-            "no GitHub token: set GH_TOKEN, or install the gh CLI and run "
-            "'gh auth login'"
-        )
-    value = out.strip()
-    if not value:
-        raise SystemExit("'gh auth token' returned nothing")
-    return value
-
-
 def repo_id(tok: str) -> str:
     """The numeric repository id the upload endpoint wants."""
-    return _json_api(f"https://api.github.com/repos/{repo_slug()}", tok)["id"]
-
-
-def _request(url: str, tok: str, *, data: bytes | None = None,
-             method: str = "GET", content_type: str | None = None) -> tuple:
-    """One HTTP call. Returns (status, headers, body)."""
-    req = urllib.request.Request(url, data=data, method=method)
-    req.add_header("Authorization", f"token {tok}")
-    req.add_header("Accept", "application/vnd.github+json")
-    req.add_header("X-GitHub-Api-Version", "2022-11-28")
-    if content_type:
-        req.add_header("Content-Type", content_type)
-    return _open(req, tok)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Stop urllib from following redirects on its own.
-
-    Its own redirect handling copies every header onto the new request,
-    Authorization included.
-    """
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-@functools.lru_cache(maxsize=1)
-def _opener() -> urllib.request.OpenerDirector:
-    """An opener that uses certifi's CA bundle.
-
-    Some Python installs ship a CA store that does not cover GitHub. The
-    fallback is certifi's bundle, not turning verification off -- the same
-    fallback `build-intro-video.py` uses.
-    """
-    try:
-        import certifi
-        ctx = ssl.create_default_context(cafile=certifi.where())
-    except ImportError:
-        ctx = ssl.create_default_context()
-    return urllib.request.build_opener(
-        _NoRedirect, urllib.request.HTTPSHandler(context=ctx)
-    )
-
-
-def _open(req: urllib.request.Request, tok: str) -> tuple:
-    """Perform the request, following redirects with the token kept on GitHub.
-
-    The attachment URL redirects to S3 with a signed query string. The
-    token has to stay behind: S3 refuses a presigned request that also
-    carries an Authorization header -- "Only one auth mechanism allowed",
-    HTTP 400.
-    """
-    opener = _opener()
-    for _ in range(5):
-        try:
-            with opener.open(req, timeout=600) as resp:
-                return resp.status, dict(resp.headers), resp.read()
-        except urllib.error.HTTPError as exc:
-            location = (exc.headers or {}).get("Location")
-            if exc.code in (301, 302, 303, 307, 308) and location:
-                nxt = urllib.request.Request(location, method="GET")
-                if urllib.parse.urlparse(location).netloc == \
-                        urllib.parse.urlparse(req.full_url).netloc:
-                    nxt.add_header("Authorization", f"token {tok}")
-                req = nxt
-                continue
-            return exc.code, dict(exc.headers or {}), exc.read()
-    raise SystemExit("too many redirects")
-
-
-def _json_api(url: str, tok: str) -> dict:
-    status, _, body = _request(url, tok)
-    if status != 200:
-        raise SystemExit(f"GET {url} -> HTTP {status}: {body[:200]!r}")
-    return json.loads(body)
+    return github_api.json_api(f"https://api.github.com/repos/{repo_slug()}", tok)["id"]
 
 
 def upload(path: Path, rid: str, tok: str) -> str:
@@ -210,12 +111,11 @@ def upload(path: Path, rid: str, tok: str) -> str:
         data=path.read_bytes(),
         method="POST",
     )
-    req.add_header("Authorization", f"token {tok}")
     req.add_header("Accept", "application/vnd.github+json")
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
     req.add_header("Content-Type", "application/octet-stream")
     req.add_header("Content-Length", str(size))
-    status, _, body = _open(req, tok)
+    status, _, body = github_api.request("", tok, req=req)
     if status != 201:
         raise SystemExit(
             f"upload of {path.name} -> HTTP {status}: {body[:300]!r}"
@@ -229,13 +129,13 @@ def upload(path: Path, rid: str, tok: str) -> str:
 def anchor(url: str, tok: str) -> int:
     """Make the attachment resolvable, then close the issue that anchored it.
 
-    An attachment answers 404 until GitHub has somewhere to point at it. The
-    only thing that points at it is a reference in an issue or a comment, so
-    the script opens an issue whose body is the URL. The issue is closed
-    afterwards; a closed issue still references the attachment, and the
-    attachment stays fetchable.
+    An attachment answers 404 until GitHub has somewhere to point at it, and
+    the only thing that points at it is a reference in an issue or a
+    comment. The issue is closed, never deleted: closing keeps the
+    reference, and deleting it would make the attachment an orphan that
+    nothing can reclaim -- see `retire`.
     """
-    status, _, body = _request(
+    status, _, body = github_api.request(
         f"https://api.github.com/repos/{repo_slug()}/issues",
         tok,
         data=json.dumps({
@@ -252,7 +152,7 @@ def anchor(url: str, tok: str) -> int:
     deadline = time.time() + 120
     resolved = False
     while time.time() < deadline:
-        status, _, _ = _request(url, tok)
+        status, _, _ = github_api.request(url, tok)
         if status == 200:
             resolved = True
             break
@@ -263,7 +163,7 @@ def anchor(url: str, tok: str) -> int:
             f"anchor issue #{number} is still open"
         )
 
-    _request(
+    github_api.request(
         f"https://api.github.com/repos/{repo_slug()}/issues/{number}",
         tok,
         data=json.dumps({"state": "closed"}).encode(),
@@ -273,13 +173,52 @@ def anchor(url: str, tok: str) -> int:
     return number
 
 
+def retire(url: str, anchor_issue: int, tok: str) -> bool:
+    """Kill an attachment by removing the reference that keeps it alive.
+
+    GitHub has no delete endpoint for an attachment, but it does stop
+    serving one once nothing refers to it any more -- and editing the
+    referring text is how you get there.
+
+    Two rules, both measured. *Editing* the reference away kills the
+    attachment; *deleting* the referencing issue does not, and leaves an
+    orphan nothing can reclaim. And the edit has to carry new text: one
+    that leaves the same words in place is a no-op.
+
+    The edit goes to the original anchor issue, because that is the
+    reference GitHub registered.
+
+    Returns True when the attachment stopped being served.
+    """
+    github_api.request(
+        f"https://api.github.com/repos/{repo_slug()}/issues/{anchor_issue}",
+        tok,
+        data=json.dumps({
+            "body": f"(attachment retired {time.time_ns()})"
+        }).encode(),
+        method="PATCH",
+        content_type="application/json",
+    )
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        time.sleep(10)
+        if not attachment_is_live(url):
+            return True
+    return False
+
+
+def attachment_is_live(url: str) -> bool:
+    """Whether an attachment can still be fetched by anyone."""
+    return github_api.public_get(url, follow=False)[0] == 302
+
+
 def digest_of_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def digest_of_url(url: str, tok: str) -> str | None:
+def digest_of_url(url: str) -> str | None:
     """The sha256 of the bytes the URL serves, or None if it is not live."""
-    status, _, body = _request(url, tok)
+    status, body = github_api.public_get(url)
     if status != 200:
         return None
     return hashlib.sha256(body).hexdigest()
@@ -356,7 +295,7 @@ def adopt_stray_urls(entries: list[dict], tok: str) -> list[dict]:
             local_digests[digest_of_file(local)] = entry["file"]
 
     for url in sorted(strays):
-        digest = digest_of_url(url, tok)
+        digest = digest_of_url(url)
         if digest is None:
             print(f"{url} is in the README but not live and not in the "
                   f"manifest -- leaving it alone")
@@ -396,7 +335,7 @@ def main() -> int:
     if not entries:
         ap.error("nothing to do")
 
-    tok = token()
+    tok = github_api.token()
 
     # A URL can be in the README without being in the manifest. Adopt it
     # first, so the comparison below is against what the README actually
@@ -408,7 +347,7 @@ def main() -> int:
         local = VIDEO_DIR / entry["file"]
         if not local.exists():
             raise SystemExit(f"missing video file: {local}")
-        remote = digest_of_url(entry["url"], tok)
+        remote = digest_of_url(entry["url"])
         same = remote == digest_of_file(local)
         print(f"{entry['file']}: "
               + ("up to date" if same else "DIFFERS from the attached copy"))
@@ -461,8 +400,11 @@ def main() -> int:
 
     rid = repo_id(tok)
     mapping = {}
+    retired = []
     for entry in stale:
         local = VIDEO_DIR / entry["file"]
+        old_url = entry["url"]
+        old_anchor = entry.get("anchor_issue")
         print(f"\nuploading {local.name} ({local.stat().st_size} bytes)...")
         new_url = upload(local, rid, tok)
         print(f"  uploaded -> {new_url}")
@@ -471,13 +413,16 @@ def main() -> int:
 
         # What S3 serves has to be the file that was sent, not merely
         # something of the same length.
-        served = digest_of_url(new_url, tok)
+        served = digest_of_url(new_url)
         if served != digest_of_file(local):
             raise SystemExit(
                 f"{entry['file']}: the attachment does not serve the bytes "
                 f"that were uploaded -- check {new_url} by hand"
             )
-        mapping[entry["url"]] = new_url
+        mapping[old_url] = new_url
+        entry["anchor_issue"] = number
+        if old_anchor:
+            retired.append((old_url, old_anchor))
 
     changed = rewrite_urls(mapping)
     for path in changed:
@@ -491,8 +436,16 @@ def main() -> int:
     MANIFEST.write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n")
     print(f"updated {MANIFEST.relative_to(REPO_ROOT)}")
 
-    print("\nThe old attachments are still on GitHub's storage and cannot be "
-          "deleted;\nthey are no longer referenced by anything.")
+    # The replaced attachment is no longer referenced by anything. Retire it
+    # so it stops being served -- an orphaned attachment that nobody links
+    # to cannot be reclaimed by any API.
+    for old_url, old_anchor in retired:
+        if retire(old_url, old_anchor, tok):
+            print(f"retired the replaced attachment {old_url}")
+        else:
+            print(f"WARNING: {old_url} is no longer referenced but still "
+                  f"serves. It can only be removed by GitHub Support:\n"
+                  f"  https://support.github.com/contact")
     return 0
 
 
