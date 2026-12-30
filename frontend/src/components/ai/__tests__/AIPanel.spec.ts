@@ -1336,3 +1336,74 @@ describe('AIPanel —— 422 不给重试', () => {
     w.unmount()
   })
 })
+
+
+// ── 取证条件：时间窗上界、容器、行数 ───────────────────────────────────
+//
+// 后端 `AIRetrievalIn` 全都支持（`until` / `container` / `tail_lines` 10–5000），
+// 而面板写死 `until: ''` / `container: ''` / `tail_lines: 200`。于是「时间段」
+// 这个维度只开放了**起点** —— 读者想查「10:00 到 11:00 之间」根本填不进去，
+// 而 placeholder 写着 `24h`，他会以为模型看的是这 24 小时的错误日志，实际
+// 每个 Pod 只拿到最近 200 行。
+
+describe('AIPanel 取证 —— 时间窗上界 / 容器 / 行数', () => {
+  async function openRetrievalPanel() {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    const toggle = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.getAttribute('aria-expanded') !== null
+        && b.textContent?.includes('服务端取证'))
+    if (!toggle) throw new Error('no retrieval toggle')
+    toggle.click()
+    await flushPromises()
+    return { store, w }
+  }
+
+  function setInput(id: string, value: string) {
+    const el = document.querySelector(id) as HTMLInputElement | null
+    if (!el) throw new Error(`missing ${id}`)
+    el.value = value
+    el.dispatchEvent(new Event('input'))
+  }
+
+  async function submitRetrieval() {
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+    analyzeButton().click()
+    await flushPromises()
+    const call = (aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    return JSON.stringify(call)
+  }
+
+  it('until 有输入框，且进请求', async () => {
+    const { w } = await openRetrievalPanel()
+    setInput('#ai-retrieval-until', '2026-01-01T11:00:00Z')
+    const payload = await submitRetrieval()
+    expect(payload).toContain('"until":"2026-01-01T11:00:00Z"')
+    w.unmount()
+  })
+
+  it('container 有输入框，且进请求', async () => {
+    const { w } = await openRetrievalPanel()
+    setInput('#ai-retrieval-container', 'app')
+    const payload = await submitRetrieval()
+    expect(payload).toContain('"container":"app"')
+    w.unmount()
+  })
+
+  it('tail_lines 可以调，且进请求', async () => {
+    const { w } = await openRetrievalPanel()
+    setInput('#ai-retrieval-tail-lines', '1000')
+    const payload = await submitRetrieval()
+    expect(payload).toContain('"tail_lines":1000')
+    w.unmount()
+  })
+
+  it('不填时三个字段仍按默认值走（行为不变）', async () => {
+    const { w } = await openRetrievalPanel()
+    const payload = await submitRetrieval()
+    expect(payload).toContain('"tail_lines":200')
+    w.unmount()
+  })
+})

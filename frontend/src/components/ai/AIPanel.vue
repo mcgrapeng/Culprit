@@ -387,6 +387,18 @@ const retrievalSince = ref('')
 /** 取证只读这一个 Pod。空 = 该命名空间的全部 Pod。 */
 const retrievalPod = ref('')
 /**
+ * 时间窗**终点**。空 = 读到最新。
+ *
+ * 此前写死 `''` —— 于是「时间段」这个维度只开放了起点：读者想查「10:00 到
+ * 11:00 之间」根本填不进去，而 `since` 的 placeholder 写着 `24h`，他会以为
+ * 模型看的是这 24 小时的错误日志，实际每个 Pod 只拿到最近 `tail_lines` 行。
+ */
+const retrievalUntil = ref('')
+/** 限定容器。空 = 全部容器（含 init 容器）。 */
+const retrievalContainer = ref('')
+/** 每个 Pod 取多少行（后端区间 10–5000）。 */
+const retrievalTailLines = ref(200)
+/**
  * 取证读**上一轮**（`kubectl logs --previous` 那份）。
  *
  * 重启过的容器根因在上一轮：当前实例只带「进程起来了」。后端早已支持
@@ -414,10 +426,10 @@ const retrievalRequest = computed<AIRetrievalIn | undefined>(() => {
     namespace: ns,
     query: retrievalQuery.value.trim(),
     since: retrievalSince.value.trim(),
-    until: '',
-    container: '',
+    until: retrievalUntil.value.trim(),
+    container: retrievalContainer.value.trim(),
     pod: retrievalPod.value.trim(),
-    tail_lines: 200,
+    tail_lines: retrievalTailLines.value,
     limit: 200,
     previous: retrievalPrevious.value,
   }
@@ -1717,17 +1729,59 @@ function originalLineFor(text: string): string {
                   />
                 </div>
               </div>
-              <div>
-                <label
-                  for="ai-retrieval-since"
-                  class="text-xs text-muted-foreground mb-1 block"
-                >{{ t('ai.retrievalSinceLabel') }}</label>
-                <Input
-                  id="ai-retrieval-since"
-                  v-model="retrievalSince"
-                  placeholder="5m / 2h / 24h"
-                  :aria-label="t('ai.retrievalSinceLabel')"
-                />
+              <div class="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <label
+                    for="ai-retrieval-since"
+                    class="text-xs text-muted-foreground mb-1 block"
+                  >{{ t('ai.retrievalSinceLabel') }}</label>
+                  <Input
+                    id="ai-retrieval-since"
+                    v-model="retrievalSince"
+                    placeholder="5m / 2h / 24h"
+                    :aria-label="t('ai.retrievalSinceLabel')"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="ai-retrieval-until"
+                    class="text-xs text-muted-foreground mb-1 block"
+                  >{{ t('ai.retrievalUntilLabel') }}</label>
+                  <Input
+                    id="ai-retrieval-until"
+                    v-model="retrievalUntil"
+                    :placeholder="t('ai.retrievalUntilPlaceholder')"
+                    :aria-label="t('ai.retrievalUntilLabel')"
+                  />
+                </div>
+              </div>
+              <div class="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <label
+                    for="ai-retrieval-container"
+                    class="text-xs text-muted-foreground mb-1 block"
+                  >{{ t('ai.retrievalContainerLabel') }}</label>
+                  <Input
+                    id="ai-retrieval-container"
+                    v-model="retrievalContainer"
+                    :placeholder="t('ai.retrievalContainerPlaceholder')"
+                    :aria-label="t('ai.retrievalContainerLabel')"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="ai-retrieval-tail-lines"
+                    class="text-xs text-muted-foreground mb-1 block"
+                  >{{ t('ai.retrievalTailLinesLabel') }}</label>
+                  <Input
+                    id="ai-retrieval-tail-lines"
+                    v-model.number="retrievalTailLines"
+                    type="number"
+                    min="10"
+                    max="5000"
+                    :aria-label="t('ai.retrievalTailLinesLabel')"
+                  />
+                </div>
               </div>
               <div class="pt-1">
                 <label class="flex items-center gap-2 min-h-6 cursor-pointer text-xs text-muted-foreground" for="ai-retrieval-previous">
