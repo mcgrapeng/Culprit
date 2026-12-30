@@ -3,18 +3,23 @@ import type { LogLineOut } from '@/api/types'
 import { isUnknownSeverity } from '@/composables/useLogSeverityCounts'
 import { parseLogQuery, SEVERITY_RANK, compileText, type LogTerm, type MatchOptions } from '@/lib/logQuery'
 import { jsonFieldMatchForLine, parseJsonLineForLine } from '@/lib/logJson'
+import { extractUuids } from '@/lib/logTrace'
 export { SEVERITY_RANK }
 
-const TRACE_ID_RE = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i
-
 // ponytail: WeakMap keyed by LogLineOut — entries GC'd when the line drops out
-// of the buffer. Avoids re-running the UUID regex per line per filter pass.
+// of the buffer. Avoids re-running the trace regex per line per filter pass.
 const traceIdCache = new WeakMap<LogLineOut, string | null>()
+/**
+ * 这一行的 trace id —— 与 `lib/logTrace.ts` 的 `extractUuids` 同一份口径
+ * （UUID / 32 位 W3C hex / 16 位 Jaeger hex），取行内第一个。
+ *
+ * 不用本文件自己的正则：两份定义会分叉，而分叉的代价是「面板竖条认这个
+ * trace、筛选器不认」—— 点了竖条筛不出那些行。
+ */
 export function cachedTraceId(line: LogLineOut): string | null {
   let v = traceIdCache.get(line)
   if (v === undefined) {
-    const m = line.content.match(TRACE_ID_RE)
-    v = m?.[1] ?? null
+    v = extractUuids(line.content)[0] ?? null
     traceIdCache.set(line, v)
   }
   return v

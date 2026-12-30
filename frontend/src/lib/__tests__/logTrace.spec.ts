@@ -82,3 +82,54 @@ describe('buildTraceIdMap — 大缓冲与统计窗口稳定', () => {
     expect(map.get(lines[15]!)).toBe(UUID_B)
   })
 })
+
+
+// ── trace id 的形态 ─────────────────────────────────────────────────────
+//
+// 此前只认带连字符的标准 UUID，而 `log_query` 放行 `[0-9a-f-]{8,}` —— 于是
+// W3C / OpenTelemetry 的 32 位无连字符 hex（也是 Tempo / Jaeger UI 里复制出来
+// 的那一串）与 Jaeger 的 16 位 hex **永远 0 命中**：读者搜一个标准 trace ID，
+// 屏幕返回空。
+//
+// 只认这三种明确形态，不认任意 hex 串 —— 认定不了就别当 trace。
+
+const W3C = '4bf92f3577b34da6a3ce929d0e0e4736'
+const JAEGER = '9f2c11ab3d4e5f60'
+
+describe('trace id 的形态', () => {
+  it('认 W3C / OpenTelemetry 的 32 位 hex', () => {
+    expect(extractUuids(`{"traceId":"${W3C}","msg":"boom"}`)).toEqual([W3C])
+  })
+
+  it('认 Jaeger 的 16 位 hex', () => {
+    expect(extractUuids(`trace_id=${JAEGER} boom`)).toEqual([JAEGER])
+  })
+
+  it('带连字符的 UUID 照旧', () => {
+    expect(extractUuids(`a ${UUID_A} b`)).toEqual([UUID_A])
+  })
+
+  it('大写的 hex 归一为小写', () => {
+    expect(extractUuids(W3C.toUpperCase())).toEqual([W3C])
+  })
+
+  it('8 位 hex 不是 trace 形态（不认，认错会拉进无关的行）', () => {
+    expect(extractUuids('{"traceId":"9f2c11ab"}')).toEqual([])
+    expect(extractUuids('status=deadbeefcafe')).toEqual([])
+  })
+
+  it('32 位 hex 不会从更长的 hex 串里切出来', () => {
+    // 40 位（SHA-1）不是 trace id —— 切出前 32 位会把无关的行拉进来。
+    expect(extractUuids('sha1=4bf92f3577b34da6a3ce929d0e0e47361a2b3c4')).toEqual([])
+  })
+
+  it('跨行共享的 W3C trace id 被选中', () => {
+    const lines = Array.from({ length: 5 }, (_, i) =>
+      `{"httpRequestId":"${UUID_A.slice(0, 8)}-${i}","traceId":"${W3C}"}`,
+    )
+    const map = buildTraceIdMap(lines)
+    const ids = new Set(lines.map((l) => map.get(l)))
+    expect(ids.size).toBe(1)
+    expect([...ids][0]).toBe(W3C)
+  })
+})
