@@ -354,6 +354,27 @@ def _container_sections(pod: Pod) -> tuple[list[str], list[str]]:
             f"  started_at: {_one_line(c.started_at or 'none')}",
             f"  verdict: {tone.value}",
         ]
+        # ── 这一轮怎么退出的 ──
+        #
+        # 137 = SIGKILL（最常见是 OOM）、143 = SIGTERM、1 = 应用自己报错退出。
+        # 没有它，「terminated」在模型眼里只是「结束了」，它无从区分「被内核
+        # 杀掉」与「自己跑完了」。
+        if c.exit_code is not None:
+            lines.append(f"  exit_code: {c.exit_code}")
+        # ── 上一轮怎么退出的 ──
+        #
+        # 重启过的容器，根因在**上一轮**：现在跑着的那一轮只带 `startedAt`，
+        # 而 OOMKilled / CrashLoopBackOff 的「为什么」写在上一轮里。此前整条链
+        # 都没有这一段，模型只能从 `reason=OOMKilled` 这个字符串猜。
+        #
+        # `none` 是**事实**（「从未重启过」），不是「读不到」—— 留空会让模型
+        # 以为上一轮状态未知，从而去编一个。
+        lines.append(f"  last_state: {_one_line(c.last_state or 'none')}")
+        if c.last_state:
+            lines.append(f"  last_reason: {_one_line(c.last_reason or 'none')}")
+            lines.append(f"  last_message: {_one_line(c.last_message or 'none')}")
+            if c.last_exit_code is not None:
+                lines.append(f"  last_exit_code: {c.last_exit_code}")
     return lines, []
 
 

@@ -191,7 +191,17 @@ function analyzeWithAi(): void {
   // `<ISO 时间戳> [<LEVEL>] [<container>] <原始内容>`。以前这里发的是
   // `timestamp [LEVEL] [container] content`，LEVEL 大写、括号位置也与后端
   // prompt 描述的形状不一致。
-  const lines = rows.value.map(attributedEvidenceLine)
+  //
+  // **行序必须是时间正序。** prompt 告诉模型 `most recent last`
+  // （`templates.py`），而 AI 面板按「最后 N 行」取片段（`slice(-N)`）。
+  // 历史检索默认 `sort=desc`（最新在前）—— 按原序发出去，末尾就是**最旧**的
+  // 那一行：prompt 的声明与数据相反，模型的因果顺序整体读反；摘录档位取尾部
+  // 还会把最新的 N 行丢掉、只留下最旧的 N 行。
+  //
+  // 同一份契约在 `PodDetailView.vue` 已经写明（「日志数组是最新在前…所以这里
+  // 反转成时间正序」）。这里此前漏了。
+  const ordered = sortInput.value === 'desc' ? [...rows.value].reverse() : rows.value
+  const lines = ordered.map(attributedEvidenceLine)
   ai.openSnippet({
     logContent: lines.join('\n'),
     scope: [

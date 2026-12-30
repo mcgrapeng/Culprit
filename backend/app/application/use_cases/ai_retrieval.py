@@ -133,6 +133,11 @@ class RetrievalRequest:
     pod: str | None = None
     tail_lines: int = DEFAULT_TAIL
     limit: int = DEFAULT_LIMIT
+    #: 读**上一轮**（`kubectl logs --previous` 那份）而不是当前实例。
+    #:
+    #: 重启过的容器，根因在上一轮：现在跑着的那一轮只带「进程起来了」，而
+    #: 「为什么死」写在上一轮里。默认 False —— 开关关掉时行为与从前逐字相同。
+    previous: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,7 +214,7 @@ class AIRetrievalUseCases:
             )
             entries = await self._logs.read_history(
                 ref, req.container, req.tail_lines,
-                since=since, until=until,
+                since=since, until=until, previous=req.previous,
             )
             return [
                 MatchableLine(

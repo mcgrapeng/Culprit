@@ -240,3 +240,54 @@ def test_warning_events_are_marked_when_truncated():
         ClusterContextBuilder(_Repo(pods=[_pod("p")], events=[_event()])).build("c1", "ns", "pods")
     )
     assert "## Recent warning events\n" in short.to_prompt()
+
+
+# ── 上一次退出：模型判断「为什么死」的唯一凭据 ──────────────────────────
+
+
+def _container_with_last(**kw):
+    from app.domain.entities.resources import Container
+    base = dict(name="app", image="img:1", ready=False, state="terminated",
+                restart_count=7, reason="OOMKilled", message="killed",
+                started_at=None, exit_code=137, last_state="terminated",
+                last_reason="OOMKilled", last_message="out of memory",
+                last_exit_code=137)
+    base.update(kw)
+    return Container(**base)
+
+
+def _pod_with(container) -> Pod:
+    """`Pod` 是 frozen 的 —— 用 `dataclasses.replace` 换掉容器列表。"""
+    import dataclasses
+    return dataclasses.replace(_pod("p", restarts=container.restart_count),
+                               containers=[container])
+
+
+def test_the_container_section_reports_the_exit_code():
+    from app.application.services.ai_context import _container_sections
+
+    lines, _unreadable = _container_sections(_pod_with(_container_with_last()))
+    text = "\n".join(lines)
+    assert "exit_code: 137" in text, "当前这一轮的退出码必须给模型"
+
+
+def test_the_container_section_reports_why_the_previous_instance_exited():
+    from app.application.services.ai_context import _container_sections
+
+    lines, _unreadable = _container_sections(_pod_with(_container_with_last()))
+    text = "\n".join(lines)
+    assert "last_state: terminated" in text
+    assert "last_reason: OOMKilled" in text
+    assert "last_exit_code: 137" in text
+
+
+def test_a_container_that_never_restarted_says_so_instead_of_omitting_it():
+    """没有上一轮是**事实**，不是「读不到」—— 省略掉模型会以为上一轮状态未知。"""
+    from app.application.services.ai_context import _container_sections
+
+    never = _container_with_last(restart_count=0, exit_code=None,
+                                 last_state=None, last_reason=None,
+                                 last_message=None, last_exit_code=None)
+    lines, _unreadable = _container_sections(_pod_with(never))
+    text = "\n".join(lines)
+    assert "last_state: none" in text, "从未重启过要明说，不能留空"

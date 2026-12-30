@@ -246,6 +246,7 @@ def build_retrieval_prompt(
     total_scanned: int = 0, matched: int = 0,
     truncated: bool = False,
     scan_dropped: int = 0,
+    previous: bool = False,
 ) -> str:
     """服务端取证取到的那段证据 —— 一个**独立的段**。
 
@@ -288,6 +289,16 @@ def build_retrieval_prompt(
         f"# The server fetched these lines from namespace {_one_line(namespace)} "
         f"using the query: {_one_line(query) or '(no filter)'}"
     )
+    if previous:
+        # 上一轮是**已经死掉的那个进程**的输出。不声明，模型会把里面的
+        # 「connection refused」当成服务现在的状态 —— 而真相是那个进程早就没了，
+        # 现在的实例是重启后的另一个进程。
+        lines_out.append(
+            "# These lines are from the PREVIOUS container instance "
+            "(`kubectl logs --previous`) — the process that died. The current "
+            "instance is a different process: do not describe these lines as "
+            "what the service is doing now. Use them to explain WHY it died."
+        )
     lines_out.append(
         f"# Fetched {len(lines)} lines from {pods_read} of {pods_total} Pods "
         f"({total_scanned} lines scanned, {matched} matched the query)"

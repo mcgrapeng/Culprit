@@ -26,6 +26,8 @@ class FakeRepo:
         self._logs = logs or {}
         self._fail_logs = set(fail_logs)
         self.read_calls: list[tuple[str, str | None, int, str | None]] = []
+        #: 每次读是否要**上一轮**（`kubectl logs --previous` 那份）。
+        self.previous_calls: list[bool] = []
         self.list_calls: list[str | None] = []
 
     async def list_pods(self, cluster, namespace, label_selector, search, status):
@@ -37,6 +39,7 @@ class FakeRepo:
     async def read_logs(self, ref, container, tail_lines, since, previous=False,
                         until=None):
         self.read_calls.append((ref.name, container, tail_lines, since))
+        self.previous_calls.append(previous)
         if ref.name in self._fail_logs:
             raise RuntimeError("forbidden")
         return list(self._logs.get(ref.name, []))
@@ -286,3 +289,38 @@ class TestOrdering:
         out = await _uc(repo).retrieve(None, RetrievalRequest(namespace="default"))
         assert "first" in out.lines[0]
         assert "second" in out.lines[1]
+
+
+# ── 上一轮（`previous`）：OOMKilled 根因所在 ─────────────────────────────
+#
+# 重启过的容器，根因在**上一轮**的输出里：现在跑着的那一轮只带「进程起来了」，
+# 而「为什么死」写在上一轮。此前取证从不传 `previous` —— 于是 AI 这条路拿到的
+# 永远是重启后的干净日志，模型会答「服务正常启动，没有错误」，而真相是它 OOM 了
+# 7 次。日志面板那条路有 `previous`（`logs.py:23`），AI 没有。
+
+
+class TestPreviousInstance:
+    async def test_previous_is_not_requested_by_default(self):
+        """默认仍然读当前实例 —— 开关关掉时行为逐字不变。"""
+        repo = FakeRepo(pods=[_pod("p1")], logs={"p1": [_entry()]})
+        await _uc(repo).retrieve(None, RetrievalRequest(namespace="default"))
+        assert repo.previous_calls == [False]
+
+    async def test_previous_is_pushed_down_to_the_read(self):
+        repo = FakeRepo(pods=[_pod("p1")], logs={"p1": [_entry()]})
+        await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", previous=True),
+        )
+        assert repo.previous_calls == [True]
+
+    async def test_previous_is_validated_before_any_cluster_read(self):
+        """坏输入要在**读集群之前**被拒（`gather_pods` 会把每个 Pod 的异常都记成
+        「读不到」，所以一路传到 adapter 才抛的坏参数会被渲染成「我们读不到
+        日志」）。`previous` 是布尔，没有坏值 —— 但它要与 `since`/`until` 同一条
+        纪律：不被其它校验静默丢弃。"""
+        repo = FakeRepo(pods=[_pod("p1")], logs={"p1": [_entry()]})
+        await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", previous=True, pod="p1"),
+        )
+        assert repo.read_calls[0][0] == "p1"
+        assert repo.previous_calls == [True]

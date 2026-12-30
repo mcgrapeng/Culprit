@@ -15,6 +15,21 @@ class Container:
     reason: str | None = None
     message: str | None = None
     started_at: str | None = None
+    #: 当前这一轮退出时的退出码（仅 `state == "terminated"` 有值）。
+    #:
+    #: 137 = SIGKILL（最常见的是 OOM）；143 = SIGTERM；1 = 应用自己报错退出。
+    #: 没有它，「terminated + reason=OOMKilled」与「terminated + reason=Error」
+    #: 在模型眼里只是两个字符串，区分不出「被内核杀掉」与「启动失败」。
+    exit_code: int | None = None
+    #: **上一轮**（`lastState`）退出的事实 —— 重启过的容器，根因在上一轮。
+    #:
+    #: `None` 表示「从未重启过 / 没有上一轮」，**不是**「上一轮状态未知」——
+    #: 那个区分靠 `last_state is None and restart_count > 0` 表达不了，所以这里
+    #: 三个字段一起有值才算「有上一轮」。
+    last_state: str | None = None
+    last_reason: str | None = None
+    last_message: str | None = None
+    last_exit_code: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

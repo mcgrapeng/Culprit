@@ -283,12 +283,14 @@ async def _retrieve_prompt(
         pod=req.pod or None,
         tail_lines=req.tail_lines,
         limit=req.limit,
+        previous=req.previous,
     )
     result = await retrieval_uc.retrieve(cluster or None, request)
     prepared = uc.prepare_retrieval_evidence(list(result.lines))
     return build_retrieval_prompt(
         query=req.query,
         namespace=req.namespace,
+        previous=req.previous,
         lines=prepared.log_lines,
         pods_total=result.pods_total,
         pods_read=result.pods_read,

@@ -141,3 +141,24 @@ class TestPromptShape:
         assert not any(
             line.startswith("## Logs") for line in out.splitlines()
         )
+
+
+# ── 上一轮的声明 ────────────────────────────────────────────────────────
+#
+# 上一轮是**已经死掉的那个进程**的输出。不声明，模型会把里面的
+# 「connection refused」当成服务现在的状态 —— 而现在的实例是重启后的另一个
+# 进程。
+
+
+def test_the_prompt_says_the_lines_are_from_the_previous_instance():
+    out = build_retrieval_prompt(
+        query="", namespace="prod", lines=["boom"], previous=True,
+    )
+    assert "PREVIOUS container instance" in out
+    assert "the process that died" in out
+
+
+def test_the_previous_note_is_absent_by_default():
+    """默认读当前实例 —— 那句话不该出现（它会让模型以为证据是死进程的）。"""
+    out = build_retrieval_prompt(query="", namespace="prod", lines=["ok"])
+    assert "PREVIOUS container instance" not in out

@@ -73,6 +73,12 @@ class AIRetrievalIn(BaseModel):
     #: 最多带回多少行。取证的行会与浏览器那份一起进 prompt，两份加起来
     #: 要过字符预算（32,000），所以这里给一个独立的界。
     limit: int = Field(default=200, ge=10, le=500)
+    #: 读**上一轮**（`kubectl logs --previous` 那份）。
+    #:
+    #: 重启过的容器根因在上一轮：当前实例只带「进程起来了」。此前取证没有这个
+    #: 开关，AI 拿到的永远是重启后的干净日志，模型会答「服务正常启动，没有
+    #: 错误」，而真相是它 OOM 了 7 次。
+    previous: bool = False
 
 
 class AIRetrievalOut(BaseModel):

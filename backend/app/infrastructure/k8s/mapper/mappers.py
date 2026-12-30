@@ -52,6 +52,56 @@ def _container_state(cstatus) -> tuple[str, str | None, str | None]:
     return ContainerState.UNKNOWN.value, None, None
 
 
+def _last_exit(cstatus) -> tuple[str | None, str | None, str | None, int | None]:
+    """`lastState` —— **上一轮**退出的事实。
+
+    返回 `(state, reason, message, exit_code)`；没有上一轮时四个都是 None。
+
+    上一轮是重启过的容器的根因所在：现在跑着的那一轮**已经不带**上次失败的
+    原因（`state.running` 只有 `startedAt`），而 OOMKilled / CrashLoopBackOff
+    的「为什么」写在上一轮里。
+
+    老 apiserver 或精简的 status 可能没有 `last_state` 这个属性 —— 用
+    `getattr` 兜住，绝不让一个 Pod 的列表 500。
+    """
+    last = getattr(cstatus, "last_state", None) or getattr(cstatus, "lastState", None)
+    if last is None:
+        return None, None, None, None
+    if getattr(last, "terminated", None) is not None:
+        term = last.terminated
+        code = getattr(term, "exit_code", None)
+        if code is None:
+            code = getattr(term, "exitCode", None)
+        return (
+            ContainerState.TERMINATED.value,
+            getattr(term, "reason", None),
+            getattr(term, "message", None),
+            int(code) if isinstance(code, int) else None,
+        )
+    if getattr(last, "waiting", None) is not None:
+        return (
+            ContainerState.WAITING.value,
+            getattr(last.waiting, "reason", None),
+            getattr(last.waiting, "message", None),
+            None,
+        )
+    if getattr(last, "running", None) is not None:
+        return ContainerState.RUNNING.value, None, None, None
+    return None, None, None, None
+
+
+def _exit_code(cstatus) -> int | None:
+    """当前这一轮的退出码（仅 terminated 有）。"""
+    state = getattr(cstatus, "state", None)
+    term = getattr(state, "terminated", None) if state is not None else None
+    if term is None:
+        return None
+    code = getattr(term, "exit_code", None)
+    if code is None:
+        code = getattr(term, "exitCode", None)
+    return int(code) if isinstance(code, int) else None
+
+
 def map_pod(pod_obj, *, cluster: str = "", now: datetime | None = None) -> Pod:
     """Map a single Pod. `now` is hoisted by callers doing batch maps."""
     cs = pod_obj.status.container_statuses or []
@@ -69,11 +119,15 @@ def map_pod(pod_obj, *, cluster: str = "", now: datetime | None = None) -> Pod:
             elif c.state.terminated is not None:
                 raw = getattr(c.state.terminated, "started_at", None)
                 started_at = str(raw) if raw else None
+        last_state, last_reason, last_message, last_exit_code = _last_exit(c)
         containers.append(
             Container(
                 name=c.name, image=c.image, ready=c.ready, state=state_name,
                 restart_count=c.restart_count, reason=reason, message=msg,
                 started_at=started_at,
+                exit_code=_exit_code(c),
+                last_state=last_state, last_reason=last_reason,
+                last_message=last_message, last_exit_code=last_exit_code,
             )
         )
 
