@@ -1204,6 +1204,13 @@ export default {
       apiBaseHttps: 'Base URL 必须用 https://（http:// 仅允许 127.0.0.1 / localhost / ::1）',
       providerNotFound: '这个 Provider 已不存在（可能已被删除）',
     },
+    fieldExtra: '高级参数（JSON，原样透传给模型）',
+    // 注意：占位符在组件里拼（`extraPlaceholder`）—— 消息编译器把 `{…}` 当插值
+    // 占位符，仓库里也没有字面花括号的先例。
+    fieldExtraPlaceholder: '例如：',
+    fieldExtraHint: '模型专属参数：top_p / seed / num_ctx（Ollama）/ thinking（Anthropic）等。留空 = 不发任何额外参数。',
+    fieldExtraInvalid: '这不是合法的 JSON —— 没有保存，请改正后再存。',
+    fieldExtraNotObject: '这里要的是一个 JSON 对象（花括号包起来的那种），不是数组或标量 —— 没有保存。',
     testConnection: '测试连接',
     testing: '测试中…',
     testPassed: '连接成功 — {model} 在 {ms} ms 内响应',

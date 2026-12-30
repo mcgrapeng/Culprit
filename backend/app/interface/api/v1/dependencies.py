@@ -356,6 +356,7 @@ def ai_uc(ai: LiteLLMAIRepository = Depends(ai_repo)) -> AIUseCases:
     return AIUseCases(
         ai,
         allow_insecure_api_base=get_settings().ai_allow_insecure_api_base,
+        allow_keyless=get_settings().ai_allow_keyless_provider,
         address_checker=_check_ai_address,
         detect_window=detect_context_window,
     )

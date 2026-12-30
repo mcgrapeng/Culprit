@@ -1182,6 +1182,13 @@ export default {
       apiBaseHttps: 'Base URL must use https:// (http:// is only allowed for 127.0.0.1 / localhost / ::1)',
       providerNotFound: 'This provider no longer exists (it may have been deleted)',
     },
+    fieldExtra: 'Advanced parameters (JSON, passed through to the model)',
+    // The example is assembled in the component (`extraPlaceholder`): the message
+    // compiler reads `{…}` as an interpolation placeholder.
+    fieldExtraPlaceholder: 'e.g. ',
+    fieldExtraHint: 'Model-specific parameters: top_p / seed / num_ctx (Ollama) / thinking (Anthropic). Empty = send no extra parameters.',
+    fieldExtraInvalid: 'This is not valid JSON — nothing was saved. Fix it and save again.',
+    fieldExtraNotObject: 'This must be a JSON object (the curly-brace kind), not an array or a scalar — nothing was saved.',
     testConnection: 'Test',
     testing: 'Testing…',
     testPassed: 'Connected — {model} replied in {ms} ms',
