@@ -8,6 +8,7 @@ import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import PermissionDenied from '@/components/common/PermissionDenied.vue'
+import TimelineDensityStrip from '@/components/common/TimelineDensityStrip.vue'
 import { Button } from '@/components/ui/button'
 import { timelineApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
@@ -124,19 +125,14 @@ function kindLabel(kind: string): string {
   return t(`timeline.kinds.${kind}`)
 }
 
-function kindTone(kind: string, severity: string | null): 'error' | 'warning' | 'neutral' {
-  if (kind === 'event') {
-    if (severity === 'Warning') return 'warning'
-    return 'neutral'
-  }
-  if (kind === 'rollout') return 'neutral'
-  return 'neutral'
-}
-
 function kindClass(kind: string, severity: string | null | undefined): string {
   if (kind === 'event' && severity === 'Warning') return 'bg-warning'
   if (kind === 'rollout') return 'bg-info'
-  return 'bg-ok'
+  // 原来这里是 `bg-ok` —— 全仓没有这个颜色（只有 success / warning /
+  // error / info），所以容器启动类事实的格子**一直是不着色的**，看起来像
+  // 「没有级别」。容器启动不是一种状态（不是「稳」，也不是「坏」），所以
+  // 走中性色：它是个事实，不是一个判断。
+  return 'bg-muted-foreground/50'
 }
 
 /** 完整时间放在 title 里；页面显示的是共享的紧凑相对时间。 */
@@ -186,40 +182,53 @@ function absolute(at: string): string {
 
     <ErrorState v-else-if="error && !items.length" :message="error" @retry="load" />
 
-    <div v-else-if="items.length" class="rounded-md border border-border bg-card overflow-hidden">
-      <ol class="divide-y divide-border">
-        <li
-          v-for="(f, idx) in items"
-          :key="`${f.kind}:${f.at}:${f.subject_name}:${idx}`"
-          class="flex items-start gap-3 px-3 py-2"
-        >
-          <span
-            class="acuity-cell mt-1.5 shrink-0"
-            :class="kindClass(f.kind, f.severity)"
-            aria-hidden="true"
-          />
-          <time
-            class="font-mono text-xs text-muted-foreground tabular-nums whitespace-nowrap w-[7.5rem] shrink-0"
-            :datetime="f.at"
-            :title="absolute(f.at)"
-          >{{ formatRel(f.at) }}</time>
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="text-xs font-medium text-foreground">{{ f.title }}</span>
-              <span class="text-xs text-muted-foreground">{{ kindLabel(f.kind) }}</span>
-              <span v-if="f.count && f.count > 1" class="text-xs text-warning">
-                × {{ f.count }}
-              </span>
+    <!-- 密度条与列表是**同一个分支**里的两块：密度条回答「哪一段挤」，
+         列表回答「那一段里发生了什么」。两个都要 —— 所以它们在同一个
+         `v-else-if` 底下，而不是各自一个分支（各自一个分支会让密度条把
+         列表挤掉）。
+
+         **密度条画的是「显示出来的这些条」，不是「全部」。** 后端把事实截到
+         `limit` 条（默认 200），所以这张图画的是最近 N 条的时间分布 ——
+         截断这件事由上面的副标题说清（「只显示最近 {shown} 条」），而密度条
+         自己的 aria-label 里也带着 shown。 -->
+    <template v-else-if="items.length">
+      <TimelineDensityStrip class="mb-3" :facts="items" :shown="items.length" />
+
+      <div class="rounded-md border border-border bg-card overflow-hidden">
+        <ol class="divide-y divide-border">
+          <li
+            v-for="(f, idx) in items"
+            :key="`${f.kind}:${f.at}:${f.subject_name}:${idx}`"
+            class="flex items-start gap-3 px-3 py-2"
+          >
+            <span
+              class="acuity-cell mt-1.5 shrink-0"
+              :class="kindClass(f.kind, f.severity)"
+              aria-hidden="true"
+            />
+            <time
+              class="font-mono text-xs text-muted-foreground tabular-nums whitespace-nowrap w-[7.5rem] shrink-0"
+              :datetime="f.at"
+              :title="absolute(f.at)"
+            >{{ formatRel(f.at) }}</time>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs font-medium text-foreground">{{ f.title }}</span>
+                <span class="text-xs text-muted-foreground">{{ kindLabel(f.kind) }}</span>
+                <span v-if="f.count && f.count > 1" class="text-xs text-warning">
+                  × {{ f.count }}
+                </span>
+              </div>
+              <div class="text-xs text-muted-foreground truncate">
+                <span v-if="f.subject_name" class="font-mono">{{ f.subject_name }}</span>
+                <span v-if="f.namespace"> · {{ f.namespace }}</span>
+                <span v-if="f.detail"> — {{ f.detail }}</span>
+              </div>
             </div>
-            <div class="text-xs text-muted-foreground truncate">
-              <span v-if="f.subject_name" class="font-mono">{{ f.subject_name }}</span>
-              <span v-if="f.namespace"> · {{ f.namespace }}</span>
-              <span v-if="f.detail"> — {{ f.detail }}</span>
-            </div>
-          </div>
-        </li>
-      </ol>
-    </div>
+          </li>
+        </ol>
+      </div>
+    </template>
 
     <LoadingState v-else-if="loading && !data" :message="t('timeline.loading')" />
 
