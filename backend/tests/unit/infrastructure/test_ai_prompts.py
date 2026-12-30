@@ -84,10 +84,14 @@ def test_a_workload_head_states_the_workload_not_a_pod():
 
 
 def test_tail_window_excerpt_tells_model_earlier_matched_lines_were_omitted():
-    """尾部窗口截断必须显式告诉模型「前面还有没发进来的行」，防把末尾症状当根因。"""
+    """尾部窗口截断必须显式告诉模型「前面还有没发进来的行」，防把末尾症状当根因。
+
+    UI 真的会截断（浏览器有 800 行、只发最后 500 行），所以这句披露要留着 ——
+    但它现在标明是**调用方声明的、未经核实**的，而不是服务端断言（见下面
+    `test_a_forged_window_token_is_relayed_as_a_declaration_not_a_fact`）。
+    """
     p = build_user_prompt("why?", _Ref(), ["b", "c"], scope="filtered=3/10 window=last:2/3")
     assert "# Scope: filtered=3/10 window=last:2/3" in p
-    assert "tail window" in p.lower()
     assert "omitted" in p.lower()
 
 
@@ -239,3 +243,69 @@ def test_an_attributed_line_reaches_the_prompt_byte_for_byte():
     p = build_user_prompt("why?", _Ref(), [line])
     assert f"- {line}" in p
 
+
+
+# ── 服务端不能从客户端 token 编造事实 ──────────────────────────────────
+#
+# `window_note` 从**客户端**的 scope 里读 `window=last:N/M`，然后由**服务端**
+# 断言「M-N 行更早的匹配行被省略了」。scope 是自由文本（`AIAnalyzeIn.scope`），
+# 于是读者（或者任何绕过 UI 的调用方）写一个 `window=last:1/999` 而只发 3 行，
+# 服务端就替它说「998 行被省略了」—— 一句关于证据的假事实，模型照着它答
+# 「更早的根因不在这段窗口里」。
+#
+# 服务端只能断言它**自己知道**的事：实际发了几行、折了几行。窗口大小是
+# 调用方的声明，不是核实过的事实。
+
+
+def test_a_forged_window_token_is_relayed_as_a_declaration_not_a_fact():
+    """客户端 token 不能变成服务端断言 —— 但要**中继并标明未核实**。
+
+    删掉整句会丢掉真实保护（UI 真的截断）；背书它会让服务端替读者编事实。
+    所以判据是：那句披露在，且明说 Culprit 没核实过这个数。
+    """
+    p = build_user_prompt("why?", _Ref(), ["a", "b", "c"], scope="window=last:1/999")
+    # 旧的编造句式（「998 earlier matching lines were omitted」）不能出现。
+    assert "998" not in p, "服务端不该把客户端 token 里的差值当成事实复述"
+    # 但披露还在，且标明是调用方声明、未经核实。
+    assert "caller declares" in p.lower()
+    assert "did not verify" in p.lower()
+
+
+def test_the_sent_count_is_always_the_servers_own():
+    p = build_user_prompt("why?", _Ref(), ["a", "b", "c"], scope="window=last:1/999")
+    assert "# Log lines: 3" in p
+
+
+def test_budget_truncation_is_not_described_as_folding():
+    """`sent != window_n` 有两种成因：折叠（`denoised_count`）与字符预算裁剪。
+
+    没折叠过（`denoised_count=0`）却写「Adjacent duplicate lines were
+    folded」，模型会以为少掉的行只是同一根因的重复，不再去要前序根因 ——
+    而实际上被预算丢掉的是**各不相同**的早期行。
+    """
+    p = build_user_prompt("why?", _Ref(), ["a", "b", "c"],
+                          scope="window=last:200/500", denoised_count=0)
+    assert "Adjacent duplicate lines were folded" not in p, (
+        "denoised_count=0 时没有任何行被折叠过，不能这么写"
+    )
+
+
+def test_real_folding_is_still_disclosed():
+    """真折叠过时那句话照旧要说（`denoised_count` 是服务端自己的计数）。"""
+    p = build_user_prompt("why?", _Ref(), ["a", "b", "c"],
+                          scope="window=last:200/500", denoised_count=2)
+    assert "Adjacent duplicate lines were folded" in p
+
+
+def test_a_server_side_omission_is_asserted_as_fact():
+    """服务端自己截掉的行**必须**断言 —— 那是它数过的。"""
+    p = build_user_prompt("why?", _Ref(), ["a", "b"], server_omitted_lines=7)
+    assert "7 earlier lines were omitted by the server's line limit" in p
+    assert "distinct lines, not repeats" in p
+
+
+def test_a_budget_drop_is_asserted_and_kept_apart_from_folding():
+    """预算裁剪与折叠是两种不同的事，不能混成一句。"""
+    p = build_user_prompt("why?", _Ref(), ["a", "b"], budget_dropped_lines=3)
+    assert "3 earlier lines were dropped to fit the character budget" in p
+    assert "distinct lines, not repeats" in p

@@ -28,6 +28,9 @@ function submit(): void {
   ai.openSnippet({
     logContent: content,
     scope: `source=pasted lines=${lineCount.value}`,
+    // 粘贴的是读者**特意选出来**的一段 —— 不按摘录档位切尾：对话框显示
+    // 「2000 行」而面板默认只发最后 200 行，读者无从知道。
+    explicitSelection: true,
   })
   open.value = false
   text.value = ''

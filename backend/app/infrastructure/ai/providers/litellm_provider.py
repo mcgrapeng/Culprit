@@ -421,6 +421,8 @@ class LiteLLMAIRepository(AIRepositoryPort):
                     req.question, req.pod_ref, req.log_lines, req.scope,
                     evidence_window=req.evidence_window,
                     denoised_count=req.denoised_count,
+                    server_omitted_lines=req.server_omitted_lines,
+                    budget_dropped_lines=req.budget_dropped_lines,
                 )
                 # 用显式参数而非 `.split('\n\n', 1)`：问题里含空行时按字符串切
                 # 会把问题后半段切进证据块，还会产生两个 `# Scope:`。
@@ -444,6 +446,8 @@ class LiteLLMAIRepository(AIRepositoryPort):
             req.question, req.pod_ref, req.log_lines, req.scope,
             evidence_window=req.evidence_window,
             denoised_count=req.denoised_count,
+            server_omitted_lines=req.server_omitted_lines,
+            budget_dropped_lines=req.budget_dropped_lines,
         )
         return [
             {"role": "system", "content": SYSTEM_PROMPT},

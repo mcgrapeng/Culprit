@@ -20,14 +20,40 @@
  * 两种判据并存会让同一行在筛选前后换 trace id。
  */
 
+/**
+ * trace id 的三种形态 —— 与后端 `log_match.py` 的 `_TRACE_UUID_RE` /
+ * `_TRACE_HEX_RE` 同一份口径：
+ *
+ * 1. 带连字符的标准 UUID；
+ * 2. **32 位无连字符 hex** —— W3C `traceparent` / OpenTelemetry，也是
+ *    Tempo / Jaeger UI 里复制出来的那一串；
+ * 3. **16 位无连字符 hex** —— Jaeger。
+ *
+ * 此前只有 (1)，而 `log_query` 放行 `[0-9a-f-]{8,}` —— 于是 (2)(3) 被解析成
+ * trace 条件却**永远 0 命中**：读者搜一个标准 trace ID，屏幕返回空。
+ *
+ * 只认这三种明确形态，不认任意 hex 串（`status=deadbeefcafe` 不是 trace）。
+ */
 const UUID_RE = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/gi
+const TRACE_HEX_RE = /\b([0-9a-f]{32}|[0-9a-f]{16})\b/gi
 
-/** 一行里出现的所有 UUID（按出现顺序，可能有重复）。 */
+/** 一行里出现的所有 trace id（按出现顺序，可能有重复）。 */
 export function extractUuids(content: string): string[] {
   const out: string[] = []
-  UUID_RE.lastIndex = 0
-  let m: RegExpExecArray | null
-  while ((m = UUID_RE.exec(content)) !== null) out.push(m[1]!.toLowerCase())
+  // UUID 优先：一行里两者都有时，UUID 是更具体的那个标识。
+  // 两种形态不能进同一个正则 —— 交替分支会按位置而不是按具体度挑。
+  const seen = new Set<string>()
+  for (const re of [UUID_RE, TRACE_HEX_RE]) {
+    re.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = re.exec(content)) !== null) {
+      const id = m[1]!.toLowerCase()
+      if (!seen.has(id)) {
+        seen.add(id)
+        out.push(id)
+      }
+    }
+  }
   return out
 }
 

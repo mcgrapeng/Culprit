@@ -240,3 +240,94 @@ def test_warning_events_are_marked_when_truncated():
         ClusterContextBuilder(_Repo(pods=[_pod("p")], events=[_event()])).build("c1", "ns", "pods")
     )
     assert "## Recent warning events\n" in short.to_prompt()
+
+
+# ── 上一次退出：模型判断「为什么死」的唯一凭据 ──────────────────────────
+
+
+def _container_with_last(**kw):
+    from app.domain.entities.resources import Container
+    base = dict(name="app", image="img:1", ready=False, state="terminated",
+                restart_count=7, reason="OOMKilled", message="killed",
+                started_at=None, exit_code=137, last_state="terminated",
+                last_reason="OOMKilled", last_message="out of memory",
+                last_exit_code=137)
+    base.update(kw)
+    return Container(**base)
+
+
+def _pod_with(container) -> Pod:
+    """`Pod` 是 frozen 的 —— 用 `dataclasses.replace` 换掉容器列表。"""
+    import dataclasses
+    return dataclasses.replace(_pod("p", restarts=container.restart_count),
+                               containers=[container])
+
+
+def test_the_container_section_reports_the_exit_code():
+    from app.application.services.ai_context import _container_sections
+
+    lines, _unreadable = _container_sections(_pod_with(_container_with_last()))
+    text = "\n".join(lines)
+    assert "exit_code: 137" in text, "当前这一轮的退出码必须给模型"
+
+
+def test_the_container_section_reports_why_the_previous_instance_exited():
+    from app.application.services.ai_context import _container_sections
+
+    lines, _unreadable = _container_sections(_pod_with(_container_with_last()))
+    text = "\n".join(lines)
+    assert "last_state: terminated" in text
+    assert "last_reason: OOMKilled" in text
+    assert "last_exit_code: 137" in text
+
+
+def test_a_container_that_never_restarted_says_so_instead_of_omitting_it():
+    """没有上一轮是**事实**，不是「读不到」—— 省略掉模型会以为上一轮状态未知。"""
+    from app.application.services.ai_context import _container_sections
+
+    never = _container_with_last(restart_count=0, exit_code=None,
+                                 last_state=None, last_reason=None,
+                                 last_message=None, last_exit_code=None)
+    lines, _unreadable = _container_sections(_pod_with(never))
+    text = "\n".join(lines)
+    assert "last_state: none" in text, "从未重启过要明说，不能留空"
+
+
+# ── 容器状态读不到 ≠ 「正常启动中」 ─────────────────────────────────────
+#
+# `state="unknown"`（admission race、SDK 没给 state）此前落到 `neutral`，而
+# `# Verdict basis: unreadable` 只在**容器列表整体为空**时才加。于是模型看到
+# `ready: false / verdict: neutral` 会说「这个 Pod 正常启动中」—— 而真相是
+# 我们读不到它的状态。
+
+
+def test_an_unreadable_container_state_is_not_reported_as_neutral():
+    from app.application.services.ai_context import _container_sections
+
+    unknown = Container(name="app", image="img:1", ready=False,
+                        state="unknown", restart_count=0)
+    lines, unreadable = _container_sections(_pod_with(unknown))
+    text = "\n".join(lines)
+    assert "verdict: unreadable" in text, "读不到状态必须明说，不能报 neutral"
+    assert "verdict: neutral" not in text
+    assert "containers" in unreadable, "这个维度读不到，要进 unavailable"
+
+
+def test_a_waiting_container_is_still_neutral():
+    """「还在调度或拉镜像」照旧是 neutral —— 那是正常，不是读不到。"""
+    from app.application.services.ai_context import _container_sections
+
+    waiting = Container(name="app", image="img:1", ready=False,
+                        state="waiting", restart_count=0)
+    lines, unreadable = _container_sections(_pod_with(waiting))
+    assert "verdict: neutral" in "\n".join(lines)
+    assert unreadable == []
+
+
+def test_a_readable_container_reports_no_unreadable_dimension():
+    from app.application.services.ai_context import _container_sections
+
+    running = Container(name="app", image="img:1", ready=True,
+                        state="running", restart_count=0)
+    _lines, unreadable = _container_sections(_pod_with(running))
+    assert unreadable == []

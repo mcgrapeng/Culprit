@@ -1204,6 +1204,11 @@ export interface components {
              */
             scope: string;
             /**
+             * Explicit Selection
+             * @default false
+             */
+            explicit_selection: boolean;
+            /**
              * Target Kind
              * @default
              */
@@ -1314,6 +1319,20 @@ export interface components {
         /**
          * AIHistoryTurn
          * @description One completed question/answer turn sent back as conversation context.
+         *
+         *     **这两个上限只守传输，不做语义裁剪。** 真正裁到模型预算里的是
+         *     `AIUseCases._prepare_history`（`HISTORY_MAX_*`）—— 它先遮蔽、再按轮次与
+         *     总字符数截断，是**唯一**该决定「发多少上下文」的地方。
+         *
+         *     此前这里的 `answer` 上限（8000 字符）低于模型自己就能产出的长度
+         *     （`MAX_TOKENS_CEILING = 8192` token ≈ 8192 个中文字符，英文约 32000），而
+         *     `question` 上限（2000）也低于 `AIAnalyzeIn.question` 收的 4000 —— 于是读者
+         *     第一轮拿到一份详尽分析（或问了 3000 字），第二轮追问时那条记录进 history
+         *     就被 Pydantic 拒掉 → 422，而界面只显示一句英文校验片段和一个永远失败的
+         *     「重试」。
+         *
+         *     放宽到「调用方实际能产生的长度」：截断是用例层的事，传输层不该替它拒绝
+         *     一个合法的追问。
          */
         AIHistoryTurn: {
             /**
@@ -1516,6 +1535,11 @@ export interface components {
              * @default 200
              */
             limit: number;
+            /**
+             * Previous
+             * @default false
+             */
+            previous: boolean;
         };
         /**
          * AISnippetIn
@@ -1539,6 +1563,11 @@ export interface components {
              * @default
              */
             scope: string;
+            /**
+             * Explicit Selection
+             * @default false
+             */
+            explicit_selection: boolean;
             /**
              * Context
              * @default

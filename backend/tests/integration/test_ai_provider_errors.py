@@ -110,14 +110,43 @@ def test_analyze_oversized_question_and_log_line_are_422(client):
     assert r.status_code == 422
 
 
-def test_analyze_history_and_turn_bounds_are_422(client):
+def test_analyze_history_turn_count_is_still_bounded(client):
+    """轮数上限照旧守着传输（DTO 的 `max_length=8`）。
+
+    这里是**唯一**该拒绝多轮历史的地方 —— 而它此前太紧：`answer` 上限 8000
+    字符低于模型 `max_tokens`（8192 token）自己能产出的长度，于是读者第一轮
+    拿到一份详尽分析、第二轮追问时就必然 422。
+    """
     r = client.post("/api/v1/ai/analyze/default/web", json={
         "provider_id": 1, "log_lines": ["boom"],
         "history": [{"question": "q", "answer": "a"}] * 9,
     })
     assert r.status_code == 422
+
+
+def test_analyze_accepts_a_long_answer_from_the_model(client):
+    """模型能产出的最长回答必须能进 history —— 否则追问必然 422。
+
+    `MAX_TOKENS_CEILING = 8192` token：中文约 8192 字符，英文约 32000。DTO 的
+    answer 上限按 4 字符/token 留足，截断由 `AIUseCases._prepare_history` 做。
+    """
+    from app.domain.entities.ai import MAX_TOKENS_CEILING
+
+    answer = "x" * (MAX_TOKENS_CEILING * 4)
     r = client.post("/api/v1/ai/analyze/default/web", json={
         "provider_id": 1, "log_lines": ["boom"],
-        "history": [{"question": "q", "answer": "x" * 8001}],
+        "history": [{"question": "q", "answer": answer}],
+    })
+    # 不是 422 —— 校验层不该拒绝一个合法的追问（其它状态码由 provider 决定）。
+    assert r.status_code != 422, (
+        f"模型能产出 {len(answer)} 字符的回答，追问不该被校验层拒绝"
+    )
+
+
+def test_analyze_rejects_a_history_answer_beyond_the_transport_ceiling(client):
+    """传输上限仍然守着 —— 它只是不再低于模型自己的产出能力。"""
+    r = client.post("/api/v1/ai/analyze/default/web", json={
+        "provider_id": 1, "log_lines": ["boom"],
+        "history": [{"question": "q", "answer": "x" * 32_769}],
     })
     assert r.status_code == 422

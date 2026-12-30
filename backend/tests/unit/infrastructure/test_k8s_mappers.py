@@ -881,3 +881,119 @@ def test_map_hpa_missing_current_replicas_is_none_not_zero():
 
     h = map_hpa(_hpa_obj(current=None), now=_NOW)
     assert h.current_replicas is None
+
+
+# ── 上一次退出：模型判断「为什么死」的唯一凭据 ──────────────────────────
+#
+# `lastState` 与 `exitCode` 此前整条链上都没有（mapper 不读、实体没有字段、
+# AI 上下文不送）。于是 OOMKilled 的容器，模型看到的是
+# 「terminated / reason=OOMKilled / restarts=7」——**看不到 137，也看不到上一轮
+# 退出的原因**。读者问「为什么重启 7 次而现在还 terminated」，模型手里没有
+# 任何能区分「启动失败」与「被内核杀掉」的字段。
+
+
+def _terminated(reason="OOMKilled", exit_code=137, message="killed"):
+    return NS(reason=reason, exit_code=exit_code, message=message,
+              started_at=None, finished_at=None)
+
+
+def test_map_pod_reads_the_exit_code_of_a_terminated_container():
+    pod = _pod()
+    pod.status.container_statuses = [
+        NS(name="app", image="img:1", ready=False, restart_count=3,
+           state=NS(running=None, waiting=None, terminated=_terminated()),
+           last_state=None),
+    ]
+    c = map_pod(pod, now=_NOW).containers[0]
+    assert c.exit_code == 137, "terminated 容器的退出码必须读出来"
+
+
+def test_map_pod_reads_why_the_previous_instance_exited():
+    """`lastState` 是「上一轮为什么死」—— 重启过的容器，根因在上一轮。"""
+    pod = _pod()
+    pod.status.container_statuses = [
+        NS(name="app", image="img:1", ready=True, restart_count=2,
+           state=NS(running=NS(started_at=datetime(2026, 1, 1, tzinfo=timezone.utc)),
+                    waiting=None, terminated=None),
+           last_state=NS(running=None, waiting=None,
+                         terminated=_terminated("Error", 1, "config parse failed"))),
+    ]
+    c = map_pod(pod, now=_NOW).containers[0]
+    assert c.last_state == "terminated"
+    assert c.last_reason == "Error"
+    assert c.last_exit_code == 1
+    assert c.last_message == "config parse failed"
+
+
+def test_a_container_that_never_ran_before_has_no_last_state():
+    """从未重启过的容器**没有**上一轮 —— 那不是「上一轮状态未知」。"""
+    pod = _pod()
+    pod.status.container_statuses = [
+        NS(name="app", image="img:1", ready=True, restart_count=0,
+           state=NS(running=NS(started_at=datetime(2026, 1, 1, tzinfo=timezone.utc)),
+                    waiting=None, terminated=None),
+           last_state=NS(running=None, waiting=None, terminated=None)),
+    ]
+    c = map_pod(pod, now=_NOW).containers[0]
+    assert c.last_state is None
+    assert c.last_exit_code is None
+
+
+def test_a_running_container_still_reports_the_previous_exit_code():
+    """现在跑着、但重启过 —— 上一轮的退出码仍然要能读到。"""
+    pod = _pod()
+    pod.status.container_statuses = [
+        NS(name="app", image="img:1", ready=True, restart_count=5,
+           state=NS(running=NS(started_at=datetime(2026, 1, 1, tzinfo=timezone.utc)),
+                    waiting=None, terminated=None),
+           last_state=NS(running=None, waiting=None,
+                         terminated=_terminated("OOMKilled", 137, "out of memory"))),
+    ]
+    c = map_pod(pod, now=_NOW).containers[0]
+    assert c.last_exit_code == 137
+    assert c.last_reason == "OOMKilled"
+
+
+def test_a_missing_last_state_never_crashes_a_pod_list():
+    """老 apiserver / 精简的 status 没有 `lastState` —— 不能让整个列表 500。"""
+    pod = _pod()
+    pod.status.container_statuses = [
+        NS(name="app", image="img:1", ready=False, restart_count=0,
+           state=NS(running=None, waiting=None, terminated=_terminated())),
+    ]  # 注意：没有 last_state 这个属性
+    c = map_pod(pod, now=_NOW).containers[0]
+    assert c.last_state is None
+    assert c.exit_code == 137
+
+
+# ── 节点 taints：回答「为什么 Pod 没调度到这个节点」 ────────────────────
+#
+# 全仓 grep `taint` 零命中 —— 读者问「为什么我的 Pod 没调度到这个节点」，
+# 答案（`node.kubernetes.io/unschedulable`、专用节点 taint、NoSchedule /
+# NoExecute）模型一个字都看不到，只能靠 `pod_count` 猜。
+
+
+def test_map_node_reads_taints():
+    node = _node()
+    node.spec = NS(taints=[
+        NS(key="node.kubernetes.io/unschedulable", value=None, effect="NoSchedule"),
+        NS(key="dedicated", value="gpu", effect="NoExecute"),
+    ])
+    mapped = map_node(node)
+    assert len(mapped.taints) == 2
+    assert mapped.taints[0].key == "node.kubernetes.io/unschedulable"
+    assert mapped.taints[0].effect == "NoSchedule"
+    assert mapped.taints[1].value == "gpu"
+
+
+def test_map_node_without_taints_is_empty_not_unreadable():
+    """没有 taint 是事实（普通节点就是这样），空元组。"""
+    node = _node()
+    node.spec = NS(taints=None)
+    assert map_node(node).taints == ()
+
+
+def test_map_node_survives_a_node_without_a_spec():
+    """老 apiserver / 精简对象没有 `spec` —— 不能让整个节点列表 500。"""
+    node = _node()
+    assert map_node(node).taints == ()

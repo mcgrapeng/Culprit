@@ -447,3 +447,42 @@ async def test_events_capped_note_when_hit_the_limit():
     assert "capped at" not in (
         await build_resource_context(short, "Service", "web", "web", cluster="prod")
     ).prompt
+
+
+# ── Ingress 后端 Service：与 Service 自身诊断同一口径 ───────────────────
+#
+# `_service_section`（Service 自己的诊断）送 `endpoint_count` **与**
+# `not_ready_endpoint_count`，而 `_backend_services`（Ingress 的后端）只送前者。
+# 于是同一个 Service 在两条路上口径不同：一个「3 就绪 + 7 未就绪」的 Service，
+# 走 Ingress 那条时模型只看到 `endpoint_count=3` 与 `verdict: success`，
+# 会答「后端正常」—— 而一半 Pod 没就绪。
+
+
+async def test_ingress_backend_reports_not_ready_endpoints():
+    svc = _service(name="web", endpoint_count=3, not_ready_endpoint_count=7)
+    ctx = await build_resource_context(
+        _FakeRepo(ingresses=[_ingress(backend_services=("web",))], services=[svc]),
+        kind="Ingress", cluster="prod", namespace="web", name="web",
+    )
+    assert "not_ready_endpoint_count=7" in ctx.prompt, (
+        "Ingress 后端必须送未就绪端点数 —— 否则「3 就绪 + 7 未就绪」会被读成正常"
+    )
+
+
+async def test_ingress_backend_reports_an_unreadable_endpoint_count():
+    """读不到是 `unreadable`，不是 0 —— 与 Service 自身那条同一条纪律。"""
+    svc = _service(name="web", endpoint_count=None, not_ready_endpoint_count=None)
+    ctx = await build_resource_context(
+        _FakeRepo(ingresses=[_ingress(backend_services=("web",))], services=[svc]),
+        kind="Ingress", cluster="prod", namespace="web", name="web",
+    )
+    assert "endpoint_count=unreadable" in ctx.prompt
+
+
+async def test_ingress_backend_reports_a_missing_service():
+    """后端 Service 不存在 —— 那是最常见的 Ingress 502 原因之一。"""
+    ctx = await build_resource_context(
+        _FakeRepo(ingresses=[_ingress(backend_services=("gone",))], services=[]),
+        kind="Ingress", cluster="prod", namespace="web", name="web",
+    )
+    assert "not found" in ctx.prompt

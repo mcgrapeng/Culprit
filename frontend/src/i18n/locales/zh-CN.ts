@@ -1276,6 +1276,18 @@ export default {
     retrievalPodLabel: '限定 Pod',
     retrievalPodPlaceholder: '留空 = 该命名空间的全部 Pod',
     retrievalSinceLabel: '时间窗起点',
+    retrievalUntilLabel: '时间窗终点',
+    retrievalUntilPlaceholder: '留空 = 读到最新',
+    retrievalContainerLabel: '限定容器',
+    retrievalContainerPlaceholder: '留空 = 全部容器',
+    retrievalTailLinesLabel: '每个 Pod 取多少行',
+
+    askRejected: '这次请求被服务端拒绝了（校验未通过）。原样重试不会成功 —— 请点「新问题」重新开始，或减少要发送的内容。',
+
+    retrievalPreviousLabel: '读上一轮（崩溃前那个实例）',
+    retrievalPreviousHint: '重启过的容器，根因在上一轮的输出里 —— 当前实例只带「进程起来了」。',
+    retrievalPreviousDesc: '上一轮：',
+
     retrievalScopeLabel: '命名空间：',
     analyzeFailed: '分析失败',
     // 流被代理干净掐断（无 done 帧）：答案在屏上，但可能只写了一半。

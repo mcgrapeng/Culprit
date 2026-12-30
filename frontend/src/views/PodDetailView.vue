@@ -296,6 +296,9 @@ function openAIAnalyzer(overrideQuestion?: string) {
   // 没判定可说时不预填，用面板自己的默认问题。
   const why = verdictLabel.value ?? (verdictKind.value === 'restarts' ? t('verdict.frequentRestarts') : null)
   ai.openAnalyze({
+    // 选中行时**全发**（不按摘录档位切尾）—— 读者框选 800 行是为了让模型看
+    // 从首次报错开始的那一段，保尾会把根因行在客户端丢掉。
+    explicitSelection: useSelection,
     namespace: namespace.value,
     name: name.value,
     question: overrideQuestion

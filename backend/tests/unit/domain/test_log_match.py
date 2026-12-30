@@ -235,3 +235,61 @@ class TestHelpers:
         lines = [_line("a"), _line("b"), _line("c")]
         out = filter_lines(lines, LogQueryMatcher.parse("b"))
         assert [l.content for l in out] == ["b"]
+
+
+# ── trace id 的形态 ──────────────────────────────────────────────────────
+#
+# `log_query._TRACE_RE` 放行 `[0-9a-f-]{8,}` —— W3C / OpenTelemetry 的 32 位
+# 无连字符 hex、Jaeger 的 16 位 hex、还有仓库自己测试里用的 `trace:9f2c11ab`
+# 都被解析成 `TermField.TRACE`。而 `extract_trace_id` 只认带连字符的标准 UUID，
+# 于是这些查询**永远 0 命中** —— 读者从 Tempo / Jaeger / traceparent 头复制一个
+# 标准 trace ID 去搜，屏幕与取证都返回空，模型据此答「未观察到该 trace」。
+#
+# 认定不了就别当 trace 的理由仍然成立：这里认的是「16 或 32 位纯 hex」这类
+# 明确的 trace 形态，不是任意字符串。
+
+
+class TestTraceIdShapes:
+    def test_a_w3c_trace_id_is_extracted(self):
+        """OpenTelemetry / W3C `traceparent` 的 32 位 hex。"""
+        tid = "4bf92f3577b34da6a3ce929d0e0e4736"
+        assert extract_trace_id(f'{{"traceId":"{tid}","msg":"boom"}}') == tid
+
+    def test_a_jaeger_trace_id_is_extracted(self):
+        """Jaeger 的 16 位 hex。"""
+        tid = "9f2c11ab3d4e5f60"
+        assert extract_trace_id(f"trace_id={tid} boom") == tid
+
+    def test_a_hyphenated_uuid_is_still_extracted(self):
+        uuid = "9f2c1a3d-4b5e-4f60-8a71-b2c3d4e5f607"
+        assert extract_trace_id(f"a {uuid} b") == uuid
+
+    def test_a_w3c_trace_id_query_matches_its_line(self):
+        tid = "4bf92f3577b34da6a3ce929d0e0e4736"
+        m = LogQueryMatcher.parse(f"trace:{tid}")
+        assert m.matches(_line(f'{{"traceId":"{tid}","msg":"boom"}}')) is True
+
+    def test_a_jaeger_trace_id_query_matches_its_line(self):
+        tid = "9f2c11ab3d4e5f60"
+        m = LogQueryMatcher.parse(f"trace:{tid}")
+        assert m.matches(_line(f"trace_id={tid} boom")) is True
+
+    def test_a_short_hex_is_not_treated_as_a_trace_id(self):
+        """8 位 hex 不是任何一种标准 trace 形态。
+
+        `test_victorialogs_adapter.py` 里的 `trace:9f2c11ab` 是**任意示例值**，
+        不是「8 位是合法 trace」—— 历史检索那条路走字段/子串匹配，不经过这里。
+        认下它会把 `status=deadbeefcafe` 这类普通 hex 值当成 trace 拉进来。
+        """
+        assert extract_trace_id('{"traceId":"9f2c11ab"}') is None
+        m = LogQueryMatcher.parse("trace:9f2c11ab")
+        assert m.matches(_line('{"traceId":"9f2c11ab","msg":"boom"}')) is False
+
+    def test_a_trace_query_does_not_match_a_different_trace(self):
+        m = LogQueryMatcher.parse("trace:4bf92f3577b34da6a3ce929d0e0e4736")
+        assert m.matches(_line('{"traceId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')) is False
+
+    def test_an_ordinary_word_is_not_mistaken_for_a_trace_id(self):
+        """认定不了就别当 trace —— 认错了会把无关的行拉进来。"""
+        assert extract_trace_id("connection refused") is None
+        assert extract_trace_id("status=deadbeefcafe") is None

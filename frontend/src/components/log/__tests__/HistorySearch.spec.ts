@@ -319,3 +319,63 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     expect(w.text()).toContain('正文子串匹配')
   })
 })
+
+
+// ── 交给 AI 的行序 ──────────────────────────────────────────────────────
+//
+// prompt 告诉模型 `most recent last`（`templates.py:162,164`），而 AI 面板按
+// 「最后 N 行」取片段（`AIPanel.vue:419` 的 `slice(-N)`）。
+//
+// 历史检索默认 `sort=desc` —— **最新在前**。按原序发出去，末尾就是**最旧**的
+// 那一行：prompt 说的「最后是最新」与数据相反，模型的因果顺序整体读反；摘录
+// 档位取尾部还会把最新的 N 行丢掉、只留下最旧的 N 行。
+//
+// 同一份契约在 `PodDetailView.vue:306-310` 已经写明：「日志数组是最新在前…
+// 所以这里反转成时间正序」。
+
+describe('HistorySearch 交给 AI 的行序', () => {
+  const items = [
+    { timestamp: '2026-01-01T00:00:01Z', content: 'OLDEST', container: 'app', severity: 'info' },
+    { timestamp: '2026-01-01T00:00:02Z', content: 'MIDDLE', container: 'app', severity: 'info' },
+    { timestamp: '2026-01-01T00:00:03Z', content: 'NEWEST', container: 'app', severity: 'error' },
+  ]
+
+  async function searchAndAnalyze(sort: 'asc' | 'desc') {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: items.length, offset: 0, narrowed_from: '', has_more: false, trace_match: '',
+      // 后端按 sort 返回：desc = 最新在前。
+      items: sort === 'desc' ? [...items].reverse() : [...items],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+    return w
+  }
+
+  it('默认倒序时，交给 AI 的最后一行是最新的', async () => {
+    const w = await searchAndAnalyze('desc')
+    const ai = useAiStore()
+    vi.spyOn(ai, 'openSnippet')
+    await w.findAll('button').find((b) => b.text().includes('AI'))!.trigger('click')
+    await flushPromises()
+
+    const content = (ai.openSnippet as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][0] as { logContent: string }
+    const lines = content.logContent.split('\n')
+    expect(lines[lines.length - 1]).toContain('NEWEST'), (
+      `交给 AI 的最后一行必须是最新的一行（prompt 说 most recent last），实际是：${lines[lines.length - 1]}`
+    )
+  })
+
+  it('默认倒序时，交给 AI 的第一行是最旧的', async () => {
+    const w = await searchAndAnalyze('desc')
+    const ai = useAiStore()
+    vi.spyOn(ai, 'openSnippet')
+    await w.findAll('button').find((b) => b.text().includes('AI'))!.trigger('click')
+    await flushPromises()
+
+    const content = (ai.openSnippet as unknown as { mock: { calls: unknown[][] } }).mock.calls[0][0] as { logContent: string }
+    expect(content.logContent.split('\n')[0]).toContain('OLDEST')
+  })
+
+})

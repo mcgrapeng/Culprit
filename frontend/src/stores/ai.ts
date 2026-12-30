@@ -84,6 +84,17 @@ export interface AiPodRequest {
    */
   scope?: string
   /**
+   * 这些行是读者**逐行选中**的（或特意粘贴的一段），不是筛出来的尾部窗口。
+   *
+   * 选中行的根因在**前面**：框选 800 行是为了让模型看从首次报错开始的那一段。
+   * 面板的摘录档位（100/200/500）与服务端的 500 行闸都是**保尾**的 —— 不区分
+   * 的话，根因行在客户端就被丢掉，模型只看到一串连锁症状的尾巴，而 `scope`
+   * 还把 `selection=800` 改写成实发行数，读者连少了 600 行都看不出来。
+   *
+   * 选中模式下两端都不按行数裁，只受字符预算约束（裁了多少会如实报出）。
+   */
+  explicitSelection?: boolean
+  /**
    * 读不到这个 Pod 的日志时缺的权限（`pods.logs`）。
    *
    * 没有它，面板会把「没权限读」显示成「最近 0 行 / 0 字符」并静默禁用
@@ -340,6 +351,7 @@ export const useAiStore = defineStore('ai', () => {
     question?: string
     scope?: string
     name?: string
+    explicitSelection?: boolean
   }, opts?: { instant?: boolean }) {
     openAnalyze({
       kind: 'snippet',
@@ -348,6 +360,9 @@ export const useAiStore = defineStore('ai', () => {
       logContent: request.logContent,
       question: request.question,
       scope: request.scope,
+      // 粘贴的是读者**特意选出来**的一段 —— 与选中行同一条纪律：不按尾部
+      // 窗口裁（对话框显示「2000 行」而面板默认只发最后 200 行，读者无从知道）。
+      explicitSelection: request.explicitSelection ?? true,
     }, opts)
   }
 

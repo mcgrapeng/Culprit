@@ -301,6 +301,13 @@ let answerAbort: AbortController | null = null
  * 不该出「重试」）。写它的只有四处，全在本文件里。
  */
 const userStopped = ref(false)
+/**
+ * 这次失败是**请求本身被拒**（422：payload 超了 DTO 上限），不是瞬时故障。
+ *
+ * 重发同样的载荷必然再 422，所以不该给「重试」—— 那是个空头承诺，读者会
+ * 反复点、反复烧 token。给的是「点新问题重新开始 / 减少发送内容」。
+ */
+const rejected = ref(false)
 
 /**
  * 总时长上限 —— 只管「一个字节都还没来」的阶段。
@@ -379,6 +386,27 @@ const retrievalQuery = ref('')
 const retrievalSince = ref('')
 /** 取证只读这一个 Pod。空 = 该命名空间的全部 Pod。 */
 const retrievalPod = ref('')
+/**
+ * 时间窗**终点**。空 = 读到最新。
+ *
+ * 此前写死 `''` —— 于是「时间段」这个维度只开放了起点：读者想查「10:00 到
+ * 11:00 之间」根本填不进去，而 `since` 的 placeholder 写着 `24h`，他会以为
+ * 模型看的是这 24 小时的错误日志，实际每个 Pod 只拿到最近 `tail_lines` 行。
+ */
+const retrievalUntil = ref('')
+/** 限定容器。空 = 全部容器（含 init 容器）。 */
+const retrievalContainer = ref('')
+/** 每个 Pod 取多少行（后端区间 10–5000）。 */
+const retrievalTailLines = ref(200)
+/**
+ * 取证读**上一轮**（`kubectl logs --previous` 那份）。
+ *
+ * 重启过的容器根因在上一轮：当前实例只带「进程起来了」。后端早已支持
+ * （`AIRetrievalIn.previous`），此前界面没有开关 —— 读者不可达。
+ *
+ * 默认关：请求与从前逐字不变。
+ */
+const retrievalPrevious = ref(false)
 
 /**
  * 取证能用的命名空间 —— 当前上下文的那个。
@@ -398,16 +426,28 @@ const retrievalRequest = computed<AIRetrievalIn | undefined>(() => {
     namespace: ns,
     query: retrievalQuery.value.trim(),
     since: retrievalSince.value.trim(),
-    until: '',
-    container: '',
+    until: retrievalUntil.value.trim(),
+    container: retrievalContainer.value.trim(),
     pod: retrievalPod.value.trim(),
-    tail_lines: 200,
+    tail_lines: retrievalTailLines.value,
     limit: 200,
+    previous: retrievalPrevious.value,
   }
 })
 
 /** 取证是否真的能被发出去（没有命名空间时不能）。 */
 const canRetrieve = computed(() => !!retrievalNamespace.value)
+
+/**
+ * 这些行是读者**逐行选中**的（或特意粘贴的一段），不是筛出来的尾部窗口。
+ *
+ * 摘录档位（100/200/500）是为「屏幕上有一大段日志」准备的：读者要的是
+ * **最近**那段，保尾是对的。而读者框选 800 行时，他要的是**从首次报错开始的
+ * 那一整段** —— 保尾会把根因行在客户端就丢掉，模型只看到一串连锁症状的尾巴。
+ *
+ * 粘贴同理：对话框显示「2000 行」，默认档位只发最后 200 行，读者无从知道。
+ */
+const explicitSelection = computed(() => ai.pod?.explicitSelection === true)
 
 const logExcerpt = computed(() => {
   // 空内容 = 0 行，不是 1 行：`''.split('\n')` 给的是 `['']`，直接拿它当
@@ -416,7 +456,8 @@ const logExcerpt = computed(() => {
   const content = ai.pod?.logContent ?? ''
   if (content === '') return { text: '', lines: 0, chars: 0 }
   const lines = content.split('\n')
-  const excerpt = lines.slice(-excerptLines.value)
+  // 选中 / 粘贴模式不切尾 —— 档位对它没有意义（它管的是「发多少最近日志」）。
+  const excerpt = explicitSelection.value ? lines : lines.slice(-excerptLines.value)
   return { text: excerpt.join('\n'), lines: excerpt.length, chars: excerpt.join('\n').length }
 })
 
@@ -427,7 +468,13 @@ const logExcerpt = computed(() => {
 const effectiveScope = computed(() => {
   const base = (ai.pod?.scope ?? '').trim()
   if (!ai.pod?.logContent) return base.slice(0, 500)
-  // 选中行模式下 `selection=N` 说的是开启 AI 时选了多少行，而面板只发
+  // 选中 / 粘贴模式：行**全发**，所以 `selection=N` 就是实发行数（改写它是
+  // 在掩盖丢弃），也没有尾部窗口可声明。
+  if (explicitSelection.value) {
+    const sent = logExcerpt.value.lines
+    return base.replace(/\bselection=\d+\b/, `selection=${sent}`).slice(0, 500)
+  }
+  // 筛选模式（保尾）下 `selection=N` 说的是开启 AI 时选了多少行，而面板只发
   // 摘录档位以内的行 —— 选 800 发 500 时 scope 仍写 800 是一句假话。
   // 改成实发行数（未截断时两者相等）。
   const sent = logExcerpt.value.lines
@@ -859,6 +906,7 @@ async function runRequest(): Promise<void> {
   loading.value = true
   error.value = ''
   errorPermission.value = null
+  rejected.value = false
   truncated.value = false
   const started = Date.now()
   try {
@@ -1022,6 +1070,7 @@ async function runRequest(): Promise<void> {
         historyPayload,
         usageCb,
         truncatedCb,
+        explicitSelection.value,
       )
     } else {
       await aiApi.analyzeStream(
@@ -1046,6 +1095,8 @@ async function runRequest(): Promise<void> {
         historyPayload,
         usageCb,
         truncatedCb,
+        // 选中 / 粘贴的行不按尾部窗口裁（两端都是）。
+        explicitSelection.value,
         // 服务端取证：给了就**后端**自己去集群取这一份证据。
         retrievalRequest.value,
       )
@@ -1068,7 +1119,14 @@ async function runRequest(): Promise<void> {
       // （{code, permission, message}）——直接塞进界面会渲染出原始 JSON。
       const { status, message, permission } = readApiError(e)
       errorPermission.value = permission
-      if (e?.code === 'ECONNABORTED') {
+      if (status === 422) {
+        // 请求本身被拒（payload 超了 DTO 上限）—— 重发同样的载荷必然再 422。
+        // 所以既不给「重试」（`canRetry` 读 `rejected`），也不亮 FastAPI 的
+        // 英文校验片段（「String should have at most 8000 characters」读者
+        // 无从知道是哪条字段、也不知道下一步该做什么）。
+        rejected.value = true
+        error.value = t('ai.askRejected')
+      } else if (e?.code === 'ECONNABORTED') {
         error.value = t('ai.askTimeout')
       } else if (isFetchNetworkError(e)) {
         // fetch 的网络层失败 reject TypeError，message 是浏览器引擎原文
@@ -1087,6 +1145,7 @@ async function runRequest(): Promise<void> {
         truncated.value = true
         error.value = t('ai.streamTruncated')
       } else {
+        rejected.value = false
         error.value = message ?? e?.message ?? (status ? `HTTP ${status}` : t('ai.analyzeFailed'))
       }
     }
@@ -1142,6 +1201,7 @@ function stop(): void {
  */
 const canRetry = computed(() =>
   !!error.value && !errorPermission.value && !userStopped.value && !scopeStale.value
+  && !rejected.value
   && !(isWorkloadTarget.value && !ai.pod?.workloadKind),
 )
 
@@ -1669,17 +1729,74 @@ function originalLineFor(text: string): string {
                   />
                 </div>
               </div>
-              <div>
-                <label
-                  for="ai-retrieval-since"
-                  class="text-xs text-muted-foreground mb-1 block"
-                >{{ t('ai.retrievalSinceLabel') }}</label>
-                <Input
-                  id="ai-retrieval-since"
-                  v-model="retrievalSince"
-                  placeholder="5m / 2h / 24h"
-                  :aria-label="t('ai.retrievalSinceLabel')"
-                />
+              <div class="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <label
+                    for="ai-retrieval-since"
+                    class="text-xs text-muted-foreground mb-1 block"
+                  >{{ t('ai.retrievalSinceLabel') }}</label>
+                  <Input
+                    id="ai-retrieval-since"
+                    v-model="retrievalSince"
+                    placeholder="5m / 2h / 24h"
+                    :aria-label="t('ai.retrievalSinceLabel')"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="ai-retrieval-until"
+                    class="text-xs text-muted-foreground mb-1 block"
+                  >{{ t('ai.retrievalUntilLabel') }}</label>
+                  <Input
+                    id="ai-retrieval-until"
+                    v-model="retrievalUntil"
+                    :placeholder="t('ai.retrievalUntilPlaceholder')"
+                    :aria-label="t('ai.retrievalUntilLabel')"
+                  />
+                </div>
+              </div>
+              <div class="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <label
+                    for="ai-retrieval-container"
+                    class="text-xs text-muted-foreground mb-1 block"
+                  >{{ t('ai.retrievalContainerLabel') }}</label>
+                  <Input
+                    id="ai-retrieval-container"
+                    v-model="retrievalContainer"
+                    :placeholder="t('ai.retrievalContainerPlaceholder')"
+                    :aria-label="t('ai.retrievalContainerLabel')"
+                  />
+                </div>
+                <div>
+                  <label
+                    for="ai-retrieval-tail-lines"
+                    class="text-xs text-muted-foreground mb-1 block"
+                  >{{ t('ai.retrievalTailLinesLabel') }}</label>
+                  <Input
+                    id="ai-retrieval-tail-lines"
+                    v-model.number="retrievalTailLines"
+                    type="number"
+                    min="10"
+                    max="5000"
+                    :aria-label="t('ai.retrievalTailLinesLabel')"
+                  />
+                </div>
+              </div>
+              <div class="pt-1">
+                <label class="flex items-center gap-2 min-h-6 cursor-pointer text-xs text-muted-foreground" for="ai-retrieval-previous">
+                  <input
+                    id="ai-retrieval-previous"
+                    v-model="retrievalPrevious"
+                    type="checkbox"
+                    class="h-3.5 w-3.5 rounded-sm border-input accent-foreground"
+                    aria-describedby="ai-retrieval-previous-hint"
+                  >
+                  <span>{{ t('ai.retrievalPreviousLabel') }}</span>
+                </label>
+                <p id="ai-retrieval-previous-hint" class="text-xs text-muted-foreground mt-1">
+                  {{ t('ai.retrievalPreviousHint') }}
+                </p>
               </div>
               <p class="text-xs text-muted-foreground font-mono">
                 {{ t('ai.retrievalScopeLabel') }}

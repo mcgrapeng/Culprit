@@ -127,6 +127,7 @@ def build_context_prompt(
 def build_user_prompt(
     question: str, pod_ref, log_lines: list[str], scope: str = "",
     evidence_window: str = "", denoised_count: int = 0,
+    server_omitted_lines: int = 0, budget_dropped_lines: int = 0,
 ) -> str:
     """The user prompt for a block of log lines.
 
@@ -163,24 +164,55 @@ def build_user_prompt(
         if denoised_count > 0
         else f"# Log lines: {len(log_lines)} (most recent last)\n"
     )
-    # `window=last:N/M`：M 条匹配行里只发了末尾 N 条。不明说，模型会把末尾的
-    # 连锁症状（比如反复重启）当成最早根因，而根因可能在被省略的前面部分。
+    # 服务端只**断言**自己数过的事；调用方的声明只**中继**，并标明它是声明。
+    #
+    # scope 里的 `window=last:N/M` 是**调用方**的声明（`AIAnalyzeIn.scope` 是
+    # 自由文本）。此前这里把它复述成服务端断言 —— 「these 3 lines are the tail
+    # window of 999 matched lines (998 earlier matching lines were omitted)」。
+    # 读者或任何绕过 UI 的调用方写一个 `window=last:1/999` 而只发 3 行，服务端
+    # 就替他说「998 行被省略了」。那是一句关于证据的假事实，模型会照着它答
+    # 「更早的根因不在这段窗口里」。
+    #
+    # 但也不能整个删掉：UI 真的会截断（浏览器有 800 行、只发最后 500 行），那句
+    # 披露防的是模型把末尾连锁症状当成最早根因。所以它留着，只是**标明是调用方
+    # 说的** —— 模型自己判断要不要信。
+    #
+    # 服务端自己截掉的行则必须断言（那是真的），且三者要分开：超行数上限与字符
+    # 预算丢掉的是**各不相同**的早期行，而折叠丢的是重复行 —— 把预算裁剪说成
+    # 「Adjacent duplicate lines were folded」会让模型以为少掉的行只是同一根因
+    # 的重复，不再去要前序根因。
+    window_note = ""
+    facts: list[str] = []
+    if server_omitted_lines > 0:
+        facts.append(
+            f"{server_omitted_lines} earlier lines were omitted by the server's "
+            f"line limit (distinct lines, not repeats — an earlier root cause "
+            f"may be among them)"
+        )
+    if budget_dropped_lines > 0:
+        facts.append(
+            f"{budget_dropped_lines} earlier lines were dropped to fit the "
+            f"character budget (distinct lines, not repeats — an earlier root "
+            f"cause may be among them)"
+        )
+    if denoised_count > 0:
+        facts.append(
+            f"Adjacent duplicate lines were folded: {denoised_count} folded, so "
+            f"{len(log_lines)} distinct lines are shown (those are repeats of a "
+            f"line that is present)"
+        )
+    if facts:
+        window_note += "# Note: " + "; ".join(facts) + ".\n"
+
     import re as _re
     win = _re.search(r"(?:^|\s)window=last:(\d+)/(\d+)(?=\s|$)", " ".join(scope.split()))
-    window_note = ""
     if win and int(win.group(2)) > int(win.group(1)):
-        window_n = int(win.group(1))
-        total = int(win.group(2))
-        omitted = total - window_n
-        sent = len(log_lines)
-        folded = "" if sent == window_n else (
-            f" Adjacent duplicate lines were folded: {sent} unique lines"
-            f" are shown for the {window_n}-line tail window."
-        )
-        window_note = (
-            f"# Note: these {sent} lines are the tail window of {total} "
-            f"matched lines ({omitted} earlier matching lines were omitted).{folded} Do not assume\n"
-            "# the first omitted cause is visible here — state when earlier context is needed.\n"
+        window_note += (
+            f"# The caller declares these are the last {int(win.group(1))} of "
+            f"{int(win.group(2))} matched lines. Culprit did not verify that "
+            f"count. If it holds, earlier matching lines were omitted — do not "
+            f"assume the earliest cause is visible here; say when earlier "
+            f"context is needed.\n"
         )
     count_line = denoise_line + count_line if denoise_line else count_line
     count_line += window_note + "\n"
@@ -246,6 +278,7 @@ def build_retrieval_prompt(
     total_scanned: int = 0, matched: int = 0,
     truncated: bool = False,
     scan_dropped: int = 0,
+    previous: bool = False,
 ) -> str:
     """服务端取证取到的那段证据 —— 一个**独立的段**。
 
@@ -288,6 +321,16 @@ def build_retrieval_prompt(
         f"# The server fetched these lines from namespace {_one_line(namespace)} "
         f"using the query: {_one_line(query) or '(no filter)'}"
     )
+    if previous:
+        # 上一轮是**已经死掉的那个进程**的输出。不声明，模型会把里面的
+        # 「connection refused」当成服务现在的状态 —— 而真相是那个进程早就没了，
+        # 现在的实例是重启后的另一个进程。
+        lines_out.append(
+            "# These lines are from the PREVIOUS container instance "
+            "(`kubectl logs --previous`) — the process that died. The current "
+            "instance is a different process: do not describe these lines as "
+            "what the service is doing now. Use them to explain WHY it died."
+        )
     lines_out.append(
         f"# Fetched {len(lines)} lines from {pods_read} of {pods_total} Pods "
         f"({total_scanned} lines scanned, {matched} matched the query)"

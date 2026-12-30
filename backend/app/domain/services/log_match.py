@@ -51,12 +51,28 @@ from app.domain.value_objects.enums import LogSeverity
 #: 那恰恰是最该读懂的 JSON 行 —— 所以解析前先剥掉控制序列。
 _ANSI_SGR_RE = re.compile(r"\x1b\[[0-9;]*m")
 
-#: trace id 的形态。前端 `useLogFilters.ts` 的 `TRACE_ID_RE` 是标准 UUID，
-#: 这里同款 —— 认定不了就别当 trace（认错了会把无关的行拉进来）。
+#: trace id 的形态 —— 三种，缺一不可。
+#:
+#: 1. **带连字符的标准 UUID**（前端 `useLogFilters.ts` 的 `TRACE_ID_RE`）；
+#: 2. **32 位无连字符 hex** —— W3C `traceparent` / OpenTelemetry 的 trace id，
+#:    也是 Tempo / Jaeger UI 里复制出来的那一串；
+#: 3. **16 位无连字符 hex** —— Jaeger 的 span/trace id。
+#:
+#: 此前只有 (1)，而 `log_query._TRACE_RE` 放行 `[0-9a-f-]{8,}` —— 于是 (2)(3)
+#: 被解析成 `TermField.TRACE` 却**永远 0 命中**：读者从 Tempo 复制一个标准 trace
+#: ID 去搜，屏幕与取证都返回空，模型据此答「未观察到该 trace」。
+#:
+#: **只认这三种明确的形态**，不认任意 hex 串 —— 认定不了就别当 trace（认错了会
+#: 把无关的行拉进来）。`status=deadbeefcafe`（12 位）不是任何一种 trace 形态。
 _TRACE_UUID_RE = re.compile(
     r"\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b",
     re.IGNORECASE,
 )
+#: W3C / OpenTelemetry 的 32 位 hex 与 Jaeger 的 16 位 hex。
+#:
+#: `` 边界让 `trace_id=<id>` 与 `"traceId":"<id>"` 都能命中，同时挡住把它
+#: 从一个更长的 hex 串里切出来（那不是这个 trace id）。
+_TRACE_HEX_RE = re.compile(r"\b([0-9a-f]{32}|[0-9a-f]{16})\b", re.IGNORECASE)
 
 #: JSON 字段名的合法形态（与 `log_query.py` 的 `_JSON_KEY_RE` 同款）。
 _JSON_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
@@ -128,8 +144,15 @@ def extract_trace_id(content: str) -> str | None:
     前端 `useLogFilters.ts` 的 `cachedTraceId` 用行内**第一个** UUID；这里
     同款。区别只在「按共享频次选」那一步（前端 `logTrace.ts` 的
     `buildTraceIdMap`）—— 那是展示层的事，筛选层一个 UUID 足矣。
+
+    **三种形态都认**（UUID / 32 位 W3C hex / 16 位 Jaeger hex），且 UUID 优先：
+    一行里两者都有时，UUID 是更具体的那个标识。
     """
-    m = _TRACE_UUID_RE.search(strip_ansi(content))
+    text = strip_ansi(content)
+    m = _TRACE_UUID_RE.search(text)
+    if m:
+        return m.group(1).lower()
+    m = _TRACE_HEX_RE.search(text)
     return m.group(1).lower() if m else None
 
 

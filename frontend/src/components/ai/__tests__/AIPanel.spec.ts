@@ -1127,3 +1127,283 @@ describe('AIPanel 上下文取样时刻（08-P3-3）', () => {
     expect(document.body.textContent).not.toContain('事实读于')
   })
 })
+
+
+// ── 服务端取证：上一轮（`previous`）开关 ────────────────────────────────
+//
+// 重启过的容器根因在**上一轮**的输出里：当前实例只带「进程起来了」。
+// 后端已支持 `AIRetrievalIn.previous`（PR #137），而此前界面没有开关 ——
+// 读者不可达，等于没修。
+//
+// 默认关：请求与从前逐字不变。
+
+describe('AIPanel 取证 —— 上一轮', () => {
+  async function openRetrieval() {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    // 打开「服务端取证」那个折叠区。
+    const toggle = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.getAttribute('aria-expanded') !== null
+        && b.textContent?.includes('服务端取证'))
+    if (!toggle) throw new Error('no retrieval toggle in the DOM')
+    toggle.click()
+    await flushPromises()
+    return { store, w }
+  }
+
+  it('默认不发 previous（请求与从前逐字不变）', async () => {
+    const { w } = await openRetrieval()
+    const input = document.querySelector('#ai-retrieval-previous') as HTMLInputElement | null
+    expect(input, '界面上必须有这个开关').not.toBeNull()
+    expect(input!.checked).toBe(false)
+    w.unmount()
+  })
+
+  it('勾上后，请求里带 previous: true', async () => {
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+    const { w } = await openRetrieval()
+    const input = document.querySelector('#ai-retrieval-previous') as HTMLInputElement
+    input.checked = true
+    input.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    analyzeButton().click()
+    await flushPromises()
+
+    const calls = (aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mock.calls
+    expect(calls.length).toBeGreaterThan(0)
+    const payload = JSON.stringify(calls[0])
+    expect(payload).toContain('"previous":true')
+    w.unmount()
+  })
+
+  it('开关带 hint，说明它取的是哪一轮', async () => {
+    const { w } = await openRetrieval()
+    const input = document.querySelector('#ai-retrieval-previous') as HTMLInputElement
+    const describedBy = input.getAttribute('aria-describedby')
+    const hint = describedBy ? document.getElementById(describedBy) : null
+    expect(hint?.textContent ?? '', '必须说清这是崩溃前那一轮').toMatch(/上一|previous|崩溃/)
+    w.unmount()
+  })
+})
+
+
+// ── 读者显式选中的行不能被摘录档位切尾 ────────────────────────────────
+//
+// 「我就想问这几行」是最直接的分析范围 —— 读者框选 800 行是为了让模型看
+// 从首次报错开始的那一段，而默认档位 200 只发最后 200 行：根因行在**客户端**
+// 就被丢掉了，模型看到的是一串连锁症状的尾巴。
+//
+// 而 `effectiveScope` 还把 `selection=800` 改写成实发行数 `selection=200` ——
+// 读者连「少了 600 行」都看不出来。
+//
+// 粘贴路径同理：对话框显示「2000 行」，面板默认只发最后 200 行，无任何提示。
+
+describe('AIPanel —— 选中行不被摘录档位切尾', () => {
+  function mountWithSelection(lineCount: number) {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({
+      namespace: 'default',
+      name: 'p',
+      logContent: Array.from({ length: lineCount }, (_, i) => `line-${i}`).join('\n'),
+      scope: `selection=${lineCount} buffer=${lineCount}`,
+      // 与 `PodDetailView.openAIAnalyzer` 一致：选中行时标记。
+      explicitSelection: true,
+    })
+    return { store, w }
+  }
+
+  async function submitAndCapture(w: ReturnType<typeof mountPanel>) {
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+    const call = (aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    return { lines: call[4] as string[], scope: call[6] as string }
+  }
+
+  it('选中的 800 行全部发出去，不被 200 档位切尾', async () => {
+    const { w } = mountWithSelection(800)
+    const { lines } = await submitAndCapture(w)
+    expect(lines.length, `选中 800 行必须全发，实际只发了 ${lines.length} 行`).toBe(800)
+    expect(lines[0]).toBe('line-0')
+    expect(lines[799]).toBe('line-799')
+    w.unmount()
+  })
+
+  it('第一条选中行（首次报错）必须在发出去的片段里', async () => {
+    const { w } = mountWithSelection(800)
+    const { lines } = await submitAndCapture(w)
+    expect(lines).toContain('line-0')
+    w.unmount()
+  })
+
+  it('scope 不把 selection 改写成实发行数来掩盖丢弃', async () => {
+    const { w } = mountWithSelection(800)
+    const { scope } = await submitAndCapture(w)
+    // 选中模式下不该出现 window=last —— 那句是「尾部窗口」，而读者要的是全选。
+    expect(scope).not.toContain('window=last')
+    w.unmount()
+  })
+
+  it('未选中（普通筛选）时照旧按档位切尾', async () => {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({
+      namespace: 'default',
+      name: 'p',
+      logContent: Array.from({ length: 800 }, (_, i) => `line-${i}`).join('\n'),
+      scope: 'buffer=800',
+    })
+    const { lines } = await submitAndCapture(w)
+    expect(lines.length).toBe(200)
+    expect(lines[lines.length - 1]).toBe('line-799')
+    w.unmount()
+  })
+})
+
+
+// ── 校验失败（422）不该给「重试」 ──────────────────────────────────────
+//
+// 422 是请求本身被拒（payload 超了 DTO 上限），重发同样的载荷必然再 422。
+// 而 `canRetry` 只看「有没有 error」，于是给了一个永远失败的按钮。
+//
+// 此前多轮追问必然撞上它：模型的 `max_tokens` 上限 8192 token 能产出远超
+// DTO 8000 字符的回答，第一轮拿到详尽分析后，第二轮那条答案进 history 就被
+// Pydantic 拒掉 —— 界面只显示一句英文校验片段，点「重试」每次原样重发。
+
+describe('AIPanel —— 422 不给重试', () => {
+  function mountWithTurn() {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    return { store, w }
+  }
+
+  function reject422() {
+    const err = Object.assign(new Error('Request failed'), {
+      response: {
+        status: 422,
+        data: { detail: [{ loc: ['body', 'history', 0, 'answer'], msg: 'String should have at most 8000 characters', type: 'string_too_long' }] },
+      },
+      isAxiosError: true,
+    })
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(err)
+  }
+
+  it('422 时不显示「重试」按钮', async () => {
+    const { w } = mountWithTurn()
+    await flushPromises()
+    reject422()
+    analyzeButton().click()
+    await flushPromises()
+
+    const retry = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '重试')
+    expect(retry, '422 重发同样的载荷必然再失败，不该给这个按钮').toBeUndefined()
+    w.unmount()
+  })
+
+  it('422 时给出中文的可操作提示，而不是英文校验片段', async () => {
+    const { w } = mountWithTurn()
+    await flushPromises()
+    reject422()
+    analyzeButton().click()
+    await flushPromises()
+
+    const text = document.body.textContent || ''
+    expect(text).not.toContain('String should have at most'), '英文校验片段不该直接亮给读者'
+    w.unmount()
+  })
+
+  it('其它错误照旧给「重试」', async () => {
+    const { w } = mountWithTurn()
+    await flushPromises()
+    const err = Object.assign(new Error('boom'), {
+      response: { status: 500, data: { detail: { message: '服务端出错' } } },
+      isAxiosError: true,
+    })
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(err)
+    analyzeButton().click()
+    await flushPromises()
+
+    const retry = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '重试')
+    expect(retry, '500 是瞬时故障，重试有意义').toBeDefined()
+    w.unmount()
+  })
+})
+
+
+// ── 取证条件：时间窗上界、容器、行数 ───────────────────────────────────
+//
+// 后端 `AIRetrievalIn` 全都支持（`until` / `container` / `tail_lines` 10–5000），
+// 而面板写死 `until: ''` / `container: ''` / `tail_lines: 200`。于是「时间段」
+// 这个维度只开放了**起点** —— 读者想查「10:00 到 11:00 之间」根本填不进去，
+// 而 placeholder 写着 `24h`，他会以为模型看的是这 24 小时的错误日志，实际
+// 每个 Pod 只拿到最近 200 行。
+
+describe('AIPanel 取证 —— 时间窗上界 / 容器 / 行数', () => {
+  async function openRetrievalPanel() {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    const toggle = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.getAttribute('aria-expanded') !== null
+        && b.textContent?.includes('服务端取证'))
+    if (!toggle) throw new Error('no retrieval toggle')
+    toggle.click()
+    await flushPromises()
+    return { store, w }
+  }
+
+  function setInput(id: string, value: string) {
+    const el = document.querySelector(id) as HTMLInputElement | null
+    if (!el) throw new Error(`missing ${id}`)
+    el.value = value
+    el.dispatchEvent(new Event('input'))
+  }
+
+  async function submitRetrieval() {
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+    analyzeButton().click()
+    await flushPromises()
+    const call = (aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    return JSON.stringify(call)
+  }
+
+  it('until 有输入框，且进请求', async () => {
+    const { w } = await openRetrievalPanel()
+    setInput('#ai-retrieval-until', '2026-01-01T11:00:00Z')
+    const payload = await submitRetrieval()
+    expect(payload).toContain('"until":"2026-01-01T11:00:00Z"')
+    w.unmount()
+  })
+
+  it('container 有输入框，且进请求', async () => {
+    const { w } = await openRetrievalPanel()
+    setInput('#ai-retrieval-container', 'app')
+    const payload = await submitRetrieval()
+    expect(payload).toContain('"container":"app"')
+    w.unmount()
+  })
+
+  it('tail_lines 可以调，且进请求', async () => {
+    const { w } = await openRetrievalPanel()
+    setInput('#ai-retrieval-tail-lines', '1000')
+    const payload = await submitRetrieval()
+    expect(payload).toContain('"tail_lines":1000')
+    w.unmount()
+  })
+
+  it('不填时三个字段仍按默认值走（行为不变）', async () => {
+    const { w } = await openRetrievalPanel()
+    const payload = await submitRetrieval()
+    expect(payload).toContain('"tail_lines":200')
+    w.unmount()
+  })
+})

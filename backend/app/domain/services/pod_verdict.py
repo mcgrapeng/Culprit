@@ -39,6 +39,7 @@ from __future__ import annotations
 from enum import Enum
 
 from app.domain.entities.resources import Container, Pod
+from app.domain.value_objects.enums import ContainerState
 
 # 重启阶梯（与 frontend/src/lib/restart.ts 的 RESTART_* 常量同值）。
 # `>=` 让每个常量是它那一档的**第一个**值：10 就是 elevated。
@@ -52,6 +53,15 @@ class ContainerTone(str, Enum):
     WARNING = "warning"
     ERROR = "error"
     NEUTRAL = "neutral"
+    #: **读不到这个容器的状态** —— 与 `NEUTRAL`（「还在调度或拉镜像，正常」）
+    #: 是两件事。
+    #:
+    #: 此前 `state="unknown"`（admission race、SDK 没给 state）落到 NEUTRAL，
+    #: 而 AI 上下文只在**容器列表整体为空**时才声明 unreadable。于是模型看到
+    #: `ready: false / verdict: neutral` 会说「正常启动中」—— 而真相是我们
+    #: 读不到它的状态。仓库其它维度（endpoint_count / ready_replicas /
+    #: memory_pressure）都做了三态，只有容器状态这一处是二态。
+    UNREADABLE = "unreadable"
 
 
 class VerdictTone(str, Enum):
@@ -87,6 +97,10 @@ def container_tone(c: Container) -> ContainerTone:
     # 在跑，但没就绪：就绪探针没过。「起来了但不提供服务」是需要人看一眼。
     if c.state == "running":
         return ContainerTone.WARNING
+    # **读不到状态** —— admission race / SDK 没给 state。它不是「还在起步」，
+    # 也不是「没事」：我们对这个容器一无所知。
+    if c.state == ContainerState.UNKNOWN.value:
+        return ContainerTone.UNREADABLE
     # 还在调度或拉镜像：正常，不是信号。
     return ContainerTone.NEUTRAL
 

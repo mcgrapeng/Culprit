@@ -12,16 +12,21 @@ vi.mock('vue-sonner', () => ({
 // 而 `useRoute()` **只能返回一个稳定对象** —— App.vue 在 setup 里只调一次，
 // 拿到什么就永久持有。返回新对象的话，`route.name` 就是那个快照上的普通属性，
 // 改了 ref 它也不变，watch 永不触发（这条测试当时就是这么红的）。
-const { routeName } = vi.hoisted(() => {
+// App.vue 现在按 `route.fullPath` 判断「是不是换了对象」，所以 mock 的
+// `fullPath` 必须真的随 `routeName` 变 —— 否则老用例（只改 name）不再触发。
+// `routeSuffix` 让「name 不变、路径变」（同一路由换 Pod）的用例也能表达。
+const { routeName, routeSuffix } = vi.hoisted(() => {
   const { ref } = require('vue') as typeof import('vue')
-  return { routeName: ref('dashboard') }
+  return { routeName: ref('dashboard'), routeSuffix: ref('') }
 })
 vi.mock('vue-router', () => ({
   __routeName: routeName,
+  __routeSuffix: routeSuffix,
   useRoute: () => ({
     get name() { return routeName.value },
-    get fullPath() { return `/${routeName.value}` },
-    get path() { return `/${routeName.value}` },
+    get fullPath() { return `/${routeName.value}${routeSuffix.value}` },
+    // `path` 含 params（换 Pod 变）不含 query —— App.vue watch 的就是它。
+    get path() { return `/${routeName.value}${routeSuffix.value.split('?')[0]}` },
   }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))
@@ -86,7 +91,7 @@ import { toast } from 'vue-sonner'
 import { getI18n } from '@/i18n'
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore — vi.mock 工厂里多吐出来的那个 ref
-import { __routeName } from 'vue-router'
+import { __routeName, __routeSuffix } from 'vue-router'
 
 const i18n = getI18n()
 
@@ -160,6 +165,7 @@ describe('App — 换页关掉 AI 面板', () => {
     aiStore.open = false
     aiStore.close.mockClear()
     __routeName.value = 'pod-detail'
+    __routeSuffix.value = '/prod/web-0'
   })
 
   it('关掉一个开着的面板', async () => {
@@ -186,12 +192,42 @@ describe('App — 换页关掉 AI 面板', () => {
     wrapper.unmount()
   })
 
-  it('route.name 没变就不关（同一页内换 Pod、切 tab）', async () => {
+  it('route.name 没变但换了对象就关（同一路由换 Pod）', async () => {
+    // `/pods/:namespace/:name` 的 `route.name` 恒为 `pod-detail`。
+    //
+    // 只 watch `route.name` 时，从 Pod A 跳到 Pod B **不关面板**：B 的页面上
+    // 挂着 A 的答案，提问发往 A，导出的 B 证据包里写着 A 的根因，点引用角标
+    // 还会清空 B 的筛选（`refreshAnalyzeSource` 被 `p.name !== name` 挡回，
+    // `ai.pod` 永远是 A）。
+    aiStore.open = true
+    const wrapper = mount(App, { global: { plugins: [i18n] } })
+    await flushPromises()
+    expect(aiStore.close).not.toHaveBeenCalled()
+
+    __routeSuffix.value = '/prod/web-1'
+    await flushPromises()
+    expect(aiStore.close).toHaveBeenCalledTimes(1)
+
+    wrapper.unmount()
+  })
+
+  it('同一个对象上只改 query 不关（切 tab、翻页）', async () => {
     aiStore.open = true
     const wrapper = mount(App, { global: { plugins: [i18n] } })
     await flushPromises()
 
-    __routeName.value = 'pod-detail'
+    __routeSuffix.value = '/prod/web-0?tab=events'
+    await flushPromises()
+    expect(aiStore.close).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+  })
+
+  it('换对象但面板本来就没开时不多余地调 close', async () => {
+    const wrapper = mount(App, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    __routeSuffix.value = '/prod/web-1'
     await flushPromises()
     expect(aiStore.close).not.toHaveBeenCalled()
 

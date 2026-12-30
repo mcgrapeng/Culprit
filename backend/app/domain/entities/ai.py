@@ -118,6 +118,15 @@ class AIAnalysisRequest:
     # Adjacent duplicate lines folded by server-side denoise (0 = none); the
     # prompt says so instead of contradicting its own line counts.
     denoised_count: int = 0
+    # 服务端**自己**截掉的行数（超 500 行上限时从前面丢掉的）。
+    #
+    # 与 scope 里的 `window=last:N/M` 是两件事：后者是**调用方**的声明（自由
+    # 文本，可以伪造），这个数是服务端数的。prompt 只对后者做断言 —— 此前它
+    # 按客户端 token 断言「M-N 行被省略了」，读者写 `window=last:1/999` 而只发
+    # 3 行，服务端就替他说「998 行被省略了」。
+    server_omitted_lines: int = 0
+    #: 服务端**自己**因字符预算裁掉的行数（各不相同，不是重复行）。
+    budget_dropped_lines: int = 0
     # Earlier turns ((question, answer), oldest first), already redacted and
     # bounded by the use case. Sent as messages before the current prompt.
     history: tuple[tuple[str, str], ...] = ()

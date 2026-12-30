@@ -15,6 +15,21 @@ class Container:
     reason: str | None = None
     message: str | None = None
     started_at: str | None = None
+    #: 当前这一轮退出时的退出码（仅 `state == "terminated"` 有值）。
+    #:
+    #: 137 = SIGKILL（最常见的是 OOM）；143 = SIGTERM；1 = 应用自己报错退出。
+    #: 没有它，「terminated + reason=OOMKilled」与「terminated + reason=Error」
+    #: 在模型眼里只是两个字符串，区分不出「被内核杀掉」与「启动失败」。
+    exit_code: int | None = None
+    #: **上一轮**（`lastState`）退出的事实 —— 重启过的容器，根因在上一轮。
+    #:
+    #: `None` 表示「从未重启过 / 没有上一轮」，**不是**「上一轮状态未知」——
+    #: 那个区分靠 `last_state is None and restart_count > 0` 表达不了，所以这里
+    #: 三个字段一起有值才算「有上一轮」。
+    last_state: str | None = None
+    last_reason: str | None = None
+    last_message: str | None = None
+    last_exit_code: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +84,22 @@ class Pod:
 
 
 @dataclass(frozen=True, slots=True)
+class NodeTaint:
+    """一个节点 taint（`spec.taints[]`）。
+
+    回答「为什么我的 Pod 没调度到这个节点」靠的就是它：
+    `node.kubernetes.io/unschedulable`（运维手动封锁）、
+    `node.kubernetes.io/not-ready`、专用节点 taint（`dedicated=gpu:NoSchedule`）。
+
+    `value` 可以是空（多数系统 taint 没有 value）—— 那不是「读不到」。
+    """
+
+    key: str
+    effect: str
+    value: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class Node:
     name: str
     status: str  # NodeStatus
@@ -93,6 +124,8 @@ class Node:
     # NotReady 的原因（kubelet 给的 reason）：`KubeletNotReady`、
     # `NetworkUnavailable` 等。没就绪但拿不到 reason 时是 None。
     not_ready_reason: str | None = None
+    #: `spec.taints[]`。空元组 = 这个节点没有 taint（事实），**不是**读不到。
+    taints: tuple[NodeTaint, ...] = ()
     # NotReady 的详细说明（kubelet 的 message）。它通常是一整段有用的
     # 诊断文本 —— 「container runtime network not ready: …」。
     not_ready_message: str | None = None

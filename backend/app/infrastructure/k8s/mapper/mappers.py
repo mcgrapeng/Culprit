@@ -52,6 +52,56 @@ def _container_state(cstatus) -> tuple[str, str | None, str | None]:
     return ContainerState.UNKNOWN.value, None, None
 
 
+def _last_exit(cstatus) -> tuple[str | None, str | None, str | None, int | None]:
+    """`lastState` —— **上一轮**退出的事实。
+
+    返回 `(state, reason, message, exit_code)`；没有上一轮时四个都是 None。
+
+    上一轮是重启过的容器的根因所在：现在跑着的那一轮**已经不带**上次失败的
+    原因（`state.running` 只有 `startedAt`），而 OOMKilled / CrashLoopBackOff
+    的「为什么」写在上一轮里。
+
+    老 apiserver 或精简的 status 可能没有 `last_state` 这个属性 —— 用
+    `getattr` 兜住，绝不让一个 Pod 的列表 500。
+    """
+    last = getattr(cstatus, "last_state", None) or getattr(cstatus, "lastState", None)
+    if last is None:
+        return None, None, None, None
+    if getattr(last, "terminated", None) is not None:
+        term = last.terminated
+        code = getattr(term, "exit_code", None)
+        if code is None:
+            code = getattr(term, "exitCode", None)
+        return (
+            ContainerState.TERMINATED.value,
+            getattr(term, "reason", None),
+            getattr(term, "message", None),
+            int(code) if isinstance(code, int) else None,
+        )
+    if getattr(last, "waiting", None) is not None:
+        return (
+            ContainerState.WAITING.value,
+            getattr(last.waiting, "reason", None),
+            getattr(last.waiting, "message", None),
+            None,
+        )
+    if getattr(last, "running", None) is not None:
+        return ContainerState.RUNNING.value, None, None, None
+    return None, None, None, None
+
+
+def _exit_code(cstatus) -> int | None:
+    """当前这一轮的退出码（仅 terminated 有）。"""
+    state = getattr(cstatus, "state", None)
+    term = getattr(state, "terminated", None) if state is not None else None
+    if term is None:
+        return None
+    code = getattr(term, "exit_code", None)
+    if code is None:
+        code = getattr(term, "exitCode", None)
+    return int(code) if isinstance(code, int) else None
+
+
 def map_pod(pod_obj, *, cluster: str = "", now: datetime | None = None) -> Pod:
     """Map a single Pod. `now` is hoisted by callers doing batch maps."""
     cs = pod_obj.status.container_statuses or []
@@ -69,11 +119,15 @@ def map_pod(pod_obj, *, cluster: str = "", now: datetime | None = None) -> Pod:
             elif c.state.terminated is not None:
                 raw = getattr(c.state.terminated, "started_at", None)
                 started_at = str(raw) if raw else None
+        last_state, last_reason, last_message, last_exit_code = _last_exit(c)
         containers.append(
             Container(
                 name=c.name, image=c.image, ready=c.ready, state=state_name,
                 restart_count=c.restart_count, reason=reason, message=msg,
                 started_at=started_at,
+                exit_code=_exit_code(c),
+                last_state=last_state, last_reason=last_reason,
+                last_message=last_message, last_exit_code=last_exit_code,
             )
         )
 
@@ -306,7 +360,32 @@ def map_node(
         pid_pressure=pid_pressure,
         network_unavailable=network_unavailable,
         not_ready_pod_count=not_ready_pod_count,
+        taints=_node_taints(node_obj),
     )
+
+
+def _node_taints(node_obj) -> tuple:
+    """`spec.taints[]` —— 空元组表示「没有 taint」，不是读不到。
+
+    用 `getattr` 兜住缺 `spec` / 缺 `taints` 的对象：老 apiserver 或精简的
+    列表响应可能不带这些，而一个缺失的调度字段不该让整个节点列表取不到。
+    """
+    from app.domain.entities.resources import NodeTaint
+
+    spec = getattr(node_obj, "spec", None)
+    raw = getattr(spec, "taints", None) if spec is not None else None
+    out = []
+    for taint in raw or ():
+        key = getattr(taint, "key", None)
+        if not key:
+            # 没有 key 的 taint 不是 taint —— 跳过它，而不是造一条空记录。
+            continue
+        out.append(NodeTaint(
+            key=str(key),
+            effect=str(getattr(taint, "effect", "") or ""),
+            value=str(getattr(taint, "value", "") or ""),
+        ))
+    return tuple(out)
 
 
 def map_event(ev_obj) -> K8sEvent:

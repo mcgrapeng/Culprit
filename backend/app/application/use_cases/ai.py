@@ -189,6 +189,7 @@ class AIUseCases:
         evidence_window: str = "",
         history: list[tuple[str, str]] | None = None,
         retrieval_prompt: str = "",
+        explicit_selection: bool = False,
     ) -> AIAnalyzeOut:
         cfg = await self._repo.get_provider(provider_id)
         if cfg is None:
@@ -202,8 +203,11 @@ class AIUseCases:
         # that the reader decides what leaves their machine. Keep the largest
         # preset; the DTO's 2000-line ceiling still guards the transport.
         scope = self._with_window_scope(log_lines, scope)
-        bounded = self._bounded(log_lines)
-        kept, budget_dropped = self.fit_budget(bounded)
+        bounded = self._bounded(log_lines, explicit_selection)
+        # 这两个数是**服务端自己数的**，与 scope 里客户端声明的窗口无关 ——
+        # prompt 只对它们做断言。
+        server_omitted = len(log_lines) - len(bounded)
+        kept, budget_dropped = self.fit_budget(bounded, explicit_selection)
         scope = self.with_budget_scope(scope, len(kept), len(bounded))
         evidence = self.prepare_evidence(kept, context)
         req = AIAnalysisRequest(
@@ -213,6 +217,8 @@ class AIUseCases:
             context_is_user_supplied=context_is_user_supplied,
             evidence_window=evidence_window,
             denoised_count=evidence.denoised_count,
+            server_omitted_lines=server_omitted,
+            budget_dropped_lines=budget_dropped,
             history=self._prepare_history(history),
             retrieval_prompt=retrieval_prompt,
         )
@@ -261,17 +267,33 @@ class AIUseCases:
         )
 
     @staticmethod
-    def _bounded(log_lines: list[str]) -> list[str]:
+    def _bounded(log_lines: list[str], explicit_selection: bool = False) -> list[str]:
+        """行数闸：默认保**最近** 500 行。
+
+        `explicit_selection=True` 时**不裁** —— 读者逐行选中的行，根因在前面：
+        框选 800 行是为了让模型看从首次报错开始的那一段，保尾会把它丢掉、只留
+        一串连锁症状的尾巴。DTO 的 2000 行上限仍然守着传输，字符预算也照旧
+        （而预算裁剪会如实报出裁了多少行）。
+        """
+        if explicit_selection:
+            return list(log_lines)
         return log_lines[-500:]
 
-    def fit_budget(self, log_lines: list[str]) -> tuple[list[str], int]:
+    def fit_budget(
+        self, log_lines: list[str], explicit_selection: bool = False,
+    ) -> tuple[list[str], int]:
         """把（已经限过行数的）日志裁到字符预算内。
 
-        返回 `(保留的行, 从前面裁掉的行数)`。预算足够时原样返回。
+        返回 `(保留的行, 裁掉的行数)`。预算足够时原样返回。
+
+        `explicit_selection=True` 时保**头部** —— 读者逐行选中的行根因在前面，
+        保尾会把首次报错丢掉、只留一串连锁症状的尾巴（与 `_bounded` 同一理由）。
         """
         from app.domain.services.log_budget import fit_lines_budget
 
-        return fit_lines_budget(log_lines, self._evidence_budget_chars)
+        return fit_lines_budget(
+            log_lines, self._evidence_budget_chars, keep_head=explicit_selection,
+        )
 
     @staticmethod
     def with_budget_scope(scope: str, kept: int, total: int) -> str:
@@ -357,6 +379,7 @@ class AIUseCases:
         evidence_window: str = "",
         history: list[tuple[str, str]] | None = None,
         retrieval_prompt: str = "",
+        explicit_selection: bool = False,
     ) -> AsyncIterator[str]:
         """The same analysis as `analyze_logs`, yielding text as it arrives.
 
@@ -382,8 +405,11 @@ class AIUseCases:
         self.last_stream_truncated = False
         cfg = await self._require_enabled_provider(provider_id)
         scope = self._with_window_scope(log_lines, scope)
-        bounded = self._bounded(log_lines)
-        kept, _dropped = self.fit_budget(bounded)
+        bounded = self._bounded(log_lines, explicit_selection)
+        # 服务端自己数的两个截断量 —— prompt 只对它们做断言（与 `analyze_logs`
+        # 同一条纪律；流式是前端实际走的那条路，漏了它等于没修）。
+        server_omitted = len(log_lines) - len(bounded)
+        kept, budget_dropped = self.fit_budget(bounded, explicit_selection)
         scope = self.with_budget_scope(scope, len(kept), len(bounded))
         evidence = self.prepare_evidence(kept, context)
         req = AIAnalysisRequest(
@@ -393,6 +419,8 @@ class AIUseCases:
             context_is_user_supplied=context_is_user_supplied,
             evidence_window=evidence_window,
             denoised_count=evidence.denoised_count,
+            server_omitted_lines=server_omitted,
+            budget_dropped_lines=budget_dropped,
             history=self._prepare_history(history),
             retrieval_prompt=retrieval_prompt,
         )

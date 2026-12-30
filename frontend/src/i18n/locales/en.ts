@@ -1275,6 +1275,18 @@ export default {
     retrievalPodLabel: 'Limit to Pod',
     retrievalPodPlaceholder: 'empty = every Pod in the namespace',
     retrievalSinceLabel: 'Window start',
+    retrievalUntilLabel: 'Window end',
+    retrievalUntilPlaceholder: 'Blank = up to now',
+    retrievalContainerLabel: 'Container',
+    retrievalContainerPlaceholder: 'Blank = all containers',
+    retrievalTailLinesLabel: 'Lines per Pod',
+
+    askRejected: 'The server rejected this request (validation failed). Retrying it unchanged cannot succeed — start a new question, or send less.',
+
+    retrievalPreviousLabel: 'Read the previous instance (the one that died)',
+    retrievalPreviousHint: 'For a restarted container the root cause is in the previous instance — the current one only shows that the process came up.',
+    retrievalPreviousDesc: 'previous:',
+
     retrievalScopeLabel: 'Namespace:',
     analyzeFailed: 'The analysis failed',
     // A proxy cut the stream cleanly (no done frame): what is on screen may

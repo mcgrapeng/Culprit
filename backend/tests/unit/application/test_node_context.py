@@ -273,3 +273,31 @@ def test_named_nodes_are_marked_when_truncated():
     # 没超编就不加。
     few = build_node_context([_node("a"), _node("b")], cluster="prod")
     assert "## Nodes\n" in render_node_context(few)
+
+
+# ── taints：回答「为什么 Pod 没调度到这个节点」 ─────────────────────────
+#
+# 全仓此前 grep `taint` 零命中 —— 读者问「为什么我的 Pod 没调度到这个节点」，
+# 答案（`node.kubernetes.io/unschedulable`、专用节点 taint、NoSchedule /
+# NoExecute）模型一个字都看不到，只能靠 `pod_count` 猜。
+
+
+def test_a_node_with_taints_lists_them():
+    from app.domain.entities.resources import NodeTaint
+
+    node = _node(taints=(
+        NodeTaint(key="node.kubernetes.io/unschedulable", effect="NoSchedule"),
+        NodeTaint(key="dedicated", effect="NoExecute", value="gpu"),
+    ))
+    text = render_node_context(build_node_context([node], cluster="prod"))
+    assert "node.kubernetes.io/unschedulable" in text
+    assert "NoSchedule" in text
+    assert "dedicated" in text and "gpu" in text
+
+
+def test_a_node_without_taints_says_none_not_unreadable():
+    """没有 taint 是**事实**（普通节点就是这样）—— 不能写成 unreadable，
+    那会让模型以为我们读不到调度约束。"""
+    text = render_node_context(build_node_context([_node()], cluster="prod"))
+    assert "taints: none" in text
+    assert "taints: unreadable" not in text
