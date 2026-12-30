@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { TooltipProvider } from 'reka-ui'
-import { Clock, Search, X } from '@lucide/vue'
+import { Clock, History, Search, X } from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
@@ -38,10 +38,18 @@ const props = defineProps<{
    * 上界由后端按行的时间戳裁掉 —— 这里只负责把读者选的那个时刻发出去。
    */
   until: string | null
+  /**
+   * 读的是**上一个实例**（崩溃前那一轮）——`kubectl logs --previous`。
+   *
+   * 与 `since`/`until` 同一层：证据的边界，不进持久化筛选。它是个**状态**
+   * 不是一个动作：开着的时候面板里是上一轮的行，读者必须一眼看得出。
+   */
+  previousInstance?: boolean
 }>()
 const emit = defineEmits<{
   'update:since': [value: string | null]
   'update:until': [value: string | null]
+  'update:previous-instance': [value: boolean]
   nextHit: []
   prevHit: []
 }>()
@@ -301,6 +309,27 @@ const showUnknownChip = computed(() => {
         换到下一行并靠右 —— 不会把 `.*` / `Aa` 那组挤成半个控件。文案与日志
         面板同一套 `log.timeRange*`（一份清单，@/lib/timeRanges）。
       -->
+      <!--
+        上一轮（崩溃前那一轮）。与单 Pod 日志面板同一个控件形态：aria-pressed
+        的**状态**（不是动作），开着的时候面板里是死掉那个进程的输出。
+
+        这里不按「重启过没」隐藏：聚合页只知道一批 Pod，有的重启过有的没有，
+        事先判断不了。有没有上一轮由响应里的 `no_previous_instance_pods` 说
+        （读成功、答案是「从未重启过」—— 不是读失败）。
+      -->
+      <Button
+        variant="ghost"
+        size="xs"
+        class="shrink-0 gap-1 touch-target-x"
+        :class="cn('min-h-6', previousInstance && 'bg-accent text-accent-foreground')"
+        :aria-pressed="previousInstance"
+        :aria-label="previousInstance ? t('log.previousInstanceOn') : t('log.previousInstanceOff')"
+        :title="previousInstance ? t('log.previousInstanceOn') : t('log.previousInstanceOff')"
+        @click="emit('update:previous-instance', !previousInstance)"
+      >
+        <History :size="12" :stroke-width="1.75" />
+        <span class="text-xs">{{ t('log.previousInstanceLabel') }}</span>
+      </Button>
       <Popover v-model:open="timeOpen">
         <PopoverTrigger as-child>
           <Button

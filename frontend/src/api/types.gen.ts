@@ -1653,6 +1653,8 @@ export interface components {
             unreadable_pods?: string[];
             /** Skipped Pods */
             skipped_pods?: string[];
+            /** No Previous Instance Pods */
+            no_previous_instance_pods?: string[];
             /** Items */
             items?: components["schemas"]["AggregatedLineOut"][];
         };
@@ -3586,6 +3588,8 @@ export interface operations {
                 level?: string | null;
                 /** @description query language filter (level:err, container:app, pod:xxx, trace:…, key=value); case-insensitive bare words match content, container or severity */
                 query?: string | null;
+                /** @description read each container's PREVIOUS instance (the crash before the restart) — kubectl logs --previous */
+                previous?: boolean;
             };
             header?: never;
             path?: never;

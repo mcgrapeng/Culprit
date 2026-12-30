@@ -33,6 +33,7 @@ class FakeRepo:
         self._logs = logs or {}
         self._fail_logs = set(fail_logs)
         self.until_calls: list[str | None] = []
+        self.previous_calls: list[bool] = []
 
     async def list_workloads(self, cluster, namespace, kind):
         return [w for w in self._workloads if w.kind == kind]
@@ -43,6 +44,7 @@ class FakeRepo:
     async def read_logs(self, ref, container, tail_lines, since, previous=False,
                         until=None):
         self.until_calls.append(until)
+        self.previous_calls.append(previous)
         if ref.name in self._fail_logs:
             raise RuntimeError("forbidden")
         return list(self._logs.get(ref.name, []))
@@ -510,3 +512,49 @@ class TestCrossPodTraceSelection:
             "跨 Pod 共享的 trace id 要在两个副本上都命中 —— 逐行取行内第一个 "
             "UUID 只会命中第一行"
         )
+
+
+class TestPreviousInstance:
+    """聚合日志也要能读**上一轮**（崩溃前那一轮）。
+
+    单 Pod 日志面板早就有这个开关（`previous=true`），但聚合这条路径没有：
+    `AggregatedLogsView` 上没有开关、路由不接受 `previous`、用例不传下去。
+    于是一个 Deployment 整体 CrashLoopBackOff 时，读者在聚合页看不到
+    **崩溃前**那一轮 —— 而那正是根因所在。
+    """
+
+    async def test_the_previous_flag_reaches_each_pods_log_read(self):
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1"), _pod("web-2")],
+            logs={"web-1": [_entry("crashed line")], "web-2": [_entry("crashed 2")]},
+        )
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", previous=True)
+        assert repo.previous_calls == [True, True], (
+            "聚合页读的是每个 Pod 的上一轮 —— 开关必须传到每一次读"
+        )
+        assert out.total == 2
+        assert [] == getattr(out, "no_previous_instance_pods", [])
+
+    async def test_a_never_restarted_pod_is_not_reported_as_unreadable(self):
+        """有的 Pod 从未重启过 —— 那不是「读不到」，要单独一档。"""
+        from app.domain.services.no_previous_instance import NoPreviousInstanceError
+
+        repo = FakeRepo(
+            workloads=[_workload()],
+            pods=[_pod("web-1"), _pod("web-2")],
+            logs={"web-1": [_entry("crashed line")]},
+        )
+
+        async def _read(ref, container, tail_lines, since, previous=False, until=None):
+            if ref.name == "web-2":
+                raise NoPreviousInstanceError(ref.name)
+            return [_entry("crashed line")]
+
+        repo.read_logs = _read
+        out = await _uc(repo).read_workload_logs(
+            None, "default", "Deployment", "web", previous=True)
+        assert out.no_previous_instance_pods == ["web-2"]
+        assert out.unreadable_pods == []
+        assert out.total == 1

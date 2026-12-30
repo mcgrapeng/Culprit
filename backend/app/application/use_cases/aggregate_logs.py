@@ -84,6 +84,7 @@ class AggregateLogUseCases:
         until: str | None = None,
         level: str | None = None,
         query: str | None = None,
+        previous: bool = False,
     ) -> AggregatedLogsOut:
         if kind not in KINDS:
             raise ValueError(f"unknown workload kind: {kind}")
@@ -198,6 +199,7 @@ class AggregateLogUseCases:
             )
             entries = await self._logs.read_history(
                 ref, container, tail_lines, since=since, until=until_norm,
+                previous=previous,
             )
             if log_filter.is_active():
                 entries = [e for e in entries if apply_filter(e, log_filter)]
@@ -259,5 +261,6 @@ class AggregateLogUseCases:
             pods_read=result.pods_read,
             unreadable_pods=list(result.unreadable_pods),
             skipped_pods=list(result.skipped_pods),
+            no_previous_instance_pods=list(result.no_previous_instance_pods),
             items=[AggregatedLineOut.model_validate(l) for l in result.lines],
         )
