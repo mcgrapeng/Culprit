@@ -4147,7 +4147,7 @@ const helpRows = computed(() => [
          surfaces for one failure is one too many. -->
     <div
       v-if="error && displayedLines.length > 0"
-      class="flex items-center gap-3 px-3 py-2 bg-error/10 border-b border-error/30 text-error shrink-0"
+      class="log-error-banner flex items-center gap-3 px-3 py-2 bg-error/10 border-b border-error/30 text-error shrink-0"
       role="alert"
     >
       <AlertCircle :size="14" :stroke-width="2" />
