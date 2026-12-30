@@ -14,12 +14,11 @@
  *
  * The subset is what a model actually emits:
  *   paragraphs, ATX headings, bullet and ordered lists, fenced code,
- *   block quotes, horizontal rules, and inline strong / emphasis / code /
- *   links.
+ *   block quotes, horizontal rules, tables, and inline strong / emphasis /
+ *   code / links.
  *
- * Deliberately absent: raw HTML (it is shown as text), images (a model
- * answering a cluster question does not need to fetch anything), tables
- * (rare in an answer, and a table is a lot of layout for a side panel).
+ * Deliberately absent: raw HTML (it is shown as text) and images (a model
+ * answering a cluster question does not need to fetch anything).
  */
 
 export type InlineNode =
@@ -51,6 +50,13 @@ export type Block =
   | { type: 'code'; lang: string; code: string }
   | { type: 'quote'; children: InlineNode[] }
   | { type: 'rule' }
+  | {
+    type: 'table'
+    header: InlineNode[][]
+    /** 每一列的对齐（`:---` / `:---:` / `---:`），null = 默认。 */
+    align: (('left' | 'right' | 'center') | null)[]
+    rows: InlineNode[][][]
+  }
 
 const HEADING_RE = /^(#{1,6})\s+(.*)$/
 const BULLET_RE = /^[-*+]\s+(.*)$/
@@ -321,6 +327,83 @@ function parseList(lines: string[], start: number): { list: Block; next: number 
   return { list: { type: 'list', ordered, start: first.start, items }, next: i }
 }
 
+/**
+ * 一行 Markdown 表格的单元格。
+ *
+ * 支持转义的竖线 `\|`（日志里的 `a|b` 常出现，不转义会被劈成两列）。
+ * 去掉首尾的空管道，首尾空白去掉 —— 与 GFM 的单元格切分一致。
+ */
+function splitRow(line: string): string[] {
+  const s = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '')
+  const cells: string[] = []
+  let cur = ''
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]!
+    if (ch === '\\' && s[i + 1] === '|') {
+      cur += '|'
+      i += 1
+      continue
+    }
+    if (ch === '|') {
+      cells.push(cur.trim())
+      cur = ''
+      continue
+    }
+    cur += ch
+  }
+  cells.push(cur.trim())
+  return cells
+}
+
+/** 分隔行（`|---|:--:|`）→ 每列对齐；不是分隔行返回 null。 */
+function delimiterAligns(line: string): (('left' | 'right' | 'center') | null)[] | null {
+  const cells = splitRow(line)
+  if (cells.length === 0) return null
+  const out: (('left' | 'right' | 'center') | null)[] = []
+  for (const c of cells) {
+    if (!/^:?-{1,}:?$/.test(c)) return null
+    const left = c.startsWith(':')
+    const right = c.endsWith(':')
+    out.push(left && right ? 'center' : right ? 'right' : left ? 'left' : null)
+  }
+  return out
+}
+
+/** 这一行是不是表格的表头候选？（含未转义的竖线） */
+function looksLikeTableRow(line: string): boolean {
+  return line.trim() !== '' && /(?<!\\)\|/.test(line)
+}
+
+/**
+ * 读一个 GFM 表格。调用前须确认 `start` 是表头、`start+1` 是分隔行。
+ *
+ * **列数不齐时补齐或截断。** 模型经常少写一两个 `|`（尤其最后一批行）——
+ * 截断与补齐保证表格是矩形的，否则后面的单元格会错列，读者看到的
+ * 「Pod 名」一栏里出现的是状态文字。
+ */
+function parseTable(
+  lines: string[],
+  start: number,
+  align: (('left' | 'right' | 'center') | null)[],
+): { table: Block; next: number } {
+  const cols = align.length
+  const shape = (raw: string[]): InlineNode[][] => {
+    const padded = raw.slice(0, cols)
+    while (padded.length < cols) padded.push('')
+    return padded.map((c) => parseInline(c))
+  }
+  const header = shape(splitRow(lines[start]!))
+  const rows: InlineNode[][][] = []
+  let i = start + 2
+  while (i < lines.length) {
+    const l = lines[i]!
+    if (!looksLikeTableRow(l) || delimiterAligns(l)) break
+    rows.push(shape(splitRow(l)))
+    i += 1
+  }
+  return { table: { type: 'table', header, align, rows }, next: i }
+}
+
 /** Block parsing. */
 export function parseMarkdown(input: string): Block[] {
   const lines = input.replace(/\r\n/g, '\n').split('\n')
@@ -350,6 +433,17 @@ export function parseMarkdown(input: string): Block[] {
       i += 1 // closing fence
       blocks.push({ type: 'code', lang, code: body.join('\n') })
       continue
+    }
+
+    // Table: header row, delimiter row, then body rows.
+    if (looksLikeTableRow(line) && i + 1 < lines.length) {
+      const align = delimiterAligns(lines[i + 1]!)
+      if (align && splitRow(line).length === align.length) {
+        const { table, next } = parseTable(lines, i, align)
+        blocks.push(table)
+        i = next
+        continue
+      }
     }
 
     // Horizontal rule
@@ -429,6 +523,7 @@ export function parseMarkdown(input: string): Block[] {
         || QUOTE_RE.test(l)
         || FENCE_RE.test(l)
         || RULE_RE.test(l.trim())
+        || (looksLikeTableRow(l) && delimiterAligns(lines[i + 1] ?? ''))
       ) break
       para.push(l.trim())
       i += 1

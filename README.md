@@ -41,6 +41,7 @@ It runs on your own machine and reads the kubeconfig `kubectl` already uses, so 
 
 ## News
 
+- **[Unreleased]** The AI answer renders Markdown **tables** as real tables — header, column alignment and inline formatting — still built from a node tree with no `v-html` on the path.
 - **[Unreleased]** History search filters **on the server** now: level chips, JSON field chips, regular expressions and case sensitivity are conditions the backend applies, and the page can download the current page with its pod attribution intact.
 - **[Unreleased]** The aggregated log page filters **on the server** now: the query you type is applied by the backend with the same query language as the log panel, and the count on screen is the number of matching lines it actually read.
 - **[Unreleased]** The single-Pod log viewer now declares the **upper bound** of its time window to the model: with a closed window (`since` + `until`), the AI is told where the evidence ends instead of being told only where it starts — it no longer reads a window that ended hours ago as one that runs to now.
