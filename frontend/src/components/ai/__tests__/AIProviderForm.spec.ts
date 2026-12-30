@@ -57,6 +57,10 @@ describe('AIProviderForm — 自定义 OpenAI 兼容端点', () => {
     const model = document.querySelector('#provider-model') as HTMLInputElement
     model.value = 'openai/gpt-4o-mini'
     model.dispatchEvent(new Event('input'))
+    // 非 ollama 服务商要密钥 —— 后端同样的约束，表单先拦住。
+    const key = document.querySelector('#provider-key') as HTMLInputElement
+    key.value = 'sk-openrouter-1234'
+    key.dispatchEvent(new Event('input'))
     await w.vm.$nextTick()
     const formEl = document.querySelector('form') as HTMLFormElement
     formEl.dispatchEvent(new Event('submit', { cancelable: true }))
@@ -98,6 +102,94 @@ describe('AIProviderForm — 自定义 OpenAI 兼容端点', () => {
     const saved = w.emitted('save')?.[0]?.[0] as Record<string, unknown>
     expect(saved.temperature).toBe(0.7)
     expect(saved.max_tokens).toBe(2048)
+    w.unmount()
+  })
+})
+
+describe('AIProviderForm — 提交前的必填校验', () => {
+  it('空名称就地报错且不发出 save（不关弹窗）', async () => {
+    const i18n = getI18n()
+    i18n.global.locale.value = 'zh-CN'
+    const w = mount(AIProviderForm, {
+      props: { open: true },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    // 只填模型和密钥，名称留空。
+    const model = document.querySelector('#provider-model') as HTMLInputElement
+    model.value = 'gpt-4o-mini'
+    model.dispatchEvent(new Event('input'))
+    const key = document.querySelector('#provider-key') as HTMLInputElement
+    key.value = 'sk-test-1234'
+    key.dispatchEvent(new Event('input'))
+    await w.vm.$nextTick()
+    const formEl = document.querySelector('form') as HTMLFormElement
+    formEl.dispatchEvent(new Event('submit', { cancelable: true }))
+    await w.vm.$nextTick()
+    expect(w.emitted('save')).toBeUndefined()
+    expect(document.body.textContent).toContain('名称不能为空')
+    w.unmount()
+  })
+
+  it('非 ollama 服务商缺密钥时就地报错', async () => {
+    const i18n = getI18n()
+    i18n.global.locale.value = 'zh-CN'
+    const w = mount(AIProviderForm, {
+      props: { open: true },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const name = document.querySelector('#provider-name') as HTMLInputElement
+    name.value = '主线'
+    name.dispatchEvent(new Event('input'))
+    await w.vm.$nextTick()
+    const formEl = document.querySelector('form') as HTMLFormElement
+    formEl.dispatchEvent(new Event('submit', { cancelable: true }))
+    await w.vm.$nextTick()
+    expect(w.emitted('save')).toBeUndefined()
+    expect(document.body.textContent).toContain('非 Ollama 服务商需要 API 密钥')
+    w.unmount()
+  })
+
+  it('ollama 不需要密钥', async () => {
+    const i18n = getI18n()
+    i18n.global.locale.value = 'zh-CN'
+    const w = mount(AIProviderForm, {
+      props: { open: true, initial: { name: 'local', provider: 'ollama', model: 'qwen2.5' } },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const formEl = document.querySelector('form') as HTMLFormElement
+    formEl.dispatchEvent(new Event('submit', { cancelable: true }))
+    await w.vm.$nextTick()
+    const saved = w.emitted('save')?.[0]?.[0] as Record<string, unknown>
+    expect(saved?.provider).toBe('ollama')
+    w.unmount()
+  })
+
+  it('编辑时留空 api_key 是合法的（表示沿用已存的那把）', async () => {
+    // API 只发掩码后的 key，所以编辑回填的 api_key 永远是空的 ——
+    // 后端把空 key 读作「保留已存的那把」。新建才必须填。
+    const i18n = getI18n()
+    i18n.global.locale.value = 'zh-CN'
+    const w = mount(AIProviderForm, {
+      props: {
+        open: true,
+        initial: {
+          id: 7, name: '主线', provider: 'openai', model: 'gpt-4o-mini', api_key: '',
+        },
+      },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const formEl = document.querySelector('form') as HTMLFormElement
+    formEl.dispatchEvent(new Event('submit', { cancelable: true }))
+    await w.vm.$nextTick()
+    expect(w.emitted('save')).toBeTruthy()
     w.unmount()
   })
 })
