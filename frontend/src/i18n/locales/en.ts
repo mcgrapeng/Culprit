@@ -600,6 +600,12 @@ export default {
     },
     emptyTitle: 'Nothing changed',
     emptyDescription: 'No recent events, rollouts or container starts in this cluster and namespace.',
+    density: {
+      empty: 'No facts to place on the timeline in this range.',
+      summary: 'Change density from {from} to {to}: {total} facts, peaking at {peak}. Showing the latest {shown}.',
+      bucket: '{count} in this slice',
+      peak: 'peak {count}',
+    },
     permissionTitle: 'No permission to read the timeline',
     permissionDescription: 'The cluster refused this read — the limit is on its side.',
     permissionHint: 'What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate.',

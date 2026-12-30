@@ -620,6 +620,12 @@ export default {
     },
     emptyTitle: '没有变更',
     emptyDescription: '当前集群与命名空间里，最近没有事件、发布或容器启动。',
+    density: {
+      empty: '这段时间里没有可分桶的事实。',
+      summary: '变更时间密度：从 {from} 到 {to}，共 {total} 条事实，峰值 {peak} 条。显示的是最近 {shown} 条。',
+      bucket: '这一段 {count} 条',
+      peak: '峰值 {count} 条',
+    },
     permissionTitle: '没有权限查看时间线',
     permissionDescription: '集群拒绝了这次读取 —— 这是集群侧的限制。',
     permissionHint: '能不能读由集群的 kubeconfig 凭证或 Teleport 角色决定，Culprit 这边不设门禁。',
