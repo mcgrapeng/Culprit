@@ -1,0 +1,120 @@
+/**
+ * 历史检索面板 —— 筛选条件真的发给了后端。
+ *
+ * 「筛选在后端做」这件事，单元测试看得见参数、e2e 看得见**请求**。
+ * 两者都要有：单元测试挡不住「组件调了 API 但参数没带上」，e2e 挡不住
+ * 「参数带上了但发错了地方」。
+ */
+import { test, expect } from '@playwright/test'
+import { installApiMocks } from './_fixtures'
+
+/** 一页带级别与 JSON 字段的行。 */
+const ROWS = [
+  {
+    timestamp: '2026-12-30T10:00:00Z', content: 'ERROR boom',
+    container: 'app', severity: 'error', pod: 'web-0',
+  },
+  {
+    timestamp: '2026-12-30T10:00:01Z', content: '{"result":"ok","status":200}',
+    container: 'app', severity: 'info', pod: 'web-1',
+  },
+  {
+    timestamp: '2026-12-30T10:00:02Z', content: '{"result":"fail","status":500}',
+    container: 'app', severity: 'warn', pod: 'web-1',
+  },
+]
+
+test.describe('历史检索 —— 筛选条件发给了后端', () => {
+  test('级别芯片 → 请求带 level 参数', async ({ page }) => {
+    await installApiMocks(page)
+    const requests: string[] = []
+    await page.route(/\/api\/v1\/logs\/history(\?.*)?$/, (route) => {
+      requests.push(route.request().url())
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          backend: 'victorialogs', available: true, unavailable_reason: '',
+          total: ROWS.length, offset: 0, narrowed_from: '',
+          has_more: false, trace_match: '', items: ROWS,
+        }),
+      })
+    })
+
+    await page.goto('/pods/default/webapp-001')
+    await page.getByRole('tab', { name: /历史/ }).click()
+
+    // 先搜一次，拿到结果行（芯片的计数来自这一页）。
+    await page.locator('#history-query').press('Enter')
+    await expect(page.getByText('ERROR boom')).toBeVisible()
+
+    // 点第一枚级别芯片（ERROR+）。
+    const chips = page.locator('[data-filter="severity"] button')
+    await chips.nth(1).click()
+
+    await expect.poll(() => {
+      const last = requests[requests.length - 1] ?? ''
+      return last.includes('level=err')
+    }).toBe(true)
+  })
+
+  test('正则与大小写开关 → 请求带 regex / case_sensitive', async ({ page }) => {
+    await installApiMocks(page)
+    const requests: string[] = []
+    await page.route(/\/api\/v1\/logs\/history(\?.*)?$/, (route) => {
+      requests.push(route.request().url())
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          backend: 'victorialogs', available: true, unavailable_reason: '',
+          total: ROWS.length, offset: 0, narrowed_from: '',
+          has_more: false, trace_match: '', items: ROWS,
+        }),
+      })
+    })
+
+    await page.goto('/pods/default/webapp-001')
+    await page.getByRole('tab', { name: /历史/ }).click()
+    await page.locator('#history-query').press('Enter')
+    await expect(page.getByText('ERROR boom')).toBeVisible()
+
+    await page.getByRole('button', { name: '.*', exact: true }).click()
+    await page.getByRole('button', { name: 'Aa', exact: true }).click()
+
+    // 等**两个开关都在**的那次请求 —— 逐个开关各触发一次重查，
+    // 所以中途会有一次只带 regex 的请求。
+    await expect.poll(() => {
+      const last = requests[requests.length - 1] ?? ''
+      return last.includes('regex=true') && last.includes('case_sensitive=true')
+    }).toBe(true)
+  })
+
+  test('字段值芯片 → 查询里带上 key=value', async ({ page }) => {
+    await installApiMocks(page)
+    const requests: string[] = []
+    await page.route(/\/api\/v1\/logs\/history(\?.*)?$/, (route) => {
+      requests.push(route.request().url())
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          backend: 'victorialogs', available: true, unavailable_reason: '',
+          total: ROWS.length, offset: 0, narrowed_from: '',
+          has_more: false, trace_match: '', items: ROWS,
+        }),
+      })
+    })
+
+    await page.goto('/pods/default/webapp-001')
+    await page.getByRole('tab', { name: /历史/ }).click()
+    await page.locator('#history-query').press('Enter')
+    await expect(page.getByText('ERROR boom')).toBeVisible()
+
+    // 打开「result」字段 → 点取值「fail」。
+    await page.locator('[data-field-chip="result"]').click()
+    await page.getByRole('button', { name: /^fail/ }).click()
+
+    await expect.poll(() => {
+      const last = requests[requests.length - 1] ?? ''
+      return decodeURIComponent(last).includes('query=result=fail')
+    }).toBe(true)
+  })
+})

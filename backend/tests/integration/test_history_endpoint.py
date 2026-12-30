@@ -227,3 +227,35 @@ def test_each_row_in_the_response_carries_its_pod(client, backend):
     r = client.get("/api/v1/logs/history?namespace=prod")
     assert r.status_code == 200
     assert r.json()["items"][0]["pod"] == "web-2"
+
+
+def test_the_level_parameter_reaches_the_backend(client, backend):
+    """级别下限是一个**后端条件** —— 不是前端显示。
+
+    前端把它显示成一枚芯片，但筛的是后端，所以它必须走到查询里。
+    """
+    resp = client.get("/api/v1/logs/history?namespace=prod&level=err")
+    assert resp.status_code == 200
+    assert backend.queries[0].level == "err"
+
+
+def test_an_unknown_level_word_is_400_before_the_backend_is_touched(client, backend):
+    """认不出的级别词是**输入错误** —— 不是「后端不可用」。
+
+    读者按提示去修后端连接，而真正要改的是自己填的级别。
+    """
+    resp = client.get("/api/v1/logs/history?namespace=prod&level=nope")
+    assert resp.status_code == 400
+    assert "level" in resp.json()["detail"]
+    # **没有**走到后端。
+    assert backend.queries == []
+
+
+def test_the_regex_and_case_sensitive_flags_reach_the_backend(client, backend):
+    """两枚开关走到后端 —— 它们决定查询怎么翻译。"""
+    resp = client.get(
+        "/api/v1/logs/history?namespace=prod&regex=true&case_sensitive=true"
+    )
+    assert resp.status_code == 200
+    assert backend.queries[0].regex is True
+    assert backend.queries[0].case_sensitive is True

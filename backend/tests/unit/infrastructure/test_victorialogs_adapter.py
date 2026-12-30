@@ -721,3 +721,134 @@ async def test_offset_is_forwarded_only_when_non_zero():
     adapter2, transport2 = _adapter(_ndjson())
     await adapter2.search(HistoryQuery(namespace="prod", limit=50))
     assert "offset" not in _form(transport2.requests[0])
+
+
+async def test_the_level_parameter_translates_exactly_like_the_level_query_term():
+    """芯片点出来的级别与手写的 `level:err` 必须是**同一个东西**。
+
+    它们走同一条翻译路径 —— 另开一条的话，两边迟早会漂，而漂掉的正是
+    读者最常用的那个条件（级别）。
+    """
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(HistoryQuery(namespace="prod", level="err"))
+    from_param = _form(transport.requests[0])["query"]
+
+    adapter2, transport2 = _adapter(_ndjson())
+    await adapter2.search(HistoryQuery(namespace="prod", query="level:err"))
+    from_query = _form(transport2.requests[0])["query"]
+
+    assert from_param == from_query
+    assert '(?i)^(?:error|err|erro|' in from_param
+
+
+async def test_the_level_parameter_and_a_level_query_term_are_anded():
+    """两个都给时是 AND —— 不是「后者覆盖前者」。"""
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(
+        HistoryQuery(namespace="prod", level="err", query="container:app")
+    )
+    logsql = _form(transport.requests[0])["query"]
+    assert '"kubernetes.container.name":="app"' in logsql
+    assert '(?i)^(?:error|err|erro|' in logsql
+
+
+async def test_no_level_parameter_leaves_the_query_alone():
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(HistoryQuery(namespace="prod"))
+    logsql = _form(transport.requests[0])["query"]
+    assert '(?i)^(?:error|err|erro|' not in logsql
+
+
+async def test_a_json_condition_unpacks_the_message_before_filtering():
+    """`key=value` 指的是 JSON 行**里面**的字段。
+
+    k8s 应用常把整行 JSON 写进 `_msg` —— 那种字段在后端**不存在**，
+    直接过滤它只会得到零行，而零行会被读成「这个条件没匹配到任何东西」。
+
+    所以顺序是：先 `unpack_json` 解包，再 `| filter` 过滤。
+    """
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(HistoryQuery(namespace="prod", query="status=500"))
+    logsql = _form(transport.requests[0])["query"]
+    assert '| unpack_json from "_msg"' in logsql
+    # 过滤在**管道之后** —— 前置过滤看不到解包出来的字段。
+    unpack_at = logsql.index('unpack_json')
+    filter_at = logsql.index('| filter ')
+    assert unpack_at < filter_at
+    assert '"status":="500"' in logsql
+
+
+async def test_a_json_condition_alongside_other_conditions_keeps_them_all():
+    """JSON 条件不吃掉别的条件 —— 全部是 AND。"""
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(
+        HistoryQuery(namespace="prod", query="container:app status=500")
+    )
+    logsql = _form(transport.requests[0])["query"]
+    assert '"kubernetes.container.name":="app"' in logsql
+    assert '| unpack_json from "_msg"' in logsql
+    assert '"status":="500"' in logsql
+
+
+async def test_no_json_condition_means_no_unpack_pipe():
+    """没有 JSON 条件时**不加**那条管道 —— 多一条管道就是多一份开销。"""
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(HistoryQuery(namespace="prod", query="level:err"))
+    logsql = _form(transport.requests[0])["query"]
+    assert "unpack_json" not in logsql
+
+
+async def test_a_regex_condition_becomes_a_regexp_filter():
+    """正则开关打开 → 裸词按正则翻译（RE2 方言）。"""
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(
+        HistoryQuery(namespace="prod", query="timeout|deadline", regex=True)
+    )
+    logsql = _form(transport.requests[0])["query"]
+    assert '"_msg":~"(?i)timeout|deadline"' in logsql
+
+
+async def test_a_case_sensitive_condition_drops_the_insensitive_flag():
+    """区分大小写 → 不带 `(?i)`。"""
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(
+        HistoryQuery(namespace="prod", query="Timeout", case_sensitive=True)
+    )
+    logsql = _form(transport.requests[0])["query"]
+    assert '"_msg":~"Timeout"' in logsql
+    assert "(?i)" not in logsql
+
+
+async def test_a_regex_re2_cannot_compile_falls_back_to_a_literal():
+    """RE2 编不过的正则按**字面量**处理 —— 不让后端返回 400。
+
+    反向引用与环视是 JS 有、RE2 没有的语法。让它一路传到 VictoriaLogs
+    会变成「历史检索不可用」，而真相是「读者写了一个这里不支持的正则」。
+    """
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(
+        HistoryQuery(namespace="prod", query=r"(a)\1", regex=True)
+    )
+    logsql = _form(transport.requests[0])["query"]
+    # 转义了 → 当成字面量，而不是原样发出去。
+    # （LogsQL 的字符串字面量本身还要再转义一次，所以是两层。）
+    assert r"\\(a\\)\\\\1" in logsql
+
+
+async def test_a_regex_the_parser_rejects_falls_back_to_a_literal():
+    """编不过的正则（任何语法错）都回落成字面量。"""
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(
+        HistoryQuery(namespace="prod", query="(unclosed", regex=True)
+    )
+    logsql = _form(transport.requests[0])["query"]
+    assert r"\(unclosed" in logsql
+
+
+async def test_without_the_regex_flag_a_word_is_still_a_literal_substring():
+    """没开正则 → 字面子串（不变的行为）。"""
+    adapter, transport = _adapter(_ndjson())
+    await adapter.search(HistoryQuery(namespace="prod", query="timeout|deadline"))
+    logsql = _form(transport.requests[0])["query"]
+    # `|` 被转义 → 它是一个字面字符，不是交替。
+    assert r"timeout\\|deadline" in logsql

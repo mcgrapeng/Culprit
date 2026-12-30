@@ -230,6 +230,18 @@ async def search_history(
         default=None, max_length=500,
         description='log query syntax: level:err container:app -healthz "phrase"',
     ),
+    level: Optional[str] = Query(
+        default=None, max_length=32,
+        description="severity floor: err / warn / info / debug (same words as level: in the query)",
+    ),
+    regex: bool = Query(
+        default=False,
+        description="treat bare words and phrases in `query` as regular expressions (RE2)",
+    ),
+    case_sensitive: bool = Query(
+        default=False,
+        description="match bare words and phrases case-sensitively (default: insensitive)",
+    ),
     limit: int = Query(default=500, ge=1, le=5000),
     offset: int = Query(default=0, ge=0, le=500_000),
     sort: str = Query(
@@ -255,6 +267,11 @@ async def search_history(
     `query` 与实时日志面板同一门查询语法；`offset` 用于分页；读者要的
     时间窗比上限宽时 `narrowed_from` 会带上原始起点，不静默收窄。
 
+    `level` 是**级别下限**（`err` / `warn` / `info` / `debug`），与实时面板
+    的级别芯片同一个词表 —— 读者点一下芯片，不必记得级别词怎么拼。
+    它与 `query` 里的 `level:` 是**同一件事**（翻译走同一条路径），两者
+    同时给出时是 AND。
+
     `sort=desc` 把最新的一行放在最前面 —— 值班时最想看的是「最近那段」，
     正序把它放在最后一页。默认 `asc`（与 apiserver 那条路同约定）。
 
@@ -272,6 +289,9 @@ async def search_history(
             until=until,
             keyword=keyword,
             query=query,
+            level=level,
+            regex=regex,
+            case_sensitive=case_sensitive,
             limit=limit,
             offset=offset,
             sort=sort,

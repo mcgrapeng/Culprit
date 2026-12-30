@@ -1365,6 +1365,17 @@ export default {
     prevPage: 'Previous',
     nextPage: 'Next',
     analyzeWithAi: 'Analyze with AI',
+    // Level chips / field chips / export — the same set as the live panel.
+    filterAll: 'All',
+    field: 'Field',
+    filterField: 'Filter the lines that carry the {field} field',
+    pickFieldValue: 'Pick a value of {field}',
+    filterByFieldValue: '{field} = {value} ({count} lines)',
+    clearFieldFilter: 'Clear the field conditions',
+    regexHint: 'Treat bare words and phrases as regular expressions (RE2)',
+    caseSensitiveHint: 'Match case-sensitively',
+    invalidRegex: 'The backend cannot compile this regex (backreferences and lookaround are not supported in RE2) — it will be matched literally',
+    download: 'Download',
     // **"Unavailable" and "zero rows" are different things.**
     //
     // "Unavailable" is about the link between us and the backend; "zero

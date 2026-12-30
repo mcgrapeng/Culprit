@@ -205,6 +205,19 @@ export const logsApi = {
       until?: string | null
       keyword?: string | null
       query?: string | null
+      /**
+       * 级别下限（`err` / `warn` / `info` / `debug`）。
+       *
+       * 与 `query` 里的 `level:` 是同一件事 —— 后端翻译走同一条路径。
+       * 芯片点出来的就是它，读者不必记得级别词怎么拼。
+       */
+      level?: string | null
+      /**
+       * 把 `query` 里的裸词与短语当**正则**（RE2 方言 —— 后端引擎）。
+       */
+      regex?: boolean
+      /** 区分大小写（默认不敏感，与实时面板一致）。 */
+      case_sensitive?: boolean
       sort?: 'asc' | 'desc'
       limit?: number
       offset?: number
@@ -219,6 +232,9 @@ export const logsApi = {
         until: params?.until || undefined,
         keyword: params?.keyword || undefined,
         query: params?.query || undefined,
+        level: params?.level || undefined,
+        regex: params?.regex || undefined,
+        case_sensitive: params?.case_sensitive || undefined,
         sort: params?.sort || undefined,
         limit: params?.limit ?? 500,
         offset: params?.offset ? params.offset : undefined,
