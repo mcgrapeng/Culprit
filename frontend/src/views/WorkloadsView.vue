@@ -134,29 +134,25 @@ const searchQuery = computed<string>({
   },
 })
 
-const sortKey = computed<string>({
-  get() { return (route.query.sort as string) || 'name' },
-  set(v) {
-    const q = { ...route.query }
-    if (v === 'name') delete q.sort
-    else q.sort = v
-    router.replace({ query: q })
-  },
-})
+const sortKey = computed<string>(() => (route.query.sort as string) || 'name')
 
-const sortDir = computed<'asc' | 'desc'>({
-  get() { return route.query.dir === 'desc' ? 'desc' : 'asc' },
-  set(v) {
-    const q = { ...route.query }
-    if (v === 'asc') delete q.dir
-    else q.dir = v
-    router.replace({ query: q })
-  },
-})
+const sortDir = computed<'asc' | 'desc'>(() => (route.query.dir === 'desc' ? 'desc' : 'asc'))
 
+/**
+ * 切换排序列。
+ *
+ * **一次 replace 写入 sort 与 dir 两个字段。** 分两次时两个 setter 各自读
+ * `route.query` —— `router.replace` 是异步的，第二次读到的还是旧 query，
+ * 会把刚写进去的 `sort` 抹掉（点另一列看起来没反应）。见 ServicesView 同处。
+ */
 function toggleSort(key: string) {
-  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-  else { sortKey.value = key; sortDir.value = 'asc' }
+  const dir = sortKey.value === key ? (sortDir.value === 'asc' ? 'desc' : 'asc') : 'asc'
+  const q = { ...route.query }
+  if (key === 'name') delete q.sort
+  else q.sort = key
+  if (dir === 'asc') delete q.dir
+  else q.dir = dir
+  router.replace({ query: q })
 }
 
 // ── 筛选 / 搜索 / 排序 / kind 变化时要重新拉（筛选在后端）─────────────
