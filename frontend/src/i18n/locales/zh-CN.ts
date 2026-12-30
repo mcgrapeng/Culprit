@@ -1276,6 +1276,10 @@ export default {
     retrievalPodLabel: '限定 Pod',
     retrievalPodPlaceholder: '留空 = 该命名空间的全部 Pod',
     retrievalSinceLabel: '时间窗起点',
+    retrievalPreviousLabel: '读上一轮（崩溃前那个实例）',
+    retrievalPreviousHint: '重启过的容器，根因在上一轮的输出里 —— 当前实例只带「进程起来了」。',
+    retrievalPreviousDesc: '上一轮：',
+
     retrievalScopeLabel: '命名空间：',
     analyzeFailed: '分析失败',
     // 流被代理干净掐断（无 done 帧）：答案在屏上，但可能只写了一半。

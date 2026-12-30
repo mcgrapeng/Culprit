@@ -1127,3 +1127,64 @@ describe('AIPanel 上下文取样时刻（08-P3-3）', () => {
     expect(document.body.textContent).not.toContain('事实读于')
   })
 })
+
+
+// ── 服务端取证：上一轮（`previous`）开关 ────────────────────────────────
+//
+// 重启过的容器根因在**上一轮**的输出里：当前实例只带「进程起来了」。
+// 后端已支持 `AIRetrievalIn.previous`（PR #137），而此前界面没有开关 ——
+// 读者不可达，等于没修。
+//
+// 默认关：请求与从前逐字不变。
+
+describe('AIPanel 取证 —— 上一轮', () => {
+  async function openRetrieval() {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    await flushPromises()
+    // 打开「服务端取证」那个折叠区。
+    const toggle = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.getAttribute('aria-expanded') !== null
+        && b.textContent?.includes('服务端取证'))
+    if (!toggle) throw new Error('no retrieval toggle in the DOM')
+    toggle.click()
+    await flushPromises()
+    return { store, w }
+  }
+
+  it('默认不发 previous（请求与从前逐字不变）', async () => {
+    const { w } = await openRetrieval()
+    const input = document.querySelector('#ai-retrieval-previous') as HTMLInputElement | null
+    expect(input, '界面上必须有这个开关').not.toBeNull()
+    expect(input!.checked).toBe(false)
+    w.unmount()
+  })
+
+  it('勾上后，请求里带 previous: true', async () => {
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(undefined)
+    const { w } = await openRetrieval()
+    const input = document.querySelector('#ai-retrieval-previous') as HTMLInputElement
+    input.checked = true
+    input.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    analyzeButton().click()
+    await flushPromises()
+
+    const calls = (aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mock.calls
+    expect(calls.length).toBeGreaterThan(0)
+    const payload = JSON.stringify(calls[0])
+    expect(payload).toContain('"previous":true')
+    w.unmount()
+  })
+
+  it('开关带 hint，说明它取的是哪一轮', async () => {
+    const { w } = await openRetrieval()
+    const input = document.querySelector('#ai-retrieval-previous') as HTMLInputElement
+    const describedBy = input.getAttribute('aria-describedby')
+    const hint = describedBy ? document.getElementById(describedBy) : null
+    expect(hint?.textContent ?? '', '必须说清这是崩溃前那一轮').toMatch(/上一|previous|崩溃/)
+    w.unmount()
+  })
+})

@@ -379,6 +379,15 @@ const retrievalQuery = ref('')
 const retrievalSince = ref('')
 /** 取证只读这一个 Pod。空 = 该命名空间的全部 Pod。 */
 const retrievalPod = ref('')
+/**
+ * 取证读**上一轮**（`kubectl logs --previous` 那份）。
+ *
+ * 重启过的容器根因在上一轮：当前实例只带「进程起来了」。后端早已支持
+ * （`AIRetrievalIn.previous`），此前界面没有开关 —— 读者不可达。
+ *
+ * 默认关：请求与从前逐字不变。
+ */
+const retrievalPrevious = ref(false)
 
 /**
  * 取证能用的命名空间 —— 当前上下文的那个。
@@ -403,6 +412,7 @@ const retrievalRequest = computed<AIRetrievalIn | undefined>(() => {
     pod: retrievalPod.value.trim(),
     tail_lines: 200,
     limit: 200,
+    previous: retrievalPrevious.value,
   }
 })
 
@@ -1680,6 +1690,21 @@ function originalLineFor(text: string): string {
                   placeholder="5m / 2h / 24h"
                   :aria-label="t('ai.retrievalSinceLabel')"
                 />
+              </div>
+              <div class="pt-1">
+                <label class="flex items-center gap-2 min-h-6 cursor-pointer text-xs text-muted-foreground" for="ai-retrieval-previous">
+                  <input
+                    id="ai-retrieval-previous"
+                    v-model="retrievalPrevious"
+                    type="checkbox"
+                    class="h-3.5 w-3.5 rounded-sm border-input accent-foreground"
+                    aria-describedby="ai-retrieval-previous-hint"
+                  >
+                  <span>{{ t('ai.retrievalPreviousLabel') }}</span>
+                </label>
+                <p id="ai-retrieval-previous-hint" class="text-xs text-muted-foreground mt-1">
+                  {{ t('ai.retrievalPreviousHint') }}
+                </p>
               </div>
               <p class="text-xs text-muted-foreground font-mono">
                 {{ t('ai.retrievalScopeLabel') }}

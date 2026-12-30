@@ -68,9 +68,18 @@ const isDockedAi = computed(() => route.name === 'pod-detail')
 // 实测：从 Pod 详情打开面板 → 点侧栏「设置」→ 设置页被盖住，问的却是另一个
 // 页面的事。读者既看不到设置页，也无从知道那个证据是哪来的。
 //
-// 只在 `route.name` 变化时关 —— 同一页内换 Pod、改过滤、改 tab 都不关，
-// 那些是「接着看同一件事」。
-watch(() => route.name, () => {
+// 判据是 `route.path`，不是 `route.name`。
+//
+// `/pods/:namespace/:name` 的 `route.name` 恒为 `pod-detail` —— 只 watch
+// `route.name` 时，从 Pod A 跳到 Pod B **不关面板**：B 的页面上挂着 A 的答案，
+// 提问发往 A（`AIPanel` 提交时取的是 `ai.pod` 的 namespace/name），
+// 导出的 B 证据包里写着 A 的根因，点引用角标还会先清空 B 的筛选。
+// `refreshAnalyzeSource` 帮不上忙：它被 `p.name !== name` 挡回，`ai.pod` 永远是 A。
+//
+// 用 `path` 而不是 `fullPath`：前者含 params（换 Pod 会变）不含 query（切 tab、
+// 翻页不会变）—— 而后者两者都含，会让「只改了个 query」也关掉面板。
+// `path` 也是全仓通用的「换了对象」判据（`AppLayout.vue` 用它做 router-view 的 key）。
+watch(() => route.path, () => {
   if (ai.open) ai.close()
 })
 

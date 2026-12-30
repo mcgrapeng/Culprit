@@ -1275,6 +1275,10 @@ export default {
     retrievalPodLabel: 'Limit to Pod',
     retrievalPodPlaceholder: 'empty = every Pod in the namespace',
     retrievalSinceLabel: 'Window start',
+    retrievalPreviousLabel: 'Read the previous instance (the one that died)',
+    retrievalPreviousHint: 'For a restarted container the root cause is in the previous instance — the current one only shows that the process came up.',
+    retrievalPreviousDesc: 'previous:',
+
     retrievalScopeLabel: 'Namespace:',
     analyzeFailed: 'The analysis failed',
     // A proxy cut the stream cleanly (no done frame): what is on screen may
