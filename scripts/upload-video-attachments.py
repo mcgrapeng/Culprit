@@ -48,9 +48,11 @@ issues in the repository.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -67,6 +69,24 @@ MANIFEST = REPO_ROOT / "scripts" / "video" / "attachments.json"
 
 UPLOAD_HOST = "https://uploads.github.com"
 ATTACHMENT_PREFIX = "https://github.com/user-attachments/assets/"
+
+
+@functools.lru_cache(maxsize=1)
+def repo_slug() -> str:
+    """The owner/name of the repository, from the git remote.
+
+    Falls back to the hardcoded slug when the remote is not a GitHub URL,
+    so the script still works in a checkout without one.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            capture_output=True, text=True, check=True, cwd=REPO_ROOT,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return REPO
+    match = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", out)
+    return match.group(1) if match else REPO
 
 
 def token() -> str:
@@ -93,7 +113,7 @@ def token() -> str:
 
 def repo_id(tok: str) -> str:
     """The numeric repository id the upload endpoint wants."""
-    return _json_api(f"https://api.github.com/repos/{REPO}", tok)["id"]
+    return _json_api(f"https://api.github.com/repos/{repo_slug()}", tok)["id"]
 
 
 def _request(url: str, tok: str, *, data: bytes | None = None,
@@ -223,7 +243,7 @@ def anchor(url: str, tok: str) -> int:
     attachment stays fetchable.
     """
     status, _, body = _request(
-        f"https://api.github.com/repos/{REPO}/issues",
+        f"https://api.github.com/repos/{repo_slug()}/issues",
         tok,
         data=json.dumps({
             "title": "chore(video): attachment anchor",
@@ -251,7 +271,7 @@ def anchor(url: str, tok: str) -> int:
         )
 
     _request(
-        f"https://api.github.com/repos/{REPO}/issues/{number}",
+        f"https://api.github.com/repos/{repo_slug()}/issues/{number}",
         tok,
         data=json.dumps({"state": "closed"}).encode(),
         method="PATCH",
