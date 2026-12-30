@@ -962,3 +962,46 @@ def test_use_case_still_bounds_what_reaches_the_model():
     kept = uc._prepare_history([("q", "中" * 20_000)])
     assert len(kept) == 1
     assert len(kept[0][1]) <= 4000
+
+
+def test_a_bounded_history_answer_says_it_was_cut():
+    """被截断的旧答案要带标记 —— 否则模型把半截当成上一轮的完整结论。
+
+    追问「继续刚才的建议」时，模型只收到前 4000 字符。没有标记的话，
+    截断处的半句话读起来就是结论本身，模型从那里接着编。
+    """
+    from app.application.use_cases.ai import HISTORY_TRUNCATION_MARK
+
+    uc = AIUseCases(FakeAIRepo())
+    kept = uc._prepare_history([("上一问", "中" * 20_000)])
+    answer = kept[0][1]
+    assert answer.endswith(HISTORY_TRUNCATION_MARK), (
+        "历史答案被砍过却没留标记 —— 模型会把它当成完整结论"
+    )
+    # 标记算在同一个上限里：加了它不能让这一轮超出 4000 字符的预算。
+    assert len(answer) <= 4000
+
+
+def test_a_history_answer_that_fits_is_left_alone():
+    """没超上限的答案不该被贴上截断标记 —— 假事实同样是缺陷。"""
+    from app.application.use_cases.ai import HISTORY_TRUNCATION_MARK
+
+    uc = AIUseCases(FakeAIRepo())
+    kept = uc._prepare_history([("上一问", "这是一份完整的根因分析。")])
+    assert kept[0][1] == "这是一份完整的根因分析。"
+    assert HISTORY_TRUNCATION_MARK not in kept[0][1]
+
+
+def test_a_question_that_is_too_long_is_cut_without_a_marker():
+    """问题被截断**不**加标记。
+
+    问题原文在读者的输入框里，读者看得见自己写了什么；而引用标记会让
+    模型误以为「读者的问题到这里就结束了」。答案标记是必须的，因为
+    模型看不见读者界面上展开的那份完整答案。
+    """
+    from app.application.use_cases.ai import HISTORY_TRUNCATION_MARK
+
+    uc = AIUseCases(FakeAIRepo())
+    kept = uc._prepare_history([("为什么" * 2000, "答案")])
+    assert len(kept[0][0]) <= 2000
+    assert HISTORY_TRUNCATION_MARK not in kept[0][0]

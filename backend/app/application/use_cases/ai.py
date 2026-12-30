@@ -28,6 +28,15 @@ HISTORY_MAX_QUESTION_CHARS = 2000
 HISTORY_MAX_ANSWER_CHARS = 4000
 HISTORY_MAX_TOTAL_CHARS = 12000
 
+#: 一条旧答案被 `HISTORY_MAX_ANSWER_CHARS` 截断时贴的可见标记。
+#:
+#: 模型看不见的是「这条历史是半截的」这件事 —— 它只会把送达的那段当成
+#: 上一轮的完整结论。读者在界面上展开历史看到的是完整答案（UI 不截断），
+#: 而模型收到的是砍过的，两边不一致却不披露，于是追问「继续刚才的建议」
+#: 时模型从半句话接着编。标记让模型知道该去哪里续，也让截断成为可核对
+#: 的事实而不是静默丢失。
+HISTORY_TRUNCATION_MARK = " …[earlier answer truncated]"
+
 
 class SingleActiveProviderError(ValueError):
     """Raised when an operation would result in >1 enabled providers."""
@@ -463,7 +472,13 @@ class AIUseCases:
         total = 0
         for raw_q, raw_a in reversed(history[-HISTORY_MAX_TURNS:]):
             q = redact_text(str(raw_q)).text.strip()[:HISTORY_MAX_QUESTION_CHARS]
-            a = redact_text(str(raw_a)).text.strip()[:HISTORY_MAX_ANSWER_CHARS]
+            a = redact_text(str(raw_a)).text.strip()
+            # 截断要**说出来**：模型只收到前 4000 字符，如果没有任何标记，
+            # 它会把这半段当成上一轮的完整结论。标记算在同一个上限里
+            # —— 加标记不能让这条历史超出预算。
+            if len(a) > HISTORY_MAX_ANSWER_CHARS:
+                room = HISTORY_MAX_ANSWER_CHARS - len(HISTORY_TRUNCATION_MARK)
+                a = a[:room] + HISTORY_TRUNCATION_MARK
             if not q or not a:
                 continue
             cost = len(q) + len(a)
