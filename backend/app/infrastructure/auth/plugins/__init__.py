@@ -30,7 +30,7 @@ def _discover_entry_points() -> dict[str, type]:
     entry points 并重跑 load 对每个未知 id 都是一次无谓的副作用。测试里
     monkeypatch 这个外层函数仍然生效（它替换的是外层，不经过缓存）。
     """
-    return dict(_load_entry_point_plugins())
+    return {**dict(_load_file_plugin()), **dict(_load_entry_point_plugins())}
 
 
 #: 发现结果的进程级缓存。只有在发现**成功**时才写入：发现层抛异常本来就
@@ -43,6 +43,100 @@ def _reset_entry_point_cache() -> None:
     """清掉发现缓存（测试用；正常运行下发现结果不变）。"""
     global _ENTRY_POINT_CACHE
     _ENTRY_POINT_CACHE = None
+
+
+#: 单文件插件的加载结果，按 (路径, mtime_ns, 字节数) 缓存。
+#:
+#: **为什么缓存。** `_plugin_class` 每次未命中都会走到这里，而 `/auth/login` 是
+#: 未认证可达的 —— 不缓存等于每个登录请求都把那个文件重新 `exec_module` 一遍
+#: （插件顶层的副作用也会跟着重跑）。
+#:
+#: **为什么按 mtime 而不是一次定死。** 这个文件是运维现场写的：改完想让它生效
+#: 不必重启进程。而按路径定死会把「加载失败」固化成「这个进程里永远没有它」。
+#: (路径, mtime_ns, 字节数) 变了才重跑，没变就零成本。
+_FILE_PLUGIN_CACHE: tuple[tuple[str, int, int], tuple[tuple[str, type], ...]] | None = None
+
+
+def _reset_file_plugin_cache() -> None:
+    """清掉单文件插件的缓存（测试用）。"""
+    global _FILE_PLUGIN_CACHE
+    _FILE_PLUGIN_CACHE = None
+
+
+def _load_file_plugin() -> tuple[tuple[str, type], ...]:
+    """`AUTH_PLUGIN_FILE`：一个 `.py` 文件就是一个插件 —— 不用打包、不用 pip。
+
+    README 写着「要接自己的认证方式，**写一个实现 `AuthPlugin` 的文件**，或声明
+    `culprit.auth` 入口点的 pip 包」，而此前只有 entry point 那一条路：
+    `backend/examples/auth_plugin_example.py` 没有任何配置能激活它。
+
+    **失败不拖垮登录页**：路径不存在、语法错、import 抛异常 —— 都只记 warning。
+    一个配错的文件不该让其它登录方式一起消失（与 entry point 那条路同一条纪律）。
+    """
+    global _FILE_PLUGIN_CACHE
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    from app.infrastructure.config.settings import get_settings
+    from app.infrastructure.logging import get_logger
+    log = get_logger("auth.plugins")
+
+    raw = (get_settings().auth_plugin_file or "").strip()
+    if not raw:
+        return ()
+    path = Path(raw).expanduser()
+    if not path.is_file():
+        # 不回显路径：它是运维的服务端配置，而这段话会回到未认证的登录页。
+        log.warning("auth.plugin.file_missing")
+        return ()
+    try:
+        st = path.stat()
+        key = (str(path.resolve()), st.st_mtime_ns, st.st_size)
+    except OSError:
+        log.warning("auth.plugin.file_missing")
+        return ()
+    if _FILE_PLUGIN_CACHE is not None and _FILE_PLUGIN_CACHE[0] == key:
+        return _FILE_PLUGIN_CACHE[1]
+    module_name = f"culprit_auth_plugin_{path.stem}"
+    try:
+        spec = importlib.util.spec_from_file_location(module_name, path)
+        if spec is None or spec.loader is None:
+            log.warning("auth.plugin.file_unloadable")
+            return ()
+        module = importlib.util.module_from_spec(spec)
+        # 先登记再执行：插件里 `from app.…` 的 import 需要模块已在 sys.modules，
+        # 而 dataclass / 枚举这类定义会在执行期查自己的模块。
+        sys.modules[module_name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:  # noqa: BLE001 — 插件里的任何错都不能拖垮登录
+            sys.modules.pop(module_name, None)
+            log.warning("auth.plugin.file_import_failed")
+            return ()
+    except Exception:  # noqa: BLE001
+        log.warning("auth.plugin.file_load_failed")
+        return ()
+
+    found: dict[str, type] = {}
+    for obj in vars(module).values():
+        if not isinstance(obj, type):
+            continue
+        pid = getattr(obj, "id", None)
+        # 只认**在这个文件里定义**的类：`from … import` 进来的基类、别的插件的
+        # 类都不是这个文件的东西。
+        if not isinstance(pid, str) or not pid or obj.__module__ != module_name:
+            continue
+        if not hasattr(obj, "form_fields") or not hasattr(obj, "login"):
+            continue
+        found[pid] = obj
+    if not found:
+        # 不缓存：文件里可能只是少写了一个方法，修好之后不必重启进程。
+        log.warning("auth.plugin.file_has_no_plugin")
+        return ()
+    result = tuple(found.items())
+    _FILE_PLUGIN_CACHE = (key, result)
+    return result
 
 
 def _load_entry_point_plugins() -> tuple[tuple[str, type], ...]:

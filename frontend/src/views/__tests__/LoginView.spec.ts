@@ -125,8 +125,14 @@ describe('LoginView 默认就一张简单表单', () => {
     expect(w.find('aside').exists()).toBe(false)
     expect(w.text()).not.toContain('第一次用')
     expect(w.text()).not.toContain('AUTH_PROVIDER')
-    // 后端写死的 hint 不铺在界面上
-    expect(w.text()).not.toContain('你的 Teleport 账号密码')
+    // 插件给的 hint 现在**铺在界面上**（每字段一行小字）。
+    //
+    // 这一条原来断言 `not.toContain` —— 那时 `LoginField.vue` 从不渲染
+    // `field.hint`，于是 JumpServer 全部 10 个字段的指引（`known_hosts` 那句
+    // 「ssh-keyscan -p <端口> <主机> 的输出」）读者一个字都看不到，只能对着
+    // 空框猜。后端契约 `test_every_field_carries_a_hint` 写的是「hint 住在
+    // 插件里，**前端只负责把它显示出来**」—— 两处只能留一处，留的是契约。
+    expect(w.text()).toContain('你的 Teleport 账号密码')
   })
 
   it('MFA 验证码：点「填验证码」展开；清空收起后提交发空串', async () => {

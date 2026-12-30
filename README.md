@@ -287,7 +287,7 @@ Three sign-in methods are supported:
 
 Two deployment forms are not sign-in methods: **open mode** (leave `AUTH_PROVIDER` and `API_TOKEN` empty **and** set `ALLOW_OPEN_MODE=true` — no login, reads the server's kubeconfig; without that flag the server refuses every request) and **`API_TOKEN`** (an `Authorization: Bearer` gate for scripts; it decides who may enter, not what they may see). Open mode and the server's kubeconfig share one Kubernetes identity; for per-user RBAC use one of the three methods above.
 
-To plug in your own method, write one file implementing `AuthPlugin`, or a pip package that declares a `culprit.auth` entry point: see [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py).
+To plug in your own method, point `AUTH_PLUGIN_FILE` at one file implementing `AuthPlugin` (no packaging, no `pip install` — add it to `AUTH_PROVIDERS` and it shows up on the sign-in page), or install a pip package that declares a `culprit.auth` entry point: see [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py). A file that fails to load is logged and skipped — it never takes the sign-in page down, and the other configured methods keep working.
 
 ### Preflight
 

@@ -280,7 +280,7 @@ Kubernetes Dashboard 已于 2026 年 1 月归档，Kubernetes 项目发布了迁
 
 两种部署形态不算登录方式：**开放模式**（`AUTH_PROVIDER` 与 `API_TOKEN` 都留空**并且**设 `ALLOW_OPEN_MODE=true`，不登录，读服务端 kubeconfig；没这个开关时服务端拒绝每个请求）与 **`API_TOKEN`**（脚本用的 `Authorization: Bearer` 访问闸，它决定谁能进来，不决定谁能看到什么）。开放模式和服务端 kubeconfig 是同一个 Kubernetes 身份；需要按用户区分 RBAC 时，用上面三种之一。
 
-要接自己的认证方式，写一个实现 `AuthPlugin` 的文件，或声明 `culprit.auth` 入口点的 pip 包：示例见 [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)。
+要接自己的认证方式，把 `AUTH_PLUGIN_FILE` 指到一个实现 `AuthPlugin` 的文件（不用打包、不用 `pip install` —— 加进 `AUTH_PROVIDERS` 就会出现在登录页），或装一个声明了 `culprit.auth` 入口点的 pip 包：示例见 [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)。文件加载失败只记日志并跳过 —— 不会拖垮登录页，其它已配置的登录方式照常可用。
 
 ### 登录前置检查
 

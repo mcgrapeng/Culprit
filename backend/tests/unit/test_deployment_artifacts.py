@@ -394,3 +394,78 @@ def test_both_readmes_mention_the_one_command():
         if not path.is_file():
             continue
         assert "scripts/up.sh" in path.read_text(), f"{name} 应当给出脚本的用法"
+
+
+# ── 认证交付面 ─────────────────────────────────────────────────────────
+#
+# compose 是**唯一文档化的部署路径**，而根文件系统是 `read_only: true` ——
+# 运行期装不进任何东西。所以「镜像里没有的」与「compose 里没有的」在容器里
+# 都是**不可补的**：不是「可选能力」，是配不出来的路。
+
+
+def test_the_image_ships_the_teleport_client(dockerfile):
+    """`tsh` 必须在镜像里。
+
+    `AUTH_PROVIDER=teleport` 时 `teleport.py` 找不到 tsh 就报「服务端没有可用的
+    Teleport 客户端（tsh）」—— 而只读根文件系统意味着读者**无法**自己装一个。
+    此前镜像只装 `tini curl`，于是 Teleport 在唯一文档化的部署路径上必然停在
+    这句话。
+    """
+    assert re.search(r"^COPY --from=\w+ /usr/local/bin/tsh /usr/local/bin/tsh\s*$",
+                     dockerfile, re.M), \
+        "runtime 阶段必须把 tsh 放进 /usr/local/bin"
+
+
+def test_the_teleport_download_is_checksum_verified(dockerfile):
+    """下载的二进制必须核对校验和。
+
+    这是一个从 CDN 拉的 140 MB 可执行文件，直接进镜像 —— 校验和不对时构建
+    **失败**，而不是把一个错的二进制装进客户环境。
+    """
+    assert "sha256sum -c -" in dockerfile, "tsh 下载必须过 sha256sum -c"
+    assert re.search(r"TELEPORT_SHA256_AMD64=[0-9a-f]{64}", dockerfile), \
+        "amd64 校验和必须写死（不是 latest 漂移）"
+    assert re.search(r"TELEPORT_SHA256_ARM64=[0-9a-f]{64}", dockerfile), \
+        "arm64 校验和必须写死"
+
+
+def test_the_teleport_stage_covers_both_architectures(dockerfile):
+    """两个架构都要有。
+
+    Apple Silicon 与 Graviton 宿主上只备 amd64 会在构建期就 `exec format error`
+    —— 那是「arm64 机器上装不起来」，不是降级。
+    """
+    assert "amd64)" in dockerfile and "arm64)" in dockerfile, \
+        "tsh 阶段必须按 dpkg 架构选资产，且两个架构都要有"
+
+
+def test_compose_passes_through_the_multi_provider_switch(compose):
+    """`AUTH_PROVIDERS` 是「多种登录方式并存」唯一的开关。
+
+    此前 compose 只透传单个 `AUTH_PROVIDER` —— 登录页选第二种方式这条路在容器
+    里根本配不出来。
+    """
+    assert "AUTH_PROVIDERS:" in compose, \
+        "compose 必须透传 AUTH_PROVIDERS（多种方式并存）"
+
+
+def test_compose_passes_through_the_teleport_settings(compose):
+    """Teleport 的三个必要设置都要能配。
+
+    缺 `TELEPORT_PROXY` 时登录页只会说「服务端未配置 Teleport」，而读者在
+    `.env` 里配了也没用 —— compose 没透传它。
+    """
+    for key in ("TELEPORT_PROXY:", "TELEPORT_AUTH:", "TELEPORT_CLUSTER:"):
+        assert key in compose, f"compose 必须透传 {key}"
+
+
+def test_compose_passes_through_the_single_file_plugin(compose):
+    """README 承诺的「写一个文件就能接一种登录方式」要能在容器里配出来。"""
+    assert "AUTH_PLUGIN_FILE:" in compose, "compose 必须透传 AUTH_PLUGIN_FILE"
+
+
+def test_compose_passes_through_the_credentials_settings(compose):
+    """credentials 插件的安全开关也要能配（默认拒绝明文 http）。"""
+    for key in ("CREDENTIALS_ALLOW_HTTP:", "CREDENTIALS_ALLOW_PRIVATE_NETWORK:",
+                "CREDENTIALS_EXEC_BIN_DIRS:"):
+        assert key in compose, f"compose 必须透传 {key}"

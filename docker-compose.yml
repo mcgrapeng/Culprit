@@ -77,7 +77,31 @@ services:
       # + Token / 账号密码。`API_TOKEN` 是脚本/接口的 Bearer 访问闸，不是浏览器
       # 登录方式。`token` 插件早已移除，留它会让登录页 503。
       AUTH_PROVIDER: ${AUTH_PROVIDER:-credentials}
+      # 登录页**同时**提供哪几种方式（逗号分隔，按顺序）。留空时退回单个
+      # AUTH_PROVIDER —— 老配置一种方式照样工作。
+      #
+      # 这一行此前不在 compose 里，而 `AUTH_PROVIDERS` 是「多种方式并存」唯一的
+      # 开关：唯一文档化的部署路径上，这个能力等于不存在。
+      AUTH_PROVIDERS: ${AUTH_PROVIDERS:-}
+      # 单文件认证插件（`.py`，实现 `AuthPlugin`）。空 = 不加载。
+      # 挂载路径由部署决定（根文件系统只读，所以它必须是一个 bind mount）。
+      AUTH_PLUGIN_FILE: ${AUTH_PLUGIN_FILE:-}
       API_TOKEN: ${API_TOKEN:?set API_TOKEN in .env — an open API would expose the cluster}
+      # ── Teleport ─────────────────────────────────────────────────
+      #
+      # `AUTH_PROVIDER=teleport`（或 `AUTH_PROVIDERS` 里含它）时**必须**有
+      # TELEPORT_PROXY。这些此前都不在 compose 里 —— 于是 Teleport 这条路在容器
+      # 里配不出来，登录页只会说「服务端未配置 Teleport」。
+      TELEPORT_PROXY: ${TELEPORT_PROXY:-}
+      TELEPORT_AUTH: ${TELEPORT_AUTH:-local}
+      TELEPORT_CLUSTER: ${TELEPORT_CLUSTER:-}
+      TELEPORT_INSECURE: ${TELEPORT_INSECURE:-false}
+      # 镜像里装了 `tsh`（见 Dockerfile 的 teleport 阶段），所以默认路径就够。
+      TSH_BINARY: ${TSH_BINARY:-tsh}
+      # ── credentials 插件 ────────────────────────────────────────
+      CREDENTIALS_ALLOW_HTTP: ${CREDENTIALS_ALLOW_HTTP:-false}
+      CREDENTIALS_ALLOW_PRIVATE_NETWORK: ${CREDENTIALS_ALLOW_PRIVATE_NETWORK:-true}
+      CREDENTIALS_EXEC_BIN_DIRS: ${CREDENTIALS_EXEC_BIN_DIRS:-}
       # ── kubeconfig ──────────────────────────────────────────────
       KUBECONFIG_PATH: /app/kubeconfig
       # ── 反向代理 ────────────────────────────────────────────────

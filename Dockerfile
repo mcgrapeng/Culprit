@@ -15,10 +15,11 @@
 # Cookie 在跨站请求里发不出去，于是登录「看起来成功」但每个请求都是
 # 401 —— 现场最常见的那个「装好了但用不了」。
 #
-# ## 三个阶段
+# ## 四个阶段
 #
 #   frontend  构前端（需要 Node）
 #   backend   装 Python 依赖（需要编译器）
+#   tsh       取 Teleport 客户端二进制（`AUTH_PROVIDER=teleport` 要用）
 #   runtime   只带运行时 + 两份产物（不需要 Node、不需要编译器）
 #
 # 分开的理由不是洁癖：Node 与编译工具链会让镜像大一倍以上，而运行期
@@ -101,7 +102,50 @@ RUN apt-get update \
 
 
 # ─────────────────────────────────────────────────────────────────────
-# 阶段 3：运行时
+# 阶段 3：Teleport 客户端（`tsh`）
+# ─────────────────────────────────────────────────────────────────────
+#
+# **为什么单独一个阶段。** `tsh` 是一个 140 MB 的静态二进制，而这个镜像
+# 默认路径是 `credentials` —— 不用 Teleport 的现场不该为它付体积。所以它
+# 在自己的阶段里取，runtime 只 `COPY` 一个文件：不用 Teleport 的部署可以用
+# `--build-arg` 之外的变体绕开，而默认镜像里 Teleport 这条路是**通的**。
+#
+# **此前镜像里没有 tsh**，而 compose 是唯一文档化的部署路径、根文件系统又
+# `read_only`（运行期装不进任何东西）—— 于是 `AUTH_PROVIDER=teleport` 在容器
+# 里必然停在「服务端没有可用的 Teleport 客户端（tsh）」。那是一条配不出来的
+# 路，不是一个「可选能力」。
+FROM debian:bookworm-slim AS tsh
+
+# 版本与校验和写死在这里：改版本要同时改两个 sha256，改错了构建会失败，
+# 而不是把一个错的二进制装进镜像。
+#
+# 两个架构都要 —— Apple Silicon 与 Graviton 宿主上 `linux-amd64` 的 tsh
+# 直接 `exec format error`。校验和来自 `cdn.teleport.dev` 的 `.sha256`
+# （2026-12-30 取，teleport v18.11.10）。
+ARG TELEPORT_VERSION=v18.11.10
+ARG TELEPORT_SHA256_AMD64=1cc1c33cf0cb9ed9c215e595b5319fc6f4cb3d60e3f018e2154134c29826745c
+ARG TELEPORT_SHA256_ARM64=5dd318a2ebbbb7ffff0d2ba665e5fd7d04c00faacd3b382a3ffc66e1b5e4b437
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) arch=amd64; want="$TELEPORT_SHA256_AMD64" ;; \
+      arm64) arch=arm64; want="$TELEPORT_SHA256_ARM64" ;; \
+      *) echo "no Teleport client for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+    esac; \
+    url="https://cdn.teleport.dev/teleport-${TELEPORT_VERSION}-linux-${arch}-bin.tar.gz"; \
+    curl -fsSL --retry 3 -o /tmp/tsh.tar.gz "$url"; \
+    echo "$want  /tmp/tsh.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/tsh.tar.gz -C /tmp teleport/tsh; \
+    install -m 0755 /tmp/teleport/tsh /usr/local/bin/tsh; \
+    rm -rf /tmp/tsh.tar.gz /tmp/teleport
+
+
+# ─────────────────────────────────────────────────────────────────────
+# 阶段 4：运行时
 # ─────────────────────────────────────────────────────────────────────
 FROM python:3.13-slim-bookworm AS runtime
 
@@ -123,6 +167,12 @@ ENV PYTHONUNBUFFERED=1 \
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini curl \
  && rm -rf /var/lib/apt/lists/*
+
+# `tsh`（Teleport 客户端）来自上面那个阶段 —— 校验和在那里核过。
+#
+# `AUTH_PROVIDER=teleport` 在容器里要能真的跑起来：根文件系统是只读的，
+# 运行期装不进任何东西，所以它只能在构建期进镜像。
+COPY --from=tsh /usr/local/bin/tsh /usr/local/bin/tsh
 
 # 工作目录是 `/app/backend` —— `app` 包在那里。
 #
