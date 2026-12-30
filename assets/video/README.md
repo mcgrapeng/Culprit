@@ -13,13 +13,43 @@
 
 ## README 里播的是哪一份
 
-仓库里的 MP4 **不是** README 直接播的那一份。README 的 `<video>` 指向 GitHub 的**附件存储**：
+仓库里的 MP4 **不是** README 直接播的那一份。README 指向 GitHub 的**附件存储**：
 
 | 版本 | README 里的地址 |
 |---|---|
 | 英文旁白 | `https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d` |
 | 中文旁白 | `https://github.com/user-attachments/assets/aa631f3b-85cb-4eb4-b756-c0f85f0878e7` |
 | 60 秒短版 | `https://github.com/user-attachments/assets/bcd7ad11-4abc-4c4b-b4ca-031dc7096e7c` |
+
+### 地址要**单独一行写**，外层套 `<div>`，不能套 `<p>`
+
+这一条是硬要求，写错了就播不出来。
+
+GitHub 只对**独占一行的裸地址**做服务端改写：把它换成带签名的 `private-user-images.githubusercontent.com/...` 直连，并挂上封面帧。四种写法实测下来，只有一种真的会播：
+
+| 写法 | 渲染结果 | 加载 |
+|---|---|---|
+| `<div align="center">` + 独占一行的裸地址 | `<video src="private-user-images...jwt=...">` | `readyState: 4`，979×552，自带封面帧 |
+| 独占一行的裸地址（不套任何标签） | `<video src="private-user-images...jwt=...">` | 同上 |
+| `<p align="center">` + 独占一行的裸地址 | 普通 `<a>` 链接 | **不是视频** |
+| `<video src="附件地址">` | `<video src="github.com/user-attachments/...">` | `readyState: 0`，300×200，黑框 |
+
+两个坑各有各的坏处：
+
+- **`<p>` 会把地址变成普通链接。** `<p>` 里的内容按段落解析，裸地址变成 autolink，GitHub 的视频转换根本轮不上。所以居中要用 `<div>`，不能用 `<p>`。
+- **`<video>` 标签里的 `src` 不会被改写。** GitHub 原样保留，浏览器拿到的是一个 302 重定向 —— 实测那种写法**永远停在 `readyState: 0`**，画面卡在 300×200 的黑框，十几秒都不动。
+
+所以 README 里长这样：
+
+```markdown
+<div align="center">
+
+https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d
+
+</div>
+```
+
+**`<video>` 标签不要用。** GitHub 还会顺手把它身上的 `poster` 属性剥掉，所以想塞封面帧也塞不进去 —— 封面帧是 GitHub 自己从视频里取的。
 
 **为什么绕这一圈。** 放在仓库里的 MP4，GitHub 用 `content-type: application/octet-stream` 送出来。这个类型**并不会**让 `<video>` 播不了 —— Chromium 播仓库里那份照样正常。真正变的是**点链接的时候**：仓库里的文件带 `Content-Disposition: attachment`，点一下就是存文件；附件存储返回的是 `video/mp4`，浏览器直接播。
 

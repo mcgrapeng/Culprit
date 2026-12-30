@@ -19,9 +19,11 @@
 
 **A self-hosted Kubernetes console that names the culprit, and tells you why.**
 
-<p align="center">
-  <video controls width="100%" src="https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d"></video>
-</p>
+<div align="center">
+
+https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d
+
+</div>
 
 <sub>▶ **[Watch the 2-minute-47-second intro](https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d)** — narrated in English with Chinese and English subtitles on screen. It covers the whole product: the verdict layer, live logs and the query language, history search, aggregated logs, the 38 deterministic checks, the change timeline, the evidence pack, AI models and what gets sent, the read-only MCP endpoint, sign-in, sessions, the two languages, accessibility and the architecture. **[中文旁白版 / Chinese-narration version](https://github.com/user-attachments/assets/aa631f3b-85cb-4eb4-b756-c0f85f0878e7)** is the same cut with a Chinese voice. [The 60-second demo](https://github.com/user-attachments/assets/bcd7ad11-4abc-4c4b-b4ca-031dc7096e7c) stays for the short version.</sub>
 
