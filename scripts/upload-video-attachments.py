@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 """Upload the README videos to GitHub's attachment storage and rewrite the URLs.
 
-The README plays its videos from GitHub's *attachment* storage, not from the
-repository. That is not a stylistic choice -- it is the only place GitHub
-serves an MP4 as ``video/mp4``. A file committed under ``assets/video/`` comes
-back as ``application/octet-stream`` with ``Content-Disposition: attachment``,
-so a reader who clicks it gets a file download instead of the video.
+The README plays its videos from GitHub's *attachment* storage: that is the
+only place GitHub serves an MP4 as ``video/mp4``. A file committed under
+``assets/video/`` comes back as ``application/octet-stream`` with
+``Content-Disposition: attachment``, so clicking it downloads instead.
 
 GitHub documents no API for this, so the URL used to have to be produced by
-hand: open a new issue, drop the file on the comment box, copy the URL out of
-the description, paste it into three files. This script does that whole
-dance, including the parts the web UI hides.
+hand. This script does that whole dance, including the parts the web UI hides.
 
 ## What it does
 
@@ -18,34 +15,32 @@ For each video in the manifest:
 
 1. Upload the file to ``uploads.github.com/user-attachments/assets``.
 2. Anchor it. A freshly uploaded attachment answers ``404`` until something on
-   GitHub refers to it. The script opens an issue whose body *is* the
-   attachment URL, waits for the attachment to resolve, then closes the issue.
-3. Rewrite the old URL with the new one everywhere it appears, and retire the
-   attachment it replaced -- see ``retire`` for how that is done.
+   GitHub refers to it: the script opens an issue whose body *is* the
+   attachment URL, waits for it to resolve, then closes the issue.
+3. Rewrite the old URL with the new one everywhere it appears.
+
+Retiring the attachment the new one replaced is **a separate step**, run after
+the change is merged: until then master still points at the old URL, so
+retiring it early would make that link answer 404 for as long as the PR is
+open. Replaced URLs are parked in ``scripts/video/pending-retire.json`` and
+``--retire`` takes them down once master stops naming them.
 
 A URL in the README that the manifest does not know about is adopted rather
-than uploaded again: if the bytes it serves match a local video, that is the
-video it is, and the manifest learns the URL. That repairs the one failure
-mode hand-editing used to have.
-
-A file that already matches the attached copy is skipped, so re-running the
-script costs nothing and leaves no extra copy on GitHub's storage.
+than uploaded again. A file that already matches the attached copy is skipped.
 
 ## Usage
 
     python3 scripts/upload-video-attachments.py --check
     python3 scripts/upload-video-attachments.py --lang en
-    python3 scripts/upload-video-attachments.py --lang en --lang zh
+    python3 scripts/upload-video-attachments.py --retire   # after merging
 
-``--check`` reports which videos differ from the ones the README points at,
-without uploading anything. It exits 1 when a video is out of date or when the
-README names a URL that matches no video.
+``--check`` reports which videos differ from the ones the README points at and
+exits 1 when one is out of date or the README names an unknown URL.
 
 ## Needs
 
-A GitHub token with ``repo`` scope. ``GH_TOKEN`` or ``GITHUB_TOKEN`` in the
-environment, or ``gh auth token`` on PATH. The token must be able to write
-issues in the repository.
+A GitHub token with ``repo`` scope (``GH_TOKEN``, ``GITHUB_TOKEN``, or
+``gh auth token``) that can open issues.
 """
 from __future__ import annotations
 
@@ -62,12 +57,13 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import github_api  # noqa: E402  (needs the path above)
+import github_api
 
 REPO = "mcgrapeng/Culprit"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 VIDEO_DIR = REPO_ROOT / "assets" / "video"
 MANIFEST = REPO_ROOT / "scripts" / "video" / "attachments.json"
+PENDING = REPO_ROOT / "scripts" / "video" / "pending-retire.json"
 
 UPLOAD_HOST = "https://uploads.github.com"
 ATTACHMENT_PREFIX = "https://github.com/user-attachments/assets/"
@@ -92,29 +88,24 @@ def repo_slug() -> str:
 
 
 def repo_id(tok: str) -> str:
-    """The numeric repository id the upload endpoint wants."""
     return github_api.json_api(f"https://api.github.com/repos/{repo_slug()}", tok)["id"]
 
 
 def upload(path: Path, rid: str, tok: str) -> str:
     """Upload one file and return its attachment URL.
 
-    The endpoint is undocumented; ``gh`` itself uses it for ``--attach``. It
-    answers 201 with ``{"url": "https://github.com/user-attachments/assets/..."}``.
+    The endpoint is undocumented; ``gh`` uses it for ``--attach``.
     """
     query = (f"?name={urllib.parse.quote(path.name)}"
-             f"&content_type=video%2Fmp4"
-             f"&repository_id={rid}")
-    size = path.stat().st_size
+             f"&content_type=video%2Fmp4&repository_id={rid}")
     req = urllib.request.Request(
         f"{UPLOAD_HOST}/user-attachments/assets{query}",
-        data=path.read_bytes(),
-        method="POST",
+        data=path.read_bytes(), method="POST",
     )
     req.add_header("Accept", "application/vnd.github+json")
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
     req.add_header("Content-Type", "application/octet-stream")
-    req.add_header("Content-Length", str(size))
+    req.add_header("Content-Length", str(path.stat().st_size))
     status, _, body = github_api.request("", tok, req=req)
     if status != 201:
         raise SystemExit(
@@ -126,81 +117,76 @@ def upload(path: Path, rid: str, tok: str) -> str:
     return url
 
 
+def issue_url(number: int) -> str:
+    return f"https://api.github.com/repos/{repo_slug()}/issues/{number}"
+
+
+def patch_issue(number: int, tok: str, payload: dict) -> None:
+    github_api.request(
+        issue_url(number), tok,
+        data=json.dumps(payload).encode(),
+        method="PATCH", content_type="application/json",
+    )
+
+
 def anchor(url: str, tok: str) -> int:
     """Make the attachment resolvable, then close the issue that anchored it.
 
-    An attachment answers 404 until GitHub has somewhere to point at it, and
-    the only thing that points at it is a reference in an issue or a
-    comment. The issue is closed, never deleted: closing keeps the
-    reference, and deleting it would make the attachment an orphan that
-    nothing can reclaim -- see `retire`.
+    An attachment answers 404 until GitHub has somewhere to point at it. The
+    issue is closed, never deleted: deleting it would make the attachment an
+    orphan nothing can reclaim -- see `retire`.
     """
     status, _, body = github_api.request(
-        f"https://api.github.com/repos/{repo_slug()}/issues",
-        tok,
-        data=json.dumps({
-            "title": "chore(video): attachment anchor",
-            "body": url,
-        }).encode(),
-        method="POST",
-        content_type="application/json",
+        f"https://api.github.com/repos/{repo_slug()}/issues", tok,
+        data=json.dumps({"title": "chore(video): attachment anchor",
+                         "body": url}).encode(),
+        method="POST", content_type="application/json",
     )
     if status != 201:
         raise SystemExit(f"creating anchor issue -> HTTP {status}: {body[:300]!r}")
     number = json.loads(body)["number"]
 
-    deadline = time.time() + 120
-    resolved = False
-    while time.time() < deadline:
-        status, _, _ = github_api.request(url, tok)
-        if status == 200:
-            resolved = True
+    for _ in range(40):
+        if github_api.request(url, tok)[0] == 200:
             break
         time.sleep(3)
-    if not resolved:
+    else:
         raise SystemExit(
             f"attachment {url} did not resolve within 120s; "
             f"anchor issue #{number} is still open"
         )
 
-    github_api.request(
-        f"https://api.github.com/repos/{repo_slug()}/issues/{number}",
-        tok,
-        data=json.dumps({"state": "closed"}).encode(),
-        method="PATCH",
-        content_type="application/json",
-    )
+    patch_issue(number, tok, {"state": "closed"})
     return number
 
 
 def retire(url: str, anchor_issue: int, tok: str) -> bool:
-    """Kill an attachment by removing the reference that keeps it alive.
+    """Stop serving an attachment by dropping the reference that keeps it alive.
 
-    GitHub has no delete endpoint for an attachment, but it does stop
-    serving one once nothing refers to it any more -- and editing the
-    referring text is how you get there.
-
-    Two rules, both measured. *Editing* the reference away kills the
-    attachment; *deleting* the referencing issue does not, and leaves an
-    orphan nothing can reclaim. And the edit has to carry new text: one
-    that leaves the same words in place is a no-op.
-
-    The edit goes to the original anchor issue, because that is the
-    reference GitHub registered.
-
-    Returns True when the attachment stopped being served.
+    Editing the reference away kills it; deleting the whole issue does not,
+    and leaves an orphan nothing can reclaim. A body that comes out identical
+    is a no-op. The edit goes to the original anchor issue and drops only
+    *this* URL: issue #98 holds both intro videos, so replacing the body
+    wholesale would take the other video down with it.
     """
-    github_api.request(
-        f"https://api.github.com/repos/{repo_slug()}/issues/{anchor_issue}",
-        tok,
-        data=json.dumps({
-            "body": f"(attachment retired {time.time_ns()})"
-        }).encode(),
-        method="PATCH",
-        content_type="application/json",
-    )
-    deadline = time.time() + 180
-    while time.time() < deadline:
+    status, _, body = github_api.request(issue_url(anchor_issue), tok)
+    if status != 200:
+        print(f"  anchor issue #{anchor_issue} is unreadable (HTTP {status})")
+        return False
+    text = json.loads(body).get("body") or ""
+    if url not in text:
+        print(f"  {url} is not in anchor issue #{anchor_issue}; "
+              f"nothing that refers to it is left to edit")
+        return False
+    remaining = "\n".join(
+        line for line in text.splitlines() if url not in line
+    ).strip()
+    if remaining == text.strip():
+        # The URL shares a line with something else; cut just the URL out.
+        remaining = text.replace(url, "").strip()
+    patch_issue(anchor_issue, tok,
+                {"body": remaining or f"(attachment retired {time.time_ns()})"})
+    for _ in range(18):
         time.sleep(10)
         if not attachment_is_live(url):
             return True
@@ -208,7 +194,7 @@ def retire(url: str, anchor_issue: int, tok: str) -> bool:
 
 
 def attachment_is_live(url: str) -> bool:
-    """Whether an attachment can still be fetched by anyone."""
+    """Whether an attachment can still be fetched by anyone (302 = live)."""
     return github_api.public_get(url, follow=False)[0] == 302
 
 
@@ -228,18 +214,30 @@ def read_manifest() -> list[dict]:
     return json.loads(MANIFEST.read_text())
 
 
+def write_manifest(entries: list[dict]) -> None:
+    MANIFEST.write_text(
+        json.dumps(entries, indent=2, ensure_ascii=False) + "\n"
+    )
+    print(f"updated {MANIFEST.relative_to(REPO_ROOT)}")
+
+
+def read_pending() -> list[dict]:
+    return json.loads(PENDING.read_text()) if PENDING.exists() else []
+
+
+def write_pending(items: list[dict]) -> None:
+    if not items:
+        PENDING.unlink(missing_ok=True)
+        return
+    PENDING.write_text(json.dumps(items, indent=2, ensure_ascii=False) + "\n")
+
+
 READMES = ("README.md", "README.zh-CN.md")
 DOC = "assets/video/README.md"
 
 
 def rewrite_urls(mapping: dict[str, str]) -> list[Path]:
-    """Swap every old attachment URL for its new one, everywhere it appears.
-
-    The URL lives in both READMEs and in the video directory's own README.
-    All of them are rewritten, and any URL that appears nowhere is reported
-    rather than silently dropped -- a stale URL left behind is exactly the
-    bug this script exists to prevent.
-    """
+    """Swap every old attachment URL for its new one in all three READMEs."""
     changed = []
     for name in (*READMES, DOC):
         path = REPO_ROOT / name
@@ -250,36 +248,31 @@ def rewrite_urls(mapping: dict[str, str]) -> list[Path]:
             path.write_text(text)
             changed.append(path)
 
-    # After the swap the old URL must be gone from every file. If one is
-    # still there, the replacement did not reach it -- and a stale URL
-    # left in the README is exactly the bug this script exists to prevent.
+    # A stale URL left behind is the bug this script exists to prevent.
     for old in mapping:
         for name in (*READMES, DOC):
             if old in (REPO_ROOT / name).read_text():
-                print(f"  warning: {old} is still in {name} "
-                      f"-- the replacement did not reach it")
+                print(f"  warning: {old} is still in {name}")
     return changed
+
+
+ATTACHMENT_URL_RE = re.compile(
+    r"https://github\.com/user-attachments/assets/[0-9a-f-]+")
 
 
 def urls_in_docs() -> dict[str, list[str]]:
     """Every attachment URL that appears in the README files, per file."""
-    found = {}
-    for name in (*READMES, DOC):
-        text = (REPO_ROOT / name).read_text()
-        found[name] = re.findall(
-            r"https://github\.com/user-attachments/assets/[0-9a-f-]+", text
-        )
-    return found
+    return {
+        name: ATTACHMENT_URL_RE.findall((REPO_ROOT / name).read_text())
+        for name in (*READMES, DOC)
+    }
 
 
 def adopt_stray_urls(entries: list[dict], tok: str) -> list[dict]:
     """Fold README URLs that the manifest does not know about back into it.
 
-    A URL can end up in the README without reaching the manifest -- that is
-    what hand-editing used to cause. The link is still good, so the script
-    adopts it instead of insisting on a new upload: if the bytes it serves
-    match a local video, that is the video it is, and the manifest learns
-    the URL. A URL that matches nothing is reported and left alone.
+    Hand-editing used to leave a URL in the README and not in the manifest.
+    If the bytes it serves match a local video, that is the video it is.
     """
     known = {e["url"] for e in entries}
     strays = set()
@@ -314,6 +307,55 @@ def adopt_stray_urls(entries: list[dict], tok: str) -> list[dict]:
     return entries
 
 
+def retire_pending(tok: str) -> int:
+    """Retire the attachments that earlier uploads replaced.
+
+    Kept separate from the upload: until the change is merged, master still
+    points at the old URL, so retiring it in the same commit would make the
+    README on master answer 404 while the PR is open.
+    """
+    pending = read_pending()
+    if not pending:
+        print("nothing to retire")
+        return 0
+
+    # What counts is what readers are served: master. The working tree would
+    # answer "nobody" the moment an upload rewrote the README, before that
+    # change merged, while master still pointed at the old URL.
+    named = set()
+    for name in (*READMES, DOC):
+        try:
+            text = subprocess.run(
+                ["git", "show", f"origin/master:{name}"],
+                capture_output=True, text=True, check=True, cwd=REPO_ROOT,
+            ).stdout
+        except (OSError, subprocess.CalledProcessError):
+            text = (REPO_ROOT / name).read_text()
+        named.update(ATTACHMENT_URL_RE.findall(text))
+
+    left = []
+    for item in pending:
+        url = item["url"]
+        if url in named:
+            print(f"{url} is still named on master -- the change that "
+                  f"replaces it has not merged yet; leaving it alone")
+            left.append(item)
+            continue
+        if not attachment_is_live(url):
+            print(f"{url} is already gone; dropping it from {PENDING.name}")
+            continue
+        print(f"retiring {url} (anchor issue #{item.get('anchor_issue')})...")
+        if retire(url, item["anchor_issue"], tok):
+            print("  retired; it no longer serves")
+            continue
+        print("  WARNING: still serves. It can only be removed by GitHub "
+              "Support:\n    https://support.github.com/contact")
+        left.append(item)
+
+    write_pending(left)
+    return 1 if left else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -323,7 +365,15 @@ def main() -> int:
                     help="report which videos are out of date; upload nothing")
     ap.add_argument("--yes", action="store_true",
                     help="upload without asking for confirmation")
+    ap.add_argument("--retire", action="store_true",
+                    help="retire what earlier uploads replaced; "
+                         "run after the change is merged")
     args = ap.parse_args()
+
+    tok = github_api.token()
+
+    if args.retire:
+        return retire_pending(tok)
 
     manifest = read_manifest()
     if args.lang:
@@ -337,15 +387,9 @@ def main() -> int:
     if not selected:
         ap.error("nothing to do")
 
-    tok = github_api.token()
-
-    # A URL can be in the README without being in the manifest. Adopt it
-    # first, so the comparison below is against what the README actually
-    # points at.
-    #
-    # This works on the whole manifest, not just the selected videos: a
-    # URL belonging to another language is still a known URL, and treating
-    # it as unknown would either rewrite it or drop it from the manifest.
+    # A URL can be in the README without being in the manifest. Adopt first,
+    # over the whole manifest: a URL belonging to another language is still
+    # known, and treating it as unknown would rewrite or drop it.
     manifest = adopt_stray_urls(manifest, tok)
     selected = [e for e in manifest if e["lang"] in wanted] if args.lang \
         else manifest
@@ -355,17 +399,14 @@ def main() -> int:
         local = VIDEO_DIR / entry["file"]
         if not local.exists():
             raise SystemExit(f"missing video file: {local}")
-        remote = digest_of_url(entry["url"])
-        same = remote == digest_of_file(local)
+        same = digest_of_url(entry["url"]) == digest_of_file(local)
         print(f"{entry['file']}: "
               + ("up to date" if same else "DIFFERS from the attached copy"))
         if not same:
             stale.append(entry)
 
-    # The manifest and the README have to name the same URLs. A mismatch is
-    # what hand-editing used to cause, and it is invisible until a video
-    # fails to play. Anything still unaccounted for above was neither live
-    # nor a known video, so it needs a human.
+    # The manifest and the README have to name the same URLs; a mismatch is
+    # invisible until a video fails to play.
     known = {e["url"] for e in manifest}
     stray = set()
     for name, urls in urls_in_docs().items():
@@ -388,12 +429,9 @@ def main() -> int:
         return 0
 
     # An adopted URL has to reach the manifest even when nothing needs
-    # uploading, so write it back before deciding what else to do.
+    # uploading.
     if manifest != read_manifest():
-        MANIFEST.write_text(
-            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
-        )
-        print(f"updated {MANIFEST.relative_to(REPO_ROOT)}")
+        write_manifest(manifest)
 
     if not stale:
         print("\nnothing to upload")
@@ -408,7 +446,7 @@ def main() -> int:
 
     rid = repo_id(tok)
     mapping = {}
-    retired = []
+    replaced = []
     for entry in stale:
         local = VIDEO_DIR / entry["file"]
         old_url = entry["url"]
@@ -419,10 +457,8 @@ def main() -> int:
         number = anchor(new_url, tok)
         print(f"  anchored via issue #{number} (closed)")
 
-        # What S3 serves has to be the file that was sent, not merely
-        # something of the same length.
-        served = digest_of_url(new_url)
-        if served != digest_of_file(local):
+        # What S3 serves has to be the file that was sent.
+        if digest_of_url(new_url) != digest_of_file(local):
             raise SystemExit(
                 f"{entry['file']}: the attachment does not serve the bytes "
                 f"that were uploaded -- check {new_url} by hand"
@@ -430,7 +466,11 @@ def main() -> int:
         mapping[old_url] = new_url
         entry["anchor_issue"] = number
         if old_anchor:
-            retired.append((old_url, old_anchor))
+            replaced.append({
+                "file": entry["file"],
+                "url": old_url,
+                "anchor_issue": old_anchor,
+            })
 
     changed = rewrite_urls(mapping)
     for path in changed:
@@ -441,19 +481,17 @@ def main() -> int:
     for entry in manifest:
         if entry["url"] in mapping:
             entry["url"] = mapping[entry["url"]]
-    MANIFEST.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
-    print(f"updated {MANIFEST.relative_to(REPO_ROOT)}")
+    write_manifest(manifest)
 
-    # The replaced attachment is no longer referenced by anything. Retire it
-    # so it stops being served -- an orphaned attachment that nobody links
-    # to cannot be reclaimed by any API.
-    for old_url, old_anchor in retired:
-        if retire(old_url, old_anchor, tok):
-            print(f"retired the replaced attachment {old_url}")
-        else:
-            print(f"WARNING: {old_url} is no longer referenced but still "
-                  f"serves. It can only be removed by GitHub Support:\n"
-                  f"  https://support.github.com/contact")
+    # Retiring here would break the README on master until this merges.
+    if replaced:
+        pending = {item["url"]: item for item in read_pending()}
+        pending.update({item["url"]: item for item in replaced})
+        write_pending([pending[url] for url in sorted(pending)])
+        print(f"queued {len(replaced)} attachment(s) for retirement in "
+              f"{PENDING.relative_to(REPO_ROOT)}\n"
+              f"open a PR; once merged run: python3 "
+              f"{Path(__file__).relative_to(REPO_ROOT)} --retire")
     return 0
 
 
