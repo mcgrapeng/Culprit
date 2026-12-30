@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from app.application.ports.outbound import K8sRepositoryPort
 from app.domain.entities.resources import K8sEvent, Node, Pod
 from app.domain.services.log_parser import now_iso
+from app.application.services.ai_timeline import build_timeline_lines
 from app.domain.services.pod_verdict import (
     VerdictTone,
     ContainerTone,
@@ -400,6 +401,19 @@ def _condition_section(pod: Pod) -> tuple[list[str], list[str]]:
     return lines, []
 
 
+def _own_pod_events(events, name: str) -> list:
+    """只留**这个 Pod** 的事件（`involved_kind == "Pod"` 且名字精确相等）。
+
+    抽出来是因为时间线那一段要用**同一份**过滤结果 —— 两处各写一遍会漂，
+    漂了的代价是把一个同名 Job 的事件说成这个 Pod 的经历。
+    """
+    return [
+        e for e in events
+        if getattr(e, "involved_kind", "") == "Pod"
+        and getattr(e, "involved_name", "") == name
+    ]
+
+
 def _pod_event_section(events, name: str) -> tuple[list[str], list[str]]:
     """这个 Pod 的事件原文（reason / message / 次数 / 时间）。
 
@@ -408,11 +422,7 @@ def _pod_event_section(events, name: str) -> tuple[list[str], list[str]]:
     的非 Pod 对象（一个叫同样名字的 Job）的事件不是这个 Pod 的事 —— 算进来
     就是把别的对象的事说成这个 Pod 的。
     """
-    own = [
-        e for e in events
-        if getattr(e, "involved_kind", "") == "Pod"
-        and getattr(e, "involved_name", "") == name
-    ]
+    own = _own_pod_events(events, name)
     lines = ["## Events"]
     if not own:
         lines.append("- none")
@@ -442,6 +452,7 @@ async def build_pod_context(
     pod = await repo.get_pod(ref)
     sampled_at = as_of or now_iso()
 
+    raw_events: list = []
     try:
         raw_events = await events.list_events(
             cluster or None, namespace, name, POD_EVENT_LIMIT,
@@ -450,6 +461,15 @@ async def build_pod_context(
     except Exception:  # noqa: BLE001 —— 事件读不到只降级这一段
         event_lines, event_missing = ["## Events", "- events: unreadable"], ["events"]
 
+    # ── 时间线：什么时候开始的 ────────────────────────────────────────
+    #
+    # 「昨天还好好的，今天就不行了」是现场最高频的第一句话，而回答它要的是
+    # 按时间排开的事实序列。此前 AI 这条路拿到的全是当前快照 —— 能说「现在
+    # 怎么了」，说不出「什么时候开始的、之前发生过什么」。
+    #
+    # 读失败只降级这一段（与事件同一条纪律）：顶层 Pod 读取才冒泡。
+    timeline_lines, timeline_missing = await build_timeline_lines(repo, pod, cluster)
+
     sections: list[list[str]] = []
     unavailable: list[str] = []
     for section, missing in (
@@ -457,6 +477,7 @@ async def build_pod_context(
         _container_sections(pod),
         _condition_section(pod),
         (event_lines, event_missing),
+        (timeline_lines, timeline_missing),
     ):
         sections.append(section)
         unavailable.extend(missing)
