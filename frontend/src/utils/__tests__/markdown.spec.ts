@@ -187,3 +187,72 @@ describe('parseMarkdown —— 模型真实答案的形状', () => {
     expect(childTexts).toEqual(['child a', 'child b'])
   })
 })
+
+describe('parseMarkdown —— 表格', () => {
+  const textOf = (nodes: { type: string; value?: string }[]) =>
+    nodes.map((n) => (n.type === 'text' ? (n.value ?? '') : '')).join('')
+
+  it('读成 table 块：表头、对齐、数据行', () => {
+    const md = '| Pod | 重启 | 状态 |\n| :--- | ---: | :---: |\n| a-1 | 3 | Running |\n'
+    const blocks = parseMarkdown(md)
+    expect(blocks).toHaveLength(1)
+    const t = blocks[0]!
+    expect(t.type).toBe('table')
+    if (t.type !== 'table') return
+    expect(t.header.map(textOf)).toEqual(['Pod', '重启', '状态'])
+    expect(t.align).toEqual(['left', 'right', 'center'])
+    expect(t.rows.map((r) => r.map(textOf))).toEqual([['a-1', '3', 'Running']])
+  })
+
+  it('不带首尾的竖线也能读', () => {
+    const t = parseMarkdown('Pod | 重启\n--- | ---\na | 1')[0]!
+    expect(t.type).toBe('table')
+    if (t.type !== 'table') return
+    expect(t.header.map(textOf)).toEqual(['Pod', '重启'])
+  })
+
+  it('单元格里的行内标记照常解析', () => {
+    const t = parseMarkdown('| 条件 | 含义 |\n|---|---|\n| `OOMKilled` | **内存不够** |')[0]!
+    expect(t.type).toBe('table')
+    if (t.type !== 'table') return
+    expect(t.rows[0]![0]).toEqual([{ type: 'code', value: 'OOMKilled' }])
+    expect(t.rows[0]![1]).toEqual([{ type: 'strong', children: [{ type: 'text', value: '内存不够' }] }])
+  })
+
+  it('转义的竖线不被当成列分隔符', () => {
+    // 日志里 `a|b` 很常见 —— 劈成两列的话，后面的列整体错位。
+    const t = parseMarkdown('| 模式 | 说明 |\n|---|---|\n| a\\|b | 或 |')[0]!
+    expect(t.type).toBe('table')
+    if (t.type !== 'table') return
+    expect(t.rows[0]!.map(textOf)).toEqual(['a|b', '或'])
+  })
+
+  it('列数不齐补齐或截断，表格保持矩形', () => {
+    const t = parseMarkdown('| A | B |\n|---|---|\n| 只有一格 |\n| 1 | 2 | 3 |')[0]!
+    expect(t.type).toBe('table')
+    if (t.type !== 'table') return
+    expect(t.rows.map((r) => r.map(textOf))).toEqual([['只有一格', ''], ['1', '2']])
+  })
+
+  it('表格后面紧跟段落时，段落不被吞进表格', () => {
+    const blocks = parseMarkdown('| A |\n|---|\n| 1 |\n\n说明文字')
+    expect(blocks.map((b) => b.type)).toEqual(['table', 'p'])
+  })
+
+  it('只有表头没有分隔行 → 还是普通段落，不当成表格', () => {
+    const blocks = parseMarkdown('| A | B |\n不是分隔行')
+    expect(blocks[0]!.type).toBe('p')
+  })
+
+  it('段落紧跟在表格上方时，表格仍独立成块', () => {
+    const blocks = parseMarkdown('先看这张表：\n| Pod |\n|---|\n| a |')
+    expect(blocks.map((b) => b.type)).toEqual(['p', 'table'])
+  })
+
+  it('单元格里的 <img> 标签只是文本，不产生 HTML', () => {
+    const t = parseMarkdown('| A |\n|---|\n| <img src=x onerror=alert(1)> |')[0]!
+    expect(t.type).toBe('table')
+    if (t.type !== 'table') return
+    expect(t.rows[0]![0]).toEqual([{ type: 'text', value: '<img src=x onerror=alert(1)>' }])
+  })
+})

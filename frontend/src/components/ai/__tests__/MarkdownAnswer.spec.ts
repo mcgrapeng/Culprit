@@ -230,3 +230,44 @@ describe('MarkdownAnswer —— 真实模型答案的形状', () => {
     expect(inner.attributes('start')).toBe('3')
   })
 })
+
+describe('MarkdownAnswer —— 表格渲染', () => {
+  const MD = '| Pod | 重启 | 状态 |\n| --- | ---: | --- |\n| webapp-1 | **3** | Running |\n| `cache-0` | 0 | Running |'
+
+  it('渲染成真正的 <table>（表头、tbody、每行列数）', () => {
+    const w = render(MD)
+    expect(w.find('table').exists()).toBe(true)
+    expect(w.findAll('thead th').map((th) => th.text())).toEqual(['Pod', '重启', '状态'])
+    const rows = w.findAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.findAll('td')).toHaveLength(3)
+    expect(rows[0]!.findAll('td')[0]!.text()).toBe('webapp-1')
+  })
+
+  it('对齐写进单元格的 style', () => {
+    const w = render(MD)
+    expect(w.findAll('td')[1]!.attributes('style')).toContain('text-align: right')
+  })
+
+  it('单元格里的行内标记照常渲染成元素', () => {
+    const w = render(MD)
+    expect(w.find('tbody strong').text()).toBe('3')
+    expect(w.find('tbody code').text()).toBe('cache-0')
+  })
+
+  it('单元格里的 HTML 标签只是文字 —— 不产生元素，不走 v-html', () => {
+    const w = render('| 日志 |\n|---|\n| <img src=x onerror="alert(1)"> |')
+    expect(w.find('img').exists()).toBe(false)
+    expect(w.find('td').text()).toContain('<img src=x')
+  })
+
+  it('单元格里的 javascript: 链接不可点', () => {
+    const w = render('| 链接 |\n|---|\n| [点我](javascript:alert(1)) |')
+    expect(w.find('a').exists()).toBe(false)
+  })
+
+  it('单元格里的 Pod 名能变成链接（与正文同一套能力）', () => {
+    const w = render('| Pod |\n|---|\n| webapp-1 |', ['default/webapp-1'])
+    expect(w.find('tbody a').exists()).toBe(true)
+  })
+})

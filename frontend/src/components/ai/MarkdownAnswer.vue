@@ -349,6 +349,38 @@ function renderBlock(block: Block): VNode {
       }, [h(Inline, { nodes: block.children })])
     case 'rule':
       return h('hr', { class: 'my-3 border-border' })
+    case 'table':
+      // **横向可滚的是表格外框，不是文字。**
+      //
+      // 表格本身不能折列（折了就不是表了），所以外框 `overflow-x-auto`
+      // 兜底超宽的情况；但单元格里**必须允许断行**（`break-words` +
+      // 不强制 nowrap）—— AI 答案面板的宽度有限，一个长 Pod 名
+      // `tempo-distributed-query-658f6bc8b9-jr6` 若不许断行，会把整张表
+      // 撑到屏幕外，右边几列直接看不见。
+      //
+      // 表格仍然走树形渲染（h('table') / h('td')），**不经过 v-html**。
+      return h('div', { class: 'my-2 overflow-x-auto rounded-md border border-border' }, [
+        h('table', { class: 'w-full border-collapse text-xs' }, [
+          h('thead', [
+            h('tr', { class: 'border-b border-border bg-muted' },
+              block.header.map((cell, ci) =>
+                h('th', {
+                  class: 'px-2 py-1.5 text-left font-semibold text-foreground break-words',
+                  style: block.align[ci] ? { textAlign: block.align[ci] } : undefined,
+                }, [h(Inline, { nodes: cell })]),
+              )),
+          ]),
+          h('tbody', block.rows.map((row) =>
+            h('tr', { class: 'border-b border-border last:border-b-0' },
+              row.map((cell, ci) =>
+                h('td', {
+                  class: 'px-2 py-1.5 align-top text-foreground break-words',
+                  style: block.align[ci] ? { textAlign: block.align[ci] } : undefined,
+                }, [h(Inline, { nodes: cell })]),
+              )),
+          )),
+        ]),
+      ])
   }
 }
 
