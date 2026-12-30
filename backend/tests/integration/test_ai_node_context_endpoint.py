@@ -171,7 +171,7 @@ def test_asking_about_a_node_passes_the_facts_to_the_model(fake, client, monkeyp
     async def fake_analyze_logs(
         self, provider_id, ref, log_lines, question, scope="",
         context="", context_is_user_supplied=False, evidence_window="",
-        history=None,
+        history=None, retrieval_prompt="",
     ):
         captured["context"] = context
         captured["log_lines"] = log_lines
@@ -224,3 +224,162 @@ def test_an_empty_node_list_is_zero_nodes_not_unreadable(fake, client):
     assert body["not_ready_nodes"] == 0
     assert "# Nodes: 0" in body["prompt"]
     assert "unreadable" not in body["prompt"]
+
+
+class TestServerSideRetrievalOnTheNodePath:
+    """取证此前只接在 `/ai/analyze/{ns}/{name}` 上。
+
+    节点事实是结构化的（条件 / 分配量 / taint），答不了「它为什么 NotReady」
+    —— 那要日志。这条路此前**拿不到任何服务端日志**。
+    """
+
+    def test_retrieval_fetches_logs_for_a_node_question(self, monkeypatch):
+        from app.application.use_cases.ai import AIUseCases
+        from app.domain.entities.resources import LogEntry, Pod
+        from app.interface.api.v1.dependencies import ai_repo
+
+        captured: dict = {}
+
+        async def fake_analyze_logs(
+            self, provider_id, ref, log_lines, question, scope="",
+            context="", context_is_user_supplied=False, evidence_window="",
+            history=None, retrieval_prompt="",
+        ):
+            captured["retrieval_prompt"] = retrieval_prompt
+            captured["context"] = context
+            from app.application.dto import AIAnalyzeOut
+
+            return AIAnalyzeOut(
+                answer="because", model="m", latency_ms=1,
+                input_tokens=1, output_tokens=1, redacted_count=0,
+            )
+
+        monkeypatch.setattr(AIUseCases, "analyze_logs", fake_analyze_logs)
+
+        class _K8s:
+            def __init__(self):
+                self.read_calls: list[tuple] = []
+
+            async def list_nodes(self, cluster):
+                return [_node("worker-1", status="NotReady",
+                              not_ready_reason="KubeletNotReady")]
+
+            async def list_clusters(self): return []
+            def current_cluster(self): return "default"
+            async def list_namespaces(self, cluster): return []
+            async def list_events(self, *a, **kw): return []
+
+            async def list_pods(self, cluster, namespace, label_selector, search, status):
+                return [Pod(name="web-1", namespace=namespace, phase="Running",
+                            node="worker-1", pod_ip="10.0.0.1", age_seconds=60,
+                            created_at=None, labels={})]
+
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False, until=None):
+                self.read_calls.append((ref.name, container, tail_lines, since))
+                return [LogEntry(timestamp="2026-01-01T00:00:01Z",
+                                 content="kubelet: disk pressure",
+                                 container="app", severity="error")]
+
+            def stream_logs(self, *a, **kw): return iter([])
+
+        k8s = _K8s()
+
+        class _AI:
+            async def get_provider(self, pid):
+                from app.domain.entities.ai import AIProviderConfig
+
+                return AIProviderConfig(
+                    id=1, name="local", provider="ollama", model="qwen2.5",
+                    api_key="", enabled=True,
+                )
+
+            async def list_providers(self): return []
+
+        app.dependency_overrides[k8s_repo] = lambda: k8s
+        app.dependency_overrides[ai_repo] = lambda: _AI()
+        try:
+            r = TestClient(app).post(
+                "/api/v1/ai/nodes/worker-1",
+                json={
+                    "provider_id": 1,
+                    "question": "why is this node not ready?",
+                    "retrieval": {"namespace": "default"},
+                },
+            )
+        finally:
+            app.dependency_overrides.pop(k8s_repo, None)
+            app.dependency_overrides.pop(ai_repo, None)
+        assert r.status_code == 200, r.text
+        assert k8s.read_calls, "取证没有触发集群读取"
+        assert "kubelet: disk pressure" in captured["retrieval_prompt"]
+        # 节点事实照旧在（两份证据都在）。
+        assert "worker-1" in captured["context"]
+
+    def test_no_retrieval_reads_no_logs(self, monkeypatch):
+        from app.application.use_cases.ai import AIUseCases
+        from app.interface.api.v1.dependencies import ai_repo
+
+        captured: dict = {}
+
+        async def fake_analyze_logs(
+            self, provider_id, ref, log_lines, question, scope="",
+            context="", context_is_user_supplied=False, evidence_window="",
+            history=None, retrieval_prompt="",
+        ):
+            captured["retrieval_prompt"] = retrieval_prompt
+            from app.application.dto import AIAnalyzeOut
+
+            return AIAnalyzeOut(
+                answer="because", model="m", latency_ms=1,
+                input_tokens=1, output_tokens=1, redacted_count=0,
+            )
+
+        monkeypatch.setattr(AIUseCases, "analyze_logs", fake_analyze_logs)
+
+        class _K8s:
+            def __init__(self):
+                self.read_calls: list[tuple] = []
+
+            async def list_nodes(self, cluster):
+                return [_node("worker-1")]
+
+            async def list_clusters(self): return []
+            def current_cluster(self): return "default"
+            async def list_namespaces(self, cluster): return []
+            async def list_events(self, *a, **kw): return []
+            async def list_pods(self, *a, **kw): return []
+
+            async def read_logs(self, ref, container, tail_lines, since,
+                                previous=False, until=None):
+                self.read_calls.append((ref.name, container, tail_lines, since))
+                return []
+
+            def stream_logs(self, *a, **kw): return iter([])
+
+        k8s = _K8s()
+
+        class _AI:
+            async def get_provider(self, pid):
+                from app.domain.entities.ai import AIProviderConfig
+
+                return AIProviderConfig(
+                    id=1, name="local", provider="ollama", model="qwen2.5",
+                    api_key="", enabled=True,
+                )
+
+            async def list_providers(self): return []
+
+        app.dependency_overrides[k8s_repo] = lambda: k8s
+        app.dependency_overrides[ai_repo] = lambda: _AI()
+        try:
+            r = TestClient(app).post(
+                "/api/v1/ai/nodes/worker-1",
+                json={"provider_id": 1, "question": "why?"},
+            )
+        finally:
+            app.dependency_overrides.pop(k8s_repo, None)
+            app.dependency_overrides.pop(ai_repo, None)
+        assert r.status_code == 200, r.text
+        assert captured["retrieval_prompt"] == ""
+        assert not k8s.read_calls, "没给 retrieval 就不该去读日志"

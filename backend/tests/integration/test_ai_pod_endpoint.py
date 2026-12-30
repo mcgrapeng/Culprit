@@ -65,11 +65,17 @@ def _event(**overrides) -> K8sEvent:
 
 
 class _FakeK8s:
-    """A pod that can also refuse to be read."""
+    """A pod that can also refuse to be read.
+
+    `list_pods` / `read_logs` exist for **服务端取证**（`payload.retrieval`）：
+    取证用例走的是「列 Pod + 读每个 Pod 的日志」，与 `get_pod` 是两条不同的路。
+    """
 
     def __init__(self):
         self.pod: Pod | None = _pod()
         self.errors: dict[str, Exception] = {}
+        self.logs: list = []
+        self.read_calls: list[tuple] = []
 
     async def get_pod(self, ref):
         if "pod" in self.errors:
@@ -77,6 +83,20 @@ class _FakeK8s:
         if self.pod is None:
             raise ApiException(status=404)
         return self.pod
+
+    async def list_pods(self, cluster, namespace, label_selector, search, status):
+        return [self.pod] if self.pod is not None else []
+
+    async def read_logs(self, ref, container, tail_lines, since, previous=False,
+                        until=None):
+        from app.domain.entities.resources import LogEntry
+
+        self.read_calls.append((ref.name, container, tail_lines, since))
+        return [
+            LogEntry(timestamp="2026-01-01T00:00:01Z", content=c,
+                     container="app", severity="error")
+            for c in self.logs
+        ]
 
 
 class _FakeEvents:
@@ -478,3 +498,54 @@ def test_a_rate_limited_caller_is_refused(fake, events, ai, client, monkeypatch)
     monkeypatch.setattr(ai_routes, "_ai_rate_limited", lambda bucket: True)
     r = client.post("/api/v1/ai/pods/web/web-abc", json=BODY)
     assert r.status_code == 429
+
+
+class TestServerSideRetrievalOnThePodFactsPath:
+    """取证此前**只接在 `/ai/analyze/{ns}/{name}` 一条路上**。
+
+    Pod 事实（判定 / 容器状态 / conditions / 事件原文）答不了「它为什么重启」
+    —— 那要日志本身。给了 `payload.retrieval` 就后端自己去取。
+    """
+
+    def test_retrieval_fetches_logs_and_puts_them_in_the_prompt(
+        self, fake, events, ai, client,
+    ):
+        fake.logs = ["OOMKilled at 12:00"]
+        r = client.post(
+            "/api/v1/ai/pods/web/web-abc",
+            json={**BODY, "retrieval": {"namespace": "web"}},
+        )
+        assert r.status_code == 200, r.text
+        assert fake.read_calls, "取证没有触发集群读取"
+        assert "OOMKilled at 12:00" in ai.requests[0].retrieval_prompt
+
+    def test_no_retrieval_means_no_log_read_at_all(self, fake, events, ai, client):
+        """不给 `retrieval` = 行为逐字不变：一个字节的日志都不读。"""
+        fake.logs = ["must not be read"]
+        r = client.post("/api/v1/ai/pods/web/web-abc", json=BODY)
+        assert r.status_code == 200, r.text
+        assert ai.requests[0].retrieval_prompt == ""
+        assert not fake.read_calls, "没给 retrieval 就不该去读日志"
+
+    def test_a_bad_retrieval_input_is_rejected_before_reading_the_cluster(
+        self, fake, events, ai, client,
+    ):
+        """坏输入要在**读集群之前**拒 —— 否则会被渲染成「我们读不到日志」。"""
+        fake.logs = ["x"]
+        r = client.post(
+            "/api/v1/ai/pods/web/web-abc",
+            json={**BODY, "retrieval": {"namespace": "web", "since": "not-a-window"}},
+        )
+        assert r.status_code == 400, r.text
+        assert not fake.read_calls, "坏输入不该触发集群读取"
+
+    def test_the_streaming_route_fetches_too(self, fake, events, ai, client):
+        fake.logs = ["streamed evidence"]
+        with client.stream(
+            "POST", "/api/v1/ai/pods/web/web-abc/stream",
+            json={**BODY, "retrieval": {"namespace": "web"}},
+        ) as r:
+            assert r.status_code == 200, r.text
+            body = "".join(r.iter_text())
+        assert "streamed evidence" in ai.requests[0].retrieval_prompt
+        assert "delta" in body

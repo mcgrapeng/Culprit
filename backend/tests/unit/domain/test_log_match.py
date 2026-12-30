@@ -374,3 +374,26 @@ def test_a_w3c_trace_id_still_matches_across_lines():
     ]
     m = _batch_matcher(f"trace:{w3c}", lines)
     assert [m.matches(l) for l in lines] == [True, True]
+class TestClassifyKeepsExclusionsHard:
+    """排除项比「正条件读不出字段」更硬 —— 顺序反了会放回该排除的行。
+
+    `status=500 -healthz` 作用在纯文本行 `healthz ok` 上：`-healthz` 命中，所以
+    这一行**必须**被排除，不能因为「status 字段读不出来」而回到 kept_unknown。
+    """
+
+    def test_an_excluded_line_is_a_miss_even_when_a_field_is_unreadable(self):
+        line = _line("healthz ok")
+        m = LogQueryMatcher.parse("status=500 -healthz")
+        assert m.classify(line) == "miss"
+        assert m.matches(line) is False
+
+    def test_an_unreadable_field_with_no_exclusion_is_kept_unknown(self):
+        line = _line("connection refused")
+        m = LogQueryMatcher.parse("status=500")
+        assert m.classify(line) == "kept_unknown"
+        assert m.matches(line) is True
+
+    def test_exclusion_only_query_is_unaffected(self):
+        m = LogQueryMatcher.parse("-healthz")
+        assert m.classify(_line("healthz ok")) == "miss"
+        assert m.classify(_line("boom")) == "match"

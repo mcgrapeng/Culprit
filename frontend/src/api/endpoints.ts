@@ -642,10 +642,17 @@ export const aiApi = {
    */
   analyzeNode: (cluster: string | null, name: string,
                 providerId: number, question: string,
-                signal?: AbortSignal, history?: AIHistoryTurn[]) =>
+                signal?: AbortSignal, history?: AIHistoryTurn[],
+                retrieval?: AIRetrievalIn) =>
     http.post<AIAnalyzeOut>(
       `/ai/nodes/${encodeURIComponent(name)}`,
-      { provider_id: providerId, question, history: history?.length ? history : undefined },
+      {
+        provider_id: providerId, question,
+        history: history?.length ? history : undefined,
+        // 服务端取证：给了就后端自己去集群取。节点事实是结构化的，答不了
+        // 「它为什么 NotReady」—— 那要日志。
+        retrieval,
+      },
       { params: { context: cluster || undefined }, timeout: 90_000, signal },
     ).then((r) => r.data),
   /** 服务端实时组装单个资源的事实清单（Service / Ingress / 工作负载 / PVC / HPA）。 */
@@ -662,9 +669,15 @@ export const aiApi = {
     cluster: string | null, kind: string, namespace: string, name: string,
     providerId: number, question: string, scope: string,
     signal?: AbortSignal, history?: AIHistoryTurn[],
+    retrieval?: AIRetrievalIn,
   ) => http.post<AIAnalyzeOut>(
     `/ai/resources/${encodeURIComponent(kind)}/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`,
-    { provider_id: providerId, question, scope, history: history?.length ? history : undefined },
+    {
+      provider_id: providerId, question, scope,
+      history: history?.length ? history : undefined,
+      // Service / Ingress 的事实清单答不了「为什么 502」—— 那要后端 Pod 的日志。
+      retrieval,
+    },
     { params: { context: cluster || undefined }, timeout: 90_000, signal },
   ).then((r) => r.data),
   /**
@@ -688,6 +701,7 @@ export const aiApi = {
     history?: AIHistoryTurn[],
     onUsage?: (usage: StreamUsage) => void,
     onTruncated?: () => void,
+    retrieval?: AIRetrievalIn,
   ): Promise<void> => {
     const resp = await fetch(
       `/api/v1/ai/pods/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
@@ -700,6 +714,8 @@ export const aiApi = {
           provider_id: providerId, question,
           scope: scope || undefined,
           history: history?.length ? history : undefined,
+          // Pod 事实答不了「它为什么重启」—— 那要日志本身。
+          retrieval,
         }),
         signal,
       },
@@ -785,6 +801,8 @@ export const aiApi = {
     onTruncated?: () => void,
     /** 粘贴的是读者特意选出的一段 —— 后端不按尾部窗口裁。 */
     explicitSelection?: boolean,
+    /** 服务端取证：让后端自己去集群取日志证据（命名空间由读者给）。 */
+    retrieval?: AIRetrievalIn,
   ): Promise<void> => {
     const resp = await fetch('/api/v1/ai/analyze-snippet/stream', {
       method: 'POST',
@@ -798,6 +816,8 @@ export const aiApi = {
         context_is_user_supplied: contextIsUserSupplied,
         history: history?.length ? history : undefined,
         explicit_selection: explicitSelection || undefined,
+        // 粘贴的片段来自工单 / 聊天记录 —— 读者常想拿集群里现在的日志对照。
+        retrieval,
       }),
       signal,
     })

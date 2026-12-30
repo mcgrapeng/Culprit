@@ -199,3 +199,40 @@ def test_both_can_appear_together_and_stay_distinct():
     )
     assert "could not be read" in out and "web-1" in out
     assert "NO previous instance" in out and "web-0" in out
+class TestTheHeaderSaysHowMuchOfEachPodWasRead:
+    """每个 Pod 只读了尾部 N 行 —— 不说，模型会把「尾部」当成「整个时间窗」。
+
+    读者问「这三小时有没有 error」，而我们每个 Pod 只取了最近 200 行。模型
+    看到时间窗就会答「没有 error」，而真相是「尾部 200 行里没有」。
+    """
+
+    def test_it_states_the_per_pod_tail(self):
+        out = _prompt(tail_lines=200)
+        assert "200" in out
+        assert "tail" in out.lower()
+
+    def test_the_tail_is_stated_even_without_a_time_window(self):
+        """没有时间窗时更要说：那时「读了什么」唯一的边界就是 tail。"""
+        out = _prompt(tail_lines=50, lines=["a"])
+        assert "50" in out
+
+    def test_omitting_tail_lines_keeps_the_prompt_unchanged(self):
+        """不传 = 旧调用点，行为逐字不变。"""
+        assert _prompt() == _prompt(tail_lines=None)
+
+
+class TestKeptUnknownIsNotReportedAsAMatch:
+    """`key=value` 在读不出字段的行上保留该行 —— 头里不能说它们是命中。"""
+
+    def test_it_states_how_many_lines_were_kept_only_because_the_field_was_unreadable(self):
+        out = _prompt(
+            lines=["a", "b"], matched=0, unreadable_field_kept=2,
+        )
+        assert "2" in out
+        assert "matched" in out.lower()
+        # 必须说清这些行**不是**命中，只是「读不出字段所以没筛掉」。
+        assert "not a match" in out.lower() or "not matches" in out.lower()
+
+    def test_nothing_is_said_when_no_line_was_kept_unknown(self):
+        out = _prompt(lines=["a"], matched=1)
+        assert "unreadable" not in out.lower()

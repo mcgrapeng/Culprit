@@ -1299,6 +1299,9 @@ export default {
     retrievalPreviousDesc: '上一轮：',
 
     retrievalScopeLabel: '命名空间：',
+    retrievalNamespaceLabel: '命名空间',
+    retrievalNamespacePlaceholder: '例如 prod',
+    retrievalNamespaceHint: '这个对象不属于任何命名空间 —— 告诉后端去哪个命名空间取证。',
     analyzeFailed: '分析失败',
     // 流被代理干净掐断（无 done 帧）：答案在屏上，但可能只写了一半。
     streamTruncated: '连接在答案写完之前断开 —— 下面的答案可能不完整',

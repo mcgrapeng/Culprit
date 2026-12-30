@@ -1293,6 +1293,9 @@ export default {
     retrievalPreviousDesc: 'previous:',
 
     retrievalScopeLabel: 'Namespace:',
+    retrievalNamespaceLabel: 'Namespace',
+    retrievalNamespacePlaceholder: 'e.g. prod',
+    retrievalNamespaceHint: 'This target belongs to no namespace — tell the backend which one to fetch from.',
     analyzeFailed: 'The analysis failed',
     // A proxy cut the stream cleanly (no done frame): what is on screen may
     // be half an answer.

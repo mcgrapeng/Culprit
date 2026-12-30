@@ -325,6 +325,7 @@ def _target_kind(raw: str) -> str:
 async def _retrieve_prompt(
     uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
     cluster: str, req: AIRetrievalIn,
+    *, browser_lines: list[str] | None = None, browser_context: str = "",
 ) -> str:
     """去集群取证，造出那段 prompt。
 
@@ -348,11 +349,22 @@ async def _retrieve_prompt(
     )
     result = await retrieval_uc.retrieve(cluster or None, request)
     prepared = uc.prepare_retrieval_evidence(list(result.lines))
+    # **取证段也要过字符预算。** 此前它完全绕过 `fit_budget`（那只作用于浏览器
+    # 那份），实测 500 行 × 8000 字符 → 4.0M 字符 = 预算的 125 倍；现实的
+    # 200 行 × 200 字符就已经 1.55 倍。provider 会回 `context_length` 400，而
+    # 界面上没有任何东西可以减 —— 读者看到的只是一句「输入超出模型上下文上限」。
+    #
+    # 两份证据进的是**同一个 prompt**，所以合计要过同一个预算 —— 取证段拿的是
+    # 浏览器那份**用剩的**（`retrieval_budget_for`），不是另外一整份。
+    lines, budget_dropped = uc.fit_retrieval_budget(
+        prepared.log_lines,
+        uc.retrieval_budget_for(browser_lines or [], browser_context),
+    )
     return build_retrieval_prompt(
         query=req.query,
         namespace=req.namespace,
         previous=req.previous,
-        lines=prepared.log_lines,
+        lines=lines,
         pods_total=result.pods_total,
         pods_read=result.pods_read,
         unreadable_pods=list(result.unreadable_pods),
@@ -362,7 +374,41 @@ async def _retrieve_prompt(
         matched=result.matched,
         truncated=result.truncated,
         scan_dropped=result.scan_dropped,
+        tail_lines=req.tail_lines,
+        unreadable_field_kept=result.unreadable_field_kept,
+        # 裁了就必须说 —— 否则模型把截取后的段落当成完整证据。
+        budget_dropped=budget_dropped,
+        budget_kept=len(lines),
+        budget_total=len(prepared.log_lines),
     )
+
+
+async def _retrieval_or_400(
+    uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
+    cluster: str, retrieval: AIRetrievalIn | None, *, what: str,
+    browser_lines: list[str] | None = None, browser_context: str = "",
+) -> str:
+    """`payload.retrieval` 给了就取证，没给就返回空串。
+
+    抽出来是因为**六条路**（node / resource / pod / snippet + 两条 stream）都要
+    同一套错误映射：坏输入 → 400（读集群之前拒），读集群失败 → 502。原来只有
+    `/ai/analyze` 那两条路有，另外四条**拿不到任何服务端日志** —— 问「这个节点
+    为什么 NotReady」「这个 Ingress 为什么不通」时，模型只有结构化事实。
+    """
+    if not retrieval:
+        return ""
+    try:
+        return await _retrieve_prompt(
+            uc, retrieval_uc, cluster, retrieval,
+            browser_lines=browser_lines, browser_context=browser_context,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:  # noqa: BLE001 — cluster read failures become 502
+        log.error("ai.retrieval.failed", what=what, error_type=type(e).__name__)
+        raise HTTPException(
+            status_code=502, detail="取证时读集群失败",
+        ) from e
 
 
 #: 资源级提问的 kind 白名单（精确大小写）—— 与 `resource_context.RESOURCE_KINDS`
@@ -693,6 +739,7 @@ async def analyze_node(
     context: str | None = Query(default=None),
     uc: AIUseCases = Depends(ai_uc),
     k8s: KubernetesAdapter = Depends(k8s_repo),
+    retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
 ) -> AIAnalyzeOut:
     """就**一个节点**提问。
 
@@ -722,6 +769,12 @@ async def analyze_node(
             detail="节点事实读不到 —— 不能在没有证据的情况下提问",
         )
     prompt = render_node_context(node_ctx)
+    # **服务端取证**：节点事实是结构化的（条件 / 分配量 / taint），答不了
+    # 「它为什么 NotReady」—— 那要日志。给了 `retrieval` 就后端自己去取。
+    retrieval_prompt = await _retrieval_or_400(
+        uc, retrieval_uc, context or "", payload.retrieval, what="node",
+        browser_context=prompt,
+    )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
             payload.provider_id,
@@ -729,6 +782,7 @@ async def analyze_node(
             [], payload.question, payload.scope,
             prompt, False,
             history=[(t.question, t.answer) for t in payload.history],
+            retrieval_prompt=retrieval_prompt,
         ))
     except HTTPException:
         raise
@@ -805,6 +859,7 @@ async def analyze_resource(
     context: str | None = Query(default=None, description="集群（kubeconfig context）名"),
     uc: AIUseCases = Depends(ai_uc),
     k8s: KubernetesAdapter = Depends(k8s_repo),
+    retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
 ) -> AIAnalyzeOut:
     """就**一个资源**提问。证据由**后端**读集群组装 —— 与 GET 同一份。
 
@@ -828,6 +883,12 @@ async def analyze_resource(
             status_code=404,
             detail=f"{kind} {name} 不在命名空间 {namespace} —— 不能对不存在的对象提问",
         )
+    # **服务端取证**：Service / Ingress 的事实清单答不了「为什么 502」—— 那要
+    # 后端 Pod 的日志。给了 `retrieval` 就后端自己去取。
+    retrieval_prompt = await _retrieval_or_400(
+        uc, retrieval_uc, context or "", payload.retrieval, what="resource",
+        browser_context=ctx.prompt,
+    )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
             payload.provider_id,
@@ -836,6 +897,7 @@ async def analyze_resource(
             [], payload.question, payload.scope,
             ctx.prompt, False,
             history=[(t.question, t.answer) for t in payload.history],
+            retrieval_prompt=retrieval_prompt,
         ))
     except HTTPException:
         raise
@@ -872,6 +934,7 @@ async def analyze_pod(
     uc: AIUseCases = Depends(ai_uc),
     k8s: KubernetesAdapter = Depends(k8s_repo),
     events: EventUseCases = Depends(event_uc),
+    retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
 ) -> AIAnalyzeOut:
     """就**一个 Pod** 提问 —— 证据由**后端**读集群组装。
 
@@ -892,6 +955,12 @@ async def analyze_pod(
         build_pod_context(k8s, events, namespace, name, cluster=context or ""),
         what="查询 Pod",
     )
+    # **服务端取证**：Pod 事实（判定 / 容器状态 / conditions / 事件原文）答不了
+    # 「它为什么重启」—— 那要日志本身。给了 `retrieval` 就后端自己去取。
+    retrieval_prompt = await _retrieval_or_400(
+        uc, retrieval_uc, context or "", payload.retrieval, what="pod",
+        browser_context=ctx.prompt,
+    )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
             payload.provider_id,
@@ -900,6 +969,7 @@ async def analyze_pod(
             [], payload.question, payload.scope,
             ctx.prompt, False,
             history=[(t.question, t.answer) for t in payload.history],
+            retrieval_prompt=retrieval_prompt,
         ))
     except HTTPException:
         raise
@@ -934,6 +1004,7 @@ async def analyze_pod_stream(
     uc: AIUseCases = Depends(ai_uc),
     k8s: KubernetesAdapter = Depends(k8s_repo),
     events: EventUseCases = Depends(event_uc),
+    retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
 ):
     """流式版 Pod 事实提问。证据与 `POST /ai/pods/{ns}/{name}` 完全同一份。
 
@@ -958,6 +1029,11 @@ async def analyze_pod_stream(
     # `redacted_count` 必须是真数，不能填 0：那是读者唯一能核对的数。
     # `masked_lines` / `collapsed` 是日志行的坐标系，这里如实为空。
     prepared = uc.prepare_evidence([], ctx.prompt)
+    # 与非流式那条路同一份取证（Pod 事实答不了「为什么重启」—— 那要日志）。
+    retrieval_prompt = await _retrieval_or_400(
+        uc, retrieval_uc, context or "", payload.retrieval, what="pod-stream",
+        browser_context=ctx.prompt,
+    )
 
     async def event_gen() -> AsyncIterator[dict]:
         yield {
@@ -974,6 +1050,7 @@ async def analyze_pod_stream(
                 payload.question, payload.scope,
                 ctx.prompt, False, "",
                 [(t.question, t.answer) for t in payload.history],
+                retrieval_prompt,
             ):
                 yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
         except LLMTimeoutError as exc:
@@ -1008,6 +1085,7 @@ async def analyze_snippet(
     payload: AISnippetIn,
     request: Request,
     uc: AIUseCases = Depends(ai_uc),
+    retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
 ):
     """分析一段粘贴进来的日志片段。
 
@@ -1024,12 +1102,20 @@ async def analyze_snippet(
             detail="没有证据可分析 —— 至少要有一段日志或文本",
         )
     ref = ResourceRef(cluster="", namespace="", kind="Snippet", name="snippet")
+    # 粘贴的片段来自工单 / 聊天记录，读者常常想拿集群里**现在的**日志对照着看。
+    # 这条路没有 `context`（集群名）参数 —— 片段不属于任何集群对象，取证用
+    # 当前生效的那个 context。
+    retrieval_prompt = await _retrieval_or_400(
+        uc, retrieval_uc, "", payload.retrieval, what="snippet",
+        browser_lines=payload.log_lines, browser_context=payload.context,
+    )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
             payload.provider_id, ref, payload.log_lines, payload.question,
             payload.scope, payload.context, True,
             history=[(t.question, t.answer) for t in payload.history],
             explicit_selection=payload.explicit_selection,
+            retrieval_prompt=retrieval_prompt,
         ))
     except HTTPException:
         raise
@@ -1060,6 +1146,7 @@ async def analyze_snippet(
 async def analyze_snippet_stream(
     payload: AISnippetIn,
     uc: AIUseCases = Depends(ai_uc),
+    retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
 ):
     """流式版粘贴片段分析。SSE 协议与 `/ai/analyze/{ns}/{name}/stream` 一致。"""
     if not payload.log_lines and not payload.context.strip():
@@ -1085,6 +1172,10 @@ async def analyze_snippet_stream(
     }
     prepared = uc.prepare_evidence(window, payload.context)
     collapsed = [[offset + idx, count] for idx, count in prepared.collapsed]
+    retrieval_prompt = await _retrieval_or_400(
+        uc, retrieval_uc, "", payload.retrieval, what="snippet-stream",
+        browser_lines=payload.log_lines, browser_context=payload.context,
+    )
 
     async def event_gen() -> AsyncIterator[dict]:
         yield {
@@ -1107,6 +1198,7 @@ async def analyze_snippet_stream(
                 payload.context, True,
                 "",
                 [(t.question, t.answer) for t in payload.history],
+                retrieval_prompt,
                 explicit_selection=payload.explicit_selection,
             ):
                 yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
@@ -1167,19 +1259,10 @@ async def analyze_logs(
         cluster=context or "", namespace=namespace,
         kind=_target_kind(payload.target_kind), name=name,
     )
-    retrieval_prompt = ""
-    try:
-        if payload.retrieval:
-            retrieval_prompt = await _retrieve_prompt(
-                uc, retrieval_uc, context or "", payload.retrieval,
-            )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except Exception as e:  # noqa: BLE001 — cluster read failures become 502
-        log.error("ai.analyze.retrieval.failed", error_type=type(e).__name__)
-        raise HTTPException(
-            status_code=502, detail="取证时读集群失败",
-        ) from e
+    retrieval_prompt = await _retrieval_or_400(
+        uc, retrieval_uc, context or "", payload.retrieval, what="analyze",
+        browser_lines=payload.log_lines, browser_context=payload.context,
+    )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
             payload.provider_id, ref, payload.log_lines, payload.question,
@@ -1254,19 +1337,10 @@ async def analyze_stream(
 
     # 取证在**开流之前**做完 —— 读集群失败要是一个能说清的状态码，而不是
     # 一条开了头才死的流。
-    retrieval_prompt = ""
-    try:
-        if payload.retrieval:
-            retrieval_prompt = await _retrieve_prompt(
-                uc, retrieval_uc, context or "", payload.retrieval,
-            )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except Exception as e:  # noqa: BLE001 — cluster read failures become 502
-        log.error("ai.analyze.stream.retrieval.failed", error_type=type(e).__name__)
-        raise HTTPException(
-            status_code=502, detail="取证时读集群失败",
-        ) from e
+    retrieval_prompt = await _retrieval_or_400(
+        uc, retrieval_uc, context or "", payload.retrieval, what="analyze-stream",
+        browser_lines=payload.log_lines, browser_context=payload.context,
+    )
 
     # 遮蔽在流开始前做，因为**遮蔽了几处、哪几行变了**要先告诉读者。
     # 幂等，所以 `uc.analyze_stream` 内部再算一次不会翻倍。

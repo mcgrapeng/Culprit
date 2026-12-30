@@ -324,3 +324,70 @@ class TestPreviousInstance:
         )
         assert repo.read_calls[0][0] == "p1"
         assert repo.previous_calls == [True]
+class TestUnknownJsonFieldsAreNotMatches:
+    """`key=value` 在读不出字段的行上**保留**该行（不藏证据）—— 但它不是命中。
+
+    纯文本日志上跑 `status=500`：三行全被保留，而真实命中是 0。prompt 头却写
+    「3 matched the query」—— 那是一句关于证据的假事实，模型会据此说「有三行
+    status=500」。
+
+    保留是**有意的**（`log_match._json_state`：读不出字段 ≠ 字段不等），所以改的
+    是**计数**：命中数与「因读不出字段而保留」分开报。
+    """
+
+    async def test_plain_text_lines_are_kept_but_not_counted_as_matches(self):
+        repo = FakeRepo(
+            pods=[_pod("web-1")],
+            logs={"web-1": [
+                _entry("connection refused to upstream"),
+                _entry("retry failed"),
+                _entry("giving up"),
+            ]},
+        )
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", query="status=500"),
+        )
+        # 不藏证据：读不出字段的行照旧保留。
+        assert len(out.lines) == 3, "读不出字段的行不能被悄悄丢掉"
+        # 但它们不是命中。
+        assert out.matched == 0, f"纯文本行不是命中，实际报 {out.matched}"
+        assert out.unreadable_field_kept == 3
+
+    async def test_a_real_json_match_is_still_counted(self):
+        repo = FakeRepo(
+            pods=[_pod("web-1")],
+            logs={"web-1": [
+                _entry('{"status":200,"path":"/a"}'),
+                _entry('{"status":500,"path":"/b"}'),
+                _entry("plain text line"),
+            ]},
+        )
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", query="status=500"),
+        )
+        assert out.matched == 1, "真命中的那一行必须算命中"
+        assert out.unreadable_field_kept == 1, "纯文本那行是「读不出字段」，不是命中"
+
+    async def test_a_json_line_whose_value_differs_is_neither(self):
+        """字段读得出来、值不等 → 既不是命中，也不是「读不出」。"""
+        repo = FakeRepo(
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry('{"status":200}'), _entry('{"status":404}')]},
+        )
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", query="status=500"),
+        )
+        assert out.matched == 0
+        assert out.unreadable_field_kept == 0
+
+    async def test_a_query_without_json_terms_is_unaffected(self):
+        """级别 / 裸词 / trace 查询不涉及字段三态 —— 计数逐字不变。"""
+        repo = FakeRepo(
+            pods=[_pod("web-1")],
+            logs={"web-1": [_entry("all good"), _entry("ERROR boom")]},
+        )
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", query="level:error"),
+        )
+        assert out.matched == 1
+        assert out.unreadable_field_kept == 0
