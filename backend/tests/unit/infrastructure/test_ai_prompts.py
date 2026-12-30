@@ -309,3 +309,30 @@ def test_a_budget_drop_is_asserted_and_kept_apart_from_folding():
     p = build_user_prompt("why?", _Ref(), ["a", "b"], budget_dropped_lines=3)
     assert "3 earlier lines were dropped to fit the character budget" in p
     assert "distinct lines, not repeats" in p
+
+
+def test_folded_line_marker_is_explained_to_the_model():
+    """折叠标记 `  (xN)` 必须说明 —— 否则模型引用时漏掉它，角标静默消失。
+
+    引用匹配是**整行精确相等**（`aiCitations.ts` 的 `findCitation`）：模型
+    少写 `(x3)` 或把两个空格写成一个，都匹配不上。而折出来的那一行恰恰是
+    **最该被引用**的那一行 —— 「同一错误重复了几百次」是降噪的全部意义。
+
+    实测：原样引用（两个空格 + `(x3)`）能匹配；一个空格、或不带 `(x3)`，
+    都是 null。
+    """
+    p = build_user_prompt(
+        "why?", _Ref(), ["2026-01-01T00:00:01Z [error] [app] connection refused  (x3)"],
+        scope="since=5m", denoised_count=2,
+    )
+    assert "FOLDED line" in p
+    # 必须说清是**两个空格** —— 那是格式的一部分。
+    assert "two spaces" in p
+    # 必须说清「原样引用，含标记」。
+    assert "marker included" in p
+
+
+def test_folded_marker_is_not_mentioned_when_nothing_was_folded():
+    """没降噪时不说这个 —— 免得模型去日志里找一个不存在的标记。"""
+    p = build_user_prompt("why?", _Ref(), ["a"], scope="since=5m", denoised_count=0)
+    assert "FOLDED line" not in p

@@ -164,6 +164,27 @@ def build_user_prompt(
         if denoised_count > 0
         else f"# Log lines: {len(log_lines)} (most recent last)\n"
     )
+    # **折叠标记要说明。**
+    #
+    # 服务端把连续重复的行折成一行 + `  (xN)`（**两个**空格 + 括号里的次数），
+    # 而 prompt 从来没说那是什么。模型于是把它当成日志正文的一部分 ——
+    # 引用时漏掉 `(xN)`，或把两个空格写成一个。而引用匹配是**整行精确相等**
+    # （`aiCitations.ts` 的 `findCitation`），于是**角标静默消失**。
+    #
+    # 而折出来的那一行恰恰是**最该被引用**的那一行 —— 「同一错误重复了几百次」
+    # 是降噪的全部意义。说不清它，就等于把最好的证据从读者手里拿走。
+    #
+    # 实测：原样引用（两个空格 + `(x3)`）能匹配；一个空格、或不带 `(x3)`，
+    # 都是 null。
+    denoise_marker_note = (
+        "# A line ending with `  (xN)` (two spaces before the parenthesis) is a\n"
+        "# FOLDED line: the same line appeared N times in a row and the server\n"
+        "# kept one copy with that marker. The marker is NOT part of the log\n"
+        "# output. Quote the line EXACTLY as shown, marker included, so the\n"
+        "# reader's citation marker can find it.\n"
+        if denoised_count > 0
+        else ""
+    )
     # 服务端只**断言**自己数过的事；调用方的声明只**中继**，并标明它是声明。
     #
     # scope 里的 `window=last:N/M` 是**调用方**的声明（`AIAnalyzeIn.scope` 是
@@ -215,7 +236,7 @@ def build_user_prompt(
             f"context is needed.\n"
         )
     count_line = denoise_line + count_line if denoise_line else count_line
-    count_line += window_note + "\n"
+    count_line += denoise_marker_note + window_note + "\n"
     if pod_ref.kind == "Snippet":
         head = (
             "# Pasted log snippet\n"
