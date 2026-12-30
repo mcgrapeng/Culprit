@@ -43,11 +43,34 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-/** 三类事实各自的颜色：信息蓝的三个深浅 + 容器启动用中性。 */
+/**
+ * 三类事实各自的颜色。
+ *
+ * **不能是同一个蓝的三个深浅。** 最初用的是 `bg-info` / `bg-info/70` /
+ * `bg-muted-foreground/50` —— 事件与发布叠在同一根柱子里，两段之间只差
+ * 19/36/62 的 RGB，对比度 1.63:1，肉眼分不出哪段是事件、哪段是发布。
+ * 而读者要问的正是「这批 Pod 是**事件**还是**发布**引起的」。
+ *
+ * 实测过几条路：
+ * - **加一个新的语义色（青）** —— 那是**第三族**（既不是石墨中性，也不是
+ *   状态信号），而 DESIGN.md 写死了「整个调色板只有两个家族」。
+ * - **同族不同明度** —— 事件 100% vs 发布 30% 能拉到 3.4:1，但发布与容器
+ *   之间只有 1.5:1（两者都落在低明度那一头）。三个色要**两两**都能分开，
+ *   单靠明度做不到。
+ *
+ * 所以：**两个色相 + 形状。**
+ * - **事件** = 信息蓝（`--info`），实心。
+ * - **发布** = 中性（`--muted-foreground`），斜纹。
+ * - **容器启动** = 中性（更深一档），点纹。
+ *
+ * 形状是**冗余线索**：读者只靠颜色分不出来时，形状能分开；而图例里每个
+ * 记号都配着词，所以色盲读者读的是形状 + 词，不是颜色
+ * （DESIGN.md：分段不能只靠色块区分）。
+ */
 const KIND_COLOR: Record<TimelineKind, string> = {
   event: 'bg-info',
-  rollout: 'bg-info/70',
-  container_start: 'bg-muted-foreground/50',
+  rollout: 'bg-muted-foreground/70',
+  container_start: 'bg-muted-foreground/40',
 }
 
 const density = computed(() => bucketTimeline(props.facts))
@@ -125,32 +148,48 @@ function bucketTime(b: DensityBucket): string {
     </div>
 
     <!-- 柱子。每根柱子是三段叠起来的（按来源分），所以一个时间桶里
-         「事件 + 滚动更新 + 容器启动」的比例一眼看得见。 -->
-    <div class="mt-2 flex h-16 items-end gap-px">
+         「事件 + 滚动更新 + 容器启动」的比例一眼看得见。
+
+         **柱子是槽里的细柱，不是槽本身。** 桶少的时候（3 条事实 → 2 个桶），
+         槽很宽 —— 若柱子铺满槽宽，两根 700px 的实心块看着像一条进度条，
+         而不像密度图（那一大片颜色在说什么？）。所以柱子居中、限宽，
+         槽只负责占位。
+
+         高度按**最大值**归一，不是按总数 —— 密度图看的是「哪一段最挤」，
+         绝对值不重要（见 `bucketHeights`）。 -->
+    <div class="mt-2 flex h-16 items-end justify-center gap-px">
       <div
         v-for="(b, i) in buckets"
         :key="b.at"
-        class="flex h-full min-w-0 flex-1 flex-col justify-end"
+        class="flex h-full min-w-0 flex-1 flex-col items-center justify-end"
         :title="`${bucketTime(b)} · ${bucketLabel(b)}`"
       >
         <div
-          class="w-full rounded-t-sm"
+          class="w-full max-w-[10px] rounded-t-sm"
           :style="{ height: `${Math.max(heights[i]! * 100, b.total > 0 ? 6 : 0)}%` }"
         >
           <div
             v-for="kind in (['event', 'rollout', 'container_start'] as TimelineKind[])"
             :key="kind"
-            :class="KIND_COLOR[kind]"
+            :class="[KIND_COLOR[kind], `density-seg--${kind}`]"
             :style="{ height: b.byKind[kind] > 0 ? `${(b.byKind[kind] / b.total) * 100}%` : '0' }"
           />
         </div>
       </div>
     </div>
 
-    <!-- 图例：色块 + 词。色块不是唯一线索 —— 词在旁边。 -->
+    <!-- 图例：图案 + 词。图案是**颜色之外的冗余线索** —— 事件与发布在同一个
+         蓝族里（实测只差 1.63:1），所以图例必须给出能分开它们的形状，
+         而色盲读者读的是图案 + 词。DESIGN.md：分段不能只靠色块区分。
+
+         图例的记号用**与柱段同一套图案**（`density-seg--*`），不是字符 ——
+         字符在 12px 的小方块里既塞不下也看不清，而图案正是柱子里那一份。 -->
     <div class="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
       <span v-for="kind in (['event', 'rollout', 'container_start'] as TimelineKind[])" :key="kind" class="inline-flex items-center gap-1.5">
-        <span :class="['h-2 w-2 rounded-sm', KIND_COLOR[kind]]" aria-hidden="true" />
+        <span
+          :class="['inline-block size-3 rounded-sm', KIND_COLOR[kind], `density-seg--${kind}`]"
+          aria-hidden="true"
+        />
         {{ t(`timeline.kinds.${kind}`) }}
       </span>
     </div>

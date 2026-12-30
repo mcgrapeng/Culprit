@@ -43,4 +43,19 @@
  * It deliberately does NOT screenshot a real cluster: the images are committed
  * to a public repo, and a live capture publishes namespace names, node
  * hostnames and pod IPs that cannot be recalled once pushed.
+ *
+ * **`visual-*.spec.ts`** 是视觉与交互自检的四组断言：
+ *
+ * - `visual-audit.spec.ts` —— 逐页（主导航每一项 + Pod 详情）在
+ *   **暗色/亮色 × 三档宽度**下渲染，断言控制台干净、没有横向溢出、
+ *   **主题真的切过来了**。最后那条是防这个 spec 自己失效的：最初只改
+ *   系统偏好，而这个产品默认暗色且不跟系统，于是「亮色」那一组截出来的
+ *   还是暗色 —— 截图看着不对，闸门却全绿。
+ *   想同时拿到截图：`AUDIT_OUT=/tmp/shots pnpm exec playwright test e2e/visual-audit.spec.ts`。
+ * - `visual-a11y-all.spec.ts` —— axe-core 扫**全部**页面（既有门禁只扫 8 页）。
+ *   critical / serious 直接失败，moderate / minor 打印出来。
+ * - `visual-keyboard.spec.ts` —— Tab 走查：每个可聚焦元素**聚焦时看得见**
+ *   （axe 不管这件事），以及 ⌘K / Esc。
+ * - `visual-narrow-reach.spec.ts` —— 窄屏下被截断的日志正文**能不能看全**
+ *   （「被裁掉」与「被摘要」是两回事：后者有展开按钮，前者是丢内容）。
  */

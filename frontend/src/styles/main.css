@@ -892,6 +892,36 @@
   }
 
   /*
+   * 时间线密度条的**柱段图案**。
+   *
+   * 颜色之外的一条冗余线索：事件与发布在同一个蓝族里（实测只差 1.63:1，
+   * 肉眼分不出），所以给它们各自一个图案 —— 实心 / 斜纹 / 点纹。
+   *
+   * 图例里每个记号都配着词，所以读的是**图案 + 词**，不是颜色
+   * （DESIGN.md：分段不能只靠色块区分）。
+   *
+   * 图案用 `repeating-linear-gradient` 而不是图片：不引依赖、跟着主题
+   * 变色（颜色由元素的 `background-color` 给，图案只提供纹理）。
+   */
+  .density-seg--event {
+    background-image: none;
+  }
+  .density-seg--rollout {
+    background-image: repeating-linear-gradient(
+      45deg,
+      hsl(var(--foreground) / 0.28) 0 2px,
+      transparent 2px 5px
+    );
+  }
+  .density-seg--container {
+    background-image: radial-gradient(
+      hsl(var(--foreground) / 0.34) 1px,
+      transparent 1.2px
+    );
+    background-size: 4px 4px;
+  }
+
+  /*
    * 日志行里格子与旁边的词（ERROR / WARN / INFO）**已经对齐，不用补偿**。
    *
    * 曾经怀疑这里偏上 3px：`align-items: center` 把 8px 的格子对到 16px 行盒
@@ -974,6 +1004,22 @@
    */
   :root:not(.dark) .pod-row--watch {
     --warning: 38 92% 28%;
+  }
+
+  /*
+   * 日志面板的错误横幅：亮色 bg-error/10 叠在白卡上是 #FBE9E9，
+   * #D32222 在上面只有 4.459:1（axe 判失败，阈值 4.5:1）。
+   *
+   * **不改全局 token。** 全局 `--error` 是色板的一部分（DESIGN.md 的
+   * frontmatter 与正文都登记着 #D32222），为了一个横幅去动它，会把
+   * 「故障红」在别处的观感一起改掉 —— 而别处的对比度是够的。
+   *
+   * 做法与 `.pod-row--watch` 同一种：在**这个容器内**把 --error 加深到
+   * 47%，横幅里所有用它的东西（文字、图标、边框）随之加深。深色主题不动
+   * （那边 bg-error/10 上是 4.568:1，过线）。
+   */
+  :root:not(.dark) .log-error-banner {
+    --error: 0 72% 47%;
   }
 
   /*

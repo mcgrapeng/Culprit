@@ -57,6 +57,18 @@ describe('TimelineDensityStrip', () => {
     expect(w.findAll('[title]').length).toBeGreaterThan(1)
   })
 
+  it('柱子是细柱，不是铺满槽宽的实心块', () => {
+    // 桶少的时候（3 条事实 → 2 个桶）槽很宽。若柱子铺满槽宽，两根 700px
+    // 的实心块看着像一条进度条，而不像密度图 —— 实测截图就是这样。
+    const w = render([
+      fact('2026-01-01T01:00:00Z'),
+      fact('2026-01-01T03:00:00Z'),
+    ])
+    const bar = w.findAll('[title]')[0]!
+    const inner = bar.find('div > div')
+    expect(inner.classes()).toContain('max-w-[10px]')
+  })
+
   it('没有事实时不渲染（空图比没有图更糟）', () => {
     const w = render([])
     expect(w.find('section').exists()).toBe(false)
@@ -79,11 +91,21 @@ describe('TimelineDensityStrip', () => {
     expect(legend).toContain('容器')
   })
 
-  it('三类事实用三种颜色，且都是信息色一族（不借用红绿）', () => {
+  it('三类事实不靠颜色区分 —— 每类有自己的图案', () => {
+    // 事件与发布在同一个蓝族里（实测只差 1.63:1，肉眼分不出），所以
+    // 图案是**唯一的**区分手段。少了图案，读者就答不出「这批 Pod 是事件
+    // 还是发布引起的」。
+    const w = render([fact('2026-01-01T00:00:00Z')])
+    const html = w.html()
+    expect(html).toContain('density-seg--event')
+    expect(html).toContain('density-seg--rollout')
+    expect(html).toContain('density-seg--container')
+  })
+
+  it('不用红绿（状态色）—— 借用会把「一批容器启动了」说成「稳」', () => {
     const w = render([fact('2026-01-01T00:00:00Z')])
     const html = w.html()
     expect(html).toContain('bg-info')
-    // 红/绿是状态色 —— 借用会把「一批容器启动了」说成「稳」。
     expect(html).not.toContain('bg-error')
     expect(html).not.toContain('bg-success')
   })
