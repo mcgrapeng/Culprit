@@ -176,6 +176,7 @@ async def gather_pods(
     concurrency: int = MAX_CONCURRENT_PODS,
     max_lines: int = MAX_LINES,
     per_pod_timeout: float | None = DEFAULT_POD_TIMEOUT,
+    cross_pod_filter=None,
 ) -> AggregatedLogs:
     """并发读多个 Pod 的日志，合成一条轴。
 
@@ -186,6 +187,14 @@ async def gather_pods(
 
     并发用 `asyncio.Semaphore` 而不是一次 gather 起 N 个 task：一个 200 副本
     的 Deployment 会同时占 200 个 apiserver 连接（见模块文档）。
+
+    `cross_pod_filter(lines) -> lines` **在合并与截断之前**对全部行跑一次 ——
+    给需要**跨 Pod 上下文**的筛选用的（trace id 就是：`httpRequestId` 每请求
+    唯一、`applicationSessionId` 跨行共享，要知道哪一行属于同一条 trace 就得
+    看到全部行）。
+
+    不能把那种筛选下放到 `read_one`（逐 Pod）：那时只看得到一个 Pod 的行，
+    频次是错的、跨 Pod 的同一 trace 会被判成不同的 trace。
     """
     targets = list(pods)
     pods_total = len(targets)
@@ -245,6 +254,12 @@ async def gather_pods(
         all_lines.extend(entries)
         if lacks_previous:
             no_previous.append(name)
+
+    if cross_pod_filter is not None:
+        # **先筛后截**：合并的最后一步会把轴截到 `max_lines`（保留最新）。
+        # 先截再筛，一段更早的命中行会被悄悄丢掉 —— 读者看到「按这个条件
+        # 没有」，而它明明在扫描范围里。
+        all_lines = list(cross_pod_filter(all_lines))
 
     merged = merge(all_lines, limit=max_lines)
     return AggregatedLogs(

@@ -176,3 +176,69 @@ async def test_render_produces_a_standalone_document():
     assert html_text.startswith("<!DOCTYPE html>")
     assert "http://" not in html_text
     assert "<script" not in html_text
+
+
+# ── AI 结论要按 markdown 渲染成 HTML ────────────────────────────────────
+#
+# 报告是给第三个人看的离线 HTML。AI 结论此前是 `<pre>{_esc(text)}</pre>` ——
+# 模型写的表格、标题、粗体在报告里是**未渲染的字面量**（`|`、`##`、`**`），
+# 而同一段答案在界面上是渲染好的（`MarkdownAnswer.vue`）。
+#
+# 三件安全约束（报告是「零外链、无脚本、离线可打开」）：
+#   - 原始 HTML 要**转义**，不能直通 —— markdown-it 默认 `html=True` 会放行
+#     `<script>`；
+#   - 图片不能渲染 —— `<img src>` 会让离线报告打开时去拉远程资源；
+#   - `javascript:` 之类的链接不能变成可点的 href。
+
+
+@pytest.mark.asyncio
+async def test_the_ai_answer_renders_markdown_as_html():
+    pack = await _uc().build(
+        None, "default", "web-1",
+        ai_answer="## 根因\n\n**缓存击穿**\n\n| 字段 | 值 |\n|---|---|\n| a | b |",
+        ai_model="m1")
+    ai = next(s for s in pack.sections if s.title == "AI 结论")
+    assert "<table>" in ai.body, "markdown 表格要渲染成真表格"
+    assert "<strong>" in ai.body or "<b>" in ai.body, "粗体要渲染"
+    assert "<pre>" not in ai.body, "整段不该再裹在 <pre> 里"
+    assert "| 字段 |" not in ai.body, "表格字面量不该留在报告里"
+
+
+@pytest.mark.asyncio
+async def test_raw_html_in_the_answer_is_escaped_not_passed_through():
+    """markdown-it 默认 `html=True` 会把 `<script>` 原样输出 —— 必须显式关掉。"""
+    pack = await _uc().build(
+        None, "default", "web-1", ai_answer="<script>alert(1)</script>", ai_model="m1")
+    ai = next(s for s in pack.sections if s.title == "AI 结论")
+    assert "<script" not in ai.body
+    assert "&lt;script" in ai.body
+
+
+@pytest.mark.asyncio
+async def test_an_image_in_the_answer_is_not_rendered_as_an_img_tag():
+    """离线报告不能外联 —— `<img src="http://…">` 打开时就会去拉。"""
+    pack = await _uc().build(
+        None, "default", "web-1",
+        ai_answer="![x](http://evil.example/p.png)", ai_model="m1")
+    ai = next(s for s in pack.sections if s.title == "AI 结论")
+    assert "<img" not in ai.body
+
+
+@pytest.mark.asyncio
+async def test_a_javascript_link_does_not_become_a_clickable_href():
+    pack = await _uc().build(
+        None, "default", "web-1",
+        ai_answer="[x](javascript:alert(1))", ai_model="m1")
+    ai = next(s for s in pack.sections if s.title == "AI 结论")
+    assert "javascript:" not in ai.body.replace("javascript:alert(1)", ""), (
+        "javascript: 不能被渲染成 href"
+    )
+    assert "<a " not in ai.body or "javascript:" not in ai.body.split("<a ")[1].split(">")[0]
+
+
+@pytest.mark.asyncio
+async def test_the_model_line_still_says_which_model():
+    pack = await _uc().build(
+        None, "default", "web-1", ai_answer="**ok**", ai_model="gpt-test")
+    ai = next(s for s in pack.sections if s.title == "AI 结论")
+    assert "gpt-test" in ai.body

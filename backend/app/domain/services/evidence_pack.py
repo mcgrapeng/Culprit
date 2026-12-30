@@ -148,6 +148,31 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #eee; }
 th { color: #6a6a6a; font-weight: 600; }
 .flow-list { margin: 0; padding-left: 18px; }
+/* AI 结论按 markdown 渲染 —— 它出的元素（引用、列表、标题、分隔线）要有样式，
+   否则在报告里是一段没有层级的文字。 */
+.ai-answer > :first-child { margin-top: 0; }
+.ai-answer > :last-child { margin-bottom: 0; }
+.ai-answer h2 { font-size: 15px; margin: 12px 0 6px; }
+.ai-answer h3, .ai-answer h4 { font-size: 14px; margin: 10px 0 4px; }
+.ai-answer p { margin: 6px 0; }
+.ai-answer ul, .ai-answer ol { margin: 6px 0; padding-left: 20px; }
+.ai-answer li { margin: 2px 0; }
+.ai-answer blockquote {
+  margin: 6px 0; padding: 2px 10px; border-left: 3px solid #e2e2e2; color: #555;
+}
+.ai-answer hr { border: 0; border-top: 1px solid #e2e2e2; margin: 12px 0; }
+.ai-answer code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em; background: #f5f5f5; border-radius: 3px; padding: 1px 4px;
+}
+.ai-answer pre code { background: none; padding: 0; }
+.ai-answer a { color: #1a5fb4; }
+@media (prefers-color-scheme: dark) {
+  .ai-answer code { background: #101010; }
+  .ai-answer blockquote { border-left-color: #333; color: #aaa; }
+  .ai-answer hr { border-top-color: #333; }
+  .ai-answer a { color: #7cb7ff; }
+}
 """
 
 

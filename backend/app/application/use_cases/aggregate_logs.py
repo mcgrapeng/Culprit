@@ -182,6 +182,15 @@ class AggregateLogUseCases:
         )
         mine = pods_for(target.selector_labels, pods)
 
+        # `trace:` 条件需要**跨 Pod 上下文**：一行 JSON 里常有多个 UUID
+        # （`httpRequestId` 每请求唯一、`applicationSessionId` 跨行共享），
+        # 要知道哪一行属于同一条 trace 就得看到全部行。逐 Pod 筛时频次只在
+        # 一个副本里数 —— 跨 Pod 的同一条 trace 会被判成不同的 trace。
+        #
+        # 所以这条条件改走 `gather_pods` 的 `cross_pod_filter`（收齐后、合并
+        # 截断前），其余条件照旧逐 Pod 筛。
+        trace_across_pods = matcher is not None and matcher.has_trace_term()
+
         async def _read_one(pod):
             ref = ResourceRef(
                 cluster=cluster or "", namespace=pod.namespace,
@@ -192,7 +201,7 @@ class AggregateLogUseCases:
             )
             if log_filter.is_active():
                 entries = [e for e in entries if apply_filter(e, log_filter)]
-            if matcher is not None:
+            if matcher is not None and not trace_across_pods:
                 # 查询语法的筛选在**每个 Pod 读完之后、合并之前**做。
                 #
                 # **为什么不能放到合并之后**：`gather_pods` 在合并的最后一步
@@ -214,10 +223,24 @@ class AggregateLogUseCases:
                 ]
             return entries
 
+        def _cross_pod_lines(lines):
+            """把 trace 条件应用到整批行（与前端 `buildTraceIdMap` 同口径）。"""
+            if not trace_across_pods:
+                return lines
+            m = matcher.with_trace_ids_from([l.content for l in lines])
+            return [
+                l for l in lines
+                if m.matches(MatchableLine(
+                    content=l.content, container=l.container, pod=l.pod,
+                    severity=l.severity, timestamp=l.timestamp,
+                ))
+            ]
+
         result = await gather_pods(
             mine, read_one=_read_one,
             max_pods=MAX_PODS, concurrency=MAX_CONCURRENT_PODS,
             max_lines=MAX_LINES,
+            cross_pod_filter=_cross_pod_lines,
         )
 
         return AggregatedLogsOut(
