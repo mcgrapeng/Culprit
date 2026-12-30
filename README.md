@@ -41,6 +41,7 @@ It runs on your own machine and reads the kubeconfig `kubectl` already uses, so 
 
 ## News
 
+- **[Unreleased]** The aggregated log page filters **on the server** now: the query you type is applied by the backend with the same query language as the log panel, and the count on screen is the number of matching lines it actually read.
 - **[Unreleased]** The single-Pod log viewer now declares the **upper bound** of its time window to the model: with a closed window (`since` + `until`), the AI is told where the evidence ends instead of being told only where it starts — it no longer reads a window that ended hours ago as one that runs to now.
 - **[Unreleased]** AI can fetch its own evidence: give the backend a query and a time window and it reads the cluster itself — across pods — and tells the model exactly what it searched for, what it found and what it could not read.
 - **[Unreleased]** Log search gets a query language, pagination and a time-window cap that says when it narrowed the window; AI gets an evidence budget, pasted-snippet analysis and a trace-scoped entry in the log viewer.
@@ -198,7 +199,7 @@ The third rule is that the console is read-only. It never writes to your cluster
 | History search | The same query language against a log backend you already run, with pagination. A window wider than 30 days is narrowed, and the response says what it narrowed from. No backend configured reads as "unavailable", never as zero rows. |
 | Checks | 38 deterministic rules over one cluster snapshot: no probes, `latest` tags, a single replica with no PDB, a selector that matches nothing, a deprecated API still served. No model is involved. |
 | What changed | Events, rollout revisions and container starts on one time axis. |
-| Aggregated logs | One workload's pods on one axis, every line attributed to its pod and container. Windowed rendering up to 5000 lines across 40 pods, `pod:`/`trace:` (shared cross-line UUID)/severity/JSON-field queries, `since` time windows, trace bars and trace list, and multi-line selection straight into AI. |
+| Aggregated logs | One workload's pods on one axis, every line attributed to its pod and container. Windowed rendering up to 5000 lines across 40 pods, `pod:`/`trace:` (shared cross-line UUID)/severity/JSON-field queries, `since` time windows, trace bars and trace list, and multi-line selection straight into AI. The query runs **on the server**: the backend applies the same query language and reports the count of matching lines it actually read. |
 | Evidence pack | One incident as a single HTML file that opens offline. |
 | AI | Any model through LiteLLM (including custom OpenAI-compatible gateways), for pod logs/events, aggregated or selected log fragments, a pasted snippet, nodes, and Service, Ingress, workload replica, PVC and HPA state (resource evidence assembled live on the server). **Server-side retrieval**: give the backend a query and a time window and it fetches the evidence itself — across pods, masked and budgeted exactly like the on-screen lines. Line citations, a disclosure before sending, and server-side masking, denoising and budgeting. |
 | MCP | 13 read-only tools at `POST /mcp`; what you can read is decided by the cluster. |

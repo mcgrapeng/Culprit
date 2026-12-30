@@ -495,6 +495,9 @@ export default {
     subtitlePods: '{read}/{total} Pods with logs',
     // "N shown / M on the axis". Without it a filtered subset reads as the whole axis.
     subtitleLines: '{shown} of {total} lines shown',
+    // With a query, the denominator counts the **matching** lines, not every
+    // line on the axis — the two differ, so say which one it is.
+    subtitleFiltered: 'filtered by “{query}”',
     subtitleUnreadable: '{n} unreadable',
     subtitleSkipped: '{n} skipped',
     subtitleTruncated: 'showing the latest {shown} lines',

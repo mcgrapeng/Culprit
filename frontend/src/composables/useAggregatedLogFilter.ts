@@ -72,6 +72,25 @@ export function useAggregatedLogFilter(
     hasInvalidRegex(appliedSearch.value, { caseSensitive: caseSensitive.value, regex: regexMode.value }),
   )
 
+  /**
+   * **发给服务端的查询**。
+   *
+   * 空 = 不筛（服务端返回整条轴）。
+   *
+   * **正则 / 区分大小写开着时为空** —— 后端这门语言没有这两个维度
+   * （`domain/services/log_query.py` 的模块文档明说「后端这门语言没有
+   * 正则」）。那种模式下由前端自己筛，所以服务端**不筛**这一段：发了过去
+   * 反而会让服务端按「忽略大小写的子串」先筛一遍，把读者用「区分大小写」
+   * 特意留下的行先筛掉。
+   *
+   * 用 `appliedSearch`（防抖后的）而不是 `search`（逐字回显）：防抖才是
+   * 「读者停下来了」的那一刻，发出去的才与屏幕上的口径一致。
+   */
+  const serverQuery = computed(() => {
+    if (caseSensitive.value || regexMode.value) return ''
+    return appliedSearch.value.trim()
+  })
+
   // 共享引擎：查询语法（level: / -排除 / "短语" / trace: / key=value）+ 级别档位。
   // **只喂整条轴** —— Pod / 容器在它之外套，否则这些维度会同时出现在输入框和
   // 芯片行两处，而两处会互相打架。
@@ -271,6 +290,13 @@ export function useAggregatedLogFilter(
      * 发给模型的就成了一句「已按 X 筛过」的假话。
      */
     appliedSearch,
+    /**
+     * 发给服务端的查询（空 = 不筛）。
+     *
+     * 视图把它放进 `logsApi.aggregate({ query })` —— 筛选在服务端做，
+     * 所以 `total` 是「符合条件且读到的行数」。
+     */
+    serverQuery,
     minSeverity,
     unknownOnly,
     caseSensitive,

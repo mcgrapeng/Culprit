@@ -152,9 +152,12 @@ class LogQueryMatcher:
     构造时做一次（10k 行 × 每行编译正则 = 长任务）。
     """
 
-    __slots__ = ("_terms", "_legacy", "_exclude_terms", "_include_terms", "_classifier")
+    __slots__ = (
+        "_terms", "_legacy", "_exclude_terms", "_include_terms", "_classifier",
+        "_json_keys",
+    )
 
-    def __init__(self, query: ParsedQuery):
+    def __init__(self, query: ParsedQuery, json_keys: frozenset[str] | None = None):
         self._terms = query.terms
         self._legacy = query.legacy
         self._classifier = get_classifier()
@@ -163,34 +166,76 @@ class LogQueryMatcher:
         # 匹配 → 也要出局。
         self._exclude_terms = tuple(t for t in self._terms if t.exclude)
         self._include_terms = tuple(t for t in self._terms if not t.exclude)
+        # 这批日志里真实存在的 JSON 字段名（小写）。`None` = 不知道
+        # （逐行匹配时没有整批上下文）。
+        self._json_keys = json_keys
 
     @classmethod
-    def parse(cls, query: str) -> "LogQueryMatcher":
-        return cls(parse_log_query(query))
+    def parse(
+        cls, query: str, json_keys: frozenset[str] | None = None,
+    ) -> "LogQueryMatcher":
+        return cls(parse_log_query(query), json_keys)
+
+    def with_json_keys(self, json_keys: frozenset[str]) -> "LogQueryMatcher":
+        """给这批日志的 JSON 字段名集合，返回**另一个** matcher。
+
+        为什么不是一个 setter：`LogQueryMatcher` 是**无状态**的（可并发用），
+        改一个共享实例的状态会让并发的两批行互相干扰。
+
+        为什么需要它：`key=value` 的判定要知道「这个 key 是不是这批日志的
+        字段名」—— 不是的话要回落成子串（`a=b` 可能是 base64 的一段）。
+        那是**整批行**的上下文，逐行匹配时看不到。
+        """
+        return LogQueryMatcher(
+            ParsedQuery(terms=self._terms, legacy=self._legacy),
+            json_keys=json_keys,
+        )
 
     def matches(self, line: MatchableLine) -> bool:
         """这一行命中吗？
 
-        **语义**：
+        **语义**（与前端 `useLogFilters.ts` 逐条对齐）：
         - 悬空引号（整串不是语法）→ 整串按子串匹配（与前端同一条线）；
         - 没有条件 → 命中（空查询不筛任何东西）；
         - 有条件 → 全部**正条件**命中，且全部**排除条件**不命中。
+
+        **裸词与 legacy 都匹配三个字段**（content / container / severity），
+        不是只匹配 content —— 前端 `makeTextMatcher` 是这么做的。少一个
+        字段，同一个查询在两个页面给出的行数就不同。
         """
         if self._legacy is not None:
             needle = self._legacy.lower()
-            haystack = f"{line.content} {line.container}".lower()
+            haystack = f"{line.content} {line.container} {line.severity}".lower()
             return needle in haystack
         if self._include_terms and not all(
-            self._term_matches(t, line) for t in self._include_terms
+            self._include_matches(t, line) for t in self._include_terms
         ):
             return False
-        # 排除项：命中即出局。
-        return not any(self._term_matches(t, line) for t in self._exclude_terms)
+        # 排除项：**命中**才排除。读不出来（unknown）→ 不排除 —— 不因为
+        # 读不懂字段就把纯文本行一起藏掉（前端 `jsonFieldMatchForLine`
+        # 的 `!== 'miss'` 同一口径）。
+        return not any(
+            self._exclude_matches(t, line) for t in self._exclude_terms
+        )
 
-    def _term_matches(self, term: LogTerm, line: MatchableLine) -> bool:
-        match = self._positive_match(term, line)
-        # 排除项的判定是「这个条件成立吗」—— 成立就该被排除。
-        return match
+    def _include_matches(self, term: LogTerm, line: MatchableLine) -> bool:
+        """这个**正条件**在这一行上成立吗。"""
+        if term.field is TermField.JSON:
+            return self._json_state(term, line) != "miss"
+        return self._positive_match(term, line)
+
+    def _exclude_matches(self, term: LogTerm, line: MatchableLine) -> bool:
+        """这个**排除条件**在这一行上成立吗（成立就该被排除）。
+
+        与正条件的差别只在 JSON 字段条件上：
+        - 正条件：`unknown`（读不出字段）→ **保留**这一行；
+        - 排除条件：`unknown` → **也保留**这一行。
+
+        两者都保留，所以 `unknown` 这一态对两个方向都是「不构成理由」。
+        """
+        if term.field is TermField.JSON:
+            return self._json_state(term, line) == "match"
+        return self._positive_match(term, line)
 
     def _positive_match(self, term: LogTerm, line: MatchableLine) -> bool:
         """这个**正条件**在这一行上成立吗。"""
@@ -215,36 +260,81 @@ class LogQueryMatcher:
         if term.field is TermField.TRACE:
             return extract_trace_id(line.content) == term.value.lower()
         if term.field is TermField.JSON:
-            return self._json_match(term, line)
-        # 裸词：子串。忽略大小写（后端这门语言没有大小写开关）。
-        return term.value.lower() in line.content.lower()
+            # JSON 字段条件走**三态**那条路（`_include_matches` /
+            # `_exclude_matches`）—— 正条件与排除条件对「读不出字段」这一
+            # 态的处理不同，所以不能在这里落回布尔判定。
+            #
+            # 这一行**到不了**：两个调用方都先拦下 JSON 字段。留着它是
+            # 一颗雷（`_json_match` 已经不存在），所以明写出来而不是
+            # 悄悄删掉分支。
+            raise AssertionError("JSON 字段条件走 _json_state，不走这里")
+        # 裸词：子串，匹配 **content / container / severity** 三个字段
+        # （前端 `makeTextMatcher` 同一口径）。忽略大小写（后端这门语言
+        # 没有大小写开关）。
+        needle = term.value.lower()
+        return (
+            needle in line.content.lower()
+            or needle in line.container.lower()
+            or needle in line.severity.lower()
+        )
 
-    def _json_match(self, term: LogTerm, line: MatchableLine) -> bool:
-        """`key=value` —— JSON 字段的**值**精确匹配。
+    def _json_state(self, term: LogTerm, line: MatchableLine) -> str:
+        """`key=value` —— JSON 字段的**值**精确匹配。返回三态。
 
-        **这一行不是 JSON** → 条件**不成立**（正条件不保留它）。
+        - `match` → 字段的值等于条件的值；
+        - `miss` → 字段读得出来，但值不等；
+        - `unknown` → 这一行不是 JSON，或没有这个字段。
 
-        为什么正条件不保留：读者写 `result=success` 时心里是「这条的结果是
-        成功」，而一行纯文本根本不是结构化日志 —— 它的「result」是什么
-        没人知道。把它留下等于把「不知道」说成「匹配」。
+        **三态对两个方向都是「不构成理由」**：正条件（`result=success`）对
+        `unknown` **保留**这一行 —— 读者写它时心里是「这条的结果是成功」，
+        而一行纯文本根本不是结构化日志，它的「result」是什么没人知道。
+        把它留下等于把「不知道」说成「匹配」；把它丢掉等于**藏证据** ——
+        而藏证据比说错更坏。
 
-        排除项走的是**同一条**判定（`matches` 里排除项复用
-        `_positive_match`）：所以 `-result=success` 会把读不出字段的纯文本
-        行**保留**下来 —— 不因为读不懂字段就把纯文本行一起藏掉。
+        排除条件（`-result=success`）对 `unknown` **也保留** —— 不因为
+        读不懂字段就把纯文本行一起藏掉（前端 `jsonFieldMatchForLine`
+        的 `!== 'miss'` 同一口径）。
 
-        **key 不是合法字段名** → 条件不成立（回落成子串是前端的做法，
-        但那要求知道这批日志里有哪些字段名；服务端是通用检索，没有那个
-        上下文，所以不猜）。
+        **key 不是合法字段名** → 回落成子串 `key=value`（前端
+        `makeContentMatcher` 同一口径）：`a=b` 可能是 base64 的一段。
+
+        **key 合法但不是这批日志的字段名** → 也回落成子串。这需要整批行的
+        上下文（这批日志里有哪些字段名），所以由调用方通过
+        `with_json_keys` 交给 matcher（前端 `jsonKeyIsField` 是同一件事）。
+        没给字段名集合时（服务端取证的逐行场景）→ 按「字段读不出来」处理。
         """
         if not _JSON_KEY_RE.match(term.key):
-            return False
+            # 不是合法字段名 → 回落成子串。
+            return (
+                "match"
+                if f"{term.key}={term.value}".lower() in line.content.lower()
+                else "miss"
+            )
+        # **批次字段名的判定必须在逐行判定之前** —— 与前端的顺序一致
+        # （`useLogFilters.ts:210-213` 先问 `jsonKeyIsField`，再决定用
+        # 字段条件还是子串回落）。
+        #
+        # 顺序反过来会出错：若先看「这一行是不是 JSON」，那么一个**不是**
+        # 字段名的 key（如 `a=b` 里的 `a`）在纯文本行上会走到 unknown →
+        # 保留 —— 而前端会把它当子串找，不匹配就排除。两边给的行数不同。
+        if self._json_keys is not None and term.key.lower() not in self._json_keys:
+            # 这个 key 不是这批日志的字段名 → 回落成子串（`a=b` 可能是
+            # base64 的一段）。
+            return (
+                "match"
+                if f"{term.key}={term.value}".lower() in line.content.lower()
+                else "miss"
+            )
         fields = parse_json_fields(line.content)
         if fields is None:
-            return False
+            # 这一行不是 JSON → unknown。
+            return "unknown"
         value = json_field_value(fields, term.key)
         if value is None:
-            return False
-        return value.lower() == term.value.lower()
+            # 这个字段读不出来 → unknown（key 是这批日志的字段名，这一行
+            # 确实没有它）。
+            return "unknown"
+        return "match" if value.lower() == term.value.lower() else "miss"
 
 
 def filter_lines(

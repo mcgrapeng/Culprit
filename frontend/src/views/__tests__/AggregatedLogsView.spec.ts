@@ -615,6 +615,41 @@ describe('AggregatedLogsView 筛选', () => {
     expect(w.text()).not.toContain('timeout was fine')
   })
 
+  it('查询下推到服务端 —— 筛选在服务端做，不是只在浏览器里筛', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: 'ERROR boom', severity: 'error' }),
+      line({ content: 'INFO fine', severity: 'info' }),
+    ]))
+    const w = await mountView()
+
+    await searchInput(w).setValue('level:err')
+    await flushSearch()
+
+    // 到了后端的请求带着这个查询条件 —— 后端据此决定读回来的行。
+    const last = aggregate.mock.calls[aggregate.mock.calls.length - 1]
+    expect(last?.[0]?.query).toBe('level:err')
+  })
+
+  it('正则模式不发查询参数 —— 后端这门语言没有正则', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: 'ERROR boom', severity: 'error' }),
+    ]))
+    const w = await mountView()
+
+    await searchInput(w).setValue('m-(')
+    await flushSearch()
+    // 打开正则模式。
+    const regexToggle = w.findAll('button').find((b) => /正则/.test(b.text()))
+    expect(regexToggle, '找不到正则开关').toBeTruthy()
+    await regexToggle!.trigger('click')
+    await flushSearch()
+
+    const last = aggregate.mock.calls[aggregate.mock.calls.length - 1]
+    // 正则开着时服务端**不筛**（它没有这个维度）—— 发过去会让服务端按
+    // 「忽略大小写的子串」先筛一遍，把读者特意留下的行先筛掉。
+    expect(last?.[0]?.query).toBeUndefined()
+  })
+
   it('级别芯片的计数是阈值累积数，点下去恰好剩那么多行', async () => {
     aggregate.mockResolvedValue(payload([
       line({ content: 'e1', severity: 'error' }),

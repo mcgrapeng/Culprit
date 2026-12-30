@@ -47,6 +47,7 @@ from app.domain.services.aggregate_logs import (
     gather_pods,
     pods_for,
 )
+from app.domain.services.log_match import LogQueryMatcher, MatchableLine
 from app.domain.services.since import (
     normalize_until,
     since_cutoff,
@@ -99,8 +100,29 @@ class AggregateLogUseCases:
                     f"level 无法识别：{level!r}；可选值：{allowed}"
                 ) from e
             severities = frozenset({severity.value})
+        # `query` 是**查询语法**，不是字面子串 —— 与日志面板、历史检索同一门
+        # 语言（`domain/services/log_query.py` 的模块文档就是这么定的）。
+        #
+        # **不再**把它当字面子串塞进 `LogFilter`（那是以前的做法）：
+        # `level:err` 会被当成「找内容里写着 "level:err" 的行」→ 0 行 →
+        # 读者以为「这个工作负载没有 ERROR」。那是**一句关于集群的假事实**，
+        # 而它由一个看起来很正常的筛选框造成。
+        #
+        # 现在字面过滤由查询语法的那条路接管（裸词仍是子串，见
+        # `LogQueryMatcher`），`level` 参数仍走 `severities` —— 两者都
+        # 还在，只是**不再各筛一遍**。
+        log_filter = LogFilter(severities=severities)
+
+        # 解析在**任何 Pod 读之前**：坏语法要变成 400（输入错误），而不是
+        # 变成「全部 Pod 读不到」（`gather_pods` 把每个 Pod 的异常都记成
+        # 读不到，所以一路传到 adapter 才抛的错会被渲染成集群事实）。
+        matcher: LogQueryMatcher | None = None
         keyword = query.strip() if query and query.strip() else ""
-        log_filter = LogFilter(keyword=keyword, severities=severities)
+        if keyword:
+            try:
+                matcher = LogQueryMatcher.parse(keyword)
+            except ValueError as e:
+                raise ValueError(f"query 无法解析：{e}") from e
 
         # 先校验 since，**在任何 Pod 读之前**。`gather_pods` 把每个 Pod 的异常
         # 都记成「读不到」，所以坏 since 如果一路传到 adapter 去抛，端点会
@@ -170,6 +192,26 @@ class AggregateLogUseCases:
             )
             if log_filter.is_active():
                 entries = [e for e in entries if apply_filter(e, log_filter)]
+            if matcher is not None:
+                # 查询语法的筛选在**每个 Pod 读完之后、合并之前**做。
+                #
+                # **为什么不能放到合并之后**：`gather_pods` 在合并的最后一步
+                # 把轴截到 `MAX_LINES`（保留最新的 N 行）。先合并再筛，那
+                # 截断就已经发生了 —— 一段两小时前的 ERROR（明明在被读到的
+                # 行里）会被悄悄丢掉，读者看到「按这个条件没有」。
+                #
+                # **归属在这里已经齐了**：`pod.name` 是这一批行的归属，
+                # `entry.container` 是容器 —— `pod:` / `container:` 条件要
+                # 看的正是这两个，而它们在这一步就都知道（合并那一步只是
+                # 把它们从 Pod 身上搬到行身上）。
+                entries = [
+                    e for e in entries
+                    if matcher.matches(MatchableLine(
+                        content=e.content, container=e.container,
+                        pod=pod.name, severity=e.severity,
+                        timestamp=e.timestamp,
+                    ))
+                ]
             return entries
 
         result = await gather_pods(
@@ -177,7 +219,16 @@ class AggregateLogUseCases:
             max_pods=MAX_PODS, concurrency=MAX_CONCURRENT_PODS,
             max_lines=MAX_LINES,
         )
+
         return AggregatedLogsOut(
+            # `total` 是**符合条件且读到的行数** —— 不是「轴上一共多少行」。
+            #
+            # 以前没有服务端筛选，前端在整条轴上筛，所以 `total` 是轴的条数。
+            # 有了服务端筛选之后还报轴的条数，读者会看到「命中 3 / 共 5000 行」
+            # —— 而那 5000 行里 4997 行**根本没被筛过**（它们不符合条件）。
+            # 分母必须跟着筛走：它该说的是「符合你条件的、我们读到的行」。
+            #
+            # 「读到了多少」由 `truncated` 与 Pod 计数那几项交代。
             total=result.total,
             truncated=result.truncated,
             redacted_count=result.redacted_count,

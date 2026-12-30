@@ -3544,7 +3544,7 @@ export interface operations {
                 until?: string | null;
                 /** @description minimum severity (trace/debug/info/notice/warn/error/critical/fatal/unknown); unknown matches only unclassified lines */
                 level?: string | null;
-                /** @description case-insensitive literal substring filter on line content */
+                /** @description query language filter (level:err, container:app, pod:xxx, trace:…, key=value); case-insensitive bare words match content, container or severity */
                 query?: string | null;
             };
             header?: never;

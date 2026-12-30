@@ -227,6 +227,15 @@ export function useLogFilters<T extends LogLineOut = LogLineOut>(opts: UseLogFil
     const legacyHit = legacy !== null ? compileText(legacy, o) : null
 
     const out: T[] = []
+    // **前端始终自己筛** —— 即使服务端已经按查询筛过。
+    //
+    // 为什么不省掉这一步：服务端返回的行是**它认为**匹配的。若前端不再
+    // 核一遍，那么「服务端返回了不匹配的行」就会被照单全收 —— 没有任何
+    // 东西核对它。两条防线比一条强：口径有差异时，**交集**是安全的那一边
+    // （少给证据比多给假证据好）。
+    //
+    // 而服务端那一步不是白做的：它把**读取范围**收窄了（筛选在服务端做，
+    // 读回来的就是符合条件的行），前端这一遍是把口径差一线的那部分补上。
     for (const l of opts.lines.value) {
       if (legacyHit !== null) {
         // 整串不构成语法（悬空引号等）：老的子串语义，一个字都不变。
