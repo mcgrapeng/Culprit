@@ -63,16 +63,27 @@ vi.mock('@/composables/usePodLogs', async () => {
 })
 
 import PodDetailView from '../PodDetailView.vue'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { getI18n } from '@/i18n'
 
 const i18n = getI18n()
 
-function mountView() {
+/**
+ * 每挂一次新建一个 Pinia，并把它设为 active —— 测试里事先用
+ * `useAiStore()` 塞进去的答案才会被组件读到（`mount` 用的就是 active
+ * 那个实例）。
+ */
+function freshPinia() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  return pinia
+}
+
+function mountView(pinia: ReturnType<typeof createPinia> = freshPinia()) {
   return mount(PodDetailView, {
     global: {
       stubs: { RouterLink: true },
-      plugins: [i18n, createPinia()],
+      plugins: [i18n, pinia],
     },
   })
 }
@@ -121,5 +132,68 @@ describe('PodDetailView evidence export', () => {
     const msg = toastMock.error.mock.calls[0][0] as string
     expect(msg).toContain('没有权限导出证据包')
     expect(msg).not.toContain('{')
+  })
+})
+
+
+// ── 导出要带走屏幕上那条 AI 结论 ────────────────────────────────────────
+//
+// `ai.lastAnswer` 在「关面板」时被清空（`stores/ai.ts` 的 `close()`），而导出
+// 读的正是它。于是：读者拿到满意答案 → 关掉面板去读日志 → 导出证据包 →
+// **报告里 AI 结论那一节凭空消失**。
+//
+// store 那条注释说清空是为了「上一问的答案不该被下一次导出当成本次的结论」
+// —— 对，但那说的是**换一个问题**，不是**关掉面板**。`startNewQuestion` 与
+// `submit` 也各自清空（那两条是对的）。
+
+describe('导出 —— AI 结论不因关面板而丢失', () => {
+  it('关掉面板后导出，仍带上那条答案', async () => {
+    const pinia = freshPinia()
+    const { useAiStore } = await import('@/stores/ai')
+    const ai = useAiStore()
+    ai.setLastAnswer('根因是 cache 击穿', 'gpt-4o-mini')
+    ai.close()   // 读者关掉面板去读日志
+
+    exportPod.mockResolvedValue('<!DOCTYPE html><html>…</html>')
+    const w = mountView(pinia)
+    await flushPromises()
+    await w.find('[aria-label="导出证据包"]').trigger('click')
+    await flushPromises()
+
+    const call = exportPod.mock.calls[0]
+    expect(call[3].aiAnswer, '关面板后导出的报告里 AI 结论不该消失').toBe('根因是 cache 击穿')
+  })
+
+  it('换一个新问题后，旧答案不算本次结论', async () => {
+    const pinia = freshPinia()
+    const { useAiStore } = await import('@/stores/ai')
+    const ai = useAiStore()
+    ai.setLastAnswer('上一问的答案', 'gpt-4o-mini')
+    // 与 `startNewQuestion` / `submit` 一致：新问题清掉旧答案。
+    ai.setLastAnswer('', '')
+
+    exportPod.mockResolvedValue('<!DOCTYPE html><html>…</html>')
+    const w = mountView(pinia)
+    await flushPromises()
+    await w.find('[aria-label="导出证据包"]').trigger('click')
+    await flushPromises()
+
+    expect(exportPod.mock.calls[0][3].aiAnswer).toBe('')
+  })
+
+  it('导出带上模型端点（报告的数据流信息不能是空的）', async () => {
+    const pinia = freshPinia()
+    const { useAiStore } = await import('@/stores/ai')
+    const ai = useAiStore()
+    ai.setLastAnswer('根因', 'gpt-4o-mini')
+    ai.setLastAnswerEndpoint('https://api.openai.com/v1')
+
+    exportPod.mockResolvedValue('<!DOCTYPE html><html>…</html>')
+    const w = mountView(pinia)
+    await flushPromises()
+    await w.find('[aria-label="导出证据包"]').trigger('click')
+    await flushPromises()
+
+    expect(exportPod.mock.calls[0][3].aiEndpoint).toBe('https://api.openai.com/v1')
   })
 })

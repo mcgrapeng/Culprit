@@ -731,6 +731,7 @@ function restoreExchange(): void {
   answerTargetKey.value = last.targetKey
   history.value = [...last.history]
   ai.setLastAnswer(last.result, last.answerModel)
+  ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
   restored.value = true
   // **状态要跟着答案一起回来。**
   //
@@ -777,6 +778,12 @@ function onSheetOpenChange(open: boolean): void {
   rememberExchange()
   ai.close()
 }
+
+// 答案带着它的目标 —— 换 Pod / 换命名空间时清掉属于上一个对象的结论，
+// 否则导出会把上一个 Pod 的答案写进这个 Pod 的报告。
+watch(currentTargetKey, (k) => {
+  ai.bindLastAnswerTo(k)
+}, { immediate: true })
 
 watch(
   () => ai.requestId,
@@ -852,6 +859,7 @@ function flushDeltas(mine: number): void {
   deltaBuffer = ''
   // 导出按钮在别处读 store 里的这一份 —— 它必须与屏幕上的答案一致。
   ai.setLastAnswer(result.value, answerModel.value)
+  ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
 }
 
 function onDelta(text: string, mine: number): void {
@@ -1021,6 +1029,7 @@ async function runRequest(): Promise<void> {
       }
       elapsedMs.value = Date.now() - started
       ai.setLastAnswer(result.value, answerModel.value)
+      ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
       return
     }
     // 资源目标：后端在提交时重新实时读集群组装事实，前端只发问题与范围。
@@ -1055,6 +1064,7 @@ async function runRequest(): Promise<void> {
       }
       elapsedMs.value = Date.now() - started
       ai.setLastAnswer(result.value, answerModel.value)
+      ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
       return
     }
     const evidenceCb = (info: {
@@ -1111,6 +1121,7 @@ async function runRequest(): Promise<void> {
       answerModel.value = p.model
       elapsedMs.value = Date.now() - started
       ai.setLastAnswer(result.value, answerModel.value)
+      ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
       return
     }
     const excerptLines = logExcerpt.value.text
@@ -1170,6 +1181,7 @@ async function runRequest(): Promise<void> {
     answerModel.value = p.model
     elapsedMs.value = Date.now() - started
     ai.setLastAnswer(result.value, answerModel.value)
+    ai.setLastAnswerEndpoint(endpoint.value.host ?? '')
   } catch (e: any) {
     if (mine !== answerSeq) return
     // fetch 断掉是 AbortError，axios 断掉是 CanceledError —— 同一个动作。

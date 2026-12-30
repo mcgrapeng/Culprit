@@ -216,3 +216,42 @@ describe('AI 上下文取样时刻（08-P3-3）', () => {
     expect(ai.pod?.contextTakenAt).toBe('2026-12-25T08:00:00.000Z')
   })
 })
+
+
+// ── 关掉面板不清答案（导出要用它）────────────────────────────────────
+//
+// 答案留在 store 里是因为导出按钮在 Pod 详情页工具栏、面板是 App.vue 的
+// 兄弟组件 —— 关面板去读日志再导出，是读者的正常动线。
+//
+// 「上一问的答案不该被当成本次的结论」由 `bindLastAnswerTo` 保证：换到另一个
+// 对象时清掉属于旧对象的那条。**而空目标不算换对象** —— 关面板时 `pod` 被
+// 置 null，`currentTargetKey` 变成空串；把它当作换目标会立刻清掉答案，正好
+// 抵消这条修复。
+
+describe('答案的生命周期', () => {
+  it('close() 不清答案', async () => {
+    const { useAiStore } = await import('@/stores/ai')
+    const ai = useAiStore()
+    ai.setLastAnswer('根因是缓存击穿', 'gpt-4o-mini')
+    ai.close()
+    expect(ai.lastAnswer).toBe('根因是缓存击穿')
+  })
+
+  it('空目标不清答案（关面板时 currentTargetKey 是空串）', async () => {
+    const { useAiStore } = await import('@/stores/ai')
+    const ai = useAiStore()
+    ai.bindLastAnswerTo('pod||default|web-0')
+    ai.setLastAnswer('根因', 'gpt-4o-mini')
+    ai.bindLastAnswerTo('')   // 面板关闭
+    expect(ai.lastAnswer, '空目标不是换对象').toBe('根因')
+  })
+
+  it('换到另一个对象时清掉属于旧对象的答案', async () => {
+    const { useAiStore } = await import('@/stores/ai')
+    const ai = useAiStore()
+    ai.bindLastAnswerTo('pod||default|web-0')
+    ai.setLastAnswer('web-0 的根因', 'gpt-4o-mini')
+    ai.bindLastAnswerTo('pod||default|web-1')
+    expect(ai.lastAnswer, '换 Pod 后旧答案不能被当成本次结论').toBe('')
+  })
+})

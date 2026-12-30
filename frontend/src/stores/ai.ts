@@ -207,10 +207,42 @@ export const useAiStore = defineStore('ai', () => {
    */
   const lastAnswer = ref('')
   const lastAnswerModel = ref('')
+  /** 这条答案属于哪个模型端点 —— 导出报告的数据流信息要它。 */
+  const lastAnswerEndpoint = ref('')
+  /**
+   * 这条答案属于哪个目标（`<kind>|<cluster>|<ns>|<name>`）。
+   *
+   * `close()` **不再**清空答案（那让读者关掉面板去读日志后，导出的报告里
+   * AI 结论凭空消失）。取而代之：答案带着它的目标 —— 换 Pod / 换命名空间
+   * 时 `App.vue` 也会调 `close()`，那时候这条答案属于**另一个对象**，
+   * 不能被下一次导出当成本次的结论。
+   */
+  const lastAnswerTarget = ref('')
 
   function setLastAnswer(answer: string, model: string) {
     lastAnswer.value = answer
     lastAnswerModel.value = model
+  }
+
+  function setLastAnswerEndpoint(endpoint: string) {
+    lastAnswerEndpoint.value = endpoint
+  }
+
+  /**
+   * 把答案标记为属于某个目标。答案换了目标之前的那条要被丢掉 ——
+   * 否则换 Pod 之后导出会把上一个 Pod 的结论写进这个 Pod 的报告。
+   */
+  function bindLastAnswerTo(target: string) {
+    // **面板关闭时目标为空**（`close()` 把 `pod` 置 null）—— 那不代表
+    // 「换了一个对象」，只代表面板没在分析任何东西。当作换目标会立刻把答案
+    // 清掉，正好抵消「关掉面板后导出仍带着结论」这条修复。
+    if (!target) return
+    if (lastAnswerTarget.value !== target) {
+      lastAnswer.value = ''
+      lastAnswerModel.value = ''
+      lastAnswerEndpoint.value = ''
+    }
+    lastAnswerTarget.value = target
   }
 
   /** Ask the log viewer to reveal a quoted line. */
@@ -371,13 +403,16 @@ export const useAiStore = defineStore('ai', () => {
     // The excerpt can be hundreds of lines; it does not outlive the panel.
     pod.value = null
     prefill.value = null
-    lastAnswer.value = ''
-    lastAnswerModel.value = ''
+    // **答案留在这里。** 导出按钮在 Pod 详情页的工具栏，读者拿到答案后关掉
+    // 面板去读日志、再导出 —— 清空会让报告里 AI 结论那一节凭空消失。
+    // 「上一问的答案不该被当成本次的结论」由 `bindLastAnswerTo` 保证：换到
+    // 另一个对象时它清掉属于旧对象的那条。
   }
 
   return {
     open, pod, requestId, prefill, instant,
-    lastAnswer, lastAnswerModel, setLastAnswer,
+    lastAnswer, lastAnswerModel, lastAnswerEndpoint, lastAnswerTarget,
+    setLastAnswer, setLastAnswerEndpoint, bindLastAnswerTo,
     citeLine, citeSeq, requestCite, clearCite,
     openAnalyze, openNode, openPodFacts, openSnippet, close, refreshAnalyzeSource,
   }
