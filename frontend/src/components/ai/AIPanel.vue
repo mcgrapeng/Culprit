@@ -301,6 +301,13 @@ let answerAbort: AbortController | null = null
  * 不该出「重试」）。写它的只有四处，全在本文件里。
  */
 const userStopped = ref(false)
+/**
+ * 这次失败是**请求本身被拒**（422：payload 超了 DTO 上限），不是瞬时故障。
+ *
+ * 重发同样的载荷必然再 422，所以不该给「重试」—— 那是个空头承诺，读者会
+ * 反复点、反复烧 token。给的是「点新问题重新开始 / 减少发送内容」。
+ */
+const rejected = ref(false)
 
 /**
  * 总时长上限 —— 只管「一个字节都还没来」的阶段。
@@ -887,6 +894,7 @@ async function runRequest(): Promise<void> {
   loading.value = true
   error.value = ''
   errorPermission.value = null
+  rejected.value = false
   truncated.value = false
   const started = Date.now()
   try {
@@ -1099,7 +1107,14 @@ async function runRequest(): Promise<void> {
       // （{code, permission, message}）——直接塞进界面会渲染出原始 JSON。
       const { status, message, permission } = readApiError(e)
       errorPermission.value = permission
-      if (e?.code === 'ECONNABORTED') {
+      if (status === 422) {
+        // 请求本身被拒（payload 超了 DTO 上限）—— 重发同样的载荷必然再 422。
+        // 所以既不给「重试」（`canRetry` 读 `rejected`），也不亮 FastAPI 的
+        // 英文校验片段（「String should have at most 8000 characters」读者
+        // 无从知道是哪条字段、也不知道下一步该做什么）。
+        rejected.value = true
+        error.value = t('ai.askRejected')
+      } else if (e?.code === 'ECONNABORTED') {
         error.value = t('ai.askTimeout')
       } else if (isFetchNetworkError(e)) {
         // fetch 的网络层失败 reject TypeError，message 是浏览器引擎原文
@@ -1118,6 +1133,7 @@ async function runRequest(): Promise<void> {
         truncated.value = true
         error.value = t('ai.streamTruncated')
       } else {
+        rejected.value = false
         error.value = message ?? e?.message ?? (status ? `HTTP ${status}` : t('ai.analyzeFailed'))
       }
     }
@@ -1173,6 +1189,7 @@ function stop(): void {
  */
 const canRetry = computed(() =>
   !!error.value && !errorPermission.value && !userStopped.value && !scopeStale.value
+  && !rejected.value
   && !(isWorkloadTarget.value && !ai.pod?.workloadKind),
 )
 

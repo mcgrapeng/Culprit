@@ -34,10 +34,29 @@ class AIProviderOut(BaseModel):
 
 
 class AIHistoryTurn(BaseModel):
-    """One completed question/answer turn sent back as conversation context."""
+    """One completed question/answer turn sent back as conversation context.
 
-    question: str = Field(default="", max_length=2000)
-    answer: str = Field(default="", max_length=8000)
+    **这两个上限只守传输，不做语义裁剪。** 真正裁到模型预算里的是
+    `AIUseCases._prepare_history`（`HISTORY_MAX_*`）—— 它先遮蔽、再按轮次与
+    总字符数截断，是**唯一**该决定「发多少上下文」的地方。
+
+    此前这里的 `answer` 上限（8000 字符）低于模型自己就能产出的长度
+    （`MAX_TOKENS_CEILING = 8192` token ≈ 8192 个中文字符，英文约 32000），而
+    `question` 上限（2000）也低于 `AIAnalyzeIn.question` 收的 4000 —— 于是读者
+    第一轮拿到一份详尽分析（或问了 3000 字），第二轮追问时那条记录进 history
+    就被 Pydantic 拒掉 → 422，而界面只显示一句英文校验片段和一个永远失败的
+    「重试」。
+
+    放宽到「调用方实际能产生的长度」：截断是用例层的事，传输层不该替它拒绝
+    一个合法的追问。
+    """
+
+    #: 与 `AIAnalyzeIn.question` 同上限 —— 读者第一轮能问多长，第二轮它进
+    #: history 就能多长。
+    question: str = Field(default="", max_length=4000)
+    #: 模型 `max_tokens` 上限 8192 token；一个 token 至少一个字符，而英文约
+    #: 4 字符/token —— 留到 4x 才不会在合法的长回答上拒绝追问。
+    answer: str = Field(default="", max_length=32768)
 
 
 class AIRetrievalIn(BaseModel):

@@ -900,3 +900,65 @@ async def test_a_rejected_provider_leaves_no_truncation_behind(uc):
     with pytest.raises(ValueError):
         await _stream_once(uc, saved.id)
     assert uc.last_stream_truncated is False
+
+
+# ── 多轮追问不能因为上一条答案长就 422 ─────────────────────────────────
+#
+# 模型的 `max_tokens` 上限是 8192（`MAX_TOKENS_CEILING`）—— 8192 个中文 token
+# 约 8192 字符，英文约 32000 字符。而 `AIHistoryTurn.answer` 的上限是 8000
+# 字符：读者第一轮拿到一份详尽分析，第二轮追问时那条答案进 history 就被
+# Pydantic 拒掉 → 422。
+#
+# 用例层的 `_prepare_history` 本来就截到 4000 字符，可那是**校验之后**的事 ——
+# 救不了 422。而界面只显示一句英文校验片段 + 一个永远失败的「重试」。
+
+
+def test_a_long_answer_from_the_model_does_not_422_on_the_followup():
+    """上一条答案超过 DTO 上限时，追问仍然要能发出去。"""
+    from app.application.dto.ai import AIAnalyzeIn, AIHistoryTurn
+
+    long_answer = "中" * 20_000  # 8192 token 的回答完全可能这么长
+    # DTO 必须收下它 —— 截断是用例层的事，不是传输层的拒绝。
+    turn = AIHistoryTurn(question="上一问", answer=long_answer)
+    assert turn.answer  # 收了
+
+    payload = AIAnalyzeIn(
+        provider_id=1, question="那后来呢？",
+        history=[turn],
+    )
+    assert payload.history[0].answer
+
+
+def test_history_answer_ceiling_is_not_below_what_the_model_can_emit():
+    """DTO 的 answer 上限不能低于模型 `max_tokens` 能产出的长度。"""
+    from app.application.dto.ai import AIHistoryTurn
+    from app.domain.entities.ai import MAX_TOKENS_CEILING
+
+    # 保守下界：一个 token 至少一个字符。
+    assert MAX_TOKENS_CEILING <= AIHistoryTurn.model_fields["answer"].metadata[0].max_length, (
+        f"模型能产出 {MAX_TOKENS_CEILING} token 的回答，而 DTO 只收 "
+        f"{AIHistoryTurn.model_fields['answer'].metadata[0].max_length} 字符 —— "
+        f"读者追问时必然 422"
+    )
+
+
+def test_a_long_question_from_the_reader_does_not_422_on_the_followup():
+    """同一个不一致在 question 上：`AIAnalyzeIn.question` 收 4000，`AIHistoryTurn`
+    只收 2000 —— 读者第一轮问了 3000 字，第二轮那条问题进 history 就 422。"""
+    from app.application.dto.ai import AIAnalyzeIn, AIHistoryTurn
+
+    long_q = "为什么" * 1000  # 3000 字符，第一轮 AIAnalyzeIn 收得下
+    first = AIAnalyzeIn(provider_id=1, question=long_q)
+    assert len(first.question) == 3000
+
+    # 第二轮它进 history —— 此前这里 422。
+    turn = AIHistoryTurn(question=first.question, answer="答案")
+    assert turn.question
+
+
+def test_use_case_still_bounds_what_reaches_the_model():
+    """DTO 放宽不等于放开：用例层照旧截断并按总预算丢弃最旧的轮次。"""
+    uc = AIUseCases(FakeAIRepo())
+    kept = uc._prepare_history([("q", "中" * 20_000)])
+    assert len(kept) == 1
+    assert len(kept[0][1]) <= 4000

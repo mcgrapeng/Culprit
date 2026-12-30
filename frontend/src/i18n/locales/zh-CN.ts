@@ -1276,6 +1276,8 @@ export default {
     retrievalPodLabel: '限定 Pod',
     retrievalPodPlaceholder: '留空 = 该命名空间的全部 Pod',
     retrievalSinceLabel: '时间窗起点',
+    askRejected: '这次请求被服务端拒绝了（校验未通过）。原样重试不会成功 —— 请点「新问题」重新开始，或减少要发送的内容。',
+
     retrievalPreviousLabel: '读上一轮（崩溃前那个实例）',
     retrievalPreviousHint: '重启过的容器，根因在上一轮的输出里 —— 当前实例只带「进程起来了」。',
     retrievalPreviousDesc: '上一轮：',

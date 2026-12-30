@@ -1264,3 +1264,75 @@ describe('AIPanel —— 选中行不被摘录档位切尾', () => {
     w.unmount()
   })
 })
+
+
+// ── 校验失败（422）不该给「重试」 ──────────────────────────────────────
+//
+// 422 是请求本身被拒（payload 超了 DTO 上限），重发同样的载荷必然再 422。
+// 而 `canRetry` 只看「有没有 error」，于是给了一个永远失败的按钮。
+//
+// 此前多轮追问必然撞上它：模型的 `max_tokens` 上限 8192 token 能产出远超
+// DTO 8000 字符的回答，第一轮拿到详尽分析后，第二轮那条答案进 history 就被
+// Pydantic 拒掉 —— 界面只显示一句英文校验片段，点「重试」每次原样重发。
+
+describe('AIPanel —— 422 不给重试', () => {
+  function mountWithTurn() {
+    const store = useAiStore()
+    const w = mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: 'a\nb' })
+    return { store, w }
+  }
+
+  function reject422() {
+    const err = Object.assign(new Error('Request failed'), {
+      response: {
+        status: 422,
+        data: { detail: [{ loc: ['body', 'history', 0, 'answer'], msg: 'String should have at most 8000 characters', type: 'string_too_long' }] },
+      },
+      isAxiosError: true,
+    })
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(err)
+  }
+
+  it('422 时不显示「重试」按钮', async () => {
+    const { w } = mountWithTurn()
+    await flushPromises()
+    reject422()
+    analyzeButton().click()
+    await flushPromises()
+
+    const retry = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '重试')
+    expect(retry, '422 重发同样的载荷必然再失败，不该给这个按钮').toBeUndefined()
+    w.unmount()
+  })
+
+  it('422 时给出中文的可操作提示，而不是英文校验片段', async () => {
+    const { w } = mountWithTurn()
+    await flushPromises()
+    reject422()
+    analyzeButton().click()
+    await flushPromises()
+
+    const text = document.body.textContent || ''
+    expect(text).not.toContain('String should have at most'), '英文校验片段不该直接亮给读者'
+    w.unmount()
+  })
+
+  it('其它错误照旧给「重试」', async () => {
+    const { w } = mountWithTurn()
+    await flushPromises()
+    const err = Object.assign(new Error('boom'), {
+      response: { status: 500, data: { detail: { message: '服务端出错' } } },
+      isAxiosError: true,
+    })
+    ;(aiApi.analyzeStream as unknown as ReturnType<typeof vi.fn>).mockRejectedValue(err)
+    analyzeButton().click()
+    await flushPromises()
+
+    const retry = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '重试')
+    expect(retry, '500 是瞬时故障，重试有意义').toBeDefined()
+    w.unmount()
+  })
+})
