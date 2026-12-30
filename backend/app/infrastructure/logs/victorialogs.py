@@ -128,7 +128,9 @@ class VictoriaLogsAdapter(HistoricalLogPort):
         # 仍是至多 `limit` 行。LogsQL 不给总数，`has_more` 是我们唯一能如实
         # 给出的分页事实（见 `HistoryPage` 的文档）。
         window = self._check_window(query)
-        logsql, trace_match = self._build_query(query)
+        logsql, trace_match = self._build_query(
+            query, regex=query.regex, case_sensitive=query.case_sensitive,
+        )
         desc = _is_desc(query.sort)
         params = {
             "query": logsql,
@@ -200,7 +202,10 @@ class VictoriaLogsAdapter(HistoricalLogPort):
 
     # ── query building ────────────────────────────────────────────────
 
-    def _build_query(self, query: HistoryQuery) -> tuple[str, str]:
+    def _build_query(
+        self, query: HistoryQuery, *, regex: bool = False,
+        case_sensitive: bool = False,
+    ) -> tuple[str, str]:
         """把 `HistoryQuery` 翻成 LogsQL，返回 `(logsql, trace_match)`。
 
         `trace_match` 说明 `trace:` 走的是哪条路（见 `_term_to_logsql`），
@@ -222,6 +227,11 @@ class VictoriaLogsAdapter(HistoricalLogPort):
         - `trace:` → 配了 trace 字段就精确匹配它，没配回落正文子串
         - `text` → 大小写不敏感的子串匹配（与 keyword 一致）
         - `-` → `NOT (...)`
+
+        **JSON 条件要一条管道**：`key=value` 指的是 JSON 行**里面**的字段，
+        而 k8s 应用常把整行 JSON 写进 `_msg`。那种字段在后端**不存在** ——
+        过滤一个不存在的字段只会得到零行。所以 JSON 条件走
+        `| unpack_json from _msg` 解包，再用 `| filter` 过滤。
         """
         parts: list[str] = []
         if query.namespace:
@@ -236,44 +246,86 @@ class VictoriaLogsAdapter(HistoricalLogPort):
             # `_ci_substring`（`*foo*` 敏感，`i()` 是整词）。
             parts.append(_ci_substring(self._message_field, query.keyword))
         trace_match = ""
+        json_parts: list[str] = []
         if query.query:
-            terms, trace_match = self._query_terms(query.query)
+            terms, json_terms, trace_match = self._query_terms(
+                query.query, regex=regex, case_sensitive=case_sensitive,
+            )
             for t in terms:
                 parts.append(t)
+            json_parts.extend(json_terms)
+        if query.level:
+            # 级别下限（读者点的芯片 → `level` 参数）。
+            #
+            # 走**同一条**翻译路径（`_query_terms`），所以芯片点出来的 `err`
+            # 与手写的 `level:err` 在 LogsQL 里是**同一个东西**。另开一条
+            # 翻译路径的话，两边迟早会漂 —— 而漂掉的正是读者最常用的那个
+            # 条件。
+            level_terms, _, _ = self._query_terms(
+                f"level:{query.level}", regex=regex, case_sensitive=case_sensitive,
+            )
+            for t in level_terms:
+                parts.append(t)
         # 没有条件时 `*` 匹配全部 —— limit 必须真的兜住（上面已经夹过）。
-        return (" ".join(parts) if parts else "*"), trace_match
+        logsql = " ".join(parts) if parts else "*"
+        if json_parts:
+            logsql = _with_unpack_json(logsql, json_parts, self._message_field)
+        return logsql, trace_match
 
-    def _query_terms(self, raw_query: str) -> tuple[list[str], str]:
+    def _query_terms(
+        self, raw_query: str, *, regex: bool = False,
+        case_sensitive: bool = False,
+    ) -> tuple[list[str], list[str], str]:
         """把查询语法拆成若干个条件，并翻译成 LogsQL。
 
+        返回 `(前置条件, JSON 条件, trace_match)`。
+
         级别条件翻译为对常见级别字段名的 OR（`level` / `log.level` /
-        `severity` / `lvl` / `loglevel` / OTel `severity_text`）+ 大小写不
-        敏感的值 + 正文里的级别词 + OTel `severity_number` 数值区间。
+        `severity` / `lvl` / `loglevel` / OTel `severity_text`）+ 大小写
+        不敏感的值 + 正文里的级别词 + OTel `severity_number` 数值区间。
         `unknown`（未识别级别）在 LogsQL 里没有对应表达 —— 用「所有级别字段
         都为空、正文里也没有级别词」近似。**没有二次过滤**：上面这些条件
         就是最终条件。
+
+        **JSON 条件被摘出来单独返回**：它们指的是 JSON 行**里面**的字段，
+        而 k8s 应用常把整行 JSON 写进 `_msg` —— 那种字段在后端**不存在**，
+        过滤它只会得到零行。所以 JSON 条件要等 `| unpack_json` 把 `_msg`
+        解成字段之后，用 `| filter` 再过滤（见 `_build_query`）。
         """
         parsed: ParsedQuery = parse_log_query(raw_query)
         if parsed.legacy is not None:
             # 整串不构成语法：按子串匹配 —— 与前端 legacy 语义一致（含大小写
             # 不敏感，前端默认如此）。
-            return [_ci_substring(self._message_field, parsed.legacy)], ""
+            return [_text_filter(
+                self._message_field, parsed.legacy, regex=regex,
+                case_sensitive=case_sensitive,
+            )], [], ""
         out: list[str] = []
+        json_out: list[str] = []
         trace_match = ""
         for term in parsed.terms:
-            expr = self._term_to_logsql(term)
+            expr = self._term_to_logsql(
+                term, regex=regex, case_sensitive=case_sensitive,
+            )
             if not expr:
                 continue
             if term.field is TermField.TRACE:
                 trace_match = self._trace_match_kind()
-            out.append(f"NOT ({expr})" if term.exclude else expr)
-        return out, trace_match
+            rendered = f"NOT ({expr})" if term.exclude else expr
+            if term.field is TermField.JSON:
+                json_out.append(rendered)
+            else:
+                out.append(rendered)
+        return out, json_out, trace_match
 
     def _trace_match_kind(self) -> str:
         """`trace:` 条件实际走的是哪条路 —— 如实报出去，不静默变语义。"""
         return "field" if self._trace_field else "message"
 
-    def _term_to_logsql(self, term: LogTerm) -> str:
+    def _term_to_logsql(
+        self, term: LogTerm, *, regex: bool = False,
+        case_sensitive: bool = False,
+    ) -> str:
         if term.field is TermField.LEVEL:
             if term.unknown_only:
                 # 没有常见级别字段、正文里也没有级别词 —— 粗略近似「未识别」。
@@ -300,7 +352,10 @@ class VictoriaLogsAdapter(HistoricalLogPort):
             return _ci_substring(self._message_field, term.value)
         if term.field is TermField.JSON:
             return _exact_filter(term.key, term.value)
-        return _ci_substring(self._message_field, term.value)
+        return _text_filter(
+            self._message_field, term.value, regex=regex,
+            case_sensitive=case_sensitive,
+        )
 
     # ── response parsing ──────────────────────────────────────────────
 
@@ -394,6 +449,84 @@ def _quote(value: str) -> str:
 def _exact_filter(field: str, value: str) -> str:
     """LogsQL 字段精确等值过滤：`"field":="value"`。"""
     return f"{_quote(field)}:={_quote(value)}"
+
+
+def _text_filter(
+    field: str, value: str, *, regex: bool = False, case_sensitive: bool = False,
+) -> str:
+    """裸词 / 短语 → LogsQL 文本过滤。
+
+    三个形态：
+    - **正则**（`regex=True`）：`field:~"(?i)<pattern>"` —— RE2 方言。
+    - **区分大小写**（`case_sensitive=True`）：不带 `(?i)`。
+    - 默认：大小写不敏感的**字面子串**（`*foo*` 敏感，`i()` 是整词，
+      所以这里用 `(?i)` 正则）。
+    """
+    if regex:
+        # `(?i)` 作用于**整个表达式**（Go 的 regexp 实测：顶层交替的两支
+        # 都受影响），所以不需要额外包括号。
+        pattern = value if case_sensitive else f"(?i){value}"
+        # 编不过的正则按**字面量**处理 —— 与实时面板的回落一致。让它一路
+        # 传到后端会变成 400，读者看到的是「历史检索不可用」。
+        if not _re2_compiles(pattern):
+            pattern = re.escape(value)
+            if not case_sensitive:
+                pattern = f"(?i){pattern}"
+        return f"{_quote(field)}:~{_quote(pattern)}"
+    if case_sensitive:
+        return f"{_quote(field)}:~{_quote(re.escape(value))}"
+    return _ci_substring(field, value)
+
+
+#: RE2 不支持的语法（Python 的 `re` 支持，Go 的 `regexp` 不支持）。
+#:
+#: 读者写的是 JS 正则，而 VictoriaLogs 用的是 RE2（Go 标准库 `regexp`）。
+#: 两者不一样的地方 —— **反向引用**（`\\1`）与**环视**（`(?=)` / `(?<=)`）——
+#: 在 JS 里能用，在 RE2 里编不过。
+#:
+#: 我们不把正则发给后端去碰运气（那会变成 400），而是自己先判一次：
+#: 编不过就按**字面量**处理，与实时面板的回落一致。
+_RE2_UNSUPPORTED = re.compile(r"\\[1-9]|\(\?[=!<]")
+
+
+def _re2_compiles(pattern: str) -> bool:
+    """这个正则在 RE2 下能不能编过。
+
+    判两件事：RE2 不支持的语法（反向引用、环视），以及**任何**编译错误 ——
+    Python 的 `re` 与 RE2 的语法有交集但不完全相同，能编过 Python 的
+    不一定能编过 RE2，所以这个判断是**必要条件**，不是充分条件。
+    """
+    if _RE2_UNSUPPORTED.search(pattern):
+        return False
+    try:
+        re.compile(pattern)
+    except re.error:
+        return False
+    return True
+
+
+def _with_unpack_json(logsql: str, json_parts: list[str], message_field: str) -> str:
+    """给带 JSON 条件的查询加上解包管道。
+
+    `key=value` 指的是 JSON 行**里面**的字段，而 k8s 应用常把整行 JSON
+    写进 `_msg`。那种字段在后端**不存在** —— 直接过滤它只会得到零行，
+    而零行会被读成「这个条件没匹配到任何东西」。
+
+    所以顺序是：**先解包，再过滤**（LogsQL 的管道从左到右依次执行）：
+
+        <前置条件> | unpack_json from _msg | filter <JSON 条件>
+
+    `unpack_json` 对**非 JSON 行是安全的**：它把不是 JSON 的行原样留下
+    （不报错、不丢弃），所以纯文本日志不会被这一条管道吃掉。
+
+    `fields (...)` 不给：我们要的是「这一个字段」，但字段名是读者写的
+    自由文本 —— 把它拼进 `fields (...)` 就要转义与校验，而 LogsQL 的
+    `filter` 直接就能按解包后的字段过滤，不需要先声明字段名。
+    """
+    return (
+        f"{logsql} | unpack_json from {_quote(message_field)}"
+        f" | filter {' '.join(json_parts)}"
+    )
 
 
 def _ci_substring(field: str, value: str) -> str:

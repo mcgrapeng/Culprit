@@ -1,0 +1,243 @@
+/**
+ * 历史检索的筛选能力 —— 与实时面板同一套。
+ *
+ * 这几条保证的是「同一个条件下，两个面板命中相同」。
+ *
+ * 而**筛选在后端做**（不是前端谓词）：历史检索的轴是整个命名空间，
+ * 屏幕上的只有一页。前端筛只能筛这一页，那会让读者以为「整个范围就
+ * 这些」—— 那是关于集群的一句假事实。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+vi.mock('@/api/endpoints', () => ({
+  logsApi: { history: vi.fn() },
+}))
+
+vi.mock('@/lib/download', () => ({
+  downloadTextFile: vi.fn(),
+}))
+
+import HistorySearch from '@/components/log/HistorySearch.vue'
+import { logsApi } from '@/api/endpoints'
+import { downloadTextFile } from '@/lib/download'
+import { getI18n } from '@/i18n'
+
+const i18n = getI18n()
+
+const EMPTY = {
+  backend: 'victorialogs', available: true, unavailable_reason: '',
+  total: 0, offset: 0, narrowed_from: '', has_more: false, trace_match: '',
+  items: [],
+}
+
+function mountSearch() {
+  return mount(HistorySearch, {
+    props: { namespace: 'prod', pod: 'web-0' },
+    global: { plugins: [i18n] },
+  })
+}
+
+/** 一页带级别与 JSON 字段的行。 */
+function rows() {
+  return {
+    ...EMPTY,
+    total: 3,
+    items: [
+      { timestamp: '2026-12-30T10:00:00Z', content: 'ERROR boom', container: 'app', severity: 'error', pod: 'web-0' },
+      { timestamp: '2026-12-30T10:00:01Z', content: '{"result":"ok","status":200}', container: 'app', severity: 'info', pod: 'web-1' },
+      { timestamp: '2026-12-30T10:00:02Z', content: '{"result":"fail","status":500}', container: 'app', severity: 'warn', pod: 'web-1' },
+    ],
+  }
+}
+
+/** 点「检索」并等它落地。 */
+async function doSearch(w: VueWrapper) {
+  await w.find('#history-query').trigger('keydown.enter')
+  await flushPromises()
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  document.body.innerHTML = ''
+  i18n.global.locale.value = 'zh-CN'
+})
+
+describe('HistorySearch — 级别筛选', () => {
+  it('点一枚级别芯片 → 把级别下限交给后端', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const chips = w.findAll('[data-filter="severity"] button')
+    // 「全部」是第一枚。
+    await chips[1]!.trigger('click')
+    await flushPromises()
+
+    expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
+      // 后端认的是 `err`（与 `level:err` 同一个词）—— 不是 `error`。
+      level: 'err',
+    }))
+  })
+
+  it('级别是**后端条件** —— 不是前端把当前页筛一遍', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    // 页面上的行仍是后端返回的全部 —— 前端没有自己筛。
+    expect(w.text()).toContain('ERROR boom')
+    expect(w.text()).toContain('"result":"fail"')
+  })
+
+  it('默认不限制级别', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+    expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
+      level: null,
+    }))
+  })
+})
+
+describe('HistorySearch — 正则与大小写', () => {
+  it('打开正则开关 → 把 regex 交给后端', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const regexBtn = w.findAll('button').find((b) => b.text() === '.*')
+    expect(regexBtn, '没有找到正则开关').toBeDefined()
+    await regexBtn!.trigger('click')
+    await flushPromises()
+    await doSearch(w)
+
+    expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
+      regex: true,
+    }))
+  })
+
+  it('打开大小写开关 → 把 case_sensitive 交给后端', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const caseBtn = w.findAll('button').find((b) => b.text() === 'Aa')
+    expect(caseBtn, '没有找到大小写开关').toBeDefined()
+    await caseBtn!.trigger('click')
+    await flushPromises()
+    await doSearch(w)
+
+    expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
+      case_sensitive: true,
+    }))
+  })
+
+  it('后端编不过的正则（RE2 不支持反向引用与环视）提前说清楚', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const regexBtn = w.findAll('button').find((b) => b.text() === '.*')
+    await regexBtn!.trigger('click')
+    await flushPromises()
+
+    await w.find('#history-query').setValue('(?=foo)')
+    await flushPromises()
+
+    // 读者看到的不是「零行」，而是「这个正则这里不支持」。
+    expect(w.text()).toContain('编不过')
+  })
+})
+
+describe('HistorySearch — JSON 字段芯片', () => {
+  it('列出这批行的 JSON 字段名', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const chips = w.findAll('[data-field-chip]').map((b) => b.attributes('data-field-chip'))
+    expect(chips).toContain('result')
+    expect(chips).toContain('status')
+  })
+
+  it('点开一枚低基数字段 → 列出它的取值', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const chip = w.findAll('[data-field-chip]').find((b) => b.attributes('data-field-chip') === 'result')
+    await chip!.trigger('click')
+    await flushPromises()
+
+    // 取值清单是**面板**，不是浮层。
+    expect(w.text()).toContain('ok')
+    expect(w.text()).toContain('fail')
+  })
+
+  it('点一个字段值 → 把 key=value 写进查询', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const chip = w.findAll('[data-field-chip]').find((b) => b.attributes('data-field-chip') === 'result')
+    await chip!.trigger('click')
+    await flushPromises()
+
+    const valueBtn = w.findAll('button').find((b) => b.text().startsWith('fail'))
+    await valueBtn!.trigger('click')
+    await flushPromises()
+
+    await doSearch(w)
+    expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
+      query: 'result=fail',
+    }))
+  })
+
+  it('时间戳与级别不进芯片 —— 它们已经在别的列里说过了', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      ...EMPTY,
+      total: 1,
+      items: [{
+        timestamp: '2026-12-30T10:00:00Z', content: '{"timestamp":"x","level":"info","event":"boot"}',
+        container: 'app', severity: 'info', pod: 'web-0',
+      }],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+
+    const chips = w.findAll('[data-field-chip]').map((b) => b.attributes('data-field-chip'))
+    expect(chips).toContain('event')
+    expect(chips).not.toContain('timestamp')
+    expect(chips).not.toContain('level')
+  })
+})
+
+describe('HistorySearch — 下载', () => {
+  it('下载这一页，带上归属（时间戳 / Pod / 容器 / 级别）', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const dl = w.findAll('button').find((b) => b.text().includes('下载'))
+    expect(dl, '没有找到下载按钮').toBeDefined()
+    await dl!.trigger('click')
+
+    expect(downloadTextFile).toHaveBeenCalled()
+    const [name, text] = vi.mocked(downloadTextFile).mock.calls[0]!
+    expect(name).toContain('prod')
+    // 跨 Pod 的检索：**哪一行是哪个副本打的**是检索最有价值的部分。
+    expect(text).toContain('[web-1]')
+    expect(text).toContain('[ERROR]')
+    expect(text).toContain('ERROR boom')
+  })
+
+  it('没有结果时不下载', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(EMPTY)
+    const w = mountSearch()
+    await doSearch(w)
+    // 没有结果就没有下载按钮。
+    expect(w.findAll('button').find((b) => b.text().includes('下载'))).toBeUndefined()
+  })
+})

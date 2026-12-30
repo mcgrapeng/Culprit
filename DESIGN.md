@@ -169,8 +169,8 @@ components:
 - **石墨字** (`#EEF1F6` 暗色 / `#18181B` 亮色)：正文与标题。
 - **石墨次字** (`#A6ADB9` 暗色 / `#4E4E56` 亮色)：次要文字。两边都在自己的表面上过 4.5:1。
 - **石墨线** (`#2B323B` 暗色 / `#E4E4E7` 亮色)：所有边框。
-- **悬停灰** (`#29313D` 暗色 / `#F4F4F5` 亮色)：`--accent`，outline 按钮 / 芯片 / 导航项的 hover 底（16 处 `hover:bg-accent`）。
-- **交互态叠层** (`hsl(--foreground / 0.08)` 悬停 / `0.12` 按下)：`--state-hover-bg` / `--state-press-bg`，列表行与密集控件的 hover / focus-visible / active 底（40 + 10 + 10 处）。**不写死颜色** —— 见下面那条规则。
+- **悬停灰** (`#29313D` 暗色 / `#F4F4F5` 亮色)：`--accent`，outline 按钮 / 芯片 / 导航项的 hover 底（21 处 `hover:bg-accent`）。
+- **交互态叠层** (`hsl(--foreground / 0.08)` 悬停 / `0.12` 按下)：`--state-hover-bg` / `--state-press-bg`，列表行与密集控件的 hover / focus-visible / active 底（40 + 10 + 12 处）。**不写死颜色** —— 见下面那条规则。
 - **次级灰** (`#252C37` 暗色 / `#F4F4F5` 亮色)：`--secondary`，Dialog / Sheet 关闭按钮的 hover 底。**`variant="secondary"` 零调用** —— Button 组件有这个变体，全项目没有一处用它。
 - **承诺色轨** (`#10151E` 暗色 / `#FFFFFF` 亮色)：侧边栏。**外壳必须有颜色，不能又一块灰** —— 导航在这里，产品的工作面在墨底上，两者一眼分得开。
 

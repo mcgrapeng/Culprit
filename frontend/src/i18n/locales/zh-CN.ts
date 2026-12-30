@@ -1360,6 +1360,17 @@ export default {
     prevPage: '上一页',
     nextPage: '下一页',
     analyzeWithAi: '交给 AI 分析',
+    // 级别芯片 / 字段芯片 / 导出 —— 与实时面板同一套。
+    filterAll: '全部',
+    field: '字段',
+    filterField: '筛选含 {field} 字段的行',
+    pickFieldValue: '选择 {field} 的一个取值',
+    filterByFieldValue: '{field} = {value}（{count} 行）',
+    clearFieldFilter: '清除字段条件',
+    regexHint: '把裸词与短语当正则（RE2 方言）',
+    caseSensitiveHint: '区分大小写',
+    invalidRegex: '这个正则后端编不过（反向引用与环视在 RE2 下不支持），会按字面量匹配',
+    download: '下载',
     // **「不可用」与「零条」是两件事。**
     //
     // 「不可用」说的是我们与后端之间那条链路；「零条」说的是集群。后端没

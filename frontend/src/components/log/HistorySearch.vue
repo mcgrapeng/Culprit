@@ -17,7 +17,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Search, Loader2, History, AlertTriangle, Bot, ChevronLeft, ChevronRight } from '@lucide/vue'
+import { Search, Loader2, History, AlertTriangle, Bot, ChevronLeft, ChevronRight, Download, X } from '@lucide/vue'
 
 import { logsApi } from '@/api/endpoints'
 import type { HistorySearchOut, LogLineOut } from '@/api/types'
@@ -27,6 +27,14 @@ import { isFetchNetworkError, readApiError } from '@/lib/apiError'
 import { getAnsiSegmentsFor } from '@/utils/ansiToHtml'
 import { severityAcuityClass } from '@/lib/severityAcuity'
 import { isUnknownSeverity } from '@/composables/useLogSeverityCounts'
+import {
+  hasInvalidHistoryRegex,
+  HISTORY_LEVEL_CHIPS,
+  useHistoryLogFilter,
+} from '@/composables/useHistoryLogFilter'
+import { downloadTextFile } from '@/lib/download'
+import { cn } from '@/lib/utils'
+import { stripAnsi } from '@/domain/services/logFormat'
 import { useAiStore } from '@/stores/ai'
 import { attributedEvidenceLine } from '@/domain/services/aiCitations'
 
@@ -64,6 +72,43 @@ const result = ref<HistorySearchOut | null>(null)
 
 const rows = computed<LogLineOut[]>(() => result.value?.items ?? [])
 
+/**
+ * 筛选状态（级别 / 正则 / 大小写 / 字段芯片）。
+ *
+ * 这些**全部是后端条件** —— 历史检索的轴是整个命名空间，而屏幕上的只有
+ * 一页。前端筛只能筛这一页，那会让读者以为「整个范围就这些」。
+ */
+const filter = useHistoryLogFilter({ rows })
+const {
+  minSeverity, regexMode, caseSensitive, openField,
+  severityChips, levelCounts,
+  fieldChips, fieldStats, openFieldValues,
+  isHighCardinality, isFieldValueActive,
+} = filter
+
+/**
+ * 级别下限 → 后端 `level` 参数的词。
+ *
+ * 与实时面板的芯片**同一个下限语义**（「≥ 档位」），只是一个送名字、
+ * 一个送数字。
+ */
+const selectedLevel = computed<string | null>(() => {
+  const chip = HISTORY_LEVEL_CHIPS.find((c) => c.rank === minSeverity.value)
+  return chip?.level ?? null
+})
+
+/**
+ * 读者写的正则后端编不过吗。
+ *
+ * 后端是 **RE2**（Go 的引擎），不支持反向引用与环视 —— 而前端是 JS 的
+ * RegExp，支持。读者在实时面板能用的表达式在这里可能编不过。后端会把
+ * 这样的正则当**字面量**（不报错），而这里提前说清楚 —— 否则他看到的
+ * 是「零行」，然后以为日志里没有。
+ */
+const invalidRegex = computed(() =>
+  hasInvalidHistoryRegex(queryInput.value, { regex: regexMode.value }),
+)
+
 /** 后端此刻通不通。null = 还没查过。 */
 const available = computed<boolean | null>(() => result.value?.available ?? null)
 
@@ -97,6 +142,10 @@ async function fetchPage(nextOffset: number): Promise<void> {
       container: containerInput.value.trim() || null,
       keyword: keywordInput.value.trim() || null,
       query: queryInput.value.trim() || null,
+      // 级别下限 / 正则 / 大小写 —— **后端条件**，不是前端谓词。
+      level: selectedLevel.value,
+      regex: regexMode.value,
+      case_sensitive: caseSensitive.value,
       since: sinceInput.value.trim() || null,
       until: untilInput.value.trim() || null,
       sort: sortInput.value,
@@ -156,6 +205,119 @@ function analyzeWithAi(): void {
       `sort=${sortInput.value}`,
     ].filter(Boolean).join(' '),
   })
+}
+
+// ── 级别芯片 ──────────────────────────────────────────────────────────
+
+/**
+ * 切一枚级别芯片 —— 立刻重查。
+ *
+ * 筛选在**后端**做，所以改了一个筛选条件就必须重新查一次 —— 不重查的话
+ * 屏幕上的还是旧条件的结果，而读者会以为那枚芯片是坏的。
+ */
+function setSeverity(rank: number): void {
+  minSeverity.value = minSeverity.value === rank ? 0 : rank
+  void search()
+}
+
+/**
+ * 切正则 / 大小写开关 —— 立刻重查。
+ *
+ * 它们不是「显示上的开关」，是**查询怎么解释**的开关：同一个查询在两种
+ * 模式下命中的是不同的行。既然行是后端筛的，改了模式就得重新查。
+ */
+function toggleRegex(): void {
+  regexMode.value = !regexMode.value
+  void search()
+}
+
+function toggleCaseSensitive(): void {
+  caseSensitive.value = !caseSensitive.value
+  void search()
+}
+
+// ── JSON 字段芯片 ────────────────────────────────────────────────────
+
+/**
+ * 点一枚字段芯片。
+ *
+ * **低基数字段**展开取值清单（`result` / `status` —— 那是真正能收窄行数
+ * 的选择）；**高基数字段**（每行一个 uuid）没有清单可列，点了就把它写成
+ * 一个「存在」条件。
+ *
+ * 追加而不是覆盖：一个字段条件不该吃掉读者已经写下的其他条件。
+ */
+function toggleFieldFilter(key: string): void {
+  if (isHighCardinality(key)) {
+    const token = `"${key}":`
+    const q = queryInput.value.trim()
+    if (q.split(/\s+/).includes(token)) return
+    queryInput.value = q ? `${q} ${token}` : token
+    return
+  }
+  openField.value = openField.value === key ? null : key
+}
+
+/** 点一个字段值 —— 写进 `key=value`。 */
+function applyFieldValueFilter(key: string, value: string): void {
+  const token = `${key}=${value}`
+  const q = queryInput.value.trim()
+  const tokens = q ? q.split(/\s+/) : []
+  if (tokens.some((t) => t.toLowerCase() === token.toLowerCase())) {
+    // 再点一次 = 取消这一个条件（其余条件留着）。
+    queryInput.value = tokens.filter((t) => t.toLowerCase() !== token.toLowerCase()).join(' ')
+  } else {
+    queryInput.value = q ? `${q} ${token}` : token
+  }
+  // 筛选在后端做 → 条件一变就要重查（不重查的话屏幕上是旧条件的结果）。
+  void search()
+}
+
+/** 摘掉所有字段条件，其余条件原样保留。 */
+function clearFieldFilter(): void {
+  queryInput.value = queryInput.value
+    .split(/\s+/)
+    .filter((tok) => tok && !/^"[^"]+":$/.test(tok) && !isJsonValueToken(tok))
+    .join(' ')
+}
+
+/** 这个 token 是不是 `key=value` 形态的字段条件。 */
+function isJsonValueToken(tok: string): boolean {
+  const eq = tok.indexOf('=')
+  if (eq <= 0) return false
+  return /^[A-Za-z_][A-Za-z0-9_.-]*=/.test(tok)
+}
+
+/** 当前生效的字段值条件（给「清除」按钮用）。 */
+const hasFieldValueFilter = computed(() =>
+  queryInput.value.trim().split(/\s+/).some((tok) => isJsonValueToken(tok)),
+)
+
+// ── 下载 ──────────────────────────────────────────────────────────────
+
+/**
+ * 把这一页结果导出成一个 `.log` 文件。
+ *
+ * **格式带归属**（时间戳 / Pod / 容器 / 级别）—— 与实时面板的下载不同：
+ * 那个面板只有一个 Pod，读者知道自己看的是谁；历史检索是**跨 Pod** 的，
+ * 只导出正文的话，读者拿到文件后**不知道哪一行是哪个副本打的** —— 那就
+ * 是把检索最有价值的那部分丢掉了。
+ *
+ * 导的是**当前页**（后端给的是一页，翻页取更多）。文件名说清是第几页。
+ */
+function downloadLogs(): void {
+  if (!rows.value.length) return
+  const text = rows.value
+    .map((l) => {
+      const pod = l.pod ? `[${l.pod}] ` : ''
+      const sev = l.severity && l.severity !== 'unknown'
+        ? `[${l.severity.toUpperCase()}] ` : ''
+      return `${l.timestamp} ${pod}${sev}[${l.container}] ${stripAnsi(l.content)}`
+    })
+    .join('\n') + '\n'
+  const page = Math.floor(offset.value / PAGE_SIZE) + 1
+  const name = `culprit-history-${props.namespace}-p${page}.log`
+  downloadTextFile(name, text, 'text/plain;charset=utf-8')
 }
 </script>
 
@@ -272,13 +434,163 @@ function analyzeWithAi(): void {
       <label for="history-query" class="text-xs text-muted-foreground">
         {{ t('history.query') }}
       </label>
-      <Input
-        id="history-query"
-        v-model="queryInput"
-        :placeholder="t('history.queryPlaceholder')"
-        class="font-mono"
-        @keydown.enter="search"
-      />
+      <div class="flex items-center gap-1">
+        <Input
+          id="history-query"
+          v-model="queryInput"
+          :placeholder="t('history.queryPlaceholder')"
+          class="font-mono"
+          @keydown.enter="search"
+        />
+        <!--
+          正则与大小写两枚开关 —— 与实时面板**同名同义**。
+
+          正则的方言是 **RE2**（后端引擎）：反向引用与环视在 RE2 下编不过。
+          后端会把那样的正则当**字面量**（不报错），而这里提前提示 ——
+          否则读者看到的只是「零行」，然后以为日志里没有。
+        -->
+        <Button
+          variant="outline"
+          size="xs"
+          :aria-pressed="regexMode"
+          :title="t('history.regexHint')"
+          class="font-mono"
+          @click="toggleRegex"
+        >
+          .*
+        </Button>
+        <Button
+          variant="outline"
+          size="xs"
+          :aria-pressed="caseSensitive"
+          :title="t('history.caseSensitiveHint')"
+          class="font-mono"
+          @click="toggleCaseSensitive"
+        >
+          Aa
+        </Button>
+      </div>
+      <p
+        v-if="invalidRegex"
+        class="flex items-start gap-2 text-xs text-warning"
+        role="status"
+      >
+        <AlertTriangle :size="13" :stroke-width="1.75" class="mt-px shrink-0" aria-hidden="true" />
+        <span>{{ t('history.invalidRegex') }}</span>
+      </p>
+    </div>
+
+    <!--
+      级别芯片 —— 与实时面板同一套下限语义（「≥ 档位」）。
+
+      芯片上的数字是**这一页**的计数，不是整个范围 —— 后端不给总数，
+      而编一个数就是编一句关于集群的假事实。
+    -->
+    <div class="flex flex-wrap items-center gap-1" data-filter="severity">
+      <button
+        type="button"
+        :aria-pressed="minSeverity === 0"
+        :class="cn(
+          'inline-flex items-center gap-1.5 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
+          minSeverity === 0
+            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
+            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
+        )"
+        @click="setSeverity(0)"
+      >
+        {{ t('history.filterAll') }}
+        <span class="tabular-nums">{{ levelCounts.all }}</span>
+      </button>
+      <span class="text-muted-foreground/50 mx-0.5">·</span>
+      <button
+        v-for="chip in severityChips"
+        v-show="levelCounts[chip.bucket] > 0"
+        :key="chip.bucket"
+        type="button"
+        :aria-pressed="minSeverity === chip.rank"
+        :class="cn(
+          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
+          minSeverity === chip.rank
+            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
+            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
+        )"
+        @click="setSeverity(chip.rank)"
+      >
+        <span class="uppercase tracking-wider">{{ chip.bucket }}+</span>
+        <span class="tabular-nums">{{ levelCounts[chip.bucket] }}</span>
+      </button>
+    </div>
+
+    <!--
+      JSON 字段芯片 —— 与实时面板同一份逻辑（`logJson.ts`）。
+
+      芯片上的数字是**值的种类数**：读者点开它是为了**选一个值**，
+      他要知道的正是「这个字段有几种值」。
+    -->
+    <div
+      v-if="fieldChips.length > 0"
+      class="flex items-center gap-1 overflow-x-auto shrink-0 whitespace-nowrap"
+    >
+      <span class="text-xs text-muted-foreground shrink-0 mr-1">{{ t('history.field') }}</span>
+      <button
+        v-for="key in fieldChips"
+        :key="key"
+        type="button"
+        :data-field-chip="key"
+        :aria-pressed="openField === key"
+        :class="cn(
+          'inline-flex items-center gap-1 px-2 min-h-6 rounded-md border text-xs transition-colors ease-app dur-fast',
+          openField === key
+            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
+            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20',
+        )"
+        :title="isHighCardinality(key) ? t('history.filterField', { field: key }) : t('history.pickFieldValue', { field: key })"
+        @click="toggleFieldFilter(key)"
+      >
+        {{ key }}
+        <span class="tabular-nums font-normal">{{ fieldStats.find((f) => f.key === key)?.distinct }}</span>
+      </button>
+      <button
+        v-if="hasFieldValueFilter"
+        type="button"
+        class="inline-flex items-center gap-1 px-2 min-h-6 rounded-md border border-transparent text-xs text-muted-foreground hover:bg-accent hover:text-error hover:border-error/30 transition-colors ease-app dur-fast ml-auto"
+        :title="t('history.clearFieldFilter')"
+        :aria-label="t('history.clearFieldFilter')"
+        @click="clearFieldFilter"
+      >
+        <X :size="12" :stroke-width="1.75" />
+        {{ t('history.clearFieldFilter') }}
+      </button>
+    </div>
+
+    <!--
+      字段值面板：点开一枚低基数字段芯片后展开在这里。
+
+      它是**面板**而不是下拉浮层 —— 筛选器就摆在筛选器下面，读者点开一个
+      字段就看到它有哪些值，不需要再点一次。
+    -->
+    <div
+      v-if="openField && openFieldValues.length"
+      class="flex flex-wrap items-center gap-1"
+    >
+      <span class="text-xs text-muted-foreground shrink-0 mr-1">{{ openField }}</span>
+      <button
+        v-for="v in openFieldValues"
+        :key="v.value"
+        type="button"
+        :aria-pressed="isFieldValueActive(queryInput, openField!, v.value)"
+        :class="cn(
+          'inline-flex items-center gap-1 px-2 min-h-6 rounded-md border text-xs transition-colors ease-app dur-fast',
+          isFieldValueActive(queryInput, openField!, v.value)
+            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
+            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20',
+        )"
+        :title="t('history.filterByFieldValue', { field: openField!, value: v.value, count: v.count })"
+        @click="applyFieldValueFilter(openField!, v.value)"
+      >
+        <span class="font-mono truncate max-w-[180px]">{{ v.value }}</span>
+        <span class="tabular-nums font-normal">{{ v.count }}</span>
+      </button>
     </div>
 
     <!-- 失败：说清楚是「没查成」，不是「没有」。 -->
@@ -358,6 +670,16 @@ function analyzeWithAi(): void {
           <Button variant="outline" size="xs" @click="analyzeWithAi">
             <template #icon><Bot :size="13" :stroke-width="1.75" /></template>
             {{ t('history.analyzeWithAi') }}
+          </Button>
+          <!--
+            下载这一页。
+
+            导的是**当前页**（后端给的是一页，翻页取更多）—— 文件名里说清
+            是第几页，免得读者以为这是全部。
+          -->
+          <Button variant="outline" size="xs" @click="downloadLogs">
+            <template #icon><Download :size="13" :stroke-width="1.75" /></template>
+            {{ t('history.download') }}
           </Button>
         </div>
       </div>

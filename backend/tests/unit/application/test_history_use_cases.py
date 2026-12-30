@@ -380,3 +380,62 @@ async def test_a_narrow_window_is_not_reported_as_narrowed():
     start = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat().replace("+00:00", "Z")
     out = await uc.search(namespace="prod", since=start)
     assert out.narrowed_from == ""
+
+
+# ── 级别下限（读者点的芯片 → level 参数） ───────────────────────────────
+
+
+async def test_the_level_reaches_the_backend():
+    """芯片点出来的级别是一个**条件**，不是一个前端显示。
+
+    前端把它显示成一枚芯片，但筛的是后端 —— 所以它必须走到后端的查询里，
+    否则前端只能筛当前页（读者会以为「整个范围就这些」）。
+    """
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    await uc.search(namespace="prod", level="err")
+    assert backend.queries[0].level == "err"
+
+
+async def test_an_unknown_level_word_is_an_input_error_not_an_unavailable_backend():
+    """认不出的级别词是**输入错误** —— 与 since/until 同一个理由。
+
+    读者按提示去修后端连接，而真正要改的是自己填的级别。
+    """
+    backend = _FakeBackend([], error=HistoryBackendUnavailable("后端挂了"))
+    uc = HistoryUseCases(backend)
+    with pytest.raises(ValueError, match="level"):
+        await uc.search(namespace="prod", level="nope")
+    # **没有**走到后端 —— 错误在任何读取之前就抛了。
+    assert backend.queries == []
+
+
+async def test_a_blank_level_means_no_level_condition():
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    await uc.search(namespace="prod", level="  ")
+    assert backend.queries[0].level is None
+
+
+async def test_no_level_means_no_level_condition():
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    await uc.search(namespace="prod")
+    assert backend.queries[0].level is None
+
+
+async def test_the_regex_and_case_sensitive_flags_reach_the_backend():
+    """两枚开关是**后端条件** —— 前端显示成开关，筛的是后端。"""
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    await uc.search(namespace="prod", regex=True, case_sensitive=True)
+    assert backend.queries[0].regex is True
+    assert backend.queries[0].case_sensitive is True
+
+
+async def test_the_flags_default_to_off():
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    await uc.search(namespace="prod")
+    assert backend.queries[0].regex is False
+    assert backend.queries[0].case_sensitive is False

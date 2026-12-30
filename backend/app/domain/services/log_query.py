@@ -108,6 +108,19 @@ def _map_level(name: str) -> LogSeverity | None:
     return _LEVEL_BY_NAME.get(name.lower())
 
 
+def is_known_level(name: str) -> bool:
+    """这个级别词认不认得。
+
+    给「读者填了一个级别词」的那条路用（实时页的芯片 → 历史检索的
+    `level` 参数）。认不出的级别词是**输入错误**，要在任何读取之前就
+    说清楚 —— 让它一路传到后端拿回 400，读者会以为「后端坏了」。
+
+    词表与 `level:` 条件共用（`_LEVEL_BY_NAME`），所以芯片点出来的
+    `err` 与手写的 `level:err` 永远是同一个意思。
+    """
+    return _map_level(name.strip()) is not None
+
+
 #: 领域级别 → 前端 `SEVERITY_RANK` 同款档位（1=info 档及以上，2=warn，
 #: 3=error，4=critical+）。trace/debug 也记 1：它们是「有级别」的行。
 def severity_bucket(severity: LogSeverity) -> int:

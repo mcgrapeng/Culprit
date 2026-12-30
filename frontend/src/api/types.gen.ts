@@ -535,6 +535,11 @@ export interface paths {
          *     `query` 与实时日志面板同一门查询语法；`offset` 用于分页；读者要的
          *     时间窗比上限宽时 `narrowed_from` 会带上原始起点，不静默收窄。
          *
+         *     `level` 是**级别下限**（`err` / `warn` / `info` / `debug`），与实时面板
+         *     的级别芯片同一个词表 —— 读者点一下芯片，不必记得级别词怎么拼。
+         *     它与 `query` 里的 `level:` 是**同一件事**（翻译走同一条路径），两者
+         *     同时给出时是 AND。
+         *
          *     `sort=desc` 把最新的一行放在最前面 —— 值班时最想看的是「最近那段」，
          *     正序把它放在最后一页。默认 `asc`（与 apiserver 那条路同约定）。
          *
@@ -3457,6 +3462,12 @@ export interface operations {
                 keyword?: string | null;
                 /** @description log query syntax: level:err container:app -healthz "phrase" */
                 query?: string | null;
+                /** @description severity floor: err / warn / info / debug (same words as level: in the query) */
+                level?: string | null;
+                /** @description treat bare words and phrases in `query` as regular expressions (RE2) */
+                regex?: boolean;
+                /** @description match bare words and phrases case-sensitively (default: insensitive) */
+                case_sensitive?: boolean;
                 limit?: number;
                 offset?: number;
                 /** @description asc (oldest first, default) or desc (newest first) */

@@ -29,6 +29,7 @@ from app.application.ports.historical_logs import (
 )
 from app.domain.services.log_classifier import get_classifier
 from app.domain.services.log_parser import strip_app_prefix
+from app.domain.services.log_query import is_known_level
 from app.domain.services.log_window import narrow_window, parse_history_timestamp
 
 
@@ -52,6 +53,9 @@ class HistoryUseCases:
         until: str | None = None,
         keyword: str | None = None,
         query: str | None = None,
+        level: str | None = None,
+        regex: bool = False,
+        case_sensitive: bool = False,
         limit: int = 500,
         offset: int = 0,
         sort: str = "asc",
@@ -104,6 +108,16 @@ class HistoryUseCases:
                 if since_dt is not None and until_dt <= since_dt:
                     raise ValueError("until 必须晚于 since —— 时间窗的结束早于起点")
 
+        if level and level.strip():
+            # 认不出的级别词是**输入错误**，不是「后端不可用」—— 与 since /
+            # until 同一个理由：读者按提示去修后端连接，而真正要改的是自己
+            # 填的级别。
+            if not is_known_level(level.strip()):
+                raise ValueError(
+                    f"level 无法识别：{level!r} —— "
+                    "可用 err / error / warn / warning / info / debug / trace"
+                )
+
         query_obj = HistoryQuery(
             namespace=namespace,
             pod=pod or None,
@@ -112,6 +126,10 @@ class HistoryUseCases:
             until=until or None,
             keyword=keyword or None,
             query=query or None,
+            # 空白 = 没有级别条件 —— 不是「一个空串的级别条件」。
+            level=(level or "").strip() or None,
+            regex=bool(regex),
+            case_sensitive=bool(case_sensitive),
             limit=limit,
             offset=max(0, offset),
             sort=sort or "asc",
