@@ -111,6 +111,22 @@ const permissionDenied = computed(() => errorStatus.value === 403)
 const items = computed(() => data.value?.items ?? [])
 
 /**
+ * 服务端筛选把轴筛空了 —— 0 行是「当前条件没命中」，不是「这个工作负载没有日志」。
+ *
+ * 服务端筛选（`query`）返回的 `items` 就是**筛后**的行：命中 0 行时
+ * `items.length === 0`，直接落到「没有日志」那个空态分支——而那句话是
+ * 关于工作负载的断言。同一个页面上「没有符合当前筛选的日志行」那个分支
+ * 只在 `items.length > 0` 时才可能走到，所以服务端筛选 0 命中时永远
+ * 没有筛选栏，也没有清空条件的出口。
+ *
+ * 条件：有 `serverQuery`（服务端真筛过）且 `items` 为空。此时要给读者
+ * 筛选无匹配的空态 + 清空按钮（而不是「没有日志」）。
+ */
+const filteredEmpty = computed(
+  () => items.value.length === 0 && !!data.value && !!serverQuery.value,
+)
+
+/**
  * 筛选属于**这一个工作负载目标**。键里带齐四个维度：`default/web` 在几乎每个
  * 集群里都存在，少一维就两个集群的同一个 Deployment 互相覆盖读者的筛选。
  */
@@ -569,7 +585,11 @@ watch([namespace, name, kind], () => {
 
     <ErrorState v-else-if="error && !items.length" :message="error" @retry="load" />
 
-    <template v-else-if="items.length">
+    <!--
+      服务端筛到 0 行也要带筛选栏：读者得能看见自己敲的条件、能一键清掉。
+      不渲染它的话，这个状态与「这个工作负载没有日志」长得一模一样。
+    -->
+    <template v-else-if="items.length || filteredEmpty">
       <!--
         筛选栏。搜索词与级别芯片照旧是日志面板那一套（同一个引擎、同一套语法，
         连 placeholder / 正则开关 / 无效正则提示都是同一批文案）；Pod / 容器是
@@ -608,11 +628,17 @@ watch([namespace, name, kind], () => {
       <!--
         轴上有行、筛选一行没留住 —— 这与「这个工作负载没有日志」是两个事实，用词
         不能共用：后者是关于工作负载的一句断言，前者只关于读者刚敲的条件。
+
+        `filteredEmpty`：服务端筛选筛到 0 行（`items` 本身就是筛后的行）。
+        分母是筛选栏里的条件，不是「轴线一共几行」—— 服务端没有告诉过我们
+        未筛的行数。
       -->
       <EmptyState
         v-else
         :title="t('aggregatedLogs.noMatchTitle')"
-        :description="t('aggregatedLogs.noMatchDescription', { total: formatNumber(items.length) })"
+        :description="filteredEmpty
+          ? t('aggregatedLogs.noMatchServerDescription', { query: serverQuery })
+          : t('aggregatedLogs.noMatchDescription', { total: formatNumber(items.length) })"
       >
         <template #icon>
           <Search :size="32" :stroke-width="1.5" class="text-muted-foreground" />

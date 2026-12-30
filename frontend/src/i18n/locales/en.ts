@@ -540,6 +540,8 @@ export default {
     // A filtered-out axis is not "this workload has no logs": the first is a
     // fact about the query just typed, the second about the workload.
     noMatchTitle: 'No line matches the current filter',
+    // 筛选由服务端做时，未筛的轴就没回来过 —— 不能说「当前 N 行里 0 行」。
+    noMatchServerDescription: 'The server-side filter 「{query}」 matched no line.',
     // The count is the lines at hand (the kept part when truncated), not the whole
     // axis — claiming the axis total there would be false under truncation.
     noMatchDescription: 'None of the {total} lines here passed the current filter.',
