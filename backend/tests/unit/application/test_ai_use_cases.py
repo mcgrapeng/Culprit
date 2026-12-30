@@ -292,12 +292,14 @@ async def test_ask_uses_the_cluster_prompt():
             "question": "which pod?", "context": "total=1", "pod_ref": None, "log_lines": [],
                 "scope": "", "context_is_user_supplied": False,
                 "evidence_window": "", "denoised_count": 0, "history": (),
+                "server_omitted_lines": 0, "budget_dropped_lines": 0,
         })())
         await adapter.analyze(saved, type("R", (), {
             "question": "why?", "context": "",
             "pod_ref": ResourceRef(cluster="", namespace="ns", kind="Pod", name="p"),
             "log_lines": ["x"], "scope": "level>=error",
             "evidence_window": "", "denoised_count": 0, "history": (),
+            "server_omitted_lines": 0, "budget_dropped_lines": 0,
         })())
 
     assert captured[0]["messages"][0]["content"] == ASK_SYSTEM_PROMPT

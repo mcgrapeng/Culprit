@@ -203,6 +203,9 @@ class AIUseCases:
         # preset; the DTO's 2000-line ceiling still guards the transport.
         scope = self._with_window_scope(log_lines, scope)
         bounded = self._bounded(log_lines)
+        # 这两个数是**服务端自己数的**，与 scope 里客户端声明的窗口无关 ——
+        # prompt 只对它们做断言。
+        server_omitted = len(log_lines) - len(bounded)
         kept, budget_dropped = self.fit_budget(bounded)
         scope = self.with_budget_scope(scope, len(kept), len(bounded))
         evidence = self.prepare_evidence(kept, context)
@@ -213,6 +216,8 @@ class AIUseCases:
             context_is_user_supplied=context_is_user_supplied,
             evidence_window=evidence_window,
             denoised_count=evidence.denoised_count,
+            server_omitted_lines=server_omitted,
+            budget_dropped_lines=budget_dropped,
             history=self._prepare_history(history),
             retrieval_prompt=retrieval_prompt,
         )
@@ -383,7 +388,10 @@ class AIUseCases:
         cfg = await self._require_enabled_provider(provider_id)
         scope = self._with_window_scope(log_lines, scope)
         bounded = self._bounded(log_lines)
-        kept, _dropped = self.fit_budget(bounded)
+        # 服务端自己数的两个截断量 —— prompt 只对它们做断言（与 `analyze_logs`
+        # 同一条纪律；流式是前端实际走的那条路，漏了它等于没修）。
+        server_omitted = len(log_lines) - len(bounded)
+        kept, budget_dropped = self.fit_budget(bounded)
         scope = self.with_budget_scope(scope, len(kept), len(bounded))
         evidence = self.prepare_evidence(kept, context)
         req = AIAnalysisRequest(
@@ -393,6 +401,8 @@ class AIUseCases:
             context_is_user_supplied=context_is_user_supplied,
             evidence_window=evidence_window,
             denoised_count=evidence.denoised_count,
+            server_omitted_lines=server_omitted,
+            budget_dropped_lines=budget_dropped,
             history=self._prepare_history(history),
             retrieval_prompt=retrieval_prompt,
         )
