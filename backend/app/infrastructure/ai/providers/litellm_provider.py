@@ -482,6 +482,22 @@ class LiteLLMAIRepository(AIRepositoryPort):
             "messages": messages,
             "temperature": cfg.temperature,
             "max_tokens": cfg.max_tokens,
+            # **一次读者请求 = 一次模型调用。**
+            #
+            # 不传的话，LiteLLM 的 OpenAI 路径会用 `max_retries=2`
+            # （`litellm/llms/openai/openai.py:711`），而 OpenAI SDK 的重试
+            # 条件是 408 / 409 / 429 / **5xx**（`openai/_base_client.py:841-864`）
+            # —— 5xx 意味着**模型可能已经跑完并计了费**。于是读者问一次，
+            # 实际可能被调用三次。
+            #
+            # 那是关于钱的事实：一次提问的费用不是一次模型调用，而可能是三次。
+            # 而重试本来也救不了这个产品 —— 读者要的是「模型超时了」这句话，
+            # 他自己会按重试；服务器替他重试，只是让同一次等待长三倍。
+            #
+            # 与之相对，本文件里**显式**的那次重发（`stream_options` 被 400
+            # 拒掉后去掉该参数再发）是安全的：未知参数的拒绝发生在请求参数
+            # 校验阶段，压根没跑到模型那里，不重复计费。
+            "max_retries": 0,
         }
         # **ollama 不发 api_key。**
         #

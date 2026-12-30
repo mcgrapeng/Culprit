@@ -697,3 +697,22 @@ def test_history_turns_are_sent_before_the_current_prompt():
     assert [m["role"] for m in ctx_msgs] == ["system", "user", "assistant", "user"]
     assert "Earlier conversation turns" in ctx_msgs[0]["content"]
     assert ctx_msgs[2]["content"] == "first answer"
+
+
+def test_one_reader_request_is_one_model_call():
+    """一次读者请求 = 一次模型调用。
+
+    不传 `max_retries` 的话，LiteLLM 的 OpenAI 路径用 `max_retries=2`
+    （`litellm/llms/openai/openai.py:711`），而 OpenAI SDK 在 408/409/429/**5xx**
+    上重试（`openai/_base_client.py:841-864`）—— 5xx 意味着模型可能已经跑完并
+    计了费。于是读者问一次，实际可能被调用三次。
+    """
+    from app.domain.entities.ai import AIProviderConfig
+    from app.infrastructure.ai.providers.litellm_provider import LiteLLMAIRepository
+
+    cfg = AIProviderConfig(
+        id=1, name="网关", provider="openai", model="gpt-4o",
+        api_key="sk-test", api_base="https://gw.internal.corp/v1",  # gitleaks:allow
+    )
+    kw = LiteLLMAIRepository._build_call_kwargs(cfg, [{"role": "user", "content": "hi"}])
+    assert kw["max_retries"] == 0, kw.get("max_retries")

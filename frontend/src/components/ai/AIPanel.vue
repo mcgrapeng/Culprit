@@ -621,6 +621,14 @@ interface LastExchange {
   elapsedMs: number | null
   /** Earlier completed turns so a reopened panel keeps the conversation. */
   history: AIHistoryTurn[]
+  /**
+   * 这条答案是**半截**的（超时 / 读者停止 / provider 截断）。
+   *
+   * 恢复时用它把状态一起恢复 —— 否则那半截回来后**看起来像完整答案**，
+   * 而下一次提问会把它当成已完成的一轮推进 history（见 `rememberExchange`
+   * 的注释）。
+   */
+  incomplete: boolean
 }
 const lastExchange = ref<LastExchange | null>(null)
 
@@ -697,6 +705,17 @@ function rememberExchange(): void {
     answerModel: answerModel.value,
     elapsedMs: elapsedMs.value,
     history: [...history.value],
+    // **这一条是不是完整的。** 超时、被读者停止、provider 报错截断 ——
+    // 那些情况下 `result` 里是**半截**答案。
+    //
+    // 不记这个标记，恢复之后那半截会**看起来像完整答案**：面板上不显示
+    // 「超时」，读者以为模型就说了这些；而下一次提问时它会被当成**已完成的
+    // 一轮**推进 history（`submit()` 判的是 `!error.value && !userStopped.value`，
+    // 而那两个状态没有跟着一起恢复），于是模型收到一段半截的「结论」当作
+    // 前情。
+    //
+    // 那是关于证据的一句假话：模型会以为上一轮的诊断是完整的。
+    incomplete: Boolean(error.value || truncated.value || userStopped.value),
   }
 }
 
@@ -713,6 +732,20 @@ function restoreExchange(): void {
   history.value = [...last.history]
   ai.setLastAnswer(last.result, last.answerModel)
   restored.value = true
+  // **状态要跟着答案一起回来。**
+  //
+  // 上一条是半截的（超时 / 读者停止 / provider 截断）时，光恢复 `result`
+  // 会让那半截**看起来像完整答案** —— 面板上不显示「超时」，读者以为模型
+  // 就说了这些。更要紧的是下一次 `submit()` 判的是
+  // `!error.value && !userStopped.value`：那两个状态没恢复 → 条件成立 →
+  // 半截被当成**已完成的一轮**推进 history，于是模型收到一段半截的「结论」
+  // 当作前情。
+  //
+  // 恢复成「读者自己停的」：面板上说得清，而且它**不会**进 history。
+  if (last.incomplete) {
+    userStopped.value = true
+    error.value = t('ai.streamStalled')
+  }
 }
 
 /** 「新问题」：读者确实要重问，而不是误触了 Esc。 */
