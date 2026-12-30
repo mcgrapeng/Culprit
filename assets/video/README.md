@@ -19,6 +19,7 @@
 |---|---|
 | 英文旁白 | `https://github.com/user-attachments/assets/1bfa7f89-30ad-4d43-8534-96967ced885d` |
 | 中文旁白 | `https://github.com/user-attachments/assets/aa631f3b-85cb-4eb4-b756-c0f85f0878e7` |
+| 60 秒短版 | `https://github.com/user-attachments/assets/bcd7ad11-4abc-4c4b-b4ca-031dc7096e7c` |
 
 **为什么绕这一圈。** 放在仓库里的 MP4，GitHub 用 `content-type: application/octet-stream` 送出来。这个类型**并不会**让 `<video>` 播不了 —— Chromium 播仓库里那份照样正常。真正变的是**点链接的时候**：仓库里的文件带 `Content-Disposition: attachment`，点一下就是存文件；附件存储返回的是 `video/mp4`，浏览器直接播。
 
@@ -42,7 +43,7 @@
 4. 提交 issue（附件要挂在一个已存在的 issue 上才会落地，刚上传时那几秒会 404）
 5. 把新 URL 抄回 `README.md` 和 `README.zh-CN.md`
 
-**仓库里的 MP4 仍然保留。** 它是构建脚本的产物和基线：`--check` 靠它逐字节比对，`git clone` 之后不用连网也能拿到片子。README 里其余指向仓库文件的链接（60 秒短版等）还是下载 —— 那是下载，不是播放，两回事。
+**仓库里的 MP4 仍然保留。** 它是构建脚本的产物和基线：`--check` 靠它逐字节比对，`git clone` 之后不用连网也能拿到片子。README 里的链接现在都指向附件，但仓库里的文件还在 —— 想直接下载原始文件的人照样能从 `assets/video/` 拿。
 
 ## 生成
 
