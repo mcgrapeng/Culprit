@@ -223,6 +223,7 @@ class AIUseCases:
             scope, len(kept), len(bounded), keep_head=explicit_selection,
         )
         evidence = self.prepare_evidence(kept, context)
+        history_turns, history_dropped = self._prepare_history(history)
         req = AIAnalysisRequest(
             provider_id=provider_id, pod_ref=ref, log_lines=evidence.log_lines,
             question=question, scope=scope,
@@ -232,7 +233,8 @@ class AIUseCases:
             denoised_count=evidence.denoised_count,
             server_omitted_lines=server_omitted,
             budget_dropped_lines=budget_dropped,
-            history=self._prepare_history(history),
+            history=history_turns,
+            history_dropped_turns=history_dropped,
             retrieval_prompt=retrieval_prompt,
         )
         result = await self._repo.analyze(cfg, req)
@@ -467,6 +469,7 @@ class AIUseCases:
             scope, len(kept), len(bounded), keep_head=explicit_selection,
         )
         evidence = self.prepare_evidence(kept, context)
+        history_turns, history_dropped = self._prepare_history(history)
         req = AIAnalysisRequest(
             provider_id=provider_id, pod_ref=ref, log_lines=evidence.log_lines,
             question=question, scope=scope,
@@ -476,7 +479,8 @@ class AIUseCases:
             denoised_count=evidence.denoised_count,
             server_omitted_lines=server_omitted,
             budget_dropped_lines=budget_dropped,
-            history=self._prepare_history(history),
+            history=history_turns,
+            history_dropped_turns=history_dropped,
             retrieval_prompt=retrieval_prompt,
         )
         async for text in self._repo.stream_analyze(cfg, req):
@@ -510,13 +514,26 @@ class AIUseCases:
     @staticmethod
     def _prepare_history(
         history: list[tuple[str, str]] | None,
-    ) -> tuple[tuple[str, str], ...]:
-        """Redact, bound and keep the newest turns that fit the budget."""
+    ) -> tuple[tuple[tuple[str, str], ...], int]:
+        """Redact, bound and keep the newest turns that fit the budget.
+
+        Returns `(kept, dropped_turns)`. `dropped_turns` counts the whole
+        turns that did not fit `HISTORY_MAX_TOTAL_CHARS` — the reader still
+        sees them all in the UI, so the prompt has to say they were dropped
+        (the same disclosure discipline as the per-answer cut marker).
+        """
         if not history:
-            return ()
+            return (), 0
         kept: list[tuple[str, str]] = []
         total = 0
-        for raw_q, raw_a in reversed(history[-HISTORY_MAX_TURNS:]):
+        dropped = 0
+        # `history[-HISTORY_MAX_TURNS:]` 之外的轮次同样是「丢掉了」，但那是
+        # **轮数上限**丢的，不是总字符预算；两者对模型是同一件事（你看不到
+        # 更早的轮次），所以一起计入丢弃数。
+        window = history[-HISTORY_MAX_TURNS:]
+        dropped += len(history) - len(window)
+        empty_turns = 0
+        for raw_q, raw_a in reversed(window):
             q = redact_text(str(raw_q)).text.strip()[:HISTORY_MAX_QUESTION_CHARS]
             a = redact_text(str(raw_a)).text.strip()
             # 截断要**说出来**：模型只收到前 4000 字符，如果没有任何标记，
@@ -526,6 +543,9 @@ class AIUseCases:
                 room = HISTORY_MAX_ANSWER_CHARS - len(HISTORY_TRUNCATION_MARK)
                 a = a[:room] + HISTORY_TRUNCATION_MARK
             if not q or not a:
+                # 空轮次不是「被预算丢掉的」—— 它本来就没有内容。不计入
+                # `dropped`（那会是一句关于预算的假事实）。
+                empty_turns += 1
                 continue
             cost = len(q) + len(a)
             if total + cost > HISTORY_MAX_TOTAL_CHARS:
@@ -533,4 +553,5 @@ class AIUseCases:
             kept.append((q, a))
             total += cost
         kept.reverse()
-        return tuple(kept)
+        dropped += len(window) - len(kept) - empty_turns
+        return tuple(kept), dropped

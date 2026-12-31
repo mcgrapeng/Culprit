@@ -430,6 +430,21 @@ class LiteLLMAIRepository(AIRepositoryPort):
         # 而不是让整条分析抛 AttributeError。
         retrieval_prompt = getattr(req, "retrieval_prompt", "") or ""
         retrieval = f"\n\n{retrieval_prompt}" if retrieval_prompt else ""
+        # 整轮被历史预算丢掉的披露。
+        #
+        # 读者在界面上展开的是**全部**轮次（UI 不按预算裁），模型收到的
+        # 只有装得下的那些。不说，模型会把「我只看到 2 轮」当成「对话就
+        # 这两轮」—— 读者问「第 3 轮那个建议」时它答「我没看到」，读者
+        # 以为它撒谎。与 `HISTORY_TRUNCATION_MARK`（单条被截）是同一条纪律。
+        dropped_turns = getattr(req, "history_dropped_turns", 0) or 0
+        history_note = (
+            f"# Note: {dropped_turns} earlier conversation turn(s) were omitted "
+            f"by Culprit's history budget (the reader can still see them). "
+            f"They are NOT included here — say so rather than assuming the "
+            f"conversation started at the first turn shown.\n\n"
+            if dropped_turns > 0
+            else ""
+        )
         if req.context:
             # 证据是**另一种形态**（事件原文、节点快照），不是日志行。
             #
@@ -456,12 +471,12 @@ class LiteLLMAIRepository(AIRepositoryPort):
                 return [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     *history,
-                    {"role": "user", "content": body + retrieval},
+                    {"role": "user", "content": history_note + body + retrieval},
                 ]
             return [
                 {"role": "system", "content": ASK_SYSTEM_PROMPT},
                 *history,
-                {"role": "user", "content": build_context_prompt(
+                {"role": "user", "content": history_note + build_context_prompt(
                     req.question, req.context, req.context_is_user_supplied, req.scope,
                 ) + retrieval},
             ]
@@ -475,7 +490,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
         return [
             {"role": "system", "content": SYSTEM_PROMPT},
             *history,
-            {"role": "user", "content": body + retrieval},
+            {"role": "user", "content": history_note + body + retrieval},
         ]
 
     @staticmethod
