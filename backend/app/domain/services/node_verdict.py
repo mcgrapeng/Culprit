@@ -173,19 +173,20 @@ def memory_headroom_pct(node: Node) -> int | None:
 def pod_capacity_pct(node: Node) -> int | None:
     """Pod 密度占上限的百分比。
 
-    上限拿不到（`allocatable_pods` 是 None）就是 None —— 不知道上限就
-    不知道密度，不能拿 0 冒充（那会说「这个节点一个 Pod 都没有」）。
+    上限拿不到（`allocatable_pods` 是 None）**或** Pod 数读不到
+    （`pod_count` 是 None）就是 None —— 不知道密度，不能拿 0 冒充
+    （那会说「这个节点一个 Pod 都没有」）。
     """
     max_pods = node.allocatable_pods
-    if not max_pods or max_pods <= 0:
+    if not max_pods or max_pods <= 0 or node.pod_count is None:
         return None
     return min(100, round(node.pod_count / max_pods * 100))
 
 
 def pod_over_capacity(node: Node) -> int | None:
-    """超出上限的 Pod 数。没上限时 None（不是 0）。"""
+    """超出上限的 Pod 数。没上限或没数到 Pod 时 None（不是 0）。"""
     max_pods = node.allocatable_pods
-    if not max_pods or max_pods <= 0:
+    if not max_pods or max_pods <= 0 or node.pod_count is None:
         return None
     over = node.pod_count - max_pods
     return over if over > 0 else 0
@@ -202,6 +203,10 @@ def node_verdict(node: Node) -> NodeVerdict:
     —— 「没读到」不是「健康」。
     """
     unknown: list[str] = []
+
+    # Pod 数读不到 → 列进 unknown（「读不到不是健康」，与其它维度同一条线）。
+    if node.pod_count is None:
+        unknown.append("pod_count")
 
     # 三个百分比先算一次 —— 它们每一轮返回都要带着。
     cpu_pct = cpu_headroom_pct(node)

@@ -424,7 +424,8 @@ def test_batch_mappers_stay_consistent_with_the_single_mappers():
     n2 = _node()
     n2.metadata.name = "n2"
     nodes = map_nodes_batch([_node(), n2], pod_count_by_node={"n2": 5}, cluster="prod")
-    assert [n.pod_count for n in nodes] == [0, 5]
+    # 没有这个节点的计数 = 没读到（None），不是 0 个 Pod。
+    assert [n.pod_count for n in nodes] == [None, 5]
 
     ns = NS(metadata=NS(name="a", creation_timestamp=None, labels=None), status=NS(phase="Active"))
     assert map_namespaces_batch([ns], cluster="prod")[0].name == "a"

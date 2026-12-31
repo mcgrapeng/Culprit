@@ -322,6 +322,7 @@ export default {
     podsRunning: 'running now',
     podCapTitle: 'Node cap: {max} pods (kubelet --max-pods, from allocatable.pods)',
     podCap: 'cap',
+    podCountUnreadable: 'unreadable',
     podOverCap: '{count} over the node cap — the scheduler will refuse new pods',
     memory: 'Memory',
     loading: 'Loading nodes…',
