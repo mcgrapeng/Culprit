@@ -326,7 +326,7 @@ async def _retrieve_prompt(
     uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
     cluster: str, req: AIRetrievalIn,
     *, browser_lines: list[str] | None = None, browser_context: str = "",
-) -> str:
+) -> tuple[str, int]:
     """去集群取证，造出那段 prompt。
 
     **净化在服务端**：取回来的行也是日志，同样可能带着凭据 —— 它们要过
@@ -380,14 +380,14 @@ async def _retrieve_prompt(
         budget_dropped=budget_dropped,
         budget_kept=len(lines),
         budget_total=len(prepared.log_lines),
-    )
+    ), result.redacted_count
 
 
 async def _retrieval_or_400(
     uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
     cluster: str, retrieval: AIRetrievalIn | None, *, what: str,
     browser_lines: list[str] | None = None, browser_context: str = "",
-) -> str:
+) -> tuple[str, int]:
     """`payload.retrieval` 给了就取证，没给就返回空串。
 
     抽出来是因为**六条路**（node / resource / pod / snippet + 两条 stream）都要
@@ -396,7 +396,7 @@ async def _retrieval_or_400(
     为什么 NotReady」「这个 Ingress 为什么不通」时，模型只有结构化事实。
     """
     if not retrieval:
-        return ""
+        return "", 0
     try:
         return await _retrieve_prompt(
             uc, retrieval_uc, cluster, retrieval,
@@ -771,7 +771,7 @@ async def analyze_node(
     prompt = render_node_context(node_ctx)
     # **服务端取证**：节点事实是结构化的（条件 / 分配量 / taint），答不了
     # 「它为什么 NotReady」—— 那要日志。给了 `retrieval` 就后端自己去取。
-    retrieval_prompt = await _retrieval_or_400(
+    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="node",
         browser_context=prompt,
     )
@@ -801,7 +801,10 @@ async def analyze_node(
         # 遮蔽计数也要回传：节点事实里的 message（kubelet 的原话、事件原文）
         # 同样过了遮蔽那道门，而「本次遮蔽了几处」是读者唯一能当场核对的数。
         # 漏掉它等于让这条路上的遮蔽变成不可验证的承诺。
-        redacted_count=result.redacted_count,
+        #
+        # 服务端取证取回来的行也是日志、也过了同一条遮蔽链路 —— 那份计数
+        # 之前被丢在 `_retrieval_or_400` 里，读者看到的数少了它。
+        redacted_count=result.redacted_count + retrieval_redacted,
         truncated=result.truncated,
     )
 
@@ -885,7 +888,7 @@ async def analyze_resource(
         )
     # **服务端取证**：Service / Ingress 的事实清单答不了「为什么 502」—— 那要
     # 后端 Pod 的日志。给了 `retrieval` 就后端自己去取。
-    retrieval_prompt = await _retrieval_or_400(
+    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="resource",
         browser_context=ctx.prompt,
     )
@@ -913,7 +916,8 @@ async def analyze_resource(
     return AIAnalyzeOut(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
-        redacted_count=result.redacted_count,
+        # 取证段也过同一条遮蔽链路；那份计数此前丢在 _retrieval_or_400 里。
+        redacted_count=result.redacted_count + retrieval_redacted,
         denoised_count=result.denoised_count,
         truncated=result.truncated,
     )
@@ -957,7 +961,7 @@ async def analyze_pod(
     )
     # **服务端取证**：Pod 事实（判定 / 容器状态 / conditions / 事件原文）答不了
     # 「它为什么重启」—— 那要日志本身。给了 `retrieval` 就后端自己去取。
-    retrieval_prompt = await _retrieval_or_400(
+    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="pod",
         browser_context=ctx.prompt,
     )
@@ -985,7 +989,8 @@ async def analyze_pod(
     return AIAnalyzeOut(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
-        redacted_count=result.redacted_count,
+        # 取证段也过同一条遮蔽链路；那份计数此前丢在 _retrieval_or_400 里。
+        redacted_count=result.redacted_count + retrieval_redacted,
         denoised_count=result.denoised_count,
         truncated=result.truncated,
     )
@@ -1030,7 +1035,7 @@ async def analyze_pod_stream(
     # `masked_lines` / `collapsed` 是日志行的坐标系，这里如实为空。
     prepared = uc.prepare_evidence([], ctx.prompt)
     # 与非流式那条路同一份取证（Pod 事实答不了「为什么重启」—— 那要日志）。
-    retrieval_prompt = await _retrieval_or_400(
+    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="pod-stream",
         browser_context=ctx.prompt,
     )
@@ -1039,7 +1044,8 @@ async def analyze_pod_stream(
         yield {
             "event": "evidence",
             "data": json.dumps(
-                {"redacted_count": prepared.redacted_count, "masked_lines": {},
+                {"redacted_count": prepared.redacted_count + retrieval_redacted,
+                 "masked_lines": {},
                  "denoised_count": 0, "collapsed": [], "budget_dropped": 0},
                 ensure_ascii=False,
             ),
@@ -1105,7 +1111,7 @@ async def analyze_snippet(
     # 粘贴的片段来自工单 / 聊天记录，读者常常想拿集群里**现在的**日志对照着看。
     # 这条路没有 `context`（集群名）参数 —— 片段不属于任何集群对象，取证用
     # 当前生效的那个 context。
-    retrieval_prompt = await _retrieval_or_400(
+    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
         uc, retrieval_uc, "", payload.retrieval, what="snippet",
         browser_lines=payload.log_lines, browser_context=payload.context,
     )
@@ -1131,7 +1137,8 @@ async def analyze_snippet(
     return AIAnalyzeOut(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
-        redacted_count=result.redacted_count,
+        # 取证段也过同一条遮蔽链路；那份计数此前丢在 _retrieval_or_400 里。
+        redacted_count=result.redacted_count + retrieval_redacted,
         denoised_count=result.denoised_count,
         budget_dropped=result.budget_dropped,
         truncated=result.truncated,
@@ -1175,7 +1182,7 @@ async def analyze_snippet_stream(
     }
     prepared = uc.prepare_evidence(window, payload.context)
     collapsed = [[offset + idx, count] for idx, count in prepared.collapsed]
-    retrieval_prompt = await _retrieval_or_400(
+    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
         uc, retrieval_uc, "", payload.retrieval, what="snippet-stream",
         browser_lines=payload.log_lines, browser_context=payload.context,
     )
@@ -1185,7 +1192,9 @@ async def analyze_snippet_stream(
             "event": "evidence",
             "data": json.dumps(
                 {
-                    "redacted_count": prepared.redacted_count,
+                    # 取证段也过同一条遮蔽链路；那份计数此前丢在
+                    # _retrieval_or_400 里，读者唯一能核对的数少了它。
+                    "redacted_count": prepared.redacted_count + retrieval_redacted,
                     "masked_lines": masked_lines,
                     "denoised_count": prepared.denoised_count,
                     "collapsed": collapsed,
@@ -1262,7 +1271,7 @@ async def analyze_logs(
         cluster=context or "", namespace=namespace,
         kind=_target_kind(payload.target_kind), name=name,
     )
-    retrieval_prompt = await _retrieval_or_400(
+    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="analyze",
         browser_lines=payload.log_lines, browser_context=payload.context,
     )
@@ -1289,7 +1298,8 @@ async def analyze_logs(
     return AIAnalyzeOut(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
-        redacted_count=result.redacted_count,
+        # 取证段也过同一条遮蔽链路；那份计数此前丢在 _retrieval_or_400 里。
+        redacted_count=result.redacted_count + retrieval_redacted,
         denoised_count=result.denoised_count,
         budget_dropped=result.budget_dropped,
         truncated=result.truncated,
@@ -1340,7 +1350,7 @@ async def analyze_stream(
 
     # 取证在**开流之前**做完 —— 读集群失败要是一个能说清的状态码，而不是
     # 一条开了头才死的流。
-    retrieval_prompt = await _retrieval_or_400(
+    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="analyze-stream",
         browser_lines=payload.log_lines, browser_context=payload.context,
     )
@@ -1385,7 +1395,9 @@ async def analyze_stream(
             "event": "evidence",
             "data": json.dumps(
                 {
-                    "redacted_count": prepared.redacted_count,
+                    # 取证段也过同一条遮蔽链路；那份计数此前丢在
+                    # _retrieval_or_400 里，读者唯一能核对的数少了它。
+                    "redacted_count": prepared.redacted_count + retrieval_redacted,
                     "masked_lines": masked_lines,
                     "denoised_count": prepared.denoised_count,
                     "collapsed": collapsed,

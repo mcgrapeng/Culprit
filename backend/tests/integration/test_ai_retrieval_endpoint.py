@@ -202,6 +202,25 @@ class TestTheServerMasks:
         prompt = ai.requests[0].retrieval_prompt
         assert "sk-live-SECRETVALUE123" not in prompt
 
+    def test_the_response_counts_the_masks_in_the_retrieved_lines_too(
+        self, client, k8s, ai,
+    ):
+        """取证段里遮蔽的那几处也要进响应的 `redacted_count`。
+
+        此前那份计数丢在 `_retrieval_or_400` 里 —— 读者唯一能核对的数
+        （「本次遮蔽了几处」）少了取证段那一部分。
+        """
+        k8s._pods = [_pod("web-1")]
+        k8s._logs = {
+            "web-1": [_entry("Authorization: Bearer sk-live-SECRETVALUE123")],
+        }
+        r = client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={**BASE, "retrieval": {"namespace": "default"}},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["redacted_count"] >= 1
+
 
 class TestHonesty:
     def test_an_unreadable_pod_is_reported_as_unreadable(
