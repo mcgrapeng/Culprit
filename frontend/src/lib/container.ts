@@ -64,6 +64,11 @@ export function containerTone(c: ContainerFacts): ContainerTone {
   // 在跑，但没就绪：就绪探针没过。它既不是「还在起步」，也不是「坏了」
   // —— 它是「起来了但不提供服务」，这是需要人看一眼的那种状态。
   if (c.state === 'running') return 'warning'
+  // **读不到状态**（admission race / SDK 没给 state）不是「还在起步」。
+  // 与后端 `pod_verdict.container_tone` 的 UNREADABLE 同一条线：读不到就
+  // 不能报「没事」—— 那条路只在旧缓存（verdict 字段缺失）时才走到这里，
+  // 但两处口径漂了就是同一行在两个时刻两个颜色。
+  if (c.state === 'unknown') return 'warning'
   return 'neutral'
 }
 

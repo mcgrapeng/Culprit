@@ -58,4 +58,9 @@ describe('container tone', () => {
     expect(containerTone({ ready: true, state: 'running', reason: null })).toBe('success')
     expect(containerTone({ ready: false, state: 'terminated', reason: 'Completed' })).toBe('neutral')
   })
+
+  it('does not call an unknown container state "still starting"', () => {
+    // admission race / SDK 没给 state —— 我们对它一无所知，不是没事。
+    expect(containerTone({ ready: false, state: 'unknown' })).toBe('warning')
+  })
 })
