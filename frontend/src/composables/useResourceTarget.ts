@@ -33,6 +33,11 @@ export function useResourceTarget(pod: () => { kind?: string; resourceKind?: str
     /** `null` = provider 没报（不是 0）。 */
     inputTokens: number | null
     outputTokens: number | null
+    /** 服务端取证的覆盖事实（读不到 / 跳过 / 扫描裁剪 / 预算裁剪）。 */
+    retrievalUnreadablePods: string[]
+    retrievalSkippedPods: string[]
+    retrievalScanDropped: number
+    retrievalBudgetDropped: number
   }> {
     const res = await aiApi.analyzeResource(
       args.cluster, args.kind, args.namespace, args.name,
@@ -46,6 +51,10 @@ export function useResourceTarget(pod: () => { kind?: string; resourceKind?: str
       truncated: res.truncated ?? false,
       inputTokens: res.input_tokens ?? null,
       outputTokens: res.output_tokens ?? null,
+      retrievalUnreadablePods: res.retrieval_unreadable_pods ?? [],
+      retrievalSkippedPods: res.retrieval_skipped_pods ?? [],
+      retrievalScanDropped: res.retrieval_scan_dropped ?? 0,
+      retrievalBudgetDropped: res.retrieval_budget_dropped ?? 0,
     }
   }
 

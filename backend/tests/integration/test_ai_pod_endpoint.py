@@ -268,16 +268,29 @@ def test_the_conditions_are_listed_with_their_raw_status(fake, events, ai, clien
 
 def test_unreadable_containers_are_not_zero_containers(fake, events, ai, client):
     """**关键的一条。** 容器状态读不到时不能渲染成「没有容器 / 0 次重启」。"""
-    fake.pod = _pod(containers=[])
+    fake.pod = _pod(containers=[], containers_readable=False)
     r = client.post("/api/v1/ai/pods/web/web-abc", json=BODY)
     assert r.status_code == 200, r.text
     ctx = ai.requests[-1].context
     assert "containers: unreadable" in ctx
     assert "restart_count: unreadable" in ctx
     assert "restart_count: 0" not in ctx
-    # 判定没有依据时也要说清 —— 否则 `# Verdict: none` 会被读成「健康」。
+    # 判定没有依据时也要说清 —— 否则模型会把 `# Verdict: none` 读成「健康」。
     assert "# Verdict basis: unreadable" in ctx
     assert "containers" in ctx.split("# Could not read:")[1]
+    # 读不到不是「没事」：判定落到 warning / container，不是 none。
+    assert "# Verdict: warning / container" in ctx
+
+
+def test_a_pod_with_no_containers_says_none(fake, events, ai, client):
+    """读到但一个容器也没有是**事实** —— 与读不到是两件事。"""
+    fake.pod = _pod(containers=[], containers_readable=True)
+    r = client.post("/api/v1/ai/pods/web/web-abc", json=BODY)
+    assert r.status_code == 200, r.text
+    ctx = ai.requests[-1].context
+    assert "- none" in ctx
+    assert "containers: unreadable" not in ctx
+    assert "# Verdict basis: unreadable" not in ctx
 
 
 def test_unreadable_conditions_are_not_no_conditions(fake, events, ai, client):

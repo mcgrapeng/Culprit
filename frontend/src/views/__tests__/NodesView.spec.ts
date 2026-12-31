@@ -485,6 +485,16 @@ describe('NodesView 节点级提问', () => {
     expect(w.find('[title*="memory_pressure"]').exists()).toBe(true)
   })
 
+  it('全维度读不到时判定格不是绿色', async () => {
+    const w = await mountWith([node({
+      verdict_tone: 'success', verdict_issue: null,
+      verdict_unknown_dimensions: ['memory_pressure', 'disk_pressure'],
+    })])
+    const cell = w.find('.acuity-cell')
+    expect(cell.classes()).toContain('bg-muted-foreground/65')
+    expect(cell.classes()).not.toContain('bg-success')
+  })
+
   it('预填的问题带上了集群里未就绪的节点数', async () => {
     ;(aiApi.nodeContext as any).mockResolvedValue({
       cluster: 'demo', total_nodes: 3, ready_nodes: 2, not_ready_nodes: 1,

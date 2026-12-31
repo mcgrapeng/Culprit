@@ -20,21 +20,25 @@ CATEGORY = "network"
 
 
 def _service_selector_empty(snap: ClusterSnapshot):
-    """selector 为空，且不是 ExternalName。
+    """selector 为空、不是 ExternalName，**而且读到的就绪地址数确实是 0**。
 
     ExternalName 型 Service 本来就不选 Pod —— 它只是个 DNS 别名。把它算
     进这条规则会把每一个 ExternalName 服务都标红。
 
-    剩下的都是真的问题：一个空 selector 的 ClusterIP Service 的
-    Endpoints 要么是手写的、要么是空的。
+    **手写 Endpoints 的 Service 不是缺陷。** 这与 `service_verdict.py` 的判定
+    同口径：无 selector 的 Service 地址不由 selector 维护（`has_selector` 为
+    False，不判 `no_endpoints`），所以只要它后面真有地址（`endpoint_count > 0`）
+    就不能说「selects no pods」。`endpoint_count is None`（没读到 Endpoints）
+    同理 —— 读不到不是零。只有「selector 为空 + 读到的地址数是 0」才是这个
+    Service 后面确实什么都没有。
     """
     for s in snap.services:
         if s.type == "ExternalName":
             continue
-        if not s.selector:
+        if not s.selector and s.endpoint_count == 0:
             yield Finding(
                 "Service", s.name, s.namespace,
-                "selector is empty — this Service selects no pods",
+                "selector is empty and there are no ready endpoints — this Service reaches no pods",
             )
 
 

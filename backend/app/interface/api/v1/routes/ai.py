@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import json
 import time
+from dataclasses import dataclass
 from threading import Lock
 from typing import AsyncIterator, Awaitable, Protocol, TypeVar
 
@@ -322,11 +323,41 @@ def _target_kind(raw: str) -> str:
     return raw
 
 
+@dataclass(frozen=True, slots=True)
+class RetrievalOutcome:
+    """服务端取证的结果，外加**读者可以核对的覆盖事实**。
+
+    此前这些事实只进了模型那份 prompt（`build_retrieval_prompt`）——
+    界面上的人看不到「几个 Pod 读不到 / 几个被跳过 / 扫描与预算各裁了
+    多少行」。模型知道证据不全而读者不知道，答案的边界就只对一半人成立。
+    """
+
+    prompt: str = ""
+    redacted: int = 0
+    unreadable_pods: tuple[str, ...] = ()
+    skipped_pods: tuple[str, ...] = ()
+    scan_dropped: int = 0
+    budget_dropped: int = 0
+
+    def coverage(self) -> dict:
+        """进 `AIAnalyzeOut` 与 evidence 帧的覆盖字段（键名与 DTO 相同）。"""
+        return {
+            "retrieval_unreadable_pods": list(self.unreadable_pods),
+            "retrieval_skipped_pods": list(self.skipped_pods),
+            "retrieval_scan_dropped": self.scan_dropped,
+            "retrieval_budget_dropped": self.budget_dropped,
+        }
+
+
+#: 没有给 `retrieval` 时的结果 —— prompt 空、覆盖事实全为空。
+NO_RETRIEVAL = RetrievalOutcome()
+
+
 async def _retrieve_prompt(
     uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
     cluster: str, req: AIRetrievalIn,
     *, browser_lines: list[str] | None = None, browser_context: str = "",
-) -> tuple[str, int]:
+) -> RetrievalOutcome:
     """去集群取证，造出那段 prompt。
 
     **净化在服务端**：取回来的行也是日志，同样可能带着凭据 —— 它们要过
@@ -360,35 +391,43 @@ async def _retrieve_prompt(
         prepared.log_lines,
         uc.retrieval_budget_for(browser_lines or [], browser_context),
     )
-    return build_retrieval_prompt(
-        query=req.query,
-        namespace=req.namespace,
-        previous=req.previous,
-        lines=lines,
-        pods_total=result.pods_total,
-        pods_read=result.pods_read,
-        unreadable_pods=list(result.unreadable_pods),
-        no_previous_instance_pods=list(result.no_previous_instance_pods),
-        skipped_pods=list(result.skipped_pods),
-        total_scanned=result.total_scanned,
-        matched=result.matched,
-        truncated=result.truncated,
+    return RetrievalOutcome(
+        prompt=build_retrieval_prompt(
+            query=req.query,
+            namespace=req.namespace,
+            previous=req.previous,
+            lines=lines,
+            pods_total=result.pods_total,
+            pods_read=result.pods_read,
+            unreadable_pods=list(result.unreadable_pods),
+            no_previous_instance_pods=list(result.no_previous_instance_pods),
+            skipped_pods=list(result.skipped_pods),
+            total_scanned=result.total_scanned,
+            matched=result.matched,
+            truncated=result.truncated,
+            scan_dropped=result.scan_dropped,
+            tail_lines=req.tail_lines,
+            unreadable_field_kept=result.unreadable_field_kept,
+            # 裁了就必须说 —— 否则模型把截取后的段落当成完整证据。
+            budget_dropped=budget_dropped,
+            budget_kept=len(lines),
+            budget_total=len(prepared.log_lines),
+        ),
+        redacted=result.redacted_count,
+        # 覆盖事实也带回给读者 —— 模型知道证据不全，读者同样要知道。
+        unreadable_pods=tuple(result.unreadable_pods),
+        skipped_pods=tuple(result.skipped_pods),
         scan_dropped=result.scan_dropped,
-        tail_lines=req.tail_lines,
-        unreadable_field_kept=result.unreadable_field_kept,
-        # 裁了就必须说 —— 否则模型把截取后的段落当成完整证据。
         budget_dropped=budget_dropped,
-        budget_kept=len(lines),
-        budget_total=len(prepared.log_lines),
-    ), result.redacted_count
+    )
 
 
 async def _retrieval_or_400(
     uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
     cluster: str, retrieval: AIRetrievalIn | None, *, what: str,
     browser_lines: list[str] | None = None, browser_context: str = "",
-) -> tuple[str, int]:
-    """`payload.retrieval` 给了就取证，没给就返回空串。
+) -> RetrievalOutcome:
+    """`payload.retrieval` 给了就取证，没给就返回空的 `RetrievalOutcome`。
 
     抽出来是因为**六条路**（node / resource / pod / snippet + 两条 stream）都要
     同一套错误映射：坏输入 → 400（读集群之前拒），读集群失败 → 502。原来只有
@@ -396,7 +435,7 @@ async def _retrieval_or_400(
     为什么 NotReady」「这个 Ingress 为什么不通」时，模型只有结构化事实。
     """
     if not retrieval:
-        return "", 0
+        return NO_RETRIEVAL
     try:
         return await _retrieve_prompt(
             uc, retrieval_uc, cluster, retrieval,
@@ -782,7 +821,7 @@ async def analyze_node(
     prompt = render_node_context(node_ctx)
     # **服务端取证**：节点事实是结构化的（条件 / 分配量 / taint），答不了
     # 「它为什么 NotReady」—— 那要日志。给了 `retrieval` 就后端自己去取。
-    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
+    retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="node",
         browser_context=prompt,
     )
@@ -793,7 +832,7 @@ async def analyze_node(
             [], payload.question, payload.scope,
             prompt, False,
             history=[(t.question, t.answer) for t in payload.history],
-            retrieval_prompt=retrieval_prompt,
+            retrieval_prompt=retrieval_outcome.prompt,
         ))
     except HTTPException:
         raise
@@ -815,8 +854,9 @@ async def analyze_node(
         #
         # 服务端取证取回来的行也是日志、也过了同一条遮蔽链路 —— 那份计数
         # 之前被丢在 `_retrieval_or_400` 里，读者看到的数少了它。
-        redacted_count=result.redacted_count + retrieval_redacted,
+        redacted_count=result.redacted_count + retrieval_outcome.redacted,
         truncated=result.truncated,
+        **retrieval_outcome.coverage(),
     )
 
 
@@ -899,7 +939,7 @@ async def analyze_resource(
         )
     # **服务端取证**：Service / Ingress 的事实清单答不了「为什么 502」—— 那要
     # 后端 Pod 的日志。给了 `retrieval` 就后端自己去取。
-    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
+    retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="resource",
         browser_context=ctx.prompt,
     )
@@ -911,7 +951,7 @@ async def analyze_resource(
             [], payload.question, payload.scope,
             ctx.prompt, False,
             history=[(t.question, t.answer) for t in payload.history],
-            retrieval_prompt=retrieval_prompt,
+            retrieval_prompt=retrieval_outcome.prompt,
         ))
     except HTTPException:
         raise
@@ -928,9 +968,11 @@ async def analyze_resource(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         # 取证段也过同一条遮蔽链路；那份计数此前丢在 _retrieval_or_400 里。
-        redacted_count=result.redacted_count + retrieval_redacted,
+        redacted_count=result.redacted_count + retrieval_outcome.redacted,
         denoised_count=result.denoised_count,
         truncated=result.truncated,
+        # 取证覆盖事实也回给读者：模型知道证据不全，读者同样要知道。
+        **retrieval_outcome.coverage(),
     )
 
 
@@ -972,7 +1014,7 @@ async def analyze_pod(
     )
     # **服务端取证**：Pod 事实（判定 / 容器状态 / conditions / 事件原文）答不了
     # 「它为什么重启」—— 那要日志本身。给了 `retrieval` 就后端自己去取。
-    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
+    retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="pod",
         browser_context=ctx.prompt,
     )
@@ -984,7 +1026,7 @@ async def analyze_pod(
             [], payload.question, payload.scope,
             ctx.prompt, False,
             history=[(t.question, t.answer) for t in payload.history],
-            retrieval_prompt=retrieval_prompt,
+            retrieval_prompt=retrieval_outcome.prompt,
         ))
     except HTTPException:
         raise
@@ -1001,9 +1043,11 @@ async def analyze_pod(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         # 取证段也过同一条遮蔽链路；那份计数此前丢在 _retrieval_or_400 里。
-        redacted_count=result.redacted_count + retrieval_redacted,
+        redacted_count=result.redacted_count + retrieval_outcome.redacted,
         denoised_count=result.denoised_count,
         truncated=result.truncated,
+        # 取证覆盖事实也回给读者：模型知道证据不全，读者同样要知道。
+        **retrieval_outcome.coverage(),
     )
 
 
@@ -1046,7 +1090,7 @@ async def analyze_pod_stream(
     # `masked_lines` / `collapsed` 是日志行的坐标系，这里如实为空。
     prepared = uc.prepare_evidence([], ctx.prompt)
     # 与非流式那条路同一份取证（Pod 事实答不了「为什么重启」—— 那要日志）。
-    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
+    retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="pod-stream",
         browser_context=ctx.prompt,
     )
@@ -1055,10 +1099,12 @@ async def analyze_pod_stream(
         yield {
             "event": "evidence",
             "data": json.dumps(
-                {"redacted_count": prepared.redacted_count + retrieval_redacted,
+                {"redacted_count": prepared.redacted_count + retrieval_outcome.redacted,
                  "masked_lines": {},
                  "denoised_count": 0, "collapsed": [], "budget_dropped": 0,
-                 "line_truncated": _line_truncated(prepared.log_lines)},
+                 "line_truncated": _line_truncated(prepared.log_lines),
+                 # 取证覆盖事实也要到读者面前（此前只在给模型的 prompt 里）。
+                 **retrieval_outcome.coverage()},
                 ensure_ascii=False,
             ),
         }
@@ -1068,7 +1114,7 @@ async def analyze_pod_stream(
                 payload.question, payload.scope,
                 ctx.prompt, False, "",
                 [(t.question, t.answer) for t in payload.history],
-                retrieval_prompt,
+                retrieval_outcome.prompt,
             ):
                 yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
         except LLMTimeoutError as exc:
@@ -1123,7 +1169,7 @@ async def analyze_snippet(
     # 粘贴的片段来自工单 / 聊天记录，读者常常想拿集群里**现在的**日志对照着看。
     # 这条路没有 `context`（集群名）参数 —— 片段不属于任何集群对象，取证用
     # 当前生效的那个 context。
-    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
+    retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, "", payload.retrieval, what="snippet",
         browser_lines=payload.log_lines, browser_context=payload.context,
     )
@@ -1133,7 +1179,7 @@ async def analyze_snippet(
             payload.scope, payload.context, True,
             history=[(t.question, t.answer) for t in payload.history],
             explicit_selection=payload.explicit_selection,
-            retrieval_prompt=retrieval_prompt,
+            retrieval_prompt=retrieval_outcome.prompt,
         ))
     except HTTPException:
         raise
@@ -1150,11 +1196,12 @@ async def analyze_snippet(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         # 取证段也过同一条遮蔽链路；那份计数此前丢在 _retrieval_or_400 里。
-        redacted_count=result.redacted_count + retrieval_redacted,
+        redacted_count=result.redacted_count + retrieval_outcome.redacted,
         denoised_count=result.denoised_count,
         budget_dropped=result.budget_dropped,
         line_truncated=result.line_truncated,
         truncated=result.truncated,
+        **retrieval_outcome.coverage(),
     )
 
 
@@ -1195,7 +1242,7 @@ async def analyze_snippet_stream(
     }
     prepared = uc.prepare_evidence(window, payload.context)
     collapsed = [[offset + idx, count] for idx, count in prepared.collapsed]
-    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
+    retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, "", payload.retrieval, what="snippet-stream",
         browser_lines=payload.log_lines, browser_context=payload.context,
     )
@@ -1207,7 +1254,7 @@ async def analyze_snippet_stream(
                 {
                     # 取证段也过同一条遮蔽链路；那份计数此前丢在
                     # _retrieval_or_400 里，读者唯一能核对的数少了它。
-                    "redacted_count": prepared.redacted_count + retrieval_redacted,
+                    "redacted_count": prepared.redacted_count + retrieval_outcome.redacted,
                     "masked_lines": masked_lines,
                     "denoised_count": prepared.denoised_count,
                     "collapsed": collapsed,
@@ -1215,6 +1262,8 @@ async def analyze_snippet_stream(
                     # 单行被字符预算截断（` …[truncated]`）—— 行数没变，
                     # `budget_dropped` 是 0，不给这个标志读者就看不到任何提示。
                     "line_truncated": _line_truncated(prepared.log_lines),
+                    # 取证覆盖事实也要到读者面前（此前只在给模型的 prompt 里）。
+                    **retrieval_outcome.coverage(),
                 },
                 ensure_ascii=False,
             ),
@@ -1226,7 +1275,7 @@ async def analyze_snippet_stream(
                 payload.context, True,
                 "",
                 [(t.question, t.answer) for t in payload.history],
-                retrieval_prompt,
+                retrieval_outcome.prompt,
                 explicit_selection=payload.explicit_selection,
             ):
                 yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
@@ -1287,7 +1336,7 @@ async def analyze_logs(
         cluster=context or "", namespace=namespace,
         kind=_target_kind(payload.target_kind), name=name,
     )
-    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
+    retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="analyze",
         browser_lines=payload.log_lines, browser_context=payload.context,
     )
@@ -1297,7 +1346,7 @@ async def analyze_logs(
             payload.scope, payload.context, True,
             payload.evidence_window,
             [(t.question, t.answer) for t in payload.history],
-            retrieval_prompt,
+            retrieval_outcome.prompt,
             explicit_selection=payload.explicit_selection,
         ))
     except HTTPException:
@@ -1315,11 +1364,12 @@ async def analyze_logs(
         answer=result.answer, model=result.model, latency_ms=result.latency_ms,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
         # 取证段也过同一条遮蔽链路；那份计数此前丢在 _retrieval_or_400 里。
-        redacted_count=result.redacted_count + retrieval_redacted,
+        redacted_count=result.redacted_count + retrieval_outcome.redacted,
         denoised_count=result.denoised_count,
         budget_dropped=result.budget_dropped,
         line_truncated=result.line_truncated,
         truncated=result.truncated,
+        **retrieval_outcome.coverage(),
     )
 
 
@@ -1367,7 +1417,7 @@ async def analyze_stream(
 
     # 取证在**开流之前**做完 —— 读集群失败要是一个能说清的状态码，而不是
     # 一条开了头才死的流。
-    retrieval_prompt, retrieval_redacted = await _retrieval_or_400(
+    retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="analyze-stream",
         browser_lines=payload.log_lines, browser_context=payload.context,
     )
@@ -1414,7 +1464,7 @@ async def analyze_stream(
                 {
                     # 取证段也过同一条遮蔽链路；那份计数此前丢在
                     # _retrieval_or_400 里，读者唯一能核对的数少了它。
-                    "redacted_count": prepared.redacted_count + retrieval_redacted,
+                    "redacted_count": prepared.redacted_count + retrieval_outcome.redacted,
                     "masked_lines": masked_lines,
                     "denoised_count": prepared.denoised_count,
                     "collapsed": collapsed,
@@ -1422,6 +1472,8 @@ async def analyze_stream(
                     # 单行被字符预算截断（` …[truncated]`）—— 行数没变，
                     # `budget_dropped` 是 0，不给这个标志读者就看不到任何提示。
                     "line_truncated": _line_truncated(prepared.log_lines),
+                    # 取证覆盖事实也要到读者面前（此前只在给模型的 prompt 里）。
+                    **retrieval_outcome.coverage(),
                 },
                 ensure_ascii=False,
             ),
@@ -1433,7 +1485,7 @@ async def analyze_stream(
                 payload.context, True,
                 payload.evidence_window,
                 [(t.question, t.answer) for t in payload.history],
-                retrieval_prompt,
+                retrieval_outcome.prompt,
                 explicit_selection=payload.explicit_selection,
             ):
                 yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}

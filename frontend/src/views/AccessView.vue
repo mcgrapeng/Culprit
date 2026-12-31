@@ -13,6 +13,7 @@ import ResourceAskAiButton from '@/components/ai/ResourceAskAiButton.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+import { verdictAcuityClass } from '@/lib/verdictAcuity'
 import { accessApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useCachedFetch } from '@/composables/useCachedFetch'
@@ -170,9 +171,7 @@ watch(
 )
 
 function acuityClass(item: Record<string, any>): string {
-  if (item.verdict_tone === 'error') return 'bg-error'
-  if (item.verdict_tone === 'warning') return 'bg-warning'
-  return 'bg-success'
+  return verdictAcuityClass(item.verdict_tone, unknownDims(item))
 }
 
 function unknownDims(item: Record<string, any>): string[] {

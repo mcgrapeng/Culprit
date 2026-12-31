@@ -103,6 +103,26 @@ def test_no_containers_is_none_not_healthy():
     assert pod_tone([]) is None
 
 
+def test_a_missing_container_statuses_field_is_a_warning_not_ok():
+    """整个 `status.containerStatuses` 都没读到（`containers_readable=False`）
+    ——「没读到」不是「没事」，不能落进 ok 桶。读到但空列表才是「没话可说」。
+    """
+    import dataclasses
+
+    unreadable = dataclasses.replace(pod(), containers_readable=False)
+    assert pod_verdict_tone(unreadable) is VerdictTone.WARNING
+    assert pod_verdict_kind(unreadable) == "container"
+    assert pod_matches_filter(unreadable, "ok") is False
+    assert pod_matches_filter(unreadable, "warning") is True
+
+    # 反例：读到但一个容器也没有（Pending 的 Pod 在调度前就是这个形状）——
+    # 没话可说，仍算正常。两者不能塌成同一个。
+    readable_empty = pod()
+    assert readable_empty.containers_readable is True
+    assert pod_verdict_tone(readable_empty) is None
+    assert pod_matches_filter(readable_empty, "ok") is True
+
+
 # ── 重启阶梯 ──────────────────────────────────────────────────────────────
 
 def test_restart_ladder_threshold_is_10():

@@ -235,6 +235,17 @@ describe('ServicesView', () => {
     expect(w.text()).toContain('读不到：endpoints')
   })
 
+  it('does not paint a success verdict green when dimensions are unreadable', async () => {
+    servicesList.mockResolvedValue(payload(
+      [svc({ endpoint_count: 1, verdict_tone: 'success', verdict_issue: null,
+             verdict_unknown_dimensions: ['endpoints'] })],
+      { warning: 0, ok: 1 },
+    ))
+    const w = await mountView()
+    expect(w.find('tbody .acuity-cell').classes()).toContain('bg-muted-foreground/65')
+    expect(w.find('tbody .acuity-cell').classes()).not.toContain('bg-success')
+  })
+
   it('把表格放进横向滚动容器并给最小宽度（390px 不裁列）', async () => {
     servicesList.mockResolvedValue(payload([svc()]))
     const w = await mountView()

@@ -135,6 +135,11 @@ def pod_tone(containers: list[Container]) -> ContainerTone | None:
 
 def pod_verdict_tone(pod: Pod) -> VerdictTone | None:
     """这个 Pod 现在怎么样 —— 折叠容器轴与重启轴，取较劣者。"""
+    # 整个 `status.containerStatuses` 字段都没读到（不是「读到空列表」）：
+    # 判定没有依据 —— 「没读到」不是「没事」，落到 WARNING 而不是 None。
+    # 与容器级 `UNREADABLE` 同一条线：读不到不等于坏了，但不能说它健康。
+    if not pod.containers_readable:
+        return VerdictTone.WARNING
     c = pod_tone(pod.containers)
     if c is ContainerTone.ERROR:
         return VerdictTone.ERROR
@@ -148,6 +153,8 @@ def pod_verdict_tone(pod: Pod) -> VerdictTone | None:
 
 def pod_verdict_kind(pod: Pod) -> str | None:
     """判定的哪一条轴说了话：'container' / 'restarts' / None。"""
+    if not pod.containers_readable:
+        return "container"
     c = pod_tone(pod.containers)
     if c in (ContainerTone.ERROR, ContainerTone.WARNING, ContainerTone.UNREADABLE):
         return "container"

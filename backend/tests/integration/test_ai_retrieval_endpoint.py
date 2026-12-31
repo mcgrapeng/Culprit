@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -237,6 +239,53 @@ class TestHonesty:
         prompt = ai.requests[0].retrieval_prompt
         assert "web-2" in prompt
         assert "NOT known to be empty" in prompt
+
+    def test_the_coverage_facts_reach_the_reader_not_only_the_prompt(
+        self, client, k8s, ai,
+    ):
+        """取证段的覆盖事实此前只进了给模型的 prompt —— 读者看不到。
+
+        模型知道「这几个 Pod 读不到」，界面上的人却以为证据是全的。
+        响应里必须带着同一组事实。
+        """
+        k8s._pods = [_pod("web-1"), _pod("web-2")]
+        k8s._logs = {"web-1": [_entry("ok")]}
+        k8s._fail_logs = {"web-2"}
+
+        r = client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={**BASE, "retrieval": {"namespace": "default"}},
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["retrieval_unreadable_pods"] == ["web-2"]
+        assert body["retrieval_skipped_pods"] == []
+        assert body["retrieval_scan_dropped"] == 0
+        assert body["retrieval_budget_dropped"] == 0
+
+    def test_the_stream_evidence_frame_carries_the_coverage_facts(
+        self, client, k8s, ai,
+    ):
+        """流式那条路也一样：evidence 帧要带上覆盖事实。"""
+        k8s._pods = [_pod("web-1"), _pod("web-2")]
+        k8s._logs = {"web-1": [_entry("ok")]}
+        k8s._fail_logs = {"web-2"}
+
+        with client.stream(
+            "POST", "/api/v1/ai/analyze/default/web-1/stream",
+            json={**BASE, "retrieval": {"namespace": "default"}},
+        ) as resp:
+            assert resp.status_code == 200
+            lines = list(resp.iter_lines())
+        data_line = next(
+            line for line in lines
+            if line.startswith("data:") and "retrieval_unreadable_pods" in line
+        )
+        evidence = json.loads(data_line[len("data:"):].strip())
+        assert evidence["retrieval_unreadable_pods"] == ["web-2"]
+        assert evidence["retrieval_skipped_pods"] == []
+        assert evidence["retrieval_scan_dropped"] == 0
+        assert evidence["retrieval_budget_dropped"] == 0
 
     def test_a_bad_since_is_a_400_and_nothing_is_read(self, client, k8s, ai):
         k8s._pods = [_pod("web-1")]

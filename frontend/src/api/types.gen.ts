@@ -1269,6 +1269,20 @@ export interface components {
              * @default false
              */
             truncated: boolean;
+            /** Retrieval Unreadable Pods */
+            retrieval_unreadable_pods?: string[];
+            /** Retrieval Skipped Pods */
+            retrieval_skipped_pods?: string[];
+            /**
+             * Retrieval Scan Dropped
+             * @default 0
+             */
+            retrieval_scan_dropped: number;
+            /**
+             * Retrieval Budget Dropped
+             * @default 0
+             */
+            retrieval_budget_dropped: number;
         };
         /**
          * AIContextOut
@@ -2322,6 +2336,11 @@ export interface components {
             owner_kind?: string | null;
             /** Owner Name */
             owner_name?: string | null;
+            /**
+             * Containers Readable
+             * @default true
+             */
+            containers_readable: boolean;
             /** Verdict */
             verdict?: string | null;
             /** Verdict Kind */

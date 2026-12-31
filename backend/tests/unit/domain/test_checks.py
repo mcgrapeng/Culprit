@@ -161,7 +161,8 @@ POSITIVE: dict[str, ClusterSnapshot] = {
                             service_account_name=None),)),
     "workload.single_replica_no_pdb": ClusterSnapshot(
         workloads=(workload(desired_replicas=1),)),
-    "service.selector_empty": ClusterSnapshot(services=(service(selector={}),)),
+    "service.selector_empty": ClusterSnapshot(
+        services=(service(selector={}, endpoint_count=0),)),
     "service.selector_matches_nothing": ClusterSnapshot(
         services=(service(selector={"app": "nope"}),),
         pods=(pod(),)),
@@ -336,14 +337,23 @@ class TestImageTag:
 
 
 class TestEmptySelectorIsNotAlwaysAMatch:
-    def test_an_empty_selector_selects_nothing_on_a_service(self):
-        # Service 上空 selector 选不到 Pod（ExternalName 除外）。
-        snap = ClusterSnapshot(services=(service(selector={}),))
+    def test_an_empty_selector_with_no_endpoints_selects_nothing_on_a_service(self):
+        # selector 为空且读到的地址数是 0 —— 这个 Service 后面确实什么都没有。
+        snap = ClusterSnapshot(services=(service(selector={}, endpoint_count=0),))
         assert "service.selector_empty" in ids_in(snap)
+
+    def test_a_selectorless_service_with_manual_endpoints_is_not_flagged(self):
+        """手写 Endpoints 的 Service 不是缺陷（与 service_verdict 同口径）。"""
+        snap = ClusterSnapshot(services=(service(selector={}, endpoint_count=2),))
+        assert "service.selector_empty" not in ids_in(snap)
+
+    def test_unreadable_endpoints_are_not_zero_endpoints(self):
+        snap = ClusterSnapshot(services=(service(selector={}, endpoint_count=None),))
+        assert "service.selector_empty" not in ids_in(snap)
 
     def test_externalname_is_exempt(self):
         snap = ClusterSnapshot(services=(
-            service(type="ExternalName", selector={}),))
+            service(type="ExternalName", selector={}, endpoint_count=0),))
         assert "service.selector_empty" not in ids_in(snap)
 
     def test_selector_must_match_every_key_value(self):
