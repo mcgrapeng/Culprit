@@ -425,12 +425,23 @@ const retrievalTailLines = ref(200)
 const retrievalPrevious = ref(false)
 
 /**
- * 取证能用的命名空间 —— 当前上下文的那个。
+ * 取证能用的命名空间。
  *
- * 取证是**跨 Pod**的，所以默认范围是该命名空间的全部 Pod；读者想收窄就
- * 自己填 Pod 名。
+ * Pod / 资源那几条路有现成的命名空间（当前上下文的那个）；取证是**跨 Pod**的，
+ * 所以默认范围是该命名空间的全部 Pod，读者想收窄就自己填 Pod 名。
+ *
+ * **节点与粘贴片段没有命名空间** —— 节点不属于任何命名空间，片段不挂在任何
+ * 对象上。这两条路此前 `canRetrieve` 恒为 false，开关**根本不渲染**：模型只有
+ * 结构化事实，而「这个节点为什么 NotReady」的答案在日志里。所以这两条路给一个
+ * 命名空间输入框，让读者自己说去哪个命名空间取。
  */
-const retrievalNamespace = computed(() => ai.pod?.namespace ?? '')
+const retrievalNamespaceOverride = ref('')
+const retrievalNamespace = computed(() => {
+  const own = ai.pod?.namespace ?? ''
+  return own || retrievalNamespaceOverride.value.trim()
+})
+/** 命名空间要读者自己填吗（节点 / 片段）—— 这两条路没有可推断的命名空间。 */
+const retrievalNamespaceEditable = computed(() => !ai.pod?.namespace)
 
 /** 取证的条件包。`retrievalOn` 关时是 `undefined`（请求与以前逐字不变）。 */
 const retrievalRequest = computed<AIRetrievalIn | undefined>(() => {
@@ -451,7 +462,13 @@ const retrievalRequest = computed<AIRetrievalIn | undefined>(() => {
   }
 })
 
-/** 取证是否真的能被发出去（没有命名空间时不能）。 */
+/**
+ * 取证是否真的能被发出去。
+ *
+ * 开关**只在能真的发出去时**才渲染 —— 一枚渲染了却发不出去的开关是在骗
+ * 读者（他以为模型拿到了证据）。节点与片段那两条路现在靠命名空间输入框
+ * 满足这个条件。
+ */
 const canRetrieve = computed(() => !!retrievalNamespace.value)
 
 /**
@@ -1006,6 +1023,10 @@ async function runRequest(): Promise<void> {
         question: asked,
         signal: controller.signal,
         history: historyPayload,
+        // 取证是跨 Pod 的，而节点本身不属于任何命名空间 —— 所以这里没有
+        // 可推断的命名空间，`retrievalRequest` 是 undefined（面板上那枚开关
+        // 也不渲染，见 `canRetrieve`）。
+        retrieval: retrievalRequest.value,
       })
       if (mine !== answerSeq) return
       // 节点这条不是流式的 —— 一次拿回完整答案，直接写进结果。
@@ -1040,6 +1061,7 @@ async function runRequest(): Promise<void> {
         scope: podReq.scope ?? '',
         signal: controller.signal,
         history: historyPayload,
+        retrieval: retrievalRequest.value,
       })
       if (mine !== answerSeq) return
       result.value = res.answer
@@ -1101,6 +1123,7 @@ async function runRequest(): Promise<void> {
         scope: podReq.scope ?? '',
         signal: controller.signal,
         history: historyPayload,
+        retrieval: retrievalRequest.value,
         onDelta: (text) => { disarmDeadline?.(); onDelta(text, mine) },
         onEvidence: evidenceCb,
         onUsage: usageCb,
@@ -1134,6 +1157,8 @@ async function runRequest(): Promise<void> {
         usageCb,
         truncatedCb,
         explicitSelection.value,
+        // 粘贴的片段不属于任何 Pod —— 取证的命名空间由读者在面板上填。
+        retrievalRequest.value,
       )
     } else {
       await aiApi.analyzeStream(
@@ -1765,6 +1790,27 @@ function originalLineFor(text: string): string {
             **默认关** —— 不打开它，请求与以前逐字不变。打开它之后，读者
             给的是**条件**，不是内容：模型不参与决定检索什么。
           -->
+          <!--
+            命名空间输入框**在** `canRetrieve` 那道门**外面**。
+
+            节点与粘贴片段没有可推断的命名空间，而那道门恰恰要求有命名空间 ——
+            把输入框放在门里面就是死锁：读者永远填不了，开关也永远不出现。
+          -->
+          <div v-if="retrievalNamespaceEditable" class="rounded-md border border-border bg-muted/30 p-2.5">
+            <label
+              for="ai-retrieval-namespace"
+              class="text-xs text-muted-foreground mb-1 block"
+            >{{ t('ai.retrievalNamespaceLabel') }}</label>
+            <Input
+              id="ai-retrieval-namespace"
+              v-model="retrievalNamespaceOverride"
+              :placeholder="t('ai.retrievalNamespacePlaceholder')"
+              :aria-label="t('ai.retrievalNamespaceLabel')"
+            />
+            <p class="text-xs text-muted-foreground mt-1">
+              {{ t('ai.retrievalNamespaceHint') }}
+            </p>
+          </div>
           <div
             v-if="canRetrieve"
             class="rounded-md border border-border bg-muted/30 p-2.5"

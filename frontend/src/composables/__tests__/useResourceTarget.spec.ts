@@ -27,7 +27,23 @@ describe('useResourceTarget', () => {
       truncated: false,
       inputTokens: null, outputTokens: null,
     })
-    expect(analyzeResource).toHaveBeenCalledWith('c1', 'Service', 'prod', 'web', 3, '为何不通', '', undefined, undefined)
+    // 最后一项是**服务端取证**：没给就是 undefined —— 不取证时请求与以前逐字
+    // 不变（一个字节的日志都不读）。
+    expect(analyzeResource).toHaveBeenCalledWith('c1', 'Service', 'prod', 'web', 3, '为何不通', '', undefined, undefined, undefined)
+  })
+
+  it('给了取证条件就原样传给 analyzeResource', async () => {
+    analyzeResource.mockResolvedValue({ answer: 'ok', model: 'm1', redacted_count: 0 })
+    const pod = ref({ kind: 'resource', resourceKind: 'Service' })
+    const { submitResource } = useResourceTarget(() => pod.value)
+    const retrieval = { namespace: 'prod', query: 'level:err', since: '', until: '',
+                        container: '', pod: '', tail_lines: 200, limit: 200, previous: false }
+    await submitResource({
+      cluster: 'c1', namespace: 'prod', kind: 'Service', name: 'web',
+      providerId: 3, question: '为何不通', retrieval,
+    })
+    const args = analyzeResource.mock.calls[0]
+    expect(args[args.length - 1]).toEqual(retrieval)
   })
 
   it('后端报告答案被截断时如实带回 truncated: true', async () => {

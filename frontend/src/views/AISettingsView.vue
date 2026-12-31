@@ -69,13 +69,38 @@ function openEdit(p: AIProviderOut) {
 }
 
 /**
- * The backend sends a sentence for most failures, but an OBJECT for the
- * permission denial — printing an object gives the reader "[object Object]".
+ * 后端 `AIProviderConfig.validate` 抛的是英文原句。表单本身已经做了必填检查，
+ * 这里是**兵底**：任何越过表单的路径（比如将来新增的字段、直调 API）仍然
+ * 会看到中文。
  */
+const BACKEND_ERRORS: Record<string, string> = {
+  'name required': 'ai.validation.nameRequired',
+  'model required': 'ai.validation.modelRequired',
+  'provider required': 'ai.validation.providerRequired',
+  'api_key required for non-ollama provider': 'ai.validation.apiKeyRequired',
+  'temperature must be in [0,2]': 'ai.validation.temperatureRange',
+  'max_tokens must be positive': 'ai.validation.maxTokensPositive',
+  'api_base must be an absolute https:// URL': 'ai.validation.apiBaseInvalid',
+  'provider not found': 'ai.validation.providerNotFound',
+}
+
+function localizeDetail(detail: string): string {
+  const key = BACKEND_ERRORS[detail]
+  if (key) return t(key)
+  // 上限那句带数字（`max_tokens must be at most 8192`）—— 前缀匹配。
+  if (detail.startsWith('max_tokens must be at most ')) {
+    return t('ai.validation.maxTokensCeiling', { max: detail.slice(28) })
+  }
+  if (detail.startsWith('api_base must use https://')) {
+    return t('ai.validation.apiBaseHttps')
+  }
+  return detail
+}
+
 function errorMessage(e: any): string {
   const detail = e?.response?.data?.detail
-  if (typeof detail === 'string') return detail
-  if (detail?.message) return detail.message
+  if (typeof detail === 'string') return localizeDetail(detail)
+  if (detail?.message) return localizeDetail(String(detail.message))
   return t('toast.providerActionFailed')
 }
 
@@ -125,7 +150,7 @@ async function setDefault(p: AIProviderOut) {
     toast.success(t('toast.providerDefault', { name: p.name }))
     await load()
   } catch (e: any) {
-    toast.error(e?.response?.data?.detail ?? t('toast.providerActionFailed'))
+    toast.error(errorMessage(e))
   }
 }
 

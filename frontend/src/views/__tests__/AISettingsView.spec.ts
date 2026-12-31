@@ -146,7 +146,7 @@ describe('AISettingsView', () => {
     buttonByText('保存').click()
     await flushPromises()
 
-    expect(toast.error).toHaveBeenCalledWith('api_key required for non-ollama provider')
+    expect(toast.error).toHaveBeenCalledWith('非 Ollama 服务商需要 API 密钥')
   })
 
   it('reports a rejected delete', async () => {
@@ -164,7 +164,7 @@ describe('AISettingsView', () => {
     buttonByText('删除').click()
     await flushPromises()
 
-    expect(toast.error).toHaveBeenCalledWith('provider not found')
+    expect(toast.error).toHaveBeenCalledWith('这个 Provider 已不存在（可能已被删除）')
   })
 
   it('reports a rejected set-default', async () => {
@@ -183,7 +183,7 @@ describe('AISettingsView', () => {
     setDefault!.trigger('click')
     await flushPromises()
 
-    expect(toast.error).toHaveBeenCalledWith('provider not found')
+    expect(toast.error).toHaveBeenCalledWith('这个 Provider 已不存在（可能已被删除）')
   })
 
   it('已启用的那行给「停用」，未启用的给「启用」', async () => {
@@ -229,6 +229,17 @@ describe('AISettingsView', () => {
 
     wrapper.findAll('button').find((b) => b.text().includes('添加'))!.trigger('click')
     await flushPromises()
+
+    // 表单现在先做必填校验（空表单不会发出请求），所以先把必填项填上。
+    const setField = (id: string, value: string) => {
+      const el = document.querySelector(id) as HTMLInputElement
+      el.value = value
+      el.dispatchEvent(new Event('input'))
+    }
+    setField('#provider-name', '本地模型')
+    setField('#provider-model', 'llama3')
+    setField('#provider-key', 'sk-test-1234')  // gitleaks:allow
+    await wrapper.vm.$nextTick()
 
     buttonByText('保存').click()
     await flushPromises()

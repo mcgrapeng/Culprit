@@ -831,9 +831,36 @@ describe('AIPanel 节点级提问', () => {
     await flushPromises()
     await frame()
     const call = (aiApi.analyzeNode as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
-    // 节点的事实是结构化的，没有 log_lines 这一档；最后一项是有界历史（此处为空）。
-    expect(call.length).toBe(6)
+    // 节点的事实是结构化的，没有 log_lines 这一档；第 6 项是有界历史（此处为空），
+    // 最后一项是服务端取证 —— 面板没开它，所以是 undefined（不取证 = 一个字节
+    // 的日志都不读）。
+    expect(call.length).toBe(7)
     expect(call[5]).toEqual([])
+    expect(call[6]).toBeUndefined()
+  })
+
+  it('节点没有命名空间：取证开关不渲染，填了命名空间才出现', async () => {
+    // 节点不属于任何命名空间 —— 没有可推断的范围时，那枚开关**不能**渲染：
+    // 一枚渲染了却发不出去的开关是在骗读者（他以为模型拿到了证据）。
+    const { store } = await openNodePanel()
+    expect(
+      Array.from(document.querySelectorAll('button'))
+        .some((b) => b.getAttribute('aria-controls') === 'ai-retrieval-fields'),
+      '没有命名空间时不该渲染取证开关',
+    ).toBe(false)
+
+    // 打开「节点」这一路的命名空间输入框是不存在的 —— 开关本身要能渲染，
+    // 而它渲染的前提就是有命名空间。所以节点这一路给的是**输入框**：读者自己
+    // 说去哪个命名空间取。
+    const nsInput = document.querySelector('#ai-retrieval-namespace')
+    expect(nsInput, '节点这条路需要一个命名空间输入框').toBeTruthy()
+    ;(nsInput as HTMLInputElement).value = 'prod'
+    nsInput!.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushPromises()
+
+    const toggle = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.getAttribute('aria-controls') === 'ai-retrieval-fields')
+    expect(toggle, '填了命名空间之后开关就该出现').toBeTruthy()
   })
 })
 

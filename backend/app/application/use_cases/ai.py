@@ -304,6 +304,30 @@ class AIUseCases:
             log_lines, self._evidence_budget_chars, keep_head=explicit_selection,
         )
 
+    def retrieval_budget_for(self, log_lines: list[str], context: str = "") -> int:
+        """**取证段**能用多少字符 —— 浏览器那份已经用掉的不算。
+
+        两份证据进的是**同一个 prompt**，所以它们加起来要过同一个预算
+        （`AIRetrievalIn.limit` 的注释就是这么写的）。给取证段一整份预算会让
+        合计翻倍 —— 超出上下文时 provider 回 `context_length` 400，而界面上
+        没有东西可减。
+
+        留一个下限：浏览器那份把预算吃满时，取证段仍然要能带回一点东西 ——
+        0 字符的取证段等于「没取证」，而读者明明开了它。
+        """
+        bounded = self._bounded(log_lines)
+        kept, _dropped = self.fit_budget(bounded)
+        used = sum(len(line) + 1 for line in kept) + len(context)
+        return max(2_000, self._evidence_budget_chars - used)
+
+    def fit_retrieval_budget(
+        self, log_lines: list[str], max_chars: int,
+    ) -> tuple[list[str], int]:
+        """按**给定的**字符数裁取证的行（见 `retrieval_budget_for`）。"""
+        from app.domain.services.log_budget import fit_lines_budget
+
+        return fit_lines_budget(log_lines, max(1, int(max_chars)))
+
     @staticmethod
     def with_budget_scope(scope: str, kept: int, total: int) -> str:
         """把字符预算裁掉的量写进范围声明 —— 不声明，模型会把截取后的

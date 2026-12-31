@@ -1580,6 +1580,7 @@ export interface components {
             context_is_user_supplied: boolean;
             /** History */
             history?: components["schemas"]["AIHistoryTurn"][];
+            retrieval?: components["schemas"]["AIRetrievalIn"] | null;
         };
         /**
          * AggregatedLineOut

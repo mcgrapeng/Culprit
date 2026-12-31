@@ -9,7 +9,7 @@
  */
 import { computed } from 'vue'
 import { aiApi } from '@/api/endpoints'
-import type { AIHistoryTurn } from '@/api/types'
+import type { AIHistoryTurn, AIRetrievalIn } from '@/api/types'
 
 export function useResourceTarget(pod: () => { kind?: string; resourceKind?: string } | null) {
   const isResource = computed(() => pod()?.kind === 'resource')
@@ -24,6 +24,7 @@ export function useResourceTarget(pod: () => { kind?: string; resourceKind?: str
     scope?: string
     signal?: AbortSignal
     history?: AIHistoryTurn[]
+    retrieval?: AIRetrievalIn
   }): Promise<{
     answer: string
     model: string
@@ -36,7 +37,7 @@ export function useResourceTarget(pod: () => { kind?: string; resourceKind?: str
     const res = await aiApi.analyzeResource(
       args.cluster, args.kind, args.namespace, args.name,
       args.providerId, args.question, args.scope ?? '', args.signal,
-      args.history,
+      args.history, args.retrieval,
     )
     return {
       answer: res.answer,

@@ -141,6 +141,12 @@ class AISnippetIn(BaseModel):
     context: str = Field(default="", max_length=20000)
     context_is_user_supplied: bool = False
     history: list[AIHistoryTurn] = Field(default_factory=list, max_length=8)
+    # 服务端取证（可选）。粘贴的片段来自工单 / 聊天记录，读者常常想拿**集群里
+    # 现在的**日志对照着看 —— 给了就后端自己去取，条件由读者给。
+    #
+    # `namespace` 必填：取证是跨 Pod 的，片段本身不属于任何对象，没有可推断的
+    # 命名空间。
+    retrieval: AIRetrievalIn | None = None
 
 
 class AIAnalyzeIn(BaseModel):

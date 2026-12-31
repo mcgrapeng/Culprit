@@ -630,6 +630,33 @@ describe('AggregatedLogsView 筛选', () => {
     expect(last?.[0]?.query).toBe('level:err')
   })
 
+  it('服务端筛选 0 命中：说「没有符合当前筛选」，不说「这个工作负载没有日志」', async () => {
+    // 筛选在服务端做 ⇒ 命中 0 行时 `items` 就是空数组（筛后），旧行为
+    // 直接落到「没有日志 · 这个工作负载的 Pod 没有可读的日志行」，并且
+    // 整个筛选栏都不渲染 —— 读者看不到条件、清不掉。
+    // 首次读回有行（筛选栏才存在），换查询后服务端返回 0 行。
+    aggregate.mockResolvedValueOnce(payload([
+      line({ content: 'ERROR boom', severity: 'error' }),
+    ]))
+    const w = await mountView()
+
+    aggregate.mockResolvedValue(payload([], { total: 0 }))
+    await searchInput(w).setValue('level:')
+    await flushSearch()
+
+    expect(w.text()).toContain('没有符合当前筛选的日志行')
+    // 这是关于刚敲的条件，不是关于工作负载的断言。
+    expect(w.text()).not.toContain('这个工作负载的 Pod 没有可读的日志行')
+    // 筛选栏还在、能一键清掉。
+    expect(searchInput(w).exists(), '服务端筛选态下筛选栏不能消失').toBe(true)
+    const clear = chipByText(w, '清空过滤')
+    expect(clear, '服务端筛到 0 行也需要一个清空筛选的出口').toBeTruthy()
+    await clear!.trigger('click')
+    await flushSearch()
+
+    expect(aggregate.mock.calls.at(-1)![0].query).toBeUndefined()
+  })
+
   it('正则模式不发查询参数 —— 后端这门语言没有正则', async () => {
     aggregate.mockResolvedValue(payload([
       line({ content: 'ERROR boom', severity: 'error' }),

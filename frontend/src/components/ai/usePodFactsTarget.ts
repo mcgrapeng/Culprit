@@ -24,7 +24,7 @@
  */
 import { computed } from 'vue'
 import { aiApi, type AnalyzeEvidence, type StreamUsage } from '@/api/endpoints'
-import type { AIHistoryTurn } from '@/api/types'
+import type { AIHistoryTurn, AIRetrievalIn } from '@/api/types'
 
 export function usePodFactsTarget(pod: () => { kind?: string } | null) {
   const isPodFacts = computed(() => pod()?.kind === 'podFacts')
@@ -44,6 +44,7 @@ export function usePodFactsTarget(pod: () => { kind?: string } | null) {
     scope?: string
     signal?: AbortSignal
     history?: AIHistoryTurn[]
+    retrieval?: AIRetrievalIn
     onDelta: (text: string) => void
     onEvidence?: (info: AnalyzeEvidence) => void
     onUsage?: (usage: StreamUsage) => void
@@ -53,7 +54,7 @@ export function usePodFactsTarget(pod: () => { kind?: string } | null) {
       args.cluster, args.namespace, args.name,
       args.providerId, args.question, args.scope ?? '',
       args.onDelta, args.signal, args.onEvidence, args.history, args.onUsage,
-      args.onTruncated,
+      args.onTruncated, args.retrieval,
     )
   }
 

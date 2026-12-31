@@ -317,6 +317,11 @@ def build_retrieval_prompt(
     total_scanned: int = 0, matched: int = 0,
     truncated: bool = False,
     scan_dropped: int = 0,
+    tail_lines: int | None = None,
+    unreadable_field_kept: int = 0,
+    budget_dropped: int = 0,
+    budget_kept: int = 0,
+    budget_total: int = 0,
     previous: bool = False,
 ) -> str:
     """服务端取证取到的那段证据 —— 一个**独立的段**。
@@ -375,6 +380,40 @@ def build_retrieval_prompt(
         f"# Fetched {len(lines)} lines from {pods_read} of {pods_total} Pods "
         f"({total_scanned} lines scanned, {matched} matched the query)"
     )
+    if unreadable_field_kept:
+        # 这些行被保留了，但**不是命中** —— 理由是它们不是 JSON、或者没有那个
+        # 字段，所以 `key=value` 这个条件在它们身上读不出结论。
+        #
+        # 不说清的话，模型会把它们当成命中（「有三行 status=500」），而真相是
+        # 「这三行读不出 status 字段」。保留它们是**不藏证据**，但把保留说成
+        # 命中是一句假事实。
+        lines_out.append(
+            f"# {unreadable_field_kept} of the fetched lines are NOT matches: "
+            f"the query uses a `key=value` field condition and those lines are "
+            f"not JSON or lack that field, so the condition could not be read "
+            f"on them. They were kept so no evidence is hidden — but they are "
+            f"not a match, and you must not read them as ones."
+        )
+    if tail_lines:
+        # 每个 Pod 只读了**尾部 N 行**。不说，模型会把「尾部」当成「整个时间
+        # 窗」：读者问「这三小时有没有 error」，模型答「没有」，而真相是「最近
+        # 200 行里没有」。这句话把边界交给模型，让它自己决定要不要说。
+        lines_out.append(
+            f"# Only the last {tail_lines} lines of each Pod were read "
+            f"(tail per Pod). Anything older than that tail is NOT in this "
+            f"evidence and was never searched — so \"no such line\" means "
+            f"\"not in the last {tail_lines} lines\", not \"not in the "
+            f"cluster\"."
+        )
+    if budget_dropped:
+        # 字符预算裁掉了前面的行。**裁了就必须说** —— 否则模型把截取后的段落
+        # 当成完整证据（与 `with_budget_scope` 对浏览器那份做的是同一件事）。
+        lines_out.append(
+            f"# Character budget: only the last {budget_kept} of the "
+            f"{budget_total} fetched lines are shown ({budget_dropped} earlier "
+            f"lines were dropped to fit the model's context). Do not read this "
+            f"excerpt as the whole result."
+        )
     if truncated:
         lines_out.append(
             f"# Only the most recent {len(lines)} of the {matched} matching "

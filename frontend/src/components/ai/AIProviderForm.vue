@@ -19,7 +19,7 @@ const { t } = useI18n()
 
 const props = defineProps<{
   open: boolean
-  initial?: Partial<AIProviderIn>
+  initial?: Partial<AIProviderIn> & { id?: number }
   /**
    * 当前有别的模型在用吗？
    *
@@ -110,7 +110,37 @@ watch(
   { immediate: true },
 )
 
+/**
+ * 提交前的必填校验。
+ *
+ * 后端 `AIProviderConfig.validate` 抛的是英文句子（`name required`），而表单
+ * 此前不做任何检查就提交 —— 读者看到的是一个关掉的弹窗加一行英文 toast，
+ * 既不知道哪个字段错了，也不知道填好的内容还在不在（答案是不在）。
+ *
+ * 校验在这里做，错误就地显示在字段下面，弹窗不关。
+ */
+const errors = ref<{ name?: string; model?: string; api_key?: string }>({})
+
+watch(() => props.open, (open) => { if (open) errors.value = {} })
+
+function validate(): boolean {
+  const next: typeof errors.value = {}
+  if (!form.value.name.trim()) next.name = t('ai.validation.nameRequired')
+  if (!form.value.model.trim()) next.model = t('ai.validation.modelRequired')
+  // ollama 是本机端点，不需要密钥；其它服务商都要。
+  //
+  // **编辑时留空是合法的**：API 只发搪码后的 key，所以回填的 api_key 永远是
+  // 空的 —— 后端把空 key 读作「保留已存的那把」。新建时不能空。
+  const editing = !!props.initial?.id
+  if (!editing && form.value.provider !== 'ollama' && !form.value.api_key.trim()) {
+    next.api_key = t('ai.validation.apiKeyRequired')
+  }
+  errors.value = next
+  return Object.keys(next).length === 0
+}
+
 function onSubmit() {
+  if (!validate()) return
   emit('save', { ...form.value })
   emit('update:open', false)
 }
@@ -132,8 +162,17 @@ function close() {
 
       <form class="grid gap-4 py-4" @submit.prevent="onSubmit">
         <div class="grid gap-1.5">
-          <label class="text-base font-medium" for="provider-name">{{ t('ai.fieldName') }}</label>
-          <Input id="provider-name" v-model="form.name" :placeholder="t('ai.fieldNamePlaceholder')" required />
+          <label class="text-base font-medium" for="provider-name">
+            {{ t('ai.fieldName') }} <span class="text-destructive" aria-hidden="true">*</span>
+          </label>
+          <Input
+            id="provider-name"
+            v-model="form.name"
+            :placeholder="t('ai.fieldNamePlaceholder')"
+            :aria-invalid="!!errors.name"
+            required
+          />
+          <p v-if="errors.name" class="text-xs text-destructive">{{ errors.name }}</p>
         </div>
 
         <div class="grid gap-1.5">
@@ -173,13 +212,36 @@ function close() {
         </label>
 
         <div class="grid gap-1.5">
-          <label class="text-base font-medium" for="provider-model">{{ t('ai.fieldModel') }}</label>
-          <Input id="provider-model" v-model="form.model" placeholder="gpt-4o-mini" required />
+          <label class="text-base font-medium" for="provider-model">
+            {{ t('ai.fieldModel') }} <span class="text-destructive" aria-hidden="true">*</span>
+          </label>
+          <Input
+            id="provider-model"
+            v-model="form.model"
+            placeholder="gpt-4o-mini"
+            :aria-invalid="!!errors.model"
+            required
+          />
+          <p v-if="errors.model" class="text-xs text-destructive">{{ errors.model }}</p>
         </div>
 
         <div class="grid gap-1.5">
-          <label class="text-base font-medium" for="provider-key">{{ t('ai.fieldApiKey') }}</label>
-          <Input id="provider-key" v-model="form.api_key" type="password" placeholder="sk-..." />
+          <label class="text-base font-medium" for="provider-key">
+            {{ t('ai.fieldApiKey') }}
+            <span
+              v-if="!initial?.id && form.provider !== 'ollama'"
+              class="text-destructive"
+              aria-hidden="true"
+            >*</span>
+          </label>
+          <Input
+            id="provider-key"
+            v-model="form.api_key"
+            type="password"
+            :placeholder="initial?.id ? t('ai.fieldApiKeyKeepPlaceholder') : 'sk-...'"
+            :aria-invalid="!!errors.api_key"
+          />
+          <p v-if="errors.api_key" class="text-xs text-destructive">{{ errors.api_key }}</p>
         </div>
 
         <div class="grid gap-1.5">

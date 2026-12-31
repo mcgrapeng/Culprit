@@ -562,6 +562,8 @@ export default {
     // 筛选无匹配 ≠ 这个工作负载没有日志。后者是关于工作负载的一句断言，前者
     // 只关于读者刚敲的条件 —— 用词不能共用。
     noMatchTitle: '没有符合当前筛选的日志行',
+    // 筛选由服务端做时，未筛的轴就没回来过 —— 不能说「当前 N 行里 0 行」。
+    noMatchServerDescription: '服务端按「{query}」筛过之后 0 行。',
     // 分母是手上这批行（截断时是保留的那部分），不是整条轴：说「轴上 N 行」
     // 在截断时会是一句关于轴假事实（真实的轴上总行数在副标题的「只显示最近」里）。
     noMatchDescription: '当前 {total} 行里一行都没被当前筛选留住。',
@@ -1140,6 +1142,7 @@ export default {
     fieldProvider: '服务商',
     fieldModel: '模型',
     fieldApiKey: 'API 密钥',
+    fieldApiKeyKeepPlaceholder: '留空表示沿用已保存的密钥',
     fieldBaseUrl: 'Base URL（可选）',
     customProvider: '自定义服务商（任意 LiteLLM provider 名）',
     customProviderHint: '选不到的服务商在这里填 LiteLLM 的 provider 前缀，例如 openrouter / groq / bedrock / mistral。',
@@ -1150,6 +1153,18 @@ export default {
     formEnableTakesOver: '启用它会停用现在正在用的那个模型（同时只能启用一个）。',
     fieldTemperature: '温度 Temperature（0–2）',
     fieldMaxTokens: '最大输出 Token（1–8192）',
+    validation: {
+      nameRequired: '名称不能为空',
+      modelRequired: '模型不能为空',
+      providerRequired: '服务商不能为空',
+      apiKeyRequired: '非 Ollama 服务商需要 API 密钥',
+      temperatureRange: '温度必须在 0–2 之间',
+      maxTokensPositive: '最大输出 Token 必须是正数',
+      maxTokensCeiling: '最大输出 Token 不能超过 {max}',
+      apiBaseInvalid: 'Base URL 必须是完整的 https:// 地址',
+      apiBaseHttps: 'Base URL 必须用 https://（http:// 仅允许 127.0.0.1 / localhost / ::1）',
+      providerNotFound: '这个 Provider 已不存在（可能已被删除）',
+    },
     testConnection: '测试连接',
     testing: '测试中…',
     testPassed: '连接成功 — {model} 在 {ms} ms 内响应',
@@ -1299,6 +1314,9 @@ export default {
     retrievalPreviousDesc: '上一轮：',
 
     retrievalScopeLabel: '命名空间：',
+    retrievalNamespaceLabel: '命名空间',
+    retrievalNamespacePlaceholder: '例如 prod',
+    retrievalNamespaceHint: '这个对象不属于任何命名空间 —— 告诉后端去哪个命名空间取证。',
     analyzeFailed: '分析失败',
     // 流被代理干净掐断（无 done 帧）：答案在屏上，但可能只写了一半。
     streamTruncated: '连接在答案写完之前断开 —— 下面的答案可能不完整',

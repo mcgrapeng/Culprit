@@ -22,7 +22,7 @@
  */
 import { computed } from 'vue'
 import { aiApi } from '@/api/endpoints'
-import type { AIHistoryTurn } from '@/api/types'
+import type { AIHistoryTurn, AIRetrievalIn } from '@/api/types'
 
 /**
  * 面板在分析的**对象**是节点吗？
@@ -48,6 +48,7 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
     question: string
     signal?: AbortSignal
     history?: AIHistoryTurn[]
+    retrieval?: AIRetrievalIn
   }): Promise<{
     answer: string
     model: string
@@ -63,6 +64,7 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
       args.question,
       args.signal,
       args.history,
+      args.retrieval,
     )
     return {
       answer: res.answer,

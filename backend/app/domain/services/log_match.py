@@ -313,6 +313,41 @@ class LogQueryMatcher:
         m._trace_ids = trace_of
         return m
 
+    def classify(self, line: MatchableLine) -> str:
+        """这一行与查询的关系，三态。
+
+        - `match` —— 每一项正条件都**真的成立**（JSON 字段读得出来且值相等）；
+        - `kept_unknown` —— 被保留了，但**理由是读不出 JSON 字段**（这一行不是
+          JSON，或没有那个字段）。它不是命中；
+        - `miss` —— 不满足条件，不该被选中。
+
+        `matches()` 是它的二值投影（`!= "miss"`），语义一个字都不改：读不出字段
+        的行照旧保留（不藏证据）。多出来的那一态只给**计数**用 —— 把「因读不出
+        字段而保留」报成「命中」是一句关于证据的假事实。
+        """
+        if self._legacy is not None:
+            needle = self._legacy.lower()
+            haystack = f"{line.content} {line.container} {line.severity}".lower()
+            return "match" if needle in haystack else "miss"
+        if self._include_terms:
+            states = [self._include_state(t, line) for t in self._include_terms]
+            if any(s == "miss" for s in states):
+                return "miss"
+            # **排除项先于「读不出字段」判定。** 顺序反了会让一行该被 `-healthz`
+            # 排除的行因为「status 字段读不出来」而回到 kept_unknown —— 排除条件
+            # 比正条件的未知态更硬：它命中就是不要这一行，与别的条件读不读得出
+            # 无关。
+            if any(self._exclude_matches(t, line) for t in self._exclude_terms):
+                return "miss"
+            # 全部正条件成立才算命中；只要有一项是「读不出字段」而保留，就不是。
+            if any(s == "unknown" for s in states):
+                return "kept_unknown"
+            return "match"
+        # 没有正条件：只有排除项。
+        if any(self._exclude_matches(t, line) for t in self._exclude_terms):
+            return "miss"
+        return "match"
+
     def matches(self, line: MatchableLine) -> bool:
         """这一行命中吗？
 
@@ -324,27 +359,16 @@ class LogQueryMatcher:
         **裸词与 legacy 都匹配三个字段**（content / container / severity），
         不是只匹配 content —— 前端 `makeTextMatcher` 是这么做的。少一个
         字段，同一个查询在两个页面给出的行数就不同。
-        """
-        if self._legacy is not None:
-            needle = self._legacy.lower()
-            haystack = f"{line.content} {line.container} {line.severity}".lower()
-            return needle in haystack
-        if self._include_terms and not all(
-            self._include_matches(t, line) for t in self._include_terms
-        ):
-            return False
-        # 排除项：**命中**才排除。读不出来（unknown）→ 不排除 —— 不因为
-        # 读不懂字段就把纯文本行一起藏掉（前端 `jsonFieldMatchForLine`
-        # 的 `!== 'miss'` 同一口径）。
-        return not any(
-            self._exclude_matches(t, line) for t in self._exclude_terms
-        )
 
-    def _include_matches(self, term: LogTerm, line: MatchableLine) -> bool:
-        """这个**正条件**在这一行上成立吗。"""
+        需要区分「命中」与「因读不出字段而保留」时用 `classify()`。
+        """
+        return self.classify(line) != "miss"
+
+    def _include_state(self, term: LogTerm, line: MatchableLine) -> str:
+        """这个**正条件**在这一行上的三态：`match` / `unknown` / `miss`。"""
         if term.field is TermField.JSON:
-            return self._json_state(term, line) != "miss"
-        return self._positive_match(term, line)
+            return self._json_state(term, line)
+        return "match" if self._positive_match(term, line) else "miss"
 
     def _exclude_matches(self, term: LogTerm, line: MatchableLine) -> bool:
         """这个**排除条件**在这一行上成立吗（成立就该被排除）。
@@ -386,7 +410,7 @@ class LogQueryMatcher:
                 return chosen == term.value.lower()
             return extract_trace_id(line.content) == term.value.lower()
         if term.field is TermField.JSON:
-            # JSON 字段条件走**三态**那条路（`_include_matches` /
+            # JSON 字段条件走**三态**那条路（`_include_state` /
             # `_exclude_matches`）—— 正条件与排除条件对「读不出字段」这一
             # 态的处理不同，所以不能在这里落回布尔判定。
             #

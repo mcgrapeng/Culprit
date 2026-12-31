@@ -277,3 +277,56 @@ class TestStreaming:
         )
         assert r.status_code == 400
         assert k8s.read_calls == []
+
+
+class TestTheRetrievedSectionRespectsTheCharacterBudget:
+    """取证段此前**完全绕过**字符预算（`fit_budget` 只作用于浏览器那份）。
+
+    实测：500 行 × 8000 字符（DTO 允许的上限）→ 取证段 4.0M 字符 = 预算的
+    **125 倍**；而现实的 200 行 × 200 字符就已经是 1.55 倍。provider 会回
+    `context_length` 400，而界面上没有任何东西可以减 —— 读者看到的只是一句
+    「输入超出模型上下文上限」。
+    """
+
+    def test_a_huge_retrieval_is_cut_to_the_budget(self, client, k8s, ai):
+        k8s._pods = [_pod("web-1")]
+        # 每行 8000 字符 —— DTO 的单行上限。500 行远超 32,000 字符预算。
+        # **行必须互不相同**：500 条一样的行会被降噪折成 1 条（那是对的），
+        # 那样这条断言就成了假绿 —— 它会通过，而预算根本没被测到。
+        k8s._logs = {"web-1": [_entry(f"{i:06d} " + "x" * 7990) for i in range(500)]}
+
+        r = client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={**BASE, "retrieval": {"namespace": "default", "limit": 500}},
+        )
+        assert r.status_code == 200, r.text
+        prompt = ai.requests[0].retrieval_prompt
+        assert len(prompt) <= 32_000, f"取证段 {len(prompt)} 字符，超出 32,000 预算"
+
+    def test_the_cut_is_disclosed_rather_than_silent(self, client, k8s, ai):
+        """裁了就必须说 —— 否则模型把截取后的段落当成完整证据。"""
+        k8s._pods = [_pod("web-1")]
+        # **行必须互不相同**：500 条一样的行会被降噪折成 1 条（那是对的），
+        # 那样这条断言就成了假绿 —— 它会通过，而预算根本没被测到。
+        k8s._logs = {"web-1": [_entry(f"{i:06d} " + "x" * 7990) for i in range(500)]}
+
+        client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={**BASE, "retrieval": {"namespace": "default", "limit": 500}},
+        )
+        prompt = ai.requests[0].retrieval_prompt
+        assert "budget" in prompt.lower(), "裁剪没有在取证段里声明"
+
+    def test_a_small_retrieval_is_left_alone(self, client, k8s, ai):
+        """预算够的时候一个字都不动 —— 预算不是「永远裁」。"""
+        k8s._pods = [_pod("web-1")]
+        k8s._logs = {"web-1": [_entry("boom"), _entry("bang")]}
+
+        client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={**BASE, "retrieval": {"namespace": "default"}},
+        )
+        prompt = ai.requests[0].retrieval_prompt
+        assert "boom" in prompt and "bang" in prompt
+        assert "budget" not in prompt.lower()
+

@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.domain.entities.ai import AIAnalysisResult, AIProviderConfig
 from app.infrastructure.auth.session import DEV_TOKEN
 from app.infrastructure.cache.ttl_cache import invalidate_scope
-from app.interface.api.v1.dependencies import ai_repo
+from app.interface.api.v1.dependencies import ai_repo, k8s_repo
 from app.main import app
 
 _CFG = AIProviderConfig(
@@ -87,3 +87,109 @@ def test_the_streaming_snippet_route_sends_evidence_then_delta_then_done():
     assert "event: evidence" in body
     assert "event: delta" in body
     assert "event: done" in body
+
+
+class _FakeK8s:
+    """取证用的最小 k8s 替身：列 Pod + 读日志。"""
+
+    def __init__(self, logs=()):
+        self._logs = list(logs)
+        self.read_calls: list[tuple] = []
+
+    async def list_pods(self, cluster, namespace, label_selector, search, status):
+        from app.domain.entities.resources import Pod
+
+        return [Pod(name="web-1", namespace=namespace, phase="Running",
+                    node="n1", pod_ip="10.0.0.1", age_seconds=60,
+                    created_at=None, labels={})]
+
+    async def read_logs(self, ref, container, tail_lines, since, previous=False,
+                        until=None):
+        from app.domain.entities.resources import LogEntry
+
+        self.read_calls.append((ref.name, container, tail_lines, since))
+        return [LogEntry(timestamp="2026-01-01T00:00:01Z", content=c,
+                         container="app", severity="error") for c in self._logs]
+
+
+def _client_with_k8s(repo, k8s):
+    app.dependency_overrides[ai_repo] = lambda: repo
+    app.dependency_overrides[k8s_repo] = lambda: k8s
+    return TestClient(app)
+
+
+def test_a_snippet_can_be_analysed_against_live_cluster_logs():
+    """粘贴的片段来自工单 / 聊天记录 —— 读者常想拿集群里**现在的**日志对照。
+
+    这条路此前拿不到任何服务端日志（取证只接在 `/ai/analyze/{ns}/{name}` 上）。
+    """
+    repo = _Repo()
+    k8s = _FakeK8s(logs=["the cluster says this"])
+    client = _client_with_k8s(repo, k8s)
+    try:
+        r = client.post("/api/v1/ai/analyze-snippet", json={
+            "provider_id": 1,
+            "question": "does the cluster agree?",
+            "log_lines": ["pasted from a ticket"],
+            "retrieval": {"namespace": "prod"},
+        })
+    finally:
+        app.dependency_overrides.clear()
+        invalidate_scope(DEV_TOKEN)
+    assert r.status_code == 200, r.text
+    assert k8s.read_calls, "取证没有触发集群读取"
+    prompt = repo.calls[0].retrieval_prompt
+    assert "the cluster says this" in prompt
+    # 粘贴的那份照旧在（两份证据都在）。
+    assert "pasted from a ticket" in "".join(repo.calls[0].log_lines)
+
+
+def test_a_snippet_without_retrieval_reads_no_logs():
+    repo = _Repo()
+    k8s = _FakeK8s(logs=["must not be read"])
+    client = _client_with_k8s(repo, k8s)
+    try:
+        r = client.post("/api/v1/ai/analyze-snippet", json={
+            "provider_id": 1, "log_lines": ["pasted"],
+        })
+    finally:
+        app.dependency_overrides.clear()
+        invalidate_scope(DEV_TOKEN)
+    assert r.status_code == 200, r.text
+    assert repo.calls[0].retrieval_prompt == ""
+    assert not k8s.read_calls, "没给 retrieval 就不该去读日志"
+
+
+def test_a_bad_retrieval_input_on_a_snippet_is_a_400_before_any_read():
+    repo = _Repo()
+    k8s = _FakeK8s(logs=["x"])
+    client = _client_with_k8s(repo, k8s)
+    try:
+        r = client.post("/api/v1/ai/analyze-snippet", json={
+            "provider_id": 1,
+            "log_lines": ["pasted"],
+            "retrieval": {"namespace": "prod", "since": "not-a-window"},
+        })
+    finally:
+        app.dependency_overrides.clear()
+        invalidate_scope(DEV_TOKEN)
+    assert r.status_code == 400, r.text
+    assert not k8s.read_calls, "坏输入不该触发集群读取"
+
+
+def test_the_streaming_snippet_route_fetches_too():
+    repo = _Repo()
+    k8s = _FakeK8s(logs=["streamed cluster evidence"])
+    client = _client_with_k8s(repo, k8s)
+    try:
+        r = client.post("/api/v1/ai/analyze-snippet/stream", json={
+            "provider_id": 1,
+            "log_lines": ["pasted"],
+            "retrieval": {"namespace": "prod"},
+        })
+    finally:
+        app.dependency_overrides.clear()
+        invalidate_scope(DEV_TOKEN)
+    assert r.status_code == 200, r.text
+    assert "streamed cluster evidence" in repo.calls[0].retrieval_prompt
+    assert "event: delta" in r.text

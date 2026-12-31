@@ -82,7 +82,6 @@ from app.domain.services.aggregate_logs import (
 from app.domain.services.log_match import (
     LogQueryMatcher,
     MatchableLine,
-    filter_lines,
 )
 from app.domain.services.since import (
     normalize_until,
@@ -163,6 +162,13 @@ class RetrievedEvidence:
     skipped_pods: tuple[str, ...] = ()
     total_scanned: int = 0
     matched: int = 0
+    #: 被保留、但**理由是读不出 JSON 字段**的行数（这一行不是 JSON，或没有
+    #: 那个字段）。
+    #:
+    #: 保留它们是**有意的**（不藏证据 —— `log_match._json_state`），但它们不是
+    #: 命中。把它们算进 `matched` 会让 prompt 头写「3 matched the query」而真实
+    #: 命中是 0 —— 一句关于证据的假事实，模型会据此说「有三行 status=500」。
+    unreadable_field_kept: int = 0
     truncated: bool = False
     #: 扫描上限砍掉的行数 —— **我们根本没看过**的行，与「看过而没命中」
     #: 是两件事。
@@ -258,7 +264,24 @@ class AIRetrievalUseCases:
         # 条件只在查询里真有 `trace:` 时才算 —— 整批扫一遍正则不是白做的。
         if matcher.has_trace_term():
             matcher = matcher.with_trace_ids_from([l.content for l in candidates])
-        matched_lines = filter_lines(candidates, matcher)
+        # **保留**与**命中**是两件事（`LogQueryMatcher.classify`）：
+        # 读不出 JSON 字段的行照旧保留（不藏证据），但不能算进 `matched` ——
+        # 否则纯文本日志上跑 `status=500` 会报「3 matched」而真实命中是 0，
+        # 模型据此说「有三行 status=500」。
+        #
+        # 一次分类，两种用途：`classify` 跑一次就够（逐行跑正则/JSON 解析，
+        # 10k 行跑两遍是白花的）。
+        kept: list[MatchableLine] = []
+        true_matched = 0
+        for line in candidates:
+            state = matcher.classify(line)
+            if state == "miss":
+                continue
+            kept.append(line)
+            if state == "match":
+                true_matched += 1
+        kept_unknown = len(kept) - true_matched
+        matched_lines = kept
         # 按时间正序 —— 模型读的日志是时间序的（「most recent last」是
         # prompt 头的约定）。
         matched_lines.sort(key=lambda l: (l.timestamp, l.pod, l.container))
@@ -277,7 +300,10 @@ class AIRetrievalUseCases:
             no_previous_instance_pods=gathered.no_previous_instance_pods,
             skipped_pods=gathered.skipped_pods,
             total_scanned=scanned,
-            matched=len(matched_lines),
+            matched=true_matched,
+            unreadable_field_kept=kept_unknown,
+            # 截断说的是**返回的行**与**保留的行**之间 —— 保留的行里既有命中
+            # 也有「读不出字段」的，所以分母不能用 `matched`。
             truncated=len(limited) < len(matched_lines),
             scan_dropped=scan_dropped,
             redacted_count=gathered.redacted_count,

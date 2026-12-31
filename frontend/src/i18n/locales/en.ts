@@ -540,6 +540,8 @@ export default {
     // A filtered-out axis is not "this workload has no logs": the first is a
     // fact about the query just typed, the second about the workload.
     noMatchTitle: 'No line matches the current filter',
+    // 筛选由服务端做时，未筛的轴就没回来过 —— 不能说「当前 N 行里 0 行」。
+    noMatchServerDescription: 'The server-side filter 「{query}」 matched no line.',
     // The count is the lines at hand (the kept part when truncated), not the whole
     // axis — claiming the axis total there would be false under truncation.
     noMatchDescription: 'None of the {total} lines here passed the current filter.',
@@ -1119,6 +1121,7 @@ export default {
     fieldProvider: 'Provider',
     fieldModel: 'Model',
     fieldApiKey: 'API key',
+    fieldApiKeyKeepPlaceholder: 'Leave blank to keep the saved key',
     fieldBaseUrl: 'Base URL (optional)',
     customProvider: 'Custom provider (any LiteLLM provider name)',
     customProviderHint: 'Type the LiteLLM provider prefix when it is not listed — e.g. openrouter / groq / bedrock / mistral.',
@@ -1129,6 +1132,18 @@ export default {
     formEnableTakesOver: 'Enabling it disables the model currently in use (only one can be enabled).',
     fieldTemperature: 'Temperature (0–2)',
     fieldMaxTokens: 'Max tokens (1–8192)',
+    validation: {
+      nameRequired: 'Name is required',
+      modelRequired: 'Model is required',
+      providerRequired: 'Provider is required',
+      apiKeyRequired: 'An API key is required for non-Ollama providers',
+      temperatureRange: 'Temperature must be between 0 and 2',
+      maxTokensPositive: 'Max tokens must be a positive number',
+      maxTokensCeiling: 'Max tokens cannot exceed {max}',
+      apiBaseInvalid: 'Base URL must be a full https:// URL',
+      apiBaseHttps: 'Base URL must use https:// (http:// is only allowed for 127.0.0.1 / localhost / ::1)',
+      providerNotFound: 'This provider no longer exists (it may have been deleted)',
+    },
     testConnection: 'Test',
     testing: 'Testing…',
     testPassed: 'Connected — {model} replied in {ms} ms',
@@ -1293,6 +1308,9 @@ export default {
     retrievalPreviousDesc: 'previous:',
 
     retrievalScopeLabel: 'Namespace:',
+    retrievalNamespaceLabel: 'Namespace',
+    retrievalNamespacePlaceholder: 'e.g. prod',
+    retrievalNamespaceHint: 'This target belongs to no namespace — tell the backend which one to fetch from.',
     analyzeFailed: 'The analysis failed',
     // A proxy cut the stream cleanly (no done frame): what is on screen may
     // be half an answer.
