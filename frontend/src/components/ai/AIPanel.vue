@@ -18,6 +18,7 @@ import { Input, Textarea } from '@/components/ui/input'
 import { useAiStore } from '@/stores/ai'
 import MarkdownAnswer from './MarkdownAnswer.vue'
 import { useClusterStore } from '@/stores/cluster'
+import { aiTargetKey } from '@/lib/aiTargetKey'
 import { aiApi } from '@/api/endpoints'
 import type { AIHistoryTurn, AIRetrievalIn } from '@/api/types'
 import { useNodeTarget } from '@/composables/useNodeTarget'
@@ -132,6 +133,31 @@ const provider = ref<{ id: number; name: string; provider: string; model: string
  * 会被判成「走厂商公开 API」。
  */
 const endpoint = computed(() => modelEndpoint(provider.value?.api_base, provider.value?.provider))
+
+/**
+ * 这条答案的端点（写进导出报告的数据流信息）。
+ *
+ * 用读者看到的那句（`ai.endpoint*` 的同一个来源）拼成可读串：有地址写地址，
+ * 走默认路由写 provider 类型 —— 报告要能说清「发去哪儿了」。
+ */
+function endpointForAnswer(): string {
+  const p = provider.value
+  if (!p) return ''
+  return p.api_base?.trim() || p.provider
+}
+
+/**
+ * 把答案落库并绑定目标。
+ *
+ * `bindLastAnswerTo` 是「换对象就不能把上一个 Pod 的结论当本次的」那条
+ * 保证 —— 它此前只在测试里被调用，`lastAnswerTarget` 永远是空串，守卫
+ * 从不生效：A 问完 → 关面板 → 去 B → 导出，B 的报告里写着 A 的根因。
+ */
+function rememberAnswer(): void {
+  ai.bindLastAnswerTo(answerTargetKey.value)
+  ai.setLastAnswer(result.value, answerModel.value)
+  ai.setLastAnswerEndpoint(endpointForAnswer())
+}
 
 /**
  * 名字里已经带了模型名吗？
@@ -669,10 +695,17 @@ const previousAttemptSeq = ref(0)
 const currentTargetKey = computed(() => {
   const p = ai.pod
   if (!p) return ''
-  return [p.kind ?? 'pod', p.workloadKind ?? '', p.resourceKind ?? '',
-    cluster.activeCluster ?? '', p.namespace ?? '', p.name ?? '',
-    p.kind === 'snippet' ? `${p.logContent.length}:${p.logContent.slice(0, 32)}` : '',
-  ].join('|')
+  return aiTargetKey({
+    kind: p.kind,
+    workloadKind: p.workloadKind,
+    resourceKind: p.resourceKind,
+    cluster: cluster.activeCluster,
+    namespace: p.namespace,
+    name: p.name,
+    snippetKey: p.kind === 'snippet'
+      ? `${p.logContent.length}:${p.logContent.slice(0, 32)}`
+      : null,
+  })
 })
 /** The target the currently displayed answer was produced for. */
 const answerTargetKey = ref('')
@@ -747,7 +780,10 @@ function restoreExchange(): void {
   elapsedMs.value = last.elapsedMs
   answerTargetKey.value = last.targetKey
   history.value = [...last.history]
+  // 答案属于哪个对象 —— 换 Pod 之后导出不能把上一个 Pod 的结论写进报告。
+  ai.bindLastAnswerTo(last.targetKey)
   ai.setLastAnswer(last.result, last.answerModel)
+  ai.setLastAnswerEndpoint(endpointForAnswer())
   restored.value = true
   // **状态要跟着答案一起回来。**
   //
@@ -868,7 +904,7 @@ function flushDeltas(mine: number): void {
   result.value += deltaBuffer
   deltaBuffer = ''
   // 导出按钮在别处读 store 里的这一份 —— 它必须与屏幕上的答案一致。
-  ai.setLastAnswer(result.value, answerModel.value)
+  rememberAnswer()
 }
 
 function onDelta(text: string, mine: number): void {
@@ -1041,7 +1077,7 @@ async function runRequest(): Promise<void> {
         outputTokens: res.outputTokens ?? null,
       }
       elapsedMs.value = Date.now() - started
-      ai.setLastAnswer(result.value, answerModel.value)
+      rememberAnswer()
       return
     }
     // 资源目标：后端在提交时重新实时读集群组装事实，前端只发问题与范围。
@@ -1076,7 +1112,7 @@ async function runRequest(): Promise<void> {
         outputTokens: res.outputTokens,
       }
       elapsedMs.value = Date.now() - started
-      ai.setLastAnswer(result.value, answerModel.value)
+      rememberAnswer()
       return
     }
     const evidenceCb = (info: {
@@ -1133,7 +1169,7 @@ async function runRequest(): Promise<void> {
       if (mine !== answerSeq) return
       answerModel.value = p.model
       elapsedMs.value = Date.now() - started
-      ai.setLastAnswer(result.value, answerModel.value)
+      rememberAnswer()
       return
     }
     const excerptLines = logExcerpt.value.text
@@ -1194,7 +1230,7 @@ async function runRequest(): Promise<void> {
     if (mine !== answerSeq) return
     answerModel.value = p.model
     elapsedMs.value = Date.now() - started
-    ai.setLastAnswer(result.value, answerModel.value)
+    rememberAnswer()
   } catch (e: any) {
     if (mine !== answerSeq) return
     // fetch 断掉是 AbortError，axios 断掉是 CanceledError —— 同一个动作。

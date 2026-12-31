@@ -22,6 +22,7 @@ import PodStatusPill from '@/components/pod/PodStatusPill.vue'
 import LogViewer from '@/components/log/LogViewer.vue'
 import HistorySearch from '@/components/log/HistorySearch.vue'
 import { useAiStore } from '@/stores/ai'
+import { aiTargetKey } from '@/lib/aiTargetKey'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -263,14 +264,27 @@ async function exportEvidence() {
   if (exporting.value) return
   exporting.value = true
   try {
+    // **只带属于这个 Pod 的那条结论。**
+    //
+    // `lastAnswer` 在关掉面板后仍然留着（导出要用它）。而换到另一个 Pod
+    // 之后它还在 —— `bindLastAnswerTo` 是那条守卫，此前只在测试里被调用，
+    // 于是 A 的根因会被写进 B 的证据包。这里再核一次目标：不属于当前这个
+    // Pod 就不带（报告里没有 AI 结论，不是「另一份结论」）。
+    const currentKey = aiTargetKey({
+      kind: 'pod',
+      cluster: cluster.activeCluster,
+      namespace: namespace.value,
+      name: name.value,
+    })
+    const belongs = ai.lastAnswerTarget === currentKey
     const html = await evidenceApi.exportPod(
       cluster.activeCluster, namespace.value, name.value,
       {
-        aiAnswer: ai.lastAnswer,
-        aiModel: ai.lastAnswerModel,
+        aiAnswer: belongs ? ai.lastAnswer : '',
+        aiModel: belongs ? ai.lastAnswerModel : '',
         // 报告的数据流信息要说清「内容发到哪个端点」—— 此前没传，报告里
         // 那一栏永远是空的。
-        aiEndpoint: ai.lastAnswerEndpoint,
+        aiEndpoint: belongs ? ai.lastAnswerEndpoint : '',
       },
     )
     downloadTextFile(evidenceFilename(namespace.value, name.value), html)
