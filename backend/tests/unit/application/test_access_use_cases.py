@@ -117,6 +117,24 @@ async def test_ingress_verdict_is_attached(uc):
     assert by["no-class"].verdict_issue == "no_class"
 
 
+async def test_ingress_issue_filter_does_not_collide_across_namespaces():
+    """两个命名空间各有一个同名 Ingress —— `issues` 按 name 建字典，后者覆盖前者。
+
+    `prod/web` 没有入口地址（error），`staging/web` 有（success）：
+    `?status=no_load_balancer` 一条都筛不到，因为字典里 `web` 的 issue 被
+    后写的那条覆盖成了 None。
+    """
+    ings = [
+        _ing("web", namespace="prod", load_balancer_ips=(), load_balancer_readable=True),
+        _ing("web", namespace="staging", load_balancer_ips=("1.2.3.4",)),
+    ]
+    repo = FakeAccessRepo(ings=ings)
+    u = AccessUseCases("dev", repo)
+    out = await u.list_ingresses(None, None, status="no_load_balancer")
+    names = [(i.namespace, i.name) for i in out.items]
+    assert names == [("prod", "web")], f"prod/web 没有入口地址，应能按 no_load_balancer 筛到，实际 {names}"
+
+
 async def test_ingress_facets_are_what_a_click_shows(uc):
     out = await uc.list_ingresses(None, None)
     assert out.facets == {"all": 3, "error": 1, "warning": 1, "ok": 1}
