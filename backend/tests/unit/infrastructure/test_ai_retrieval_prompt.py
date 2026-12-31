@@ -55,6 +55,34 @@ class TestTheHeaderSaysWhatWasSearched:
         assert "(no filter)" in out
 
 
+class TestTheCountsAreConsistentWithEachOther:
+    """"Fetched N lines" 是**展示出来的**行数，而 matched 是整批命中数。
+
+    此前标题写 `Fetched {len(lines)} lines ... ({matched} matched the query)`，
+    而 `len(lines)` 是字符预算裁剪之后的 —— 预算裁过时（budget_total > kept）
+    报的是裁剪后的数，却与「matched」并排；读者/模型做减法会得到矛盾的
+    数字（「Fetched 50 lines ... 200 matched」）。
+    """
+
+    def test_fetched_reports_the_lines_shown_and_says_when_it_was_budget_cut(self):
+        out = _prompt(
+            lines=["a", "b"], matched=200, budget_dropped=48,
+            budget_kept=2, budget_total=50,
+        )
+        assert "Fetched 2 lines" in out
+        assert "2 of the 50 fetched lines are shown" in out
+
+    def test_the_truncated_note_does_not_claim_more_than_was_matched(self):
+        # `truncated` 说的是「返回的行 < 保留的行」—— 而不是「命中的行」。
+        # 当保留的行里有 unreadable_field_kept 时，len(lines) 可以 > matched。
+        out = _prompt(
+            lines=["a", "b", "c"], matched=2, unreadable_field_kept=1,
+            truncated=True,
+        )
+        # 不能说「most recent 3 of the 2 matching lines」这种算不出的句子。
+        assert "of the 2 matching lines" not in out
+
+
 class TestUnreadableIsNotEmpty:
     def test_an_unreadable_pod_is_named(self):
         out = _prompt(unreadable_pods=["web-2"])

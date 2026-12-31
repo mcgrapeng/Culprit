@@ -409,16 +409,24 @@ def build_retrieval_prompt(
         # 字符预算裁掉了前面的行。**裁了就必须说** —— 否则模型把截取后的段落
         # 当成完整证据（与 `with_budget_scope` 对浏览器那份做的是同一件事）。
         lines_out.append(
-            f"# Character budget: only the last {budget_kept} of the "
-            f"{budget_total} fetched lines are shown ({budget_dropped} earlier "
-            f"lines were dropped to fit the model's context). Do not read this "
-            f"excerpt as the whole result."
+            f"# Character budget: {budget_kept} of the {budget_total} fetched "
+            f"lines are shown ({budget_dropped} earlier lines were dropped to "
+            f"fit the model's context). Do not read this excerpt as the whole "
+            f"result."
         )
     if truncated:
+        # `truncated` 说的是「返回的行 < 保留的行」—— 保留的行里既有命中也有
+        # `unreadable_field_kept`，所以分母不能用 matched：可以出现
+        # 「展示 3 行、命中 2 行」的情况，「3 of the 2 matching lines」算不出来。
+        # 用「保留的行数」当分母（它与 `len(lines)` 是同一个集合口径）。
+        # 分母是**保留的行数**（命中 + 因读不出字段而保留），与 `len(limited)`
+        # 是同一个集合 —— `truncated` 说的正是「返回的行 < 保留的行」。
+        kept_total = matched + unreadable_field_kept
         lines_out.append(
-            f"# Only the most recent {len(lines)} of the {matched} matching "
-            f"lines are shown; earlier matching lines were omitted — do not "
-            f"assume the first visible cause is the earliest one."
+            f"# Only the most recent {len(lines)} of the {kept_total} kept "
+            f"lines are shown ({matched} of them matched the query); earlier "
+            f"lines were omitted — do not assume the first visible cause is "
+            f"the earliest one."
         )
     if scan_dropped:
         # 「根本没看过」与「看过而没命中」是两件事 —— 后者可以说「按这个条件
