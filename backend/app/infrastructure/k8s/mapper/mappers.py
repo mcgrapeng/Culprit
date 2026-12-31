@@ -544,6 +544,13 @@ def map_workload(
         desired = _opt_int(getattr(spec, "replicas", None)) if spec else None
         ready = _opt_int(getattr(status, "ready_replicas", None)) if status else None
 
+    # `spec.progressDeadlineSeconds` —— 只有 Deployment 有。别的 kind 上
+    # 没有这个字段 → None（不是 0）。
+    progress_deadline = (
+        _opt_int(getattr(spec, "progress_deadline_seconds", None))
+        if spec else None
+    )
+
     available = _opt_int(getattr(status, "available_replicas", None)) if status else None
     updated: int | None = None
     if status is not None:
@@ -590,6 +597,7 @@ def map_workload(
         available_replicas=available,
         updated_replicas=updated,
         conditions=_workload_conditions(status),
+        progress_deadline_seconds=progress_deadline,
         images=_workload_images(spec),
         age_seconds=_age_seconds(
             meta.creation_timestamp, now or datetime.now(timezone.utc),

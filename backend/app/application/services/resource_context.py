@@ -165,6 +165,13 @@ def _workload_section(w: Workload) -> tuple[list[str], str, Optional[str]]:
             )
     else:
         lines.append("  conditions: none")
+    # 「多久算超时」的阈值（只有 Deployment 有）。没有它，一条
+    # `ProgressDeadlineExceeded` 的 condition 只说了「超时了」，模型说
+    # 不出「刚过 30 秒」还是「已经超了 10 分钟」—— 那是两种完全不同的处境。
+    if w.progress_deadline_seconds is not None:
+        lines.append(
+            f"  progress_deadline_seconds: {w.progress_deadline_seconds}"
+        )
     lines.append(f"  images: {', '.join(_one_line(i) for i in w.images) if w.images else 'none'}")
     if w.revision is not None:
         lines.append(f"  revision: {w.revision}")

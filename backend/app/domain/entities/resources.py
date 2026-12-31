@@ -265,6 +265,14 @@ class Workload:
     # 已更新到当前版本模板的副本数（Deployment/StatefulSet）。None = 没读到。
     updated_replicas: int | None = None
     conditions: tuple[WorkloadCondition, ...] = ()
+    # `spec.progressDeadlineSeconds`（只有 Deployment 有）——「过了多久算失败」的
+    # 那个阈值。`None` = 这个 kind 没有这个字段，或没读到（**不是 0**）。
+    #
+    # 判定不靠它（判定看的是 controller 自己写的 ProgressDeadlineExceeded），
+    # 但**模型要看它**：`Progressing=False` 那条 condition 只说「超时了」，
+    # 说「多久算超时」要靠这个数 —— 不说，模型没法判断「刚过 30 秒」与
+    # 「已经超了 10 分钟」这两种完全不同的处境。
+    progress_deadline_seconds: int | None = None
     # 容器镜像列表。检查器（不只 verdict）要用它 —— tag `latest` 那条规则
     # 只看镜像名，不看副本数。
     images: tuple[str, ...] = ()

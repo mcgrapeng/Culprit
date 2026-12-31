@@ -57,6 +57,9 @@ class WorkloadIssueKind(str, Enum):
     PARTIAL_READY = "partial_ready"
     # 副本数够了，但更新的那一批还没就绪（滚动更新卡住了）。
     UPDATE_STALLED = "update_stalled"
+    # controller 自己宣告：这次滚动过了 progressDeadlineSeconds 还没成功
+    # （`Progressing=False` / `reason=ProgressDeadlineExceeded`）。
+    PROGRESS_DEADLINE_EXCEEDED = "progress_deadline_exceeded"
     # 读不到副本数 —— 不能下结论。
     REPLICAS_UNREADABLE = "replicas_unreadable"
 
@@ -150,6 +153,11 @@ def workload_verdict(workload: Workload) -> WorkloadVerdict:
     if desired is None or ready is None:
         if _replica_failure(workload):
             return _verdict(WorkloadTone.ERROR, WorkloadIssueKind.NONE_READY)
+        if _progress_deadline_exceeded(workload):
+            return _verdict(
+                WorkloadTone.WARNING,
+                WorkloadIssueKind.PROGRESS_DEADLINE_EXCEEDED,
+            )
         return _verdict(WorkloadTone.WARNING, WorkloadIssueKind.REPLICAS_UNREADABLE)
 
     # 上面已经两个都不是 None 了 —— 从这里往下，数字是可值的。
@@ -172,8 +180,37 @@ def workload_verdict(workload: Workload) -> WorkloadVerdict:
     if updated is not None and updated < desired:
         return _verdict(WorkloadTone.WARNING, WorkloadIssueKind.UPDATE_STALLED)
 
+    # ── controller 说这次发布超时了 ──────────────────────────────────
+    #
+    # `Progressing=False` + `ProgressDeadlineExceeded` 是 controller 的**明确
+    # 宣告**：这次滚动过了 `progressDeadlineSeconds` 还没成功。上面的副本数
+    # 判断看不到它 —— 那个形状是「旧版本还稳稳服务着、新版本起不来」：就绪数
+    # 与 updated 数都齐了，判定于是说 success，而 controller 在报失败。
+    if _progress_deadline_exceeded(workload):
+        return _verdict(
+            WorkloadTone.WARNING, WorkloadIssueKind.PROGRESS_DEADLINE_EXCEEDED,
+        )
+
     # ── 其余：没事可说 ──────────────────────────────────────────────
     return _verdict(WorkloadTone.SUCCESS)
+
+
+def _progress_deadline_exceeded(workload: Workload) -> bool:
+    """controller 宣告这次滚动超时了（`Progressing=False` 且 reason 是它）。
+
+    看 reason 而不是只看 `Progressing=False`：`Progressing=False` 也可能是
+    别的成因（例如 `ProgressDeadlineExceeded` 以外的原因），只有这个
+    reason 才是「过了期限还没成功」。同理，`Progressing=True` 是健康滚动，
+    不是失败。
+    """
+    for c in workload.conditions:
+        if (
+            c.type == "Progressing"
+            and c.status == "False"
+            and (c.reason or "") == "ProgressDeadlineExceeded"
+        ):
+            return True
+    return False
 
 
 def _replica_failure(workload: Workload) -> bool:

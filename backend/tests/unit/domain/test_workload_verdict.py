@@ -180,3 +180,49 @@ def test_desired_unknown_is_still_not_treated_as_zero():
     v = workload_verdict(_w(desired_replicas=None, ready_replicas=None))
     assert v.issue is WorkloadIssueKind.REPLICAS_UNREADABLE
     assert "desired_replicas" in v.unknown_dimensions
+
+
+# ── controller 说「这次发布超时了」 ──────────────────────────────────────
+#
+# Deployment 的 controller 把 Progressing=False / reason=ProgressDeadlineExceeded
+# 写进 status.conditions —— 那是一次**明确宣告**：这次滚动过了 progressDeadlineSeconds
+# 还没成功。可判定只看副本数与 UpdatedReplica，于是「副本数都齐了、更新的也齐了」
+# 的那个形状（旧版本还稳稳服务着、新版本起不来）判成 success —— 读者看到的是一个
+# 绿色的 Deployment，而 controller 已经在报失败。
+
+
+def _progress_deadline_exceeded():
+    return WorkloadCondition(
+        type="Progressing", status="False", reason="ProgressDeadlineExceeded",
+        message='ReplicaSet "web-abc" has timed out progressing.',
+    )
+
+
+def test_progress_deadline_exceeded_is_not_success():
+    """controller 说这次发布超时了 —— 不能判成 success。"""
+    v = workload_verdict(_w(
+        desired_replicas=3, ready_replicas=3, updated_replicas=3,
+        conditions=(_progress_deadline_exceeded(),),
+    ))
+    assert v.tone is not WorkloadTone.SUCCESS
+    assert v.issue is WorkloadIssueKind.PROGRESS_DEADLINE_EXCEEDED
+
+
+def test_a_progressing_true_condition_is_not_a_failure():
+    """正常滚动中的 Progressing=True 不是失败 —— 别把健康行判红。"""
+    v = workload_verdict(_w(
+        desired_replicas=3, ready_replicas=3, updated_replicas=3,
+        conditions=(WorkloadCondition(
+            type="Progressing", status="True", reason="NewReplicaSetAvailable"),),
+    ))
+    assert v.tone is WorkloadTone.SUCCESS
+    assert v.issue is None
+
+
+def test_progress_deadline_exceeded_still_reported_when_counts_are_unreadable():
+    """副本数读不到时它仍然能说 —— 那是一个结构化的 condition，不依赖计数。"""
+    v = workload_verdict(_w(
+        desired_replicas=None, ready_replicas=None,
+        conditions=(_progress_deadline_exceeded(),),
+    ))
+    assert v.issue is WorkloadIssueKind.PROGRESS_DEADLINE_EXCEEDED
