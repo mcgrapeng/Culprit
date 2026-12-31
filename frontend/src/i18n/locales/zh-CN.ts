@@ -626,6 +626,10 @@ export default {
     },
     emptyTitle: '没有变更',
     emptyDescription: '当前集群与命名空间里，最近没有事件、发布或容器启动。',
+    // 「发布记录」只覆盖 Deployment 的滚动（ReplicaSet 的 revision 注解）——
+    // StatefulSet / DaemonSet 的滚动不进这条轴。不说清，读者会以为一整页
+    // 「没有变更」等于「没人发过版」。
+    rolloutsScopeNote: '发布记录只含 Deployment 的滚动（ReplicaSet 版本），不含 StatefulSet / DaemonSet 的更新。',
     density: {
       empty: '这段时间里没有可分桶的事实。',
       summary: '变更时间密度：从 {from} 到 {to}，共 {total} 条事实，峰值 {peak} 条。显示的是最近 {shown} 条。',

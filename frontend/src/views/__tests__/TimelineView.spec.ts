@@ -138,6 +138,14 @@ describe('TimelineView', () => {
     expect(w.text()).toContain('没有变更')
   })
 
+  it('says the rollouts source only covers Deployment rollouts', async () => {
+    // 一整页「没有变更」不能被读成「没人发过版」—— 这条轴只读 ReplicaSet
+    // 的 revision（Deployment 的滚动），StatefulSet / DaemonSet 不在其中。
+    const w = await mountView()
+    expect(w.text()).toContain('StatefulSet')
+    expect(w.text()).toContain('Deployment')
+  })
+
   it('shows a permission-denied panel on 403', async () => {
     const err = Object.assign(new Error('forbidden'), { response: { status: 403 } })
     whatChanged.mockRejectedValue(err)

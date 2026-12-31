@@ -161,6 +161,17 @@ function absolute(at: string): string {
       </template>
     </PageHeader>
 
+    <!--
+      发布记录的覆盖面。这条轴只读 ReplicaSet 的 revision 注解（Deployment
+      的滚动）—— StatefulSet / DaemonSet 的更新不进轴。不说清，一整页
+      「没有变更」就会被读成「没人发过版」。
+    -->
+    <p
+      v-if="!permissionDenied"
+      class="text-xs text-muted-foreground"
+      role="note"
+    >{{ t('timeline.rolloutsScopeNote') }}</p>
+
     <!-- 读不到的来源。空 unreadable = 三类都读到了。 -->
     <div
       v-if="!permissionDenied && unreadable.length"
