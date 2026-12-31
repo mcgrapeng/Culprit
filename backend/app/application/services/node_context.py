@@ -248,9 +248,9 @@ def build_node_context(
 
     unavailable: dict[str, list[str]] = {}
     for node in named:
+        # `node_verdict` 已经把它列进 unknown_dimensions（2026-12 起）；
+        # 这里再补一次就会在列表里出现两遍同一个维度名。
         dims = list(node_verdict(node).unknown_dimensions)
-        if node.not_ready_pod_count is None:
-            dims.append("not_ready_pod_count")
         if dims:
             unavailable[node.name] = dims
 
