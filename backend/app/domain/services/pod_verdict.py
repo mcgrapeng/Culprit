@@ -106,7 +106,18 @@ def container_tone(c: Container) -> ContainerTone:
 
 
 def pod_tone(containers: list[Container]) -> ContainerTone | None:
-    """容器轴：最坏优先。空容器列表是 None —— 读不到，不是「没事」。"""
+    """容器轴：最坏优先。空容器列表是 None —— 读不到，不是「没事」。
+
+    `UNREADABLE` 也要参与「最坏优先」：此前循环只认 ERROR 与 WARNING，
+    于是 `state="unknown"` 的容器**直接掉在地上** → `tone=None` → 这个 Pod
+    是「健康」的 → `status=ok` 筛得出它、列表上是一行绿。
+
+    而真相是我们对这个容器一无所知。仓库其它维度（`endpoint_count` /
+    `ready_replicas` / `memory_pressure`）的「读不到不是健康」是同一条线。
+
+    它落在 WARNING 而不是 ERROR：读不到不等于坏了（别去修一个不存在的
+    故障），但也不能说它没事 —— 「要人看一眼」正是这一档的意思。
+    """
     if not containers:
         return None
     worst: ContainerTone | None = None
@@ -116,6 +127,9 @@ def pod_tone(containers: list[Container]) -> ContainerTone | None:
             return ContainerTone.ERROR
         if t is ContainerTone.WARNING:
             worst = ContainerTone.WARNING
+        elif t is ContainerTone.UNREADABLE and worst is None:
+            # 比 WARNING 弱（已有一个 warning 就保留它），比 SUCCESS / NEUTRAL 强。
+            worst = ContainerTone.UNREADABLE
     return worst
 
 
@@ -124,7 +138,10 @@ def pod_verdict_tone(pod: Pod) -> VerdictTone | None:
     c = pod_tone(pod.containers)
     if c is ContainerTone.ERROR:
         return VerdictTone.ERROR
-    if c is ContainerTone.WARNING or is_noisy_restarts(pod.restart_count):
+    if (
+        c in (ContainerTone.WARNING, ContainerTone.UNREADABLE)
+        or is_noisy_restarts(pod.restart_count)
+    ):
         return VerdictTone.WARNING
     return None
 
@@ -132,7 +149,7 @@ def pod_verdict_tone(pod: Pod) -> VerdictTone | None:
 def pod_verdict_kind(pod: Pod) -> str | None:
     """判定的哪一条轴说了话：'container' / 'restarts' / None。"""
     c = pod_tone(pod.containers)
-    if c in (ContainerTone.ERROR, ContainerTone.WARNING):
+    if c in (ContainerTone.ERROR, ContainerTone.WARNING, ContainerTone.UNREADABLE):
         return "container"
     return "restarts" if is_noisy_restarts(pod.restart_count) else None
 

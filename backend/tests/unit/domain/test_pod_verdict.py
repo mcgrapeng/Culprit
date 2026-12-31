@@ -170,3 +170,42 @@ def test_phase_value_filter_still_works_for_old_bookmarks():
 
 def test_all_matches_everything():
     assert pod_matches_filter(pod(container(ready=True)), "all") is True
+
+
+# ── 「读不到容器状态」不是「健康」 ──────────────────────────────────────────
+#
+# `container_tone` 早就把 `state="unknown"`（admission race、SDK 没给 state）
+# 判成 UNREADABLE —— 但 `pod_tone` 从不看它：循环只看 ERROR 与 WARNING，
+# UNREADABLE 直接掉在地上。于是：
+#
+#   tone = None → 没话可说 → 「正常」→ `status=ok` 筛得出它 → 绿
+#
+# 而真相是我们对这个容器一无所知。这与仓库其它维度（`endpoint_count` /
+# `ready_replicas` / `memory_pressure`）的「读不到不是健康」是同一条线。
+
+
+def test_an_unreadable_container_is_not_reported_as_healthy():
+    p = pod(container(state="unknown", ready=False))
+    assert pod_verdict_tone(p) is not None, "读不到容器状态不是「没话可说」"
+    assert pod_verdict_tone(p) is VerdictTone.WARNING
+    assert pod_verdict_kind(p) == "container"
+
+
+def test_an_unreadable_container_is_not_in_the_ok_bucket():
+    p = pod(container(state="unknown", ready=False))
+    assert pod_matches_filter(p, "ok") is False, "读不到状态的行不能落在「正常」桶里"
+    assert pod_matches_filter(p, "warning") is True
+
+
+def test_a_healthy_pod_is_still_in_the_ok_bucket():
+    """反例：真健康的 Pod 照旧是 ok —— 别把整页都染成 warning。"""
+    p = pod(container(ready=True), name="ok")
+    assert pod_verdict_tone(p) is None
+    assert pod_matches_filter(p, "ok") is True
+
+
+def test_error_beats_unreadable():
+    """一个容器坏了、另一个读不到 —— 坏的赢（最坏优先）。"""
+    bad = container(state="waiting", reason="CrashLoopBackOff")
+    unknown = container(state="unknown", name="sidecar")
+    assert pod_verdict_tone(pod(bad, unknown)) is VerdictTone.ERROR
