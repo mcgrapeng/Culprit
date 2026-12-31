@@ -171,6 +171,87 @@ async def test_a_healthy_pod_is_tone_ok():
 
 
 @pytest.mark.asyncio
+async def test_a_warning_from_an_unready_container_does_not_claim_restarts():
+    """WARNING 有三条来路（重启 / running 未就绪 / 状态读不到），报告只能说自己知道的那条。
+
+    此前 `_verdict_text` 把任意 WARNING 都写成「有容器在反复重启」——
+    一个 `running` 但就绪探针没过、restart_count=0 的 Pod 会被报告说成在
+    反复重启；而它对集群说的这句话没有证据支持。
+    """
+    unready = _pod(containers=[Container(
+        name="app", image="nginx:1.25", ready=False, state="running",
+        restart_count=0, started_at="2026-01-01T00:30:00Z")])
+    pack = await _uc(pod=unready).build(None, "default", "web-1")
+    assert pack.verdict_tone == "warning"
+    assert "反复重启" not in pack.verdict
+
+
+@pytest.mark.asyncio
+async def test_a_warning_from_unreadable_container_state_says_so():
+    """状态读不到 → WARNING：报告要说「读不到」，不能说「在反复重启」。"""
+    unreadable = _pod(containers=[Container(
+        name="app", image="nginx:1.25", ready=False, state="unknown",
+        restart_count=0, started_at=None)])
+    pack = await _uc(pod=unreadable).build(None, "default", "web-1")
+    assert pack.verdict_tone == "warning"
+    assert "反复重启" not in pack.verdict
+    assert "读不到" in pack.verdict
+
+
+@pytest.mark.asyncio
+async def test_a_restart_warning_still_says_restarts():
+    noisy = _pod(containers=[Container(
+        name="app", image="nginx:1.25", ready=True, state="running",
+        restart_count=12, started_at="2026-01-01T00:30:00Z")])
+    pack = await _uc(pod=noisy).build(None, "default", "web-1")
+    assert pack.verdict_tone == "warning"
+    assert "已重启 12 次" in pack.verdict
+
+
+@pytest.mark.asyncio
+async def test_events_at_the_cap_say_older_ones_may_exist():
+    """仓储按 limit 截断且不报总数 —— 报告只能说「只取了最近 N 条」。
+
+    与 `resource_context._events` 同一条：达到上限时加一行 note，
+    不猜总数。没有这行，一份「事件 50 条」的表格读起来像「就这些」。
+    """
+    from app.application.use_cases.evidence_pack import EVENT_LIMIT
+
+    events = [_event(name=f"e{i}") for i in range(EVENT_LIMIT)]
+    pack = await _uc(events=events).build(None, "default", "web-1")
+    ev = next(s for s in pack.sections if s.title == "事件")
+    assert str(EVENT_LIMIT) in ev.body
+    assert "更早" in ev.body or "older" in ev.body.lower()
+
+
+@pytest.mark.asyncio
+async def test_findings_at_the_cap_say_more_were_cut():
+    """检查器发现超过 MAX_FINDINGS 时被切片 —— 报告要说「还有」不是「就这些」。"""
+    from app.application.use_cases.evidence_pack import MAX_FINDINGS
+    from app.domain.services.checks.model import FindingRecord, Severity
+
+    # run_checks 由 snapshot 产生；用 monkeypatch 替掉更直接
+    monkeypatch = pytest.MonkeyPatch()
+    try:
+        many = [
+            FindingRecord(rule_id=f"r{i}", severity=Severity.WARNING,
+                          category="c", title="t", kind="Pod", name="web-1",
+                          namespace="default", message="m")
+            for i in range(MAX_FINDINGS + 3)
+        ]
+        monkeypatch.setattr(
+            "app.application.use_cases.evidence_pack.run_checks",
+            lambda snapshot: many,
+        )
+        pack = await _uc().build(None, "default", "web-1")
+        sec = next(s for s in pack.sections if s.title == "检查器发现")
+        assert str(MAX_FINDINGS) in sec.body
+        assert "更多" in sec.body or "more" in sec.body.lower()
+    finally:
+        monkeypatch.undo()
+
+
+@pytest.mark.asyncio
 async def test_render_produces_a_standalone_document():
     html_text = await _uc().render(None, "default", "web-1")
     assert html_text.startswith("<!DOCTYPE html>")
