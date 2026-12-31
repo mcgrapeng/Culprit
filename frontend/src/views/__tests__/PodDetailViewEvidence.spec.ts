@@ -151,6 +151,8 @@ describe('导出 —— AI 结论不因关面板而丢失', () => {
     const pinia = freshPinia()
     const { useAiStore } = await import('@/stores/ai')
     const ai = useAiStore()
+    // 这条答案属于当前这个 Pod（面板落库时会绑定目标并带上端点）。
+    ai.bindLastAnswerTo('pod|||demo-cluster|default|cache-001|')
     ai.setLastAnswer('根因是 cache 击穿', 'gpt-4o-mini')
     ai.close()   // 读者关掉面板去读日志
 
@@ -185,6 +187,7 @@ describe('导出 —— AI 结论不因关面板而丢失', () => {
     const pinia = freshPinia()
     const { useAiStore } = await import('@/stores/ai')
     const ai = useAiStore()
+    ai.bindLastAnswerTo('pod|||demo-cluster|default|cache-001|')
     ai.setLastAnswer('根因', 'gpt-4o-mini')
     ai.setLastAnswerEndpoint('https://api.openai.com/v1')
 
@@ -195,5 +198,24 @@ describe('导出 —— AI 结论不因关面板而丢失', () => {
     await flushPromises()
 
     expect(exportPod.mock.calls[0][3].aiEndpoint).toBe('https://api.openai.com/v1')
+  })
+
+  it('另一条属于别的 Pod 的结论不会被写进这个 Pod 的报告', async () => {
+    // 换 Pod 后导出：store 里那条答案还在（关面板不清它），但它属于
+    // web-1，不属于 cache-001。此前守卫 `bindLastAnswerTo` 只被测试调用，
+    // 于是 cache-001 的报告里写着 web-1 的根因。
+    const pinia = freshPinia()
+    const { useAiStore } = await import('@/stores/ai')
+    const ai = useAiStore()
+    ai.bindLastAnswerTo('pod|||demo-cluster|default|web-1|')
+    ai.setLastAnswer('web-1 的根因', 'gpt-4o-mini')
+
+    exportPod.mockResolvedValue('<!DOCTYPE html><html>…</html>')
+    const w = mountView(pinia)
+    await flushPromises()
+    await w.find('[aria-label="导出证据包"]').trigger('click')
+    await flushPromises()
+
+    expect(exportPod.mock.calls[0][3].aiAnswer).toBe('')
   })
 })
