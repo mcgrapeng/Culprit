@@ -185,6 +185,8 @@ def map_service(
     endpoint_count: int | None = None,
     not_ready_endpoint_count: int | None = None,
     endpoints_error: str | None = None,
+    ready_endpoint_addresses: tuple[str, ...] = (),
+    not_ready_endpoint_addresses: tuple[str, ...] = (),
     cluster: str = "",
     now: datetime | None = None,
 ) -> Service:
@@ -232,7 +234,33 @@ def map_service(
         endpoint_count=endpoint_count,
         not_ready_endpoint_count=not_ready_endpoint_count,
         endpoints_error=endpoints_error,
+        ready_endpoint_addresses=ready_endpoint_addresses,
+        not_ready_endpoint_addresses=not_ready_endpoint_addresses,
     )
+
+
+def endpoint_addresses(endpoints_obj) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """一个 Endpoints 对象的**地址列表** → (就绪, 未就绪)。
+
+    与 `endpoint_counts` 同一份口径，只是给的是地址本身。为什么需要它：
+    「3 就绪 / 7 未就绪」能说「有没有冗余」，说不了「流量落到哪台机器上」；
+    而 `kubectl get endpoints` 给的就是地址。模型要从「这个 Pod 的 IP 不在
+    Service 的地址里」推出「没被这个 Service 选中」，得先看得见地址。
+
+    没有 `ip` 的地址（只有 `targetRef`）不编一个出来 —— 空地址就跳过。
+    """
+    ready: list[str] = []
+    not_ready: list[str] = []
+    for s in (getattr(endpoints_obj, "subsets", None) or []):
+        for addr in (getattr(s, "addresses", None) or []):
+            ip = getattr(addr, "ip", None)
+            if ip:
+                ready.append(ip)
+        for addr in (getattr(s, "not_ready_addresses", None) or []):
+            ip = getattr(addr, "ip", None)
+            if ip:
+                not_ready.append(ip)
+    return tuple(ready), tuple(not_ready)
 
 
 def endpoint_counts(endpoints_obj) -> tuple[int, int]:
@@ -257,6 +285,7 @@ def map_services_batch(
     items,
     *,
     endpoint_counts_by_service: dict[tuple[str, str], tuple[int, int]] | None = None,
+    endpoint_addresses_by_service: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] | None = None,
     endpoints_errors_by_service: dict[tuple[str, str], str] | None = None,
     endpoints_unreadable: set[tuple[str, str]] | None = None,
     cluster: str = "",
@@ -268,16 +297,20 @@ def map_services_batch(
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     counts = endpoint_counts_by_service or {}
+    addrs = endpoint_addresses_by_service or {}
     errs = endpoints_errors_by_service or {}
     unreadable = endpoints_unreadable or set()
     out = []
     for svc in items:
         key = (svc.metadata.namespace, svc.metadata.name)
         ready, not_ready = counts.get(key, (0, 0))
+        ready_addrs, not_ready_addrs = addrs.get(key, ((), ()))
         out.append(map_service(
             svc,
             endpoint_count=None if key in unreadable else ready,
             not_ready_endpoint_count=None if key in unreadable else not_ready,
+            ready_endpoint_addresses=() if key in unreadable else ready_addrs,
+            not_ready_endpoint_addresses=() if key in unreadable else not_ready_addrs,
             endpoints_error=errs.get(key),
             cluster=cluster,
             now=now,

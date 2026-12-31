@@ -41,6 +41,10 @@ class ServiceOut(BaseModel):
     # `verdict_issue` 是 `endpoints_unreadable` 时，这个值是 None。
     endpoint_count: Optional[int] = None
     not_ready_endpoint_count: Optional[int] = None
+    # 地址本身（就绪 / 未就绪）。`kubectl get endpoints` 给的就是这个 ——
+    # 「这个 Pod 的 IP 不在地址里」才能推出「它没被这个 Service 选中」。
+    ready_endpoint_addresses: list[str] = Field(default_factory=list)
+    not_ready_endpoint_addresses: list[str] = Field(default_factory=list)
     # 读 Endpoints 失败时的原因（若有）。带上它才能说清「为什么没读到」。
     endpoints_error: Optional[str] = None
     # ── 判定（后端算，前端读字段）─────────────────────────────────────

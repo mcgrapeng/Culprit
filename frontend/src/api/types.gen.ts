@@ -2491,6 +2491,10 @@ export interface components {
             endpoint_count?: number | null;
             /** Not Ready Endpoint Count */
             not_ready_endpoint_count?: number | null;
+            /** Ready Endpoint Addresses */
+            ready_endpoint_addresses?: string[];
+            /** Not Ready Endpoint Addresses */
+            not_ready_endpoint_addresses?: string[];
             /** Endpoints Error */
             endpoints_error?: string | null;
             /**

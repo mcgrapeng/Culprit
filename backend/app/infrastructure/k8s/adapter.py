@@ -193,6 +193,7 @@ from app.domain.value_objects.primitives import LabelSelector, ResourceRef
 from app.infrastructure.config.settings import get_settings
 from app.infrastructure.k8s.client.pool import get_pool
 from app.infrastructure.k8s.mapper.mappers import (
+    endpoint_addresses,
     endpoint_counts,
     map_event,
     map_namespace,
@@ -426,6 +427,7 @@ class KubernetesAdapter(K8sRepositoryPort):
             )
 
         counts: dict[tuple[str, str], tuple[int, int]] = {}
+        addrs: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {}
         errors: dict[tuple[str, str], str] = {}
         unreadable: set[tuple[str, str]] = set()
 
@@ -456,6 +458,7 @@ class KubernetesAdapter(K8sRepositoryPort):
                 for ep in eps:
                     key = (ep.metadata.namespace, ep.metadata.name)
                     counts[key] = endpoint_counts(ep)
+                    addrs[key] = endpoint_addresses(ep)
                 # 没在 `counts` 里的 Service 保持 0 —— 但它必须是**读了之后**
                 # 的结论，不是「没试着读」。上面已经成功读到了，所以这一条
                 # 成立。
@@ -463,6 +466,7 @@ class KubernetesAdapter(K8sRepositoryPort):
         services = map_services_batch(
             items,
             endpoint_counts_by_service=counts,
+            endpoint_addresses_by_service=addrs,
             endpoints_errors_by_service=errors,
             endpoints_unreadable=unreadable,
             cluster=ctx,
