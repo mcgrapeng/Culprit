@@ -717,6 +717,7 @@ export default {
       'pvc_no_storage_class': 'PVC 没写 storageClassName',
       'hpa_metrics_unavailable': 'HPA 读不到指标',
       'hpa_at_max_replicas': 'HPA 已顶到最大副本数',
+      'hpa_cannot_scale': 'HPA 扩不动（控制器条件为 False）',
       'hpa_min_equals_max': 'HPA 最小等于最大',
       'cluster_namespace_without_netpol': '命名空间没有 NetworkPolicy',
       'cluster_netpol_selects_nothing': 'NetworkPolicy 匹配不到 Pod',
@@ -832,6 +833,7 @@ export default {
       at_max_replicas: '已顶到最大副本数',
       no_target_replicas: '目标副本数为 0',
       replicas_unreadable: '读不到副本数',
+      cannot_scale: '控制器说它扩不动',
     },
   },
   events: {

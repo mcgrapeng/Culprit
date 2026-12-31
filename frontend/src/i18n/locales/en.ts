@@ -692,6 +692,7 @@ export default {
       'pvc_no_storage_class': 'PVC has no storageClassName',
       'hpa_metrics_unavailable': 'HPA has no metrics',
       'hpa_at_max_replicas': 'HPA is at max replicas',
+      'hpa_cannot_scale': 'HPA cannot scale (controller condition is False)',
       'hpa_min_equals_max': 'HPA min equals max',
       'cluster_namespace_without_netpol': 'Namespace has no NetworkPolicy',
       'cluster_netpol_selects_nothing': 'NetworkPolicy selects no pod',
@@ -807,6 +808,7 @@ export default {
       at_max_replicas: 'Already at max replicas',
       no_target_replicas: 'Target has zero replicas',
       replicas_unreadable: 'Replica count unreadable',
+      cannot_scale: 'Controller says it cannot scale',
     },
   },
   events: {
