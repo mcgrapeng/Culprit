@@ -151,6 +151,24 @@ describe('buildAggregatedScope', () => {
     expect(buildAggregatedScope(clean)).not.toContain('until=')
   })
 
+  it('「上一轮」模式必须写进范围（否则模型把死进程的输出当成现在）', () => {
+    // 与 Pod 详情页同一条 token：`instance=previous`。
+    expect(buildAggregatedScope({ ...clean, previousInstance: true }))
+      .toBe('filtered=10/10 instance=previous')
+    expect(buildAggregatedScope({ ...clean, previousInstance: false }))
+      .toBe('filtered=10/10')
+  })
+
+  it('上一轮 token 与窗口同层，排在 pod=/搜索词之前', () => {
+    const s = buildAggregatedScope({
+      ...clean, previousInstance: true, since: '5m',
+      pod: 'web-1', search: '"'.repeat(300),
+    })
+    expect(s.length).toBeLessThanOrEqual(500)
+    expect(s).toContain('instance=previous')
+    expect(s.indexOf('instance=previous')).toBeLessThan(s.indexOf('pod='))
+  })
+
   it('窗口吃预算时先丢搜索词而不是 until=', () => {
     const s = buildAggregatedScope({
       ...clean, shown: 1, total: 9, truncated: true, since: '5m',

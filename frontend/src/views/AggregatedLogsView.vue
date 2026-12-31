@@ -208,6 +208,11 @@ function openSelectionAI(lines: readonly AggregatedLineOut[]): void {
     name: name.value,
     logContent: byTime.map(attributedLine).join('\n'),
     scope: scope.slice(0, 500),
+    // 与 Pod 详情页同一条纪律（`explicitSelection: useSelection`）：读者框选
+    // 的那几行是**特意选出来**的一段，不按摘录档位保尾切掉。不标记的话，
+    // 选 800 行只发最后 200 行 —— 而 scope 里的 `selection=` 还被改写成
+    // 实发行数，读者连少了 600 行都看不出来。
+    explicitSelection: true,
   })
 }
 
@@ -446,6 +451,9 @@ function currentScope(): string {
     skipped: data.value?.skipped_pods?.length ?? 0,
     podsRead: data.value?.pods_read ?? 0,
     podsTotal: data.value?.pods_total ?? 0,
+    // 「上一轮」模式：副标题已经说了，发给模型的那句范围也得说 ——
+    // 否则它拿到的是死掉的进程的输出却以为是现在的状态。
+    previousInstance: previousInstance.value,
   })
 }
 
