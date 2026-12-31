@@ -99,6 +99,21 @@ def strip_ansi(text: str) -> str:
     return _ANSI_SGR_RE.sub("", text)
 
 
+def json_field_names(contents: list[str]) -> frozenset[str]:
+    """这批日志行里出现过的 JSON 顶层字段名（小写）。
+
+    与前端 `useLogFilters` 的 `jsonFieldNames` 同一口径：语法层看到 `a=b`
+    无从判断那是 JSON 字段还是 base64 的一段，语义层知道这批行有哪些字段。
+    非 JSON 行、嵌套字段不贡献名字（前端 `lineJsonFieldNames` 同样只取顶层）。
+    """
+    names: set[str] = set()
+    for content in contents:
+        fields = parse_json_fields(content)
+        if fields:
+            names.update(k.lower() for k in fields)
+    return frozenset(names)
+
+
 def parse_json_fields(content: str) -> dict | None:
     """把一行解析成 JSON 对象。返回 None = 这一行不是 JSON。
 
@@ -277,6 +292,13 @@ class LogQueryMatcher:
         )
         m._trace_ids = self._trace_ids
         return m
+
+    def has_json_term(self) -> bool:
+        """这条查询里有没有 `key=value` 字段条件。
+
+        没有的话不必为整批算字段名集合 —— 那要扫一遍每行。
+        """
+        return any(t.field is TermField.JSON for t in self._terms)
 
     def has_trace_term(self) -> bool:
         """这条查询里有没有 `trace:` 条件。
