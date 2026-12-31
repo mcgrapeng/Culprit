@@ -100,7 +100,10 @@ class AccessUseCases:
 
         rows = await cache.get_or_load(_load)
         items: list[IngressOut] = []
-        issues: dict[str, str | None] = {}
+        # 键是 (namespace, name) —— 两个命名空间各有一个同名 Ingress 时，
+        # 按 name 建字典后写的那条会覆盖前者：prod/web 没有入口地址，
+        # `?status=no_load_balancer` 却一条都筛不到。
+        issues: dict[tuple[str, str], str | None] = {}
         for r in rows:
             out = IngressOut.model_validate(r)
             out.age_seconds = r.age_seconds
@@ -109,7 +112,7 @@ class AccessUseCases:
             out.verdict_issue = v.issue.value if v.issue else None
             out.verdict_unknown_dimensions = list(v.unknown_dimensions)
             items.append(out)
-            issues[out.name] = out.verdict_issue
+            issues[(out.namespace, out.name)] = out.verdict_issue
 
         if search:
             q = search.lower()
@@ -120,7 +123,10 @@ class AccessUseCases:
                 or any(q in ip.lower() for ip in i.load_balancer_ips)
             ]
         facets = _facets(items)
-        filtered = [i for i in items if _matches(status or "all", i, issues.get(i.name))]
+        filtered = [
+            i for i in items
+            if _matches(status or "all", i, issues.get((i.namespace, i.name)))
+        ]
         items_sorted = _sort(filtered, sort, dir)
         return IngressListOut(
             total=len(items_sorted), items=items_sorted,

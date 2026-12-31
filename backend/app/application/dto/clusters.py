@@ -38,7 +38,9 @@ class NodeOut(BaseModel):
     memory_capacity: str
     cpu_allocatable: str
     memory_allocatable: str
-    pod_count: int = 0
+    # None = 没读到（Pod 列表读取失败/被裁），不是 0。与 `not_ready_pod_count`
+    # 同一条线：0 会说「这个节点一个 Pod 都没有」。
+    pod_count: Optional[int] = None
     # kubelet --max-pods（allocatable.pods）；拿不到就留 None，判定见 mapper。
     allocatable_pods: Optional[int] = None
     age: Optional[str] = None

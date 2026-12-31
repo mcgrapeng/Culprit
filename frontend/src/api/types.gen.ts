@@ -2160,11 +2160,8 @@ export interface components {
             cpu_allocatable: string;
             /** Memory Allocatable */
             memory_allocatable: string;
-            /**
-             * Pod Count
-             * @default 0
-             */
-            pod_count: number;
+            /** Pod Count */
+            pod_count?: number | null;
             /** Allocatable Pods */
             allocatable_pods?: number | null;
             /** Age */

@@ -110,7 +110,13 @@ class Node:
     memory_capacity: str
     cpu_allocatable: str
     memory_allocatable: str
-    pod_count: int
+    #: 这个节点上的 Pod 数。**None = 没读到**（`list_pod_for_all_namespaces`
+    #: 失败/被裁），不是 0。
+    #:
+    #: 此前是不可空的 int，adapter 在 Pod 列表读不到时编了 0 —— 于是每个节点
+    #: 卡上写着「0 个 Pod」，判定绿，AI 提示里 `pods: count=0 max=110
+    #: usage_pct=0`。同一条路径上的 `not_ready_pod_count` 早就做成了三态。
+    pod_count: int | None
     age_seconds: int | None
     # kubelet --max-pods（allocatable.pods）；拿不到就留 None，判定见 mapper。
     allocatable_pods: int | None = None

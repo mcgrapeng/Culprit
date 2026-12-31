@@ -180,6 +180,10 @@ class HPAIssueKind(str, Enum):
     NO_TARGET_REPLICAS = "no_target_replicas"
     # 读不到副本数。
     REPLICAS_UNREADABLE = "replicas_unreadable"
+    # controller 自己的 condition 说它扩不动（`AbleToScale=False` /
+    # `ScalingActive=False`）。与 workload 的 `ProgressDeadlineExceeded`
+    # 同一个形状：推理层此前完全没读 condition。
+    CANNOT_SCALE = "cannot_scale"
 
 
 class HPAVerdict:
@@ -213,6 +217,15 @@ def hpa_verdict(hpa: HorizontalPodAutoscaler) -> HPAVerdict:
 
     if cur is None:
         unknown.append("current_replicas")
+
+    # ── controller 自己的 condition 说它扩不动 ─────────────────────────
+    # `AbleToScale=False`（FailedGetScale：scale target 被删了）或
+    # `ScalingActive=False`（FailedGetResourceMetric：指标读不到）——
+    # HPA 自己已经宣告这次扩不起来。此前 conditions 被 mapper 读进实体，
+    # 然后没有任何判定用它们：一个扩不动的 HPA 被判成 success。
+    for c in hpa.conditions:
+        if c.type in ("AbleToScale", "ScalingActive") and c.status == "False":
+            return _v(ResourceTone.ERROR, HPAIssueKind.CANNOT_SCALE)
 
     # ── 一个指标都读不到 ────────────────────────────────────────────
     # 这是 HPA 白装最常见的原因（metrics-server 没装）。HPA 不会报错，

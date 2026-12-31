@@ -155,12 +155,11 @@ def _node_line(node: Node) -> str:
     cap_pct = pod_capacity_pct(node)
     over = pod_over_capacity(node)
     lines.append(
-        f"  pods: count={node.pod_count} "
+        f"  pods: count={node.pod_count if node.pod_count is not None else 'unreadable'} "
         f"max={node.allocatable_pods if node.allocatable_pods is not None else 'unreadable'} "
         f"usage_pct={cap_pct if cap_pct is not None else 'unreadable'} "
         f"over={over if over is not None else 'unreadable'}"
     )
-
     # 非就绪 Pod 数。读不到就是 unreadable。
     if node.not_ready_pod_count is None:
         lines.append("  not_ready_pods: unreadable")

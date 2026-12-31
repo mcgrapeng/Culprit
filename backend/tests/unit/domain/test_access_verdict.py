@@ -185,6 +185,46 @@ def test_at_max_replicas_is_a_warning():
     assert v.tone is ResourceTone.WARNING
 
 
+def test_an_hpa_that_cannot_scale_is_not_healthy():
+    """controller 自己写进 condition 的 `AbleToScale=False` 此前没人读 —
+
+    与 workload 的 `ProgressDeadlineExceeded` 同一个形状：HPA 被判定 success，
+    而它自己的 controller 说它扩不动（`FailedGetScale`，scale target 被删了）。
+    """
+    from app.domain.entities.resources import WorkloadCondition
+
+    v = hpa_verdict(_hpa(conditions=(
+        WorkloadCondition(
+            type="AbleToScale", status="False", reason="FailedGetScale",
+            message="the HPA was unable to compute the replica count",
+        ),
+    )))
+    assert v.tone is ResourceTone.ERROR
+    assert v.issue is HPAIssueKind.CANNOT_SCALE
+
+
+def test_a_scaling_active_false_condition_is_reported():
+    """`ScalingActive=False` 同样意味着它扩不动（指标读不到 / target 找不到）。"""
+    from app.domain.entities.resources import WorkloadCondition
+
+    v = hpa_verdict(_hpa(conditions=(
+        WorkloadCondition(type="ScalingActive", status="False", reason="FailedGetResourceMetric"),
+    )))
+    assert v.tone is ResourceTone.ERROR
+    assert v.issue is HPAIssueKind.CANNOT_SCALE
+
+
+def test_an_hpa_with_true_conditions_stays_success():
+    from app.domain.entities.resources import WorkloadCondition
+
+    v = hpa_verdict(_hpa(conditions=(
+        WorkloadCondition(type="AbleToScale", status="True", reason="SucceededGetScale"),
+        WorkloadCondition(type="ScalingActive", status="True", reason="ValidMetricFound"),
+    )))
+    assert v.tone is ResourceTone.SUCCESS
+    assert v.issue is None
+
+
 def test_max_replicas_unreadable_does_not_trigger_at_max():
     """读不到上限就不能说「顶到上限」。"""
     v = hpa_verdict(_hpa(current_replicas=10, max_replicas=None))

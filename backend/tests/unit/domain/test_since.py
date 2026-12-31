@@ -68,6 +68,16 @@ def test_a_window_too_large_for_since_seconds_raises(since):
         since_to_seconds(since)
 
 
+def test_a_future_since_is_refused_not_silently_rewritten():
+    """`since` 指向未来 —— 窗口里不可能有任何行。
+
+    此前 `max(1, ...)` 把负秒数压成 1 秒：一个不可能有日志的窗口被悄悄
+    改写成「最近 1 秒」，读者拿到的结果看起来像这个窗口下的真实答案。
+    """
+    with pytest.raises(ValueError):
+        since_to_seconds("2099-01-01T00:00:00Z")
+
+
 def test_a_window_at_the_int64_boundary_is_still_accepted():
     """上界本身是合法值：不是「太大就拒」，是「超出 int64 才拒」。"""
     assert since_to_seconds("106751991167300d") > 0
