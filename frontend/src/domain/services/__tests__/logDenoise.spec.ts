@@ -6,7 +6,7 @@
  * 而带重复行的日志恰恰是最需要定位的那一种。
  */
 import { describe, expect, it } from 'vitest'
-import { applyCollapse, isCollapsed, originalFromCollapsed } from '../logDenoise'
+import { applyCollapse, collapseOrigins, isCollapsed, originalFromCollapsed } from '../logDenoise'
 
 describe('applyCollapse', () => {
   it('folds a run into one line with a count, matching the server format', () => {
@@ -64,5 +64,35 @@ describe('the folding is the inverse of the marker', () => {
     const original = 'dial tcp 10.0.0.1:80: connection refused'
     const folded = applyCollapse([original, original], [[0, 2]])[0]!
     expect(originalFromCollapsed(folded)).toBe(original)
+  })
+})
+
+describe('collapseOrigins', () => {
+  it('maps each folded row back to the original index it came from', () => {
+    const lines = ['a', 'b', 'b', 'b', 'c']
+    expect(collapseOrigins(lines, [[1, 3]])).toEqual([0, 1, 4])
+  })
+
+  it('is the identity when nothing was folded', () => {
+    expect(collapseOrigins(['a', 'b'], [])).toEqual([0, 1])
+  })
+
+  it('ignores a record past the end, like applyCollapse does', () => {
+    expect(collapseOrigins(['a'], [[99, 5]])).toEqual([0])
+  })
+
+  it('stays aligned with applyCollapse for overlapping and out-of-order records', () => {
+    // 两条函数各算一遍同一份记录，长度与下标必须互相对得上 —— 对不上，
+    // 角标点下去就会落到别人那一行。
+    const lines = ['a', 'b', 'b', 'b', 'c', 'c', 'd', 'e', 'e']
+    const recs: [number, number][] = [[5, 2], [1, 3], [1, 3], [99, 4]]
+    const folded = applyCollapse(lines, recs)
+    const origins = collapseOrigins(lines, recs)
+    expect(origins.length).toBe(folded.length)
+    for (let k = 0; k < folded.length; k++) {
+      const line = lines[origins[k]!]!
+      // 未折叠的行逐字相等；折叠的行是它 + 标记
+      expect(folded[k] === line || folded[k]!.startsWith(line)).toBe(true)
+    }
   })
 })
