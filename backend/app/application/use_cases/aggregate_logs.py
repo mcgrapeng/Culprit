@@ -47,7 +47,11 @@ from app.domain.services.aggregate_logs import (
     gather_pods,
     pods_for,
 )
-from app.domain.services.log_match import LogQueryMatcher, MatchableLine
+from app.domain.services.log_match import (
+    LogQueryMatcher,
+    MatchableLine,
+    json_field_names,
+)
 from app.domain.services.since import (
     normalize_until,
     since_cutoff,
@@ -191,6 +195,14 @@ class AggregateLogUseCases:
         # 所以这条条件改走 `gather_pods` 的 `cross_pod_filter`（收齐后、合并
         # 截断前），其余条件照旧逐 Pod 筛。
         trace_across_pods = matcher is not None and matcher.has_trace_term()
+        # `key=value` 的字段判定要看**整批**行有哪些 JSON 字段名 —— 逐 Pod
+        # 筛时看不到别的 Pod 的字段。所以有 JSON 条件时也收齐再筛（与 trace
+        # 同一理由、同一条 `cross_pod_filter`）。
+        #
+        # 不传字段名集合的话 `_json_keys` 恒为 None：`a=b` 在纯文本行上按
+        # 「字段读不出来」保留，而前端 `useLogFilters` 的 `jsonKeyIsField`
+        # 判它不是字段名、回落成子串、不匹配就丢掉 —— 同一个查询两边行数不同。
+        json_across_pods = matcher is not None and matcher.has_json_term()
 
         async def _read_one(pod):
             ref = ResourceRef(
@@ -203,7 +215,7 @@ class AggregateLogUseCases:
             )
             if log_filter.is_active():
                 entries = [e for e in entries if apply_filter(e, log_filter)]
-            if matcher is not None and not trace_across_pods:
+            if matcher is not None and not trace_across_pods and not json_across_pods:
                 # 查询语法的筛选在**每个 Pod 读完之后、合并之前**做。
                 #
                 # **为什么不能放到合并之后**：`gather_pods` 在合并的最后一步
@@ -226,10 +238,14 @@ class AggregateLogUseCases:
             return entries
 
         def _cross_pod_lines(lines):
-            """把 trace 条件应用到整批行（与前端 `buildTraceIdMap` 同口径）。"""
-            if not trace_across_pods:
+            """把离开逐 Pod 时机的条件应用到整批行（trace / JSON 字段名）。"""
+            if not trace_across_pods and not json_across_pods:
                 return lines
-            m = matcher.with_trace_ids_from([l.content for l in lines])
+            m = matcher
+            if trace_across_pods:
+                m = m.with_trace_ids_from([l.content for l in lines])
+            if json_across_pods:
+                m = m.with_json_keys(json_field_names([l.content for l in lines]))
             return [
                 l for l in lines
                 if m.matches(MatchableLine(
