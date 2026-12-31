@@ -50,6 +50,7 @@ from app.domain.services.log_query import (
 )
 from app.domain.services.log_window import (
     MAX_QUERY_WINDOW_SECONDS,  # noqa: F401 — re-exported for compatibility
+    exclusive_end,
     narrow_window,
 )
 
@@ -198,7 +199,10 @@ class VictoriaLogsAdapter(HistoricalLogPort):
         `narrowed_from`），这里只负责送后端。
         """
         win = narrow_window(query.since, query.until)
-        return {"start": win["start"], "end": win["end"]}
+        # Culprit 的 until 是**含**的，VL 的 end 是 `[start, end)` —— 差一个
+        # 端点。不转的话同一段 `[since, until]` 在历史页比单 Pod 面板少一行
+        # （恰好落在上界那一毫秒的行）。
+        return {"start": win["start"], "end": exclusive_end(win["end"])}
 
     # ── query building ────────────────────────────────────────────────
 

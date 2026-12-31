@@ -116,3 +116,31 @@ def test_severity_threshold_uses_semantic_order_not_string_order():
 def test_asking_for_only_unknown_matches_only_unclassified_rows():
     assert apply_filter(_entry_sev("unknown"), LogFilter(severities={"unknown"})) is True
     assert apply_filter(_entry_sev("info"), LogFilter(severities={"unknown"})) is False
+
+
+def test_the_level_floor_uses_the_same_ladder_as_the_query_syntax():
+    """「级别下限」只有一个语义 —— `severities` 阈值曾用 `LogSeverity.rank()`。
+
+    `rank()` 把 trace 判成 0、debug 判成 1，于是 `level=debug`（聚合日志的
+    `level` 参数 + `LogFilter.severities`）排除 TRACE，而 `level:debug`
+    （查询语法）与前端面板都保留它。同一个「级别下限」三个入口三套行集。
+    档位阶梯 `severity_bucket` 里 trace/debug/info/notice 同属档 1。
+    """
+    from app.domain.services.log_match import LogQueryMatcher, MatchableLine
+
+    matcher = LogQueryMatcher.parse("level:debug")
+    for sev in ("trace", "debug", "info", "notice", "warn", "error", "critical", "fatal"):
+        entry = _entry_sev(sev)
+        line = MatchableLine(
+            content="x", container="app", pod="", severity=sev, timestamp="",
+        )
+        assert apply_filter(entry, LogFilter(severities={"debug"})) is matcher.matches(line), (
+            f"severity={sev}: apply_filter 与 LogQueryMatcher 对 level=debug 判定不同"
+        )
+    # trace 不被 `level=debug` 排除 —— 这是这条修复的直接症状。
+    assert apply_filter(_entry_sev("trace"), LogFilter(severities={"debug"})) is True
+    # UNKNOWN 仍不过任何真实阈值。
+    assert apply_filter(_entry_sev("unknown"), LogFilter(severities={"debug"})) is False
+    # warn 下限仍只留 warn 及以上。
+    assert apply_filter(_entry_sev("debug"), LogFilter(severities={"warn"})) is False
+    assert apply_filter(_entry_sev("warn"), LogFilter(severities={"warn"})) is True

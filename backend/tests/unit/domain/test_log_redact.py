@@ -76,7 +76,34 @@ def test_a_pem_private_key_block_is_masked_line_by_line():
     assert "MIIEowIBAAKCAQEAsomethingbase64" not in "\n".join(out)
     assert out[0] == "INFO loading key"
     assert out[4] == "INFO loaded"
-    assert count >= 3
+    # 一块私钥是**一处**凭据 —— 与 `redact_text` 的 `_PEM_BLOCK` 同口径。
+    # 以前逐行 +1，一块 30 行的私钥被报成「遮蔽了 30 处」。
+    assert count == 1
+
+
+def test_an_orphan_pem_block_counts_once_however_many_lines_it_swallows():
+    """只有 BEGIN、没有 END 的私钥块：整片都遮，但只算一处。
+
+    孤儿块一直开到输入末尾 —— 逐行计 1 会把一个被截断的日志尾部报成
+    「遮蔽了几百处」。遮蔽本身不能少（正文照样是私钥），计数不能虚高。
+    """
+    lines = [
+        "INFO dump follows",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "MIIEowIBAAKCAQEAsomethingbase64",  # gitleaks:allow
+        "MIIEowIBAAKCAQEAmoresecretdata",  # gitleaks:allow
+        "MIIEowIBAAKCAQEAtrailingchunk",  # gitleaks:allow
+    ]
+    out, count = redact_lines(lines)
+    assert len(out) == len(lines)
+    assert out[0] == "INFO dump follows"
+    assert all(line == MASK for line in out[1:])
+    assert count == 1
+
+    # 幂等：已经是 `***` 的行再遮一遍不产生新计数。
+    again, again_count = redact_lines(out)
+    assert again == out
+    assert again_count == 0
 
 
 # ── 不该被动的 ─────────────────────────────────────────────────────────

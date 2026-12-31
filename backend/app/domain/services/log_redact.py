@@ -263,13 +263,21 @@ def redact_text(text: str) -> Redaction:
 
 
 def redact_lines(lines: list[str]) -> tuple[list[str], int]:
-    """遮蔽一组日志行。
+    """遮蔽一组日志行，返回 (行, 遮蔽处数)。
 
     **行数不变** —— 行号是引用角标的坐标系（`aiCitations.ts` 认的是「发出去
     的第 N 行」），少一行会让读者点到的位置整体错位。所以遮蔽只在行内发生。
 
     私钥块跨行，单独处理：从 BEGIN 那一行起，到 END 那一行止，中间每一行都
     整行替换成 `***`。读者自己贴进来的 context 里也可能有这种块。
+
+    **一个私钥块算一处遮蔽**，与 `redact_text` 的 `_PEM_BLOCK` / `_PEM_ORPHAN`
+    同口径：读者问的是「遮蔽了几处凭据」，一块私钥就是一处。此前逐行 +1，
+    于是一块 30 行的私钥被报成「遮蔽了 30 处」；孤儿块（只有 BEGIN、没有
+    END）更糟 —— 它一直开到输入末尾，把后面每一行都遮成 `***` 并各计 1，
+    一个被截断的日志尾部能把计数撑到几百。
+
+    `count` 只数真的改过的行：已经是 `***` 的行不再计（幂等）。
     """
     out: list[str] = []
     count = 0
@@ -279,11 +287,11 @@ def redact_lines(lines: list[str]) -> tuple[list[str], int]:
             if _PEM_END.search(line):
                 in_pem = False
             out.append(MASK)
-            count += 1
             continue
         if _PEM_BEGIN.search(line):
             in_pem = not _PEM_END.search(line)
             out.append(MASK)
+            # 整块（含孤儿块：BEGIN 没有 END）算一处 —— 与 redact_text 同口径。
             count += 1
             continue
         r = redact_text(line)
