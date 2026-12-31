@@ -604,6 +604,7 @@ export default {
     },
     emptyTitle: 'Nothing changed',
     emptyDescription: 'No recent events, rollouts or container starts in this cluster and namespace.',
+    rolloutsScopeNote: 'Rollouts cover Deployment rolling updates only (ReplicaSet revisions) — StatefulSet / DaemonSet updates are not on this axis.',
     density: {
       empty: 'No facts to place on the timeline in this range.',
       summary: 'Change density from {from} to {to}: {total} facts, peaking at {peak}. Showing the latest {shown}.',
