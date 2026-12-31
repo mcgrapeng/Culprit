@@ -320,6 +320,10 @@ class AIAnalyzeOut(BaseModel):
     denoised_count: int = 0
     # 本次因为字符预算从前面裁掉了几行。0 = 全量发出去了。
     budget_dropped: int = 0
+    # 发出的行里有被字符预算**单行截断**的（` …[truncated]`）。单行截断时
+    # 行数不变、`budget_dropped` 为 0 —— 所以它需要自己的标志，否则读者看不到
+    # 任何「有一行被截断了」的提示。
+    line_truncated: bool = False
     # 模型的回答在 max_tokens 处被截断了（finish_reason=length）。截断的
     # 「根因 + 下一步」不能被当成完整结论 —— 必须明确告诉读者。
     truncated: bool = False
