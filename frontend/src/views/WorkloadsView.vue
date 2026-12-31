@@ -94,7 +94,7 @@ watch(() => cluster.activeNamespace, load)
 const KINDS = ['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet'] as const
 const VALID_STATUS = new Set([
   'all', 'error', 'warning', 'ok',
-  'none_ready', 'partial_ready', 'update_stalled', 'replicas_unreadable',
+  'none_ready', 'partial_ready', 'update_stalled', 'progress_deadline_exceeded', 'replicas_unreadable',
 ])
 
 const kind = computed<string>({
@@ -197,6 +197,8 @@ function workloadIssue(w: WorkloadOut): Issue {
       }
     case 'update_stalled':
       return { kind: 'warning', label: t('workloads.issueUpdateStalled') }
+    case 'progress_deadline_exceeded':
+      return { kind: 'warning', label: t('workloads.issueProgressDeadlineExceeded') }
     case 'replicas_unreadable':
       return { kind: 'warning', label: t('workloads.issueReplicasUnreadable') }
     default:

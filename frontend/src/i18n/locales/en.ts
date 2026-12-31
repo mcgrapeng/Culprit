@@ -450,6 +450,7 @@ export default {
     issueNoneReady: 'No replica is ready',
     issuePartialReady: 'Ready {ready}/{desired}',
     issueUpdateStalled: 'Rollout unfinished',
+    issueProgressDeadlineExceeded: 'Rollout timed out (progress deadline exceeded)',
     issueReplicasUnreadable: 'Replica count unreadable',
     replicasUnreadable: 'unreadable',
     replicasUnreadableNotice: 'Some workloads on this page have an unreadable replica count — that is not "no replica is ready", it is "we could not read it".',

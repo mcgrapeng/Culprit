@@ -586,7 +586,8 @@ def test_map_services_batch_attaches_counts_and_marks_unreadable():
 
 
 def _workload_obj(*, status: dict | None = None, replicas: int | None = 3,
-                  images=("nginx:1.25",), conditions=None) -> NS:
+                  images=("nginx:1.25",), conditions=None,
+                  progress_deadline_seconds: int | None = None) -> NS:
     """一个工作负载对象的最小形状。`status=None` 表示 status 整个不存在
     —— 刚创建、controller 还没回填时就是这样。"""
     containers = [NS(image=i) for i in images] if images else []
@@ -598,6 +599,7 @@ def _workload_obj(*, status: dict | None = None, replicas: int | None = 3,
         ),
         spec=NS(
             replicas=replicas,
+            progress_deadline_seconds=progress_deadline_seconds,
             template=NS(spec=NS(containers=containers, init_containers=None)),
         ),
         status=status,
@@ -997,3 +999,25 @@ def test_map_node_survives_a_node_without_a_spec():
     """老 apiserver / 精简对象没有 `spec` —— 不能让整个节点列表 500。"""
     node = _node()
     assert map_node(node).taints == ()
+
+
+def test_map_workload_reads_the_progress_deadline():
+    """`progressDeadlineSeconds` —— 「多久算超时」的那个阈值。
+
+    判定不靠它（判定看 controller 写的 ProgressDeadlineExceeded condition），
+    但模型要靠它说出「超了多久」。
+    """
+    from app.infrastructure.k8s.mapper.mappers import map_workload
+
+    obj = _workload_obj(progress_deadline_seconds=600, status=_status())
+    w = map_workload(obj, kind="Deployment", now=_NOW)
+    assert w.progress_deadline_seconds == 600
+
+
+def test_a_kind_without_a_progress_deadline_keeps_none_not_zero():
+    """StatefulSet / DaemonSet 没有这个字段 —— None，不是 0。"""
+    from app.infrastructure.k8s.mapper.mappers import map_workload
+
+    obj = _workload_obj(status=_status())
+    w = map_workload(obj, kind="StatefulSet", now=_NOW)
+    assert w.progress_deadline_seconds is None

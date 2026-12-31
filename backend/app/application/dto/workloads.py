@@ -42,7 +42,8 @@ class WorkloadOut(BaseModel):
     #
     # verdict_tone: success | warning | error
     # verdict_issue: none_ready | partial_ready | update_stalled |
-    #                replicas_unreadable | None（None = 没事可说）
+    #                progress_deadline_exceeded | replicas_unreadable |
+    #                None（None = 没事可说）
     verdict_tone: str = "success"
     verdict_issue: Optional[str] = None
     # **读不到的维度**（不是「健康的维度」）。

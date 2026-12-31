@@ -465,6 +465,8 @@ export default {
     issueNoneReady: '一个就绪的都没有',
     issuePartialReady: '就绪 {ready}/{desired}',
     issueUpdateStalled: '滚动更新未完成',
+    // controller 自己宣告：过了 progressDeadlineSeconds 还没成功。
+    issueProgressDeadlineExceeded: '发布超时（过了进度期限）',
     issueReplicasUnreadable: '读不到副本数',
     replicasUnreadable: '读不到',
     replicasUnreadableNotice: '这一页里有的工作负载读不到副本数 —— 那不是说「一个就绪的都没有」，是没读到。',
