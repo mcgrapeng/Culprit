@@ -53,6 +53,14 @@ export interface AggregatedScopeInput {
   skipped: number
   podsRead: number
   podsTotal: number
+  /**
+   * 这些行是**上一个实例**（崩溃前那一轮）的输出 —— `kubectl logs --previous`。
+   *
+   * 不说，模型会把死掉的进程的输出当成现在的状态（「服务现在连不上」），
+   * 而真相是它上一轮崩了、现在已经重启在跑。Pod 详情页早就有这个 token
+   * （`instance=previous`），聚合页此前漏了。
+   */
+  previousInstance?: boolean
 }
 
 /** `AIAnalyzeIn.scope` 的上限（max_length=500）。超了后端 422。 */
@@ -79,6 +87,9 @@ export function buildAggregatedScope(s: AggregatedScopeInput): string {
   // 与缺读同一层，所以截尾时不能先丢它。
   if (s.since) tokens.push(`since=${quote(s.since)}`)
   if (s.until) tokens.push(`until=${quote(s.until)}`)
+  // 与窗口同层（「这一批行说的是哪一段」），截尾时不能先丢 —— 丢了它，
+  // 模型会把死进程的输出当成现在的状态。token 与 Pod 详情页同一写法。
+  if (s.previousInstance) tokens.push('instance=previous')
 
   // Pod / 容器芯片排在搜索词之前：这两个筛选从行上读不出来（行的前缀只说是
   // 哪个副本，不说读者为什么只看这几行），而搜索词往往已经被 `filtered=`

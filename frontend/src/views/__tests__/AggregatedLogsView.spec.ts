@@ -436,6 +436,25 @@ describe('AggregatedLogsView · 时间窗', () => {
     expect(ai.pod?.scope).toContain('since=5m')
   })
 
+  it('「分析选中的行」标记 explicitSelection（选中的 800 行不被摘录档位切尾）', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: 'line-1', pod: 'web-1' }),
+      line({ content: 'line-2', pod: 'web-1' }),
+    ]))
+    const w = await mountView()
+    // 选中两行 → 点「AI 分析选中行」
+    const trs = w.findAll('tr[data-line-index]')
+    // 普通点击是展开详情；选中要带修饰键（或 shift 范围）。
+    await trs[0].trigger('click', { metaKey: true })
+    await flushPromises()
+    const btn = w.findAll('button').find((b) => (b.text() ?? '').includes('分析选中'))
+    if (!btn) throw new Error('没找到「AI 分析选中行」按钮')
+    await btn.trigger('click')
+    await flushPromises()
+    const ai = useAiStore()
+    expect(ai.pod?.explicitSelection).toBe(true)
+  })
+
   it('换窗口的请求在飞：面板保留上一份证据，不写出 filtered=0/0 这样的假话', async () => {
     let resolve5m: (v: unknown) => void = () => {}
     aggregate.mockImplementation((params: { since?: string }) => {
