@@ -6,7 +6,9 @@ serve 已废弃的 API」。它们同样只看快照，不发起调用。
 """
 from __future__ import annotations
 
-from app.domain.entities.checks import ClusterSnapshot
+import math
+
+from app.domain.entities.checks import ClusterSnapshot, PodDisruptionBudgetFacts
 from app.domain.services.checks.helpers import selector_matches
 from app.domain.services.checks.model import Finding, Rule, Severity
 
@@ -85,24 +87,67 @@ def _pdb_selects_nothing(snap: ClusterSnapshot):
             )
 
 
+def _pct_ceil(raw: str, total: int | None) -> int | None:
+    """把 `50%` 折算成 Pod 数（向上取整，与 K8s 一致）。total 未知就 None。"""
+    if total is None or total <= 0 or not raw.endswith("%"):
+        return None
+    try:
+        pct = float(raw[:-1])
+    except ValueError:
+        return None
+    if pct < 0:
+        return None
+    return math.ceil(total * pct / 100)
+
+
+def _pdb_desired_healthy(pdb: PodDisruptionBudgetFacts) -> int | None:
+    """这个 PDB 要求至少留住多少 Pod —— controller 自己的 `desiredHealthy`
+    在就用它；读不到时从 spec 的 minAvailable / maxUnavailable 折算。
+
+    此前规则只认「minAvailable 是纯数字」那一种形状，于是
+    - `maxUnavailable: 0`（等于一个都不许赶走）与
+    - `minAvailable: 50%`（百分比）
+    都被静默跳过，而 `kubectl drain` 会真的卡住。
+    """
+    if pdb.desired_healthy is not None:
+        return pdb.desired_healthy
+    expected = pdb.expected_pods
+    if pdb.min_available is not None:
+        raw = pdb.min_available.strip()
+        if raw.isdigit():
+            return int(raw)
+        return _pct_ceil(raw, expected)
+    if pdb.max_unavailable is not None:
+        raw = pdb.max_unavailable.strip()
+        if raw == "0":
+            # 一个都不许不可用 —— 留住全部（期望数未知时按当前数算，仍会挡住）。
+            return expected if expected is not None else pdb.current_healthy
+        if raw.isdigit() and expected is not None:
+            return expected - int(raw)
+        pct = _pct_ceil(raw, expected)
+        if pct is not None and expected is not None:
+            return expected - pct
+    return None
+
+
 def _pdb_blocks_all_evictions(snap: ClusterSnapshot):
-    """currentHealthy 已经 <= minAvailable —— 现在连一个节点都不许 drain。
+    """currentHealthy 已经 <= 该留住的 Pod 数 —— 现在连一个节点都不许 drain。
 
     这条是「drain 卡住了」最常见的根因，而 `kubectl drain` 只会说
     "Cannot evict pod as it would violate the pod's disruption budget"，
     不会指向这条 PDB。
     """
     for pdb in snap.pdbs:
+        needed = _pdb_desired_healthy(pdb)
         if (
             pdb.current_healthy is not None
-            and pdb.min_available is not None
-            and pdb.min_available.isdigit()
-            and pdb.current_healthy <= int(pdb.min_available)
+            and needed is not None
+            and pdb.current_healthy <= needed
         ):
             yield Finding(
                 "PodDisruptionBudget", pdb.name, pdb.namespace,
-                f"currentHealthy ({pdb.current_healthy}) <= minAvailable "
-                f"({pdb.min_available}) — a drain will block",
+                f"currentHealthy ({pdb.current_healthy}) <= desiredHealthy "
+                f"({needed}) — a drain will block",
             )
 
 

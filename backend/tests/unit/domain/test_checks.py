@@ -423,6 +423,39 @@ class TestPdbAndNetpol:
         )
         assert "workload.single_replica_no_pdb" in ids_in(snap)
 
+    def test_max_unavailable_zero_blocks_every_drain(self):
+        """`maxUnavailable: 0` 等价于「一个都不许赶走」—— 规则此前只读 minAvailable。
+
+        `kubectl drain` 会回 "Cannot evict pod as it would violate the pod's
+        disruption budget"，而规则沉默：`min_available` 是 None，`isdigit()` 的
+        分支根本进不去。
+        """
+        snap = ClusterSnapshot(pdbs=(pdb(
+            min_available=None, max_unavailable="0",
+            current_healthy=1, desired_healthy=3, expected_pods=3,
+        ),))
+        recs = [r for r in run(snap) if r.rule_id == "cluster.pdb_blocks_eviction"]
+        assert len(recs) == 1, "maxUnavailable=0 的 PDB 挡住了所有 drain，规则必须报"
+
+    def test_percentage_min_available_is_resolved_against_expected_pods(self):
+        """`minAvailable: 50%` 不是数字 —— `isdigit()` 直接把它跳过了。"""
+        # 4 个 Pod 的 50% = 2；currentHealthy 1 <= 2 → 挡住。
+        snap = ClusterSnapshot(pdbs=(pdb(
+            min_available="50%", current_healthy=1,
+            desired_healthy=2, expected_pods=4,
+        ),))
+        recs = [r for r in run(snap) if r.rule_id == "cluster.pdb_blocks_eviction"]
+        assert len(recs) == 1, "50% 的 minAvailable 应折算成 2，1 <= 2 → 挡住"
+
+    def test_a_percentage_pdb_with_headroom_does_not_fire(self):
+        """反例：50% 的 minAvailable，currentHealthy 3 > 2 —— 不该报。"""
+        snap = ClusterSnapshot(pdbs=(pdb(
+            min_available="50%", current_healthy=3,
+            desired_healthy=2, expected_pods=4,
+        ),))
+        recs = [r for r in run(snap) if r.rule_id == "cluster.pdb_blocks_eviction"]
+        assert recs == []
+
     def test_egress_deny_all(self):
         snap = ClusterSnapshot(
             pods=(pod(),),
