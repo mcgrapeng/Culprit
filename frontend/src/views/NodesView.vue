@@ -286,6 +286,11 @@ function nodeIssue(d: typeof nodeDisplays.value[number]): Issue {
       return { kind: 'critical', label: t('nodes.issueNetwork') }
     case 'pod_over_capacity':
       return { kind: 'warning', label: t('nodes.issuePodOverCapacity', { count: podOverCount(n) }) }
+    case 'not_ready_pods':
+      return {
+        kind: 'warning',
+        label: t('nodes.issueNotReadyPods', { count: n.not_ready_pod_count ?? 0 }),
+      }
     default:
       break
   }

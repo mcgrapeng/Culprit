@@ -296,6 +296,7 @@ export default {
     issueResourcePressure: 'Resource pressure · {which}',
     issueNetwork: 'Node network unavailable',
     issuePodOverCapacity: '{count} pods over the node cap',
+    issueNotReadyPods: '{count} pods not ready',
     pressureMemory: 'memory',
     pressureDisk: 'disk',
     pressurePid: 'PID',
