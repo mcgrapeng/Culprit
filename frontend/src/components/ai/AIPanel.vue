@@ -582,6 +582,13 @@ const collapsed = ref<[number, number][]>([])
 const denoisedCount = ref(0)
 /** 本次因字符预算从前面裁掉了几行。0 = 全量发出去了（与遮蔽/降噪同一个可核对数）。 */
 const budgetDropped = ref(0)
+/**
+ * 发出的行里有被字符预算**单行截断**的（` …[truncated]`）。
+ *
+ * 单行截断时行数不变、`budgetDropped` 是 0 —— 所以它不能靠那个数触发提示，
+ * 否则读者看不到任何「有一行被截断了」。模型那边 prompt 已有同一条说明。
+ */
+const lineTruncated = ref(false)
 
 /**
  * 本次调用用了多少 token。
@@ -1036,6 +1043,7 @@ async function runRequest(): Promise<void> {
   // 上一次的遮蔽信息不属于这一次。
   maskedLines.value = {}
   redactedCount.value = 0
+  lineTruncated.value = false
   collapsed.value = []
   denoisedCount.value = 0
   budgetDropped.value = 0
@@ -1147,6 +1155,7 @@ async function runRequest(): Promise<void> {
       denoisedCount: number
       collapsed: [number, number][]
       budgetDropped: number
+      lineTruncated?: boolean
     }) => {
       if (mine !== answerSeq) return
       // 首帧到了：流已经活着，总时长上限让位给空闲看门狗。
@@ -1156,6 +1165,7 @@ async function runRequest(): Promise<void> {
       collapsed.value = info.collapsed ?? []
       denoisedCount.value = info.denoisedCount ?? 0
       budgetDropped.value = info.budgetDropped ?? 0
+      lineTruncated.value = info.lineTruncated ?? false
     }
     /** `usage` 帧到了：读到就是读到，`null` 原样留（没读到 ≠ 0）。 */
     const usageCb = (u: { inputTokens: number | null; outputTokens: number | null }) => {
@@ -2184,6 +2194,10 @@ function originalLineFor(text: string): string {
               v-if="budgetDropped > 0"
               class="text-xs text-muted-foreground tabular-nums"
             >{{ t('ai.budgetNotice', { count: budgetDropped }) }}</span>
+            <span
+              v-if="lineTruncated"
+              class="text-xs text-muted-foreground tabular-nums"
+            >{{ t('ai.lineTruncatedNotice') }}</span>
             <Button
               variant="ghost"
               size="xs"

@@ -197,6 +197,22 @@ def build_user_prompt(
         if denoised_count > 0
         else ""
     )
+    # **被预算截断的那一行也要说明。**
+    #
+    # 预算的第一条要保留的行就超预算时，`fit_lines_budget` 把它截成
+    # `line[:room] + " …[truncated]"`，而 `budget_dropped` 在这种情况下是 0
+    # （行数没变）—— 于是 prompt 的 note 块什么都不说。模型把截断后的片段
+    # 当成完整的一行，读者那边也没有任何提示。
+    from app.domain.services.log_budget import TRUNCATION_MARK
+
+    truncated_line_note = (
+        "# A line ending with `" + TRUNCATION_MARK.strip() + "` "
+        "(the marker is NOT part of the log) was cut to fit the server's "
+        "character budget: what you see is only the start of that line. "
+        "Do not treat it as the complete line.\n"
+        if any(line.endswith(TRUNCATION_MARK) for line in log_lines)
+        else ""
+    )
     # 服务端只**断言**自己数过的事；调用方的声明只**中继**，并标明它是声明。
     #
     # scope 里的 `window=last:N/M` 是**调用方**的声明（`AIAnalyzeIn.scope` 是
@@ -248,7 +264,7 @@ def build_user_prompt(
             f"context is needed.\n"
         )
     count_line = denoise_line + count_line if denoise_line else count_line
-    count_line += denoise_marker_note + window_note + "\n"
+    count_line += denoise_marker_note + truncated_line_note + window_note + "\n"
     if pod_ref.kind == "Snippet":
         head = (
             "# Pasted log snippet\n"

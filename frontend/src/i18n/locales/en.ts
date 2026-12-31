@@ -1253,6 +1253,7 @@ export default {
     redactedNotice: '{count} suspected credentials masked',
     denoisedNotice: '{count} repeated log lines folded',
     budgetNotice: '{count} earlier lines trimmed by the evidence budget',
+    lineTruncatedNotice: 'A line exceeded the evidence budget and was cut before sending (the …[truncated] marker is added by the server, not in the log)',
     snippetTitle: 'AI pasted-snippet analysis',
     snippetDescription: 'Analyse a pasted log or text snippet — it belongs to no Pod and is not from this cluster',
     snippetQuestionHint: 'Leave empty to analyse root cause, anomalies and next steps. Or ask about this text — a time span, an error, a trace.',
