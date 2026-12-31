@@ -251,6 +251,16 @@ def _hpa_section(hpa: HorizontalPodAutoscaler) -> tuple[list[str], str, Optional
         f"  desired_replicas: {_num(hpa.desired_replicas)}",
         f"  metrics_unavailable: {str(mu).lower() if mu is not None else 'unreadable'}",
     ]
+    # controller 自己的条件 —— `AbleToScale=False` / `ScalingActive=False`
+    # 是「它扩不动」的原始凭据。不给模型看，它只能从副本数猜。
+    if hpa.conditions:
+        for c in hpa.conditions:
+            lines.append(
+                f"  condition: {_one_line(c.type)} status={_one_line(c.status)} "
+                f"reason={_one_line(c.reason or 'none')}"
+            )
+    else:
+        lines.append("  conditions: none")
     lines.extend(_verdict_lines(v))
     return lines, v.tone.value, v.issue.value if v.issue is not None else None
 
