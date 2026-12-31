@@ -406,6 +406,8 @@ export default {
   services: {
     subtitle: '{total} services',
     subtitleWithIssues: '{total} services · {count} unreachable',
+    subtitleFiltered: '{shown} of {total} services after filtering',
+    subtitleFilteredWithIssues: '{shown} of {total} services after filtering · {count} unreachable',
     subtitleEmpty: 'No services yet',
     subtitleDenied: 'Service list not readable',
     refresh: 'Refresh',
@@ -452,6 +454,8 @@ export default {
   workloads: {
     subtitle: '{total} {kind}',
     subtitleWithIssues: '{total} {kind} · {count} troubled',
+    subtitleFiltered: '{shown} of {total} {kind} after filtering',
+    subtitleFilteredWithIssues: '{shown} of {total} {kind} after filtering · {count} troubled',
     subtitleEmpty: 'No {kind} yet',
     subtitleDenied: 'Workload list not readable',
     refresh: 'Refresh',
@@ -762,6 +766,8 @@ export default {
   access: {
     subtitle: '{total} {kind}',
     subtitleWithIssues: '{total} {kind} · {count} troubled',
+    subtitleFiltered: '{shown} of {total} {kind} after filtering',
+    subtitleFilteredWithIssues: '{shown} of {total} {kind} after filtering · {count} troubled',
     subtitleEmpty: 'No {kind} yet',
     subtitleDenied: 'These resources are not readable',
     refresh: 'Refresh',

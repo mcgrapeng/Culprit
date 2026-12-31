@@ -239,7 +239,15 @@ const subtitle = computed(() => {
   if (permissionDenied.value) return t('workloads.subtitleDenied')
   const total = scopeTotal.value
   if (!total) return t('workloads.subtitleEmpty', { kind: kind.value })
+  // 与 ServicesView 同一条：`facets` 是搜索之后算的，`scope_total` 是搜索
+  // 前的 —— 搜索命中更少时把两个数并排说出来。
+  const shown = facets.value.all ?? total
   const bad = facets.value.error ?? 0
+  if (shown !== total) {
+    return bad
+      ? t('workloads.subtitleFilteredWithIssues', { shown, total, kind: kind.value, count: bad })
+      : t('workloads.subtitleFiltered', { shown, total, kind: kind.value })
+  }
   return bad
     ? t('workloads.subtitleWithIssues', { total, kind: kind.value, count: bad })
     : t('workloads.subtitle', { total, kind: kind.value })

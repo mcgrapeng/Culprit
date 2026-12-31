@@ -235,7 +235,16 @@ const subtitle = computed(() => {
   if (permissionDenied.value) return t('services.subtitleDenied')
   const total = scopeTotal.value
   if (!total) return t('services.subtitleEmpty')
+  // `scope_total` 是**搜索前**的范围总数，而 `facets` 是在搜索之后算的。
+  // 搜索命中更少时把两个数并排说出来 —— 否则「260 个 Service · 2 个不通」
+  // 里那个 2 只属于搜索命中的那几条，与 260 不是一个集合。
+  const shown = facets.value.all ?? total
   const bad = facets.value.error ?? 0
+  if (shown !== total) {
+    return bad
+      ? t('services.subtitleFilteredWithIssues', { shown, total, count: bad })
+      : t('services.subtitleFiltered', { shown, total })
+  }
   return bad
     ? t('services.subtitleWithIssues', { total, count: bad })
     : t('services.subtitle', { total })

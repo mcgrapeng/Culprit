@@ -96,6 +96,21 @@ beforeEach(() => {
 })
 
 describe('ServicesView', () => {
+  it('says how many matched the search, not only the cluster total', async () => {
+    // 搜索命中 3 条、范围内 260 条：此前副标题写「260 个 Service」挂在 3 行
+    // 表格上面 —— 那是集群总数，不是读者正在看的那批。与 Pod 列表同一条：
+    // 「筛后 N / 共 M」把两个数并排说出来。
+    servicesList.mockResolvedValue(payload(
+      [svc({ name: 'a' }), svc({ name: 'b' }), svc({ name: 'c' })],
+      { error: 0, warning: 0, ok: 3 },
+      260,
+    ))
+    routeRef.query = { q: 'web' }
+    const w = await mountView()
+    expect(w.text()).toContain('筛后 3')
+    expect(w.text()).toContain('260')
+  })
+
   it('renders a service row with its endpoint count', async () => {
     const w = await mountView()
     expect(w.text()).toContain('web')
