@@ -298,6 +298,62 @@ async def test_a_previous_stream_usage_does_not_leak_into_the_next(monkeypatch):
     assert repo.last_stream_usage is None
 
 
+# ── 推理型模型的进展信号 ──────────────────────────────────────────────────
+#
+# 推理型模型先吐 `reasoning_content`（思考过程），答案 token 可能几十秒后
+# 才来。这些分片会不断重置上游读超时，所以后端自己不会报超时；前端的产出
+# 看门狗因此必须收到「还在想」的信号，否则健康的思考会被当成卡住。
+
+
+def _reasoning_chunk(text="thinking..."):
+    return SimpleNamespace(
+        choices=[SimpleNamespace(delta=SimpleNamespace(reasoning_content=text))]
+    )
+
+
+async def test_reasoning_chunks_do_not_leak_into_the_answer(monkeypatch):
+    """`reasoning_content` 是思考过程，不是答案正文。"""
+    _fake_stream_module(monkeypatch, [_reasoning_chunk("secret plan"), _text_chunk("hi")])
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    pieces = [t async for t in repo.stream_analyze(_cfg(), _req())]
+
+    assert pieces == ["", "hi"]
+
+
+async def test_reasoning_burst_emits_at_most_one_progress_frame_per_window(monkeypatch):
+    """推理分片成百上千，不能一帧一个地推给浏览器。"""
+    chunks = [_reasoning_chunk() for _ in range(5)] + [_text_chunk("hi")]
+    _fake_stream_module(monkeypatch, chunks)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    pieces = [t async for t in repo.stream_analyze(_cfg(), _req())]
+
+    assert pieces == ["", "hi"]
+
+
+async def test_each_stream_gets_its_own_reasoning_progress_window(monkeypatch):
+    """上一轮留下的节流时刻不能把下一轮的第一帧吞掉。"""
+    _fake_stream_module(monkeypatch, [_reasoning_chunk(), _text_chunk("hi")])
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+
+    first = [t async for t in repo.stream_analyze(_cfg(), _req())]
+    second = [t async for t in repo.stream_analyze(_cfg(), _req())]
+
+    assert first == ["", "hi"]
+    assert second == ["", "hi"]
+
+
+async def test_plain_chunks_never_emit_an_empty_progress_frame(monkeypatch):
+    """非推理模型永远不该遇到空字符串。"""
+    _fake_stream_module(monkeypatch, [_text_chunk("a"), _text_chunk("b"), _usage_chunk()])
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    pieces = [t async for t in repo.stream_analyze(_cfg(), _req())]
+
+    assert pieces == ["a", "b"]
+
+
 async def test_a_provider_that_rejects_stream_options_still_streams(monkeypatch):
     """**不认这个参数的 provider 不能让整条流挂掉。**
 

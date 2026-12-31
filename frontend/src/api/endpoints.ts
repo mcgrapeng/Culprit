@@ -852,17 +852,31 @@ export interface StreamUsage {
 }
 
 /**
- * 流式答案的空闲上限：两次读之间一个字节都不来才算超时。
+ * 传输层的空闲上限：两次读之间一个字节都不来才算超时（连接死了）。
  *
- * **不是总时长。** 一次几百行的分析跑过 90s 很正常，而答案正一个字一个字
- * 地写出来 —— 按总时长掐它，屏幕上就是「答案完整 + 底下挂着超时与重试」
- * （真实截图），而那句话说的是「模型没有在时限内返回」，一句假话。
- *
- * 任何字节都重置计时，包括 sse-starlette 每 15s 的 keepalive ping，所以这条
- * 只在连接真的停住时才会响。模型自己卡住由后端那 45s 的读超时管（它会发
- * `error` 帧，带后端自己的话）。
+ * 任何字节都重置计时，包括 sse-starlette 每 15s 的 keepalive ping —— 所以
+ * 这条只在连接真的停住时才会响。
  */
 const STREAM_IDLE_MS = 90_000
+
+/**
+ * 产出层的上限：两次**真帧**之间允许沉默多久。
+ *
+ * 与 `STREAM_IDLE_MS` 是两件事：ping 能重置传输看门狗，**不能**重置这一只。
+ * 模型卡住、代理却在转发 ping 时，旧的纯字节看门狗永远不会响，而
+ * `evidence` 帧之后 AIPanel 的 90s 总时限又已经撤掉 —— 读者只能看着
+ * 「正在分析…」无限转圈。这里补上独立的兜底。
+ *
+ * 90s 与 AIPanel 的 `ASK_TIMEOUT_MS` 同档：这是浏览器侧既有的等待预算
+ * （`settings.ai_llm_timeout_seconds` 的注释也写明后端要在浏览器 90s 放弃
+ * 之前先返回）。默认 45s 读超时下，真卡住时后端会先发 `error` 帧；这条只在
+ * 后端没注意到时（代理转发着 keepalive、provider 不断吐空块、或运维把后端
+ * 超时调过了 90s）才响。沉默超过 90s 报「模型停止返回数据」本来就是实话。
+ *
+ * 推理型模型推理期间后端会发空文本的 `delta` 帧当进展信号（见
+ * `litellm_provider.stream_analyze`），所以健康的长时间思考不会被它掐。
+ */
+const STREAM_PROGRESS_MS = 90_000
 
 /**
  * 消费分析流的 SSE 帧。三条流式路（`analyzeStream` / `analyzeSnippetStream` /
@@ -894,7 +908,10 @@ async function consumeAnalyzeStream(
   // 的代理把流干净地掐断了 —— 答案可能写了一半，而客户端看到的和正常结束
   // 一模一样（08-P2-1）。
   let sawDone = false
-  for await (const frame of readSSE(resp, { idleMs: STREAM_IDLE_MS })) {
+  for await (const frame of readSSE(resp, {
+    idleMs: STREAM_IDLE_MS,
+    progressMs: STREAM_PROGRESS_MS,
+  })) {
     if (frame.event === 'delta') {
       const { text } = JSON.parse(frame.data) as { text: string }
       if (text) onDelta(text)

@@ -169,3 +169,98 @@ describe('readSSE 空闲看门狗', () => {
     await expect(frames.next()).resolves.toMatchObject({ value: { event: 'done' } })
   })
 })
+
+/**
+ * 产出看门狗（`progressMs`）。
+ *
+ * 只按字节计的 `idleMs` 有一个洞：sse-starlette 每 15s 的注释 ping 是字节，
+ * 模型卡住时代理仍会转发它 —— `idleMs` 永远不响；而 AIPanel 收到首帧
+ * `evidence` 之后又会撤掉 90s 总时限。读者只能看着「正在分析…」无限转圈。
+ *
+ * `progressMs` 只被**可消费的帧**重置，ping 不算。
+ */
+describe('readSSE 产出看门狗', () => {
+  it('只发 keepalive ping、从不出真帧：在上限内抛 StalledStreamError', async () => {
+    vi.useFakeTimers()
+    // 每 10ms 一帧 ping（idleMs=25 会被它不断重置），progressMs=25 只认真帧。
+    const resp = pacedResponse(
+      [': ping - keepalive\n\n', ': ping - keepalive\n\n', ': ping - keepalive\n\n'],
+      10,
+    )
+    const run = (async () => {
+      for await (const _f of readSSE(resp, { idleMs: 25, progressMs: 25 })) { /* none */ }
+    })()
+    const assertion = expect(run).rejects.toBeInstanceOf(StalledStreamError)
+    await vi.advanceTimersByTimeAsync(120)
+    await assertion
+  })
+
+  it('健康的真帧流不被掐：每个 delta 都重置产出计时', async () => {
+    vi.useFakeTimers()
+    // 每 10ms 一帧真 delta，产出上限 25ms；整条流 50ms 远超上限。
+    const resp = pacedResponse(
+      [
+        'event: delta\ndata: {"text":"a"}\n\n',
+        ': ping - keepalive\n\n',
+        'event: delta\ndata: {"text":"b"}\n\n',
+        'event: done\ndata: [DONE]\n\n',
+      ],
+      10,
+    )
+    const events: string[] = []
+    await drive(
+      (async () => {
+        for await (const f of readSSE(resp, { idleMs: 25, progressMs: 25 })) {
+          events.push(f.event)
+        }
+      })(),
+      10,
+    )
+    expect(events).toEqual(['delta', 'delta', 'done'])
+  })
+
+  it('推理期的空文本 delta 算进展（模型在想 ≠ 卡住）', async () => {
+    vi.useFakeTimers()
+    // 推理型模型在出第一个答案字之前只发空文本 delta 当进展信号。
+    const resp = pacedResponse(
+      [
+        'event: delta\ndata: {"text":""}\n\n',
+        'event: delta\ndata: {"text":""}\n\n',
+        'event: delta\ndata: {"text":"answer"}\n\n',
+        'event: done\ndata: [DONE]\n\n',
+      ],
+      10,
+    )
+    const events: string[] = []
+    await drive(
+      (async () => {
+        for await (const f of readSSE(resp, { idleMs: 25, progressMs: 25 })) {
+          events.push(f.event)
+        }
+      })(),
+      10,
+    )
+    expect(events).toEqual(['delta', 'delta', 'delta', 'done'])
+  })
+
+  it('不给 progressMs 时注释 ping 仍能保活（旧语义不变）', async () => {
+    vi.useFakeTimers()
+    const resp = pacedResponse(
+      [
+        ': ping - keepalive\n\n',
+        ': ping - keepalive\n\n',
+        ': ping - keepalive\n\n',
+        'event: done\ndata: [DONE]\n\n',
+      ],
+      10,
+    )
+    const events: string[] = []
+    await drive(
+      (async () => {
+        for await (const f of readSSE(resp, { idleMs: 25 })) events.push(f.event)
+      })(),
+      10,
+    )
+    expect(events).toEqual(['done'])
+  })
+})
