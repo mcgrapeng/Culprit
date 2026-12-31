@@ -672,6 +672,16 @@ interface LastExchange {
    * 的注释）。
    */
   incomplete: boolean
+  /**
+   * 半截的**原因**（`error` 的原文 / provider 截断 / 读者停止）。
+   *
+   * 此前只存了 `incomplete: boolean`，恢复时一律写「模型停止返回数据」——
+   * 一个权限拒绝 / provider 鉴权失败 / context 超限 / max_tokens 截断都被
+   * 说成了「模型停止返回数据」，把读者引向错误的地方。现在按真实原因还原。
+   */
+  incompleteReason?: 'error' | 'truncated' | 'stopped'
+  /** `incompleteReason === 'error'` 时原本显示的那句话。 */
+  incompleteMessage?: string
 }
 const lastExchange = ref<LastExchange | null>(null)
 
@@ -766,6 +776,14 @@ function rememberExchange(): void {
     //
     // 那是关于证据的一句假话：模型会以为上一轮的诊断是完整的。
     incomplete: Boolean(error.value || truncated.value || userStopped.value),
+    // **记住是哪一种半截。** 只存布尔会把权限拒绝 / 鉴权失败 / context
+    // 超限都还原成「模型停止返回数据」—— 把那件事说错了，读者会去查模型。
+    incompleteReason: truncated.value
+      ? 'truncated'
+      : userStopped.value
+        ? 'stopped'
+        : error.value ? 'error' : undefined,
+    incompleteMessage: error.value || undefined,
   }
 }
 
@@ -796,8 +814,16 @@ function restoreExchange(): void {
   //
   // 恢复成「读者自己停的」：面板上说得清，而且它**不会**进 history。
   if (last.incomplete) {
-    userStopped.value = true
-    error.value = t('ai.streamStalled')
+    // 按真实原因还原，不一律说成「模型停止返回数据」。
+    if (last.incompleteReason === 'truncated') {
+      truncated.value = true
+      error.value = t('ai.streamTruncatedByLength')
+    } else if (last.incompleteReason === 'stopped') {
+      userStopped.value = true
+      error.value = t('ai.streamStalled')
+    } else {
+      error.value = last.incompleteMessage || t('ai.streamStalled')
+    }
   }
 }
 

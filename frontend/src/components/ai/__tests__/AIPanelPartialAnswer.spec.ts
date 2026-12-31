@@ -98,6 +98,28 @@ describe('AIPanel —— 半截答案不进入历史', () => {
     expect(document.body.textContent).toMatch(/超时|不完整|停止/)
   })
 
+  it('恢复的是原本那句失败原因，不是一律说成「模型停止返回数据」', async () => {
+    // 权限拒绝 / provider 鉴权失败 / context 超限 —— 那些都记在 error 里。
+    // 只存「不完整」一个布尔会把它们都还原成「模型停止返回数据」，把读者
+    // 引向模型，而真正该查的是权限或配额。
+    const store = useAiStore()
+    mountPanel()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: CONTENT })
+    await flushPromises()
+    analyzeButton().click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('模型响应超时，请稍后再试')
+
+    store.open = false
+    await flushPromises()
+    store.openAnalyze({ namespace: 'default', name: 'p', logContent: CONTENT })
+    await flushPromises()
+
+    // 恢复后仍是原本那句 —— 不是被换成「模型停止返回数据」。
+    expect(document.body.textContent).toContain('模型响应超时，请稍后再试')
+    expect(document.body.textContent).not.toContain('模型停止返回数据')
+  })
+
   it('恢复后的半截不会被当成已完成的一轮推进 history', async () => {
     const store = useAiStore()
     mountPanel()
