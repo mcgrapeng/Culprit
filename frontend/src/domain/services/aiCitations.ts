@@ -56,7 +56,10 @@ export interface EvidenceLine {
  *   fatal|unknown`）—— prompt 要求模型判级别，而它此前根本看不到级别；
  * - 归属：单 Pod 目标是 `[<container>]`，工作负载聚合目标是
  *   `[<pod>/<container>]`；
- * - 原始内容与界面上那一行逐字相同（**不剥**应用自己的前缀）。
+ * - 原始内容与界面上那一行逐字相同（**不剥**应用自己的前缀）；
+ * - 内容里含换行时（API 输入 / 历史后端 message 的原样输出），**续行也带
+ *   同一份前缀**：前端随后按 `\n` 拆分发送，不带前缀的续行在模型眼里就是
+ *   一条没有时间戳、没有级别的孤儿行。
  *
  * **行数与行序不变** —— 引用角标的坐标系是客户端列表下标。
  *
@@ -69,7 +72,12 @@ export function attributedEvidenceLine(l: EvidenceLine): string {
   const pod = (l.pod ?? '').trim()
   const attribution = pod && container ? `${pod}/${container}` : (container || pod)
   const head = `${l.timestamp} [${level}]`
-  return attribution ? `${head} [${attribution}] ${l.content}` : `${head} ${l.content}`
+  const prefix = attribution ? `${head} [${attribution}] ` : `${head} `
+  // 内容里嵌着换行（API 输入 / 历史后端 message 的原样输出）时，续行也要带
+  // 同一份归属前缀。`logContent` 随后按 `\n` 拆成一行一份地发给模型 ——
+  // 只给首行加前缀的话，续行在模型眼里是一条没有时间戳、没有级别的孤儿行，
+  // 引用它时 `stripEvidencePrefix` 也剥不掉归属。
+  return l.content.split('\n').map((part) => `${prefix}${part}`).join('\n')
 }
 
 /**
@@ -90,11 +98,17 @@ const EVIDENCE_PREFIX = new RegExp(
  * 引用角标认的是**发出去的那一行**（整行精确相等），而点击角标要跳的是
  * 日志面板里的原文 —— 面板里没有我们加的前缀。不剥掉就一行都找不到。
  *
+ * 逐行剥：`attributedEvidenceLine` 给含内嵌换行的内容**每一行**都加了前缀，
+ * 所以引用一个多行条目时（模型引用其中某一行，或引用仍带换行的整条）每一行
+ * 都要还原，拼回去才是面板里那条 `raw.content`。
+ *
  * 剥不掉就原样返回：宁可跳不到并照实 toast，也不改读者看到的内容。
  */
 export function stripEvidencePrefix(line: string): string {
-  const m = line.match(EVIDENCE_PREFIX)
-  return m ? line.slice(m[0].length) : line
+  return line.split('\n').map((part) => {
+    const m = part.match(EVIDENCE_PREFIX)
+    return m ? part.slice(m[0].length) : part
+  }).join('\n')
 }
 
 /** 引用的一条：发出去的第几行（1-based，对读者）以及原文。 */

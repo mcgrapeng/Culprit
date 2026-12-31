@@ -212,3 +212,62 @@ describe('stripEvidencePrefix', () => {
     expect(stripEvidencePrefix('[error] no timestamp')).toBe('[error] no timestamp')
   })
 })
+
+/**
+ * 一条日志的 `content` 里嵌着换行时，续行也得带归属前缀。
+ *
+ * 发送链路按 `\n` 把片段拆成一行一份地发给模型 —— 只给首行加前缀的话，
+ * 续行就是一条没有时间戳、没有级别的孤儿行，模型无从知道它属于哪个容器。
+ */
+describe('多行条目的续行归属', () => {
+  it('content 含内嵌换行时每一行都带同一份前缀', () => {
+    const line = attributedEvidenceLine({
+      timestamp: '2026-12-02T10:08:31.542Z', severity: 'error', container: 'app',
+      content: 'first line\nsecond line\nthird line',
+    })
+    expect(line.split('\n')).toEqual([
+      '2026-12-02T10:08:31.542Z [error] [app] first line',
+      '2026-12-02T10:08:31.542Z [error] [app] second line',
+      '2026-12-02T10:08:31.542Z [error] [app] third line',
+    ])
+  })
+
+  it('没有归属时续行同样不带归属括号', () => {
+    const line = attributedEvidenceLine({ timestamp: 'T', severity: 'info', content: 'a\nb' })
+    expect(line).toBe('T [info] a\nT [info] b')
+  })
+
+  it('单行内容保持逐字节不变', () => {
+    const line = attributedEvidenceLine({
+      timestamp: 'T', severity: 'info', container: 'app', content: 'single line',
+    })
+    expect(line).toBe('T [info] [app] single line')
+  })
+
+  it('stripEvidencePrefix 逐行还原，拼回去就是面板里的那条多行原文', () => {
+    const content = 'first line\nsecond line'
+    const line = attributedEvidenceLine({
+      timestamp: '2026-12-02T10:08:31.542Z', severity: 'error', container: 'app', content,
+    })
+    expect(stripEvidencePrefix(line)).toBe(content)
+  })
+
+  it('多行里每一行都能被单独剥掉前缀（模型引用其中一行）', () => {
+    const line = attributedEvidenceLine({
+      timestamp: '2026-12-02T10:08:31.542Z', severity: 'error', container: 'app',
+      content: 'first line\nsecond line',
+    })
+    expect(stripEvidencePrefix(line.split('\n')[1]!)).toBe('second line')
+  })
+
+  it('含换行的内容里，模型逐字引用续行也拿得到角标', () => {
+    const excerpt = attributedEvidenceLine({
+      timestamp: '2026-12-02T10:08:31.542Z', severity: 'error', container: 'app',
+      content: 'first line\nsecond line',
+    })
+    const idx = indexExcerpt(excerpt)
+    const c = findCitation('2026-12-02T10:08:31.542Z [error] [app] second line', idx)
+    expect(c?.line).toBe(2)
+    expect(stripEvidencePrefix(c!.text)).toBe('second line')
+  })
+})

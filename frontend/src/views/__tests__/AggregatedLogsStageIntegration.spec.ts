@@ -256,3 +256,25 @@ describe('AggregatedLogsView — trace id 单一口径与键盘快捷键', () =>
     expect(errorLabels()[0]).toBe('2/2')
   })
 })
+
+describe('AggregatedLogsView — 多行条目的引用定位', () => {
+  it('引用多行条目里的续行时仍高亮那一条', async () => {
+    aggregate.mockResolvedValue({
+      total: 2, truncated: false, redacted_count: 0, selector_readable: true,
+      pods_total: 1, pods_read: 1, unreadable_pods: [], skipped_pods: [],
+      items: [
+        { timestamp: '2026-01-01T00:00:01Z', content: 'other long enough line', pod: 'web-1', container: 'app', severity: 'info' },
+        { timestamp: '2026-01-01T00:00:02Z', content: 'first line of the entry\nsecond line of the entry', pod: 'web-1', container: 'app', severity: 'error' },
+      ],
+    })
+    const w = await mountView()
+    const ai = useAiStore()
+    ai.requestCite('2026-01-01T00:00:02Z [error] [web-1/app] second line of the entry')
+    await flushPromises()
+    await w.vm.$nextTick()
+    await flushPromises()
+    const marked = w.findAll('tr.cite-row')
+    expect(marked).toHaveLength(1)
+    expect(marked[0].text()).toContain('second line of the entry')
+  })
+})
