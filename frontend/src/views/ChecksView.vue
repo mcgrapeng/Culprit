@@ -97,6 +97,8 @@ const facets = computed(() => data.value?.facets ?? { all: 0, error: 0, warning:
 const scopeTotal = computed(() => data.value?.scope_total ?? 0)
 const rulesTotal = computed(() => data.value?.rules_total ?? 0)
 const rules = computed(() => data.value?.rules ?? [])
+/** 这次快照读不到的规则族：那些规则没跑过，不是「跑过没报」。 */
+const skippedRules = computed<string[]>(() => data.value?.skipped_rules ?? [])
 
 const pageCount = computed(() => Math.max(1, Math.ceil(items.value.length / PAGE_SIZE)))
 const pagedItems = computed(() => {
@@ -196,6 +198,11 @@ const subtitle = computed(() => {
   const total = data.value.total
   const bad = facets.value.error ?? 0
   if (total === 0 && scopeTotal.value === 0) return t('checks.subtitleNothingChecked')
+  if (total === 0 && skippedRules.value.length) {
+    return t('checks.subtitleCleanSkipped', {
+      scope: scopeTotal.value, n: skippedRules.value.length,
+    })
+  }
   if (total === 0) return t('checks.subtitleClean', { scope: scopeTotal.value })
   return bad
     ? t('checks.subtitleWithErrors', { total, bad, scope: scopeTotal.value })
@@ -392,8 +399,10 @@ function toggleRule(id: string) {
     </EmptyState>
     <EmptyState
       v-else-if="data && data.total === 0 && scopeTotal > 0"
-      :title="t('checks.cleanTitle')"
-      :description="t('checks.cleanDescription', { scope: scopeTotal })"
+      :title="skippedRules.length ? t('checks.cleanTitlePartial') : t('checks.cleanTitle')"
+      :description="skippedRules.length
+        ? t('checks.cleanDescriptionPartial', { scope: scopeTotal, n: skippedRules.length })
+        : t('checks.cleanDescription', { scope: scopeTotal })"
     >
       <template #icon>
         <ShieldCheck :size="32" :stroke-width="1.5" class="text-success" />
@@ -404,6 +413,21 @@ function toggleRule(id: string) {
       :title="t('checks.emptyTitle')"
       :description="t('checks.emptyDescription')"
     />
+
+    <!--
+      因数据读不到而没执行的规则 —— 必须说出来。
+      「读不到」不是「没有」：PDB / NetworkPolicy / discovery 读不到时这些规则
+      直接跳过，此前界面照样写「38 条规则全部通过」。
+    -->
+    <section
+      v-if="!permissionDenied && skippedRules.length"
+      class="rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-xs"
+      role="status"
+    >
+      <p class="font-medium text-foreground">{{ t('checks.skippedTitle', { n: skippedRules.length }) }}</p>
+      <p class="mt-1 text-muted-foreground">{{ t('checks.skippedHint') }}</p>
+      <p class="mt-1 font-mono text-muted-foreground break-words">{{ skippedRules.join(' · ') }}</p>
+    </section>
 
     <!-- 规则目录：全部 38 条，包括没触发的 -->
     <section v-if="!permissionDenied && rules.length" class="space-y-2">

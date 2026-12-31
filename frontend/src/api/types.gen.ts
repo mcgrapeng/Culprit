@@ -1683,6 +1683,8 @@ export interface components {
             rules_total: number;
             /** Rules */
             rules?: components["schemas"]["RuleOut"][];
+            /** Skipped Rules */
+            skipped_rules?: string[];
             /** Items */
             items?: components["schemas"]["FindingOut"][];
         };

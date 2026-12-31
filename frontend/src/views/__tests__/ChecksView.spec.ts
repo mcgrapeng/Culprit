@@ -60,13 +60,17 @@ function rules() {
   ]
 }
 
-function payload(items: unknown[], facets: Record<string, number> = {}, scopeTotal = 10) {
+function payload(
+  items: unknown[], facets: Record<string, number> = {}, scopeTotal = 10,
+  skipped: string[] = [],
+) {
   return {
     total: items.length,
     facets: { all: items.length, error: 0, warning: 0, info: 0, ...facets },
     scope_total: scopeTotal,
     rules_total: 38,
     rules: rules(),
+    skipped_rules: skipped,
     items,
   }
 }
@@ -154,6 +158,20 @@ describe('ChecksView', () => {
     const w2 = await mountView()
     expect(w2.text()).toContain('没有可检查的对象')
     expect(w2.text()).not.toContain('查了 0 个对象')
+  })
+
+  it('does not claim all rules pass when some did not run', async () => {
+    // PDB / NetworkPolicy / discovery 读不到时那几条规则直接跳过 —— 此前
+    // 界面照样写「38 条规则全部通过」，而其中三四条根本没跑过。
+    list.mockResolvedValue(payload(
+      [], { all: 0 }, 10,
+      ['workload.single_replica_no_pdb', 'cluster.pdb_selects_nothing'],
+    ))
+    const w = await mountView()
+    expect(w.text()).not.toContain('38 条规则全部通过')
+    expect(w.text()).toContain('没有发现问题（部分规则未执行）')
+    expect(w.text()).toContain('2 条规则没有执行')
+    expect(w.text()).toContain('workload.single_replica_no_pdb')
   })
 
   it('renders the full rule catalogue, including rules that did not fire', async () => {

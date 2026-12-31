@@ -49,4 +49,9 @@ class ChecksOut(BaseModel):
     scope_total: int
     rules_total: int
     rules: list[RuleOut] = Field(default_factory=list)
+    #: 这次快照读不到的规则族 —— 那些规则**没跑过**，不是「跑过没报」。
+    #:
+    #: 没有它，PDB / NetworkPolicy / discovery 读不到时界面照样说「38 条规则
+    #: 全部通过」—— 而其中三四条根本没有被评估。
+    skipped_rules: list[str] = Field(default_factory=list)
     items: list[FindingOut] = Field(default_factory=list)
