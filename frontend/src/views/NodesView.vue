@@ -88,7 +88,8 @@ onMounted(load)
 watch(() => cluster.activeCluster, load)
 
 const ready = computed(() => nodes.value.filter((n) => n.status === 'Ready').length)
-const totalPods = computed(() => nodes.value.reduce((sum, n) => sum + n.pod_count, 0))
+// 读不到 Pod 数（null）的节点不参与合计：把它当 0 会把「没读到」说成「没 Pod」。
+const totalPods = computed(() => nodes.value.reduce((sum, n) => sum + (n.pod_count ?? 0), 0))
 const subtitle = computed(() => {
   // 权限被拒时不说节点数量：0 个节点不是「尚无节点」这个事实，
   // 而是没读到这个列表。副标题在这里重复那个假陈述，比什么都不说更糟。
@@ -316,7 +317,7 @@ function podOverloaded(n: NodeOut): boolean {
 }
 /** 只在 podOverloaded() 为真时进模板 —— 那时上限一定已知。 */
 function podOverCount(n: NodeOut): number {
-  return n.pod_count - (n.allocatable_pods ?? 0)
+  return (n.pod_count ?? 0) - (n.allocatable_pods ?? 0)
 }
 
 /**
@@ -605,7 +606,7 @@ async function askAiAboutNode(n: NodeOut): Promise<void> {
                   podOverloaded(d.node) ? 'text-warning' : 'text-foreground',
                 )"
               >
-                {{ d.node.pod_count }}<span
+                {{ d.node.pod_count ?? t('nodes.podCountUnreadable') }}<span
                   v-if="d.node.allocatable_pods"
                   class="text-base text-muted-foreground font-normal"
                   :title="t('nodes.podCapTitle', { max: d.node.allocatable_pods })"

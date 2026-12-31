@@ -326,6 +326,7 @@ export default {
     podsRunning: '当前运行',
     podCapTitle: '节点上限 {max} 个 Pod（kubelet --max-pods，取自 allocatable.pods）',
     podCap: '上限',
+    podCountUnreadable: '读不到',
     podOverCap: '超出节点上限 {count} 个，调度器会拒绝新 Pod',
     memory: '内存',
     loading: '加载节点…',

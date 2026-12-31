@@ -146,6 +146,14 @@ describe('NodesView 节点上限', () => {
     expect(w.text()).not.toContain('调度器会拒')
   })
 
+  it('Pod 数读不到时不写「0 个 Pod」，写「读不到」', async () => {
+    // Pod 列表读不到时，适配器此前把每个节点的计数编成 0 —— 卡片上写着
+    // 「0 个 Pod」，判定绿，AI 提示里 `pods: count=0 max=110 usage_pct=0`。
+    // 现在它是 null，界面说读不到，而不是断言一个没读到的事实。
+    const w = await mountWith([node({ pod_count: null })])
+    expect(w.text()).toContain('读不到')
+  })
+
   it('上限用集群自己的 allocatable.pods', async () => {
     // 原来断言的是卡片上的那句「/ 30 上限」。改成判定行之后上限就写在
     // Pods 那个数字里（n / 上限），措辞变了，锁的东西没变：上限是这个

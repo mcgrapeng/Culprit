@@ -319,7 +319,8 @@ def map_services_batch(
 
 
 def map_node(
-    node_obj, *, pod_count: int = 0, not_ready_pod_count: int | None = None,
+    node_obj, *, pod_count: int | None = None,
+    not_ready_pod_count: int | None = None,
     cluster: str = "", now: datetime | None = None,
 ) -> Node:
     status = NodeStatus.UNKNOWN.value
@@ -471,7 +472,9 @@ def map_nodes_batch(
     return [
         map_node(
             n,
-            pod_count=pod_count_by_node.get(n.metadata.name, 0),
+            # 读不到 Pod 列表时 `pod_count_by_node` 里**没有**这个节点 ——
+            # `.get(name, 0)` 会把「没读到」说成「0 个 Pod」。
+            pod_count=pod_count_by_node.get(n.metadata.name),
             not_ready_pod_count=not_ready_pod_count_by_node.get(n.metadata.name),
             cluster=cluster,
             now=now,
