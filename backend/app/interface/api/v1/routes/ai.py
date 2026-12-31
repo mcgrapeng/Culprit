@@ -1,10 +1,12 @@
 """AI routes: provider CRUD + log analysis."""
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import time
 from threading import Lock
-from typing import AsyncIterator
+from typing import AsyncIterator, Awaitable, Protocol, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from sse_starlette.sse import EventSourceResponse
@@ -223,6 +225,65 @@ def _limit_provider_writes(request: Request) -> None:
     """Dependency: refuse a provider write when the caller is over budget."""
     if _provider_rate_limited(current_session(request).token):
         raise HTTPException(status_code=429, detail="AI 模型配置请求过于频繁，请稍后再试")
+
+
+_T = TypeVar("_T")
+
+#: 非流式 AI 路由轮询客户端断连的间隔（秒）。
+#:
+#: Starlette 只在**响应已开始发送**后才观察到 `http.disconnect`；对一个
+#: 普通的 `async def` 路由，它**不会**因为客户端断开而取消 handler。
+#: 模型调用是一个能跑满 45 秒的长 await —— 读者点了「停止」或关了面板，
+#: 浏览器确实断了，但后端照旧把它跑完（并计费）。
+#:
+#: 1 秒与 `logs.py` 的流式断连检查同一粒度。
+_DISCONNECT_POLL_SECONDS = 1.0
+
+
+class Disconnectable(Protocol):
+    """`_abort_on_disconnect` 需要的那一个方法。
+
+    刻意不接受整个 `Request`：这段逻辑只需要「客户端还在不在」，
+    用协议表达比要求一个真实 HTTP 请求更容易测试（也不必在测试里
+    硬转 `Request`）。
+    """
+
+    async def is_disconnected(self) -> bool: ...
+
+
+async def _abort_on_disconnect(request: Disconnectable, coro: Awaitable[_T]) -> _T:
+    """Await `coro`, cancelling it the moment the client is gone.
+
+    读者点「停止」= abort 浏览器请求。没有这段，服务端会把模型调用跑到
+    它自己返回或撞上 45 秒超时 —— 与「停止」的承诺正好相反。流式路由
+    靠 `sse-starlette` 的断连监听取消 task group；非流式路由没有那层，
+    所以这里自己轮询。
+
+    取消会向上游传播：`litellm.acompletion` 被 cancel 掉，上游连接随
+    之关闭（`aiohttp`/`httpx` 在取消时会断开 socket），模型不再继续
+    生成，也不再接着计费。
+    """
+    task = asyncio.create_task(coro)
+    try:
+        while not task.done():
+            done, _ = await asyncio.wait(
+                {task}, timeout=_DISCONNECT_POLL_SECONDS,
+            )
+            if done:
+                break
+            if await request.is_disconnected():
+                log.info("ai.analyze.client_disconnected")
+                raise HTTPException(
+                    status_code=499, detail="客户端已断开，模型调用已取消",
+                )
+        return task.result()
+    finally:
+        # 取消自己跑完的取消：无论是断连还是外部 cancel，都要把任务清掉，
+        # 否则 goroutine 会在后台继续等模型。
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 def _to_entity(p: AIProviderIn, *, id: int | None = None) -> AIProviderConfig:
@@ -628,6 +689,7 @@ async def ai_node_context(
 async def analyze_node(
     name: str,
     payload: AIAnalyzeIn,
+    request: Request,
     context: str | None = Query(default=None),
     uc: AIUseCases = Depends(ai_uc),
     k8s: KubernetesAdapter = Depends(k8s_repo),
@@ -661,13 +723,15 @@ async def analyze_node(
         )
     prompt = render_node_context(node_ctx)
     try:
-        result = await uc.analyze_logs(
+        result = await _abort_on_disconnect(request, uc.analyze_logs(
             payload.provider_id,
             ResourceRef(cluster=context or "", namespace="", kind="Node", name=name),
             [], payload.question, payload.scope,
             prompt, False,
             history=[(t.question, t.answer) for t in payload.history],
-        )
+        ))
+    except HTTPException:
+        raise
     except LLMTimeoutError as e:
         raise _llm_failure(e) from e
     except LLMProviderError as e:
@@ -737,6 +801,7 @@ async def analyze_resource(
     namespace: str,
     name: str,
     payload: AIAnalyzeIn,
+    request: Request,
     context: str | None = Query(default=None, description="集群（kubeconfig context）名"),
     uc: AIUseCases = Depends(ai_uc),
     k8s: KubernetesAdapter = Depends(k8s_repo),
@@ -764,14 +829,16 @@ async def analyze_resource(
             detail=f"{kind} {name} 不在命名空间 {namespace} —— 不能对不存在的对象提问",
         )
     try:
-        result = await uc.analyze_logs(
+        result = await _abort_on_disconnect(request, uc.analyze_logs(
             payload.provider_id,
             ResourceRef(cluster=context or "", namespace=namespace,
                         kind=kind, name=name),
             [], payload.question, payload.scope,
             ctx.prompt, False,
             history=[(t.question, t.answer) for t in payload.history],
-        )
+        ))
+    except HTTPException:
+        raise
     except LLMTimeoutError as e:
         raise _llm_failure(e) from e
     except LLMProviderError as e:
@@ -800,6 +867,7 @@ async def analyze_pod(
     namespace: str,
     name: str,
     payload: AIAnalyzeIn,
+    request: Request,
     context: str | None = Query(default=None, description="集群（kubeconfig context）名"),
     uc: AIUseCases = Depends(ai_uc),
     k8s: KubernetesAdapter = Depends(k8s_repo),
@@ -825,14 +893,16 @@ async def analyze_pod(
         what="查询 Pod",
     )
     try:
-        result = await uc.analyze_logs(
+        result = await _abort_on_disconnect(request, uc.analyze_logs(
             payload.provider_id,
             ResourceRef(cluster=context or "", namespace=namespace,
                         kind="Pod", name=name),
             [], payload.question, payload.scope,
             ctx.prompt, False,
             history=[(t.question, t.answer) for t in payload.history],
-        )
+        ))
+    except HTTPException:
+        raise
     except LLMTimeoutError as e:
         raise _llm_failure(e) from e
     except LLMProviderError as e:
@@ -936,6 +1006,7 @@ async def analyze_pod_stream(
 )
 async def analyze_snippet(
     payload: AISnippetIn,
+    request: Request,
     uc: AIUseCases = Depends(ai_uc),
 ):
     """分析一段粘贴进来的日志片段。
@@ -954,12 +1025,14 @@ async def analyze_snippet(
         )
     ref = ResourceRef(cluster="", namespace="", kind="Snippet", name="snippet")
     try:
-        result = await uc.analyze_logs(
+        result = await _abort_on_disconnect(request, uc.analyze_logs(
             payload.provider_id, ref, payload.log_lines, payload.question,
             payload.scope, payload.context, True,
             history=[(t.question, t.answer) for t in payload.history],
             explicit_selection=payload.explicit_selection,
-        )
+        ))
+    except HTTPException:
+        raise
     except LLMTimeoutError as e:
         raise _llm_failure(e) from e
     except LLMProviderError as e:
@@ -1071,6 +1144,7 @@ async def analyze_logs(
     namespace: str,
     name: str,
     payload: AIAnalyzeIn,
+    request: Request,
     context: str | None = None,
     uc: AIUseCases = Depends(ai_uc),
     retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
@@ -1107,14 +1181,16 @@ async def analyze_logs(
             status_code=502, detail="取证时读集群失败",
         ) from e
     try:
-        result = await uc.analyze_logs(
+        result = await _abort_on_disconnect(request, uc.analyze_logs(
             payload.provider_id, ref, payload.log_lines, payload.question,
             payload.scope, payload.context, True,
             payload.evidence_window,
             [(t.question, t.answer) for t in payload.history],
             retrieval_prompt,
             explicit_selection=payload.explicit_selection,
-        )
+        ))
+    except HTTPException:
+        raise
     except LLMTimeoutError as e:
         raise _llm_failure(e) from e
     except LLMProviderError as e:
