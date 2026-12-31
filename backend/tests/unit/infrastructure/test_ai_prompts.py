@@ -11,6 +11,26 @@ class _Ref:
     name = "web-0"
 
 
+def test_a_line_truncated_by_the_budget_is_explained():
+    """` …[truncated]` 是**服务端**加的标记 —— prompt 里从没说过它是什么。
+
+    模型会把截断后的片段当成完整的一行，而读者那边也没有任何提示（预算
+    裁行数与「这一行自己被截」是两件事：`budget_dropped` 是 0）。
+    """
+    from app.domain.services.log_budget import TRUNCATION_MARK
+
+    line = "x" * 50 + TRUNCATION_MARK
+    p = build_user_prompt("why?", _Ref(), [line])
+    assert "truncated" in p.lower()
+    # 说明它是什么、以及不能把它当成完整的一行。
+    assert "was cut" in p or "was truncated" in p
+
+
+def test_a_normal_line_does_not_claim_truncation():
+    p = build_user_prompt("why?", _Ref(), ["a normal line"])
+    assert "was cut to fit" not in p
+
+
 def test_scope_line_is_included_when_present():
     p = build_user_prompt("why?", _Ref(), ["a", "b"], scope="level>=error trace=9f2c")
     assert "# Scope: level>=error trace=9f2c" in p

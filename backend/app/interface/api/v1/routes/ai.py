@@ -486,6 +486,17 @@ async def list_providers(
     return [_to_out(p, reveal_key=True) for p in await uc.list_providers()]
 
 
+def _line_truncated(lines: list[str]) -> bool:
+    """这些行里有被字符预算截断的那一行吗（` …[truncated]`）？
+
+    单行截断时行数不变 —— `budget_dropped` 是 0 —— 所以它需要自己的标志，
+    否则读者的「已按证据预算裁掉 N 行」提示不会出现。
+    """
+    from app.domain.services.log_budget import TRUNCATION_MARK
+
+    return any(line.endswith(TRUNCATION_MARK) for line in lines)
+
+
 @router.post(
     "/ai/providers",
     response_model=AIProviderOut,
@@ -1046,7 +1057,8 @@ async def analyze_pod_stream(
             "data": json.dumps(
                 {"redacted_count": prepared.redacted_count + retrieval_redacted,
                  "masked_lines": {},
-                 "denoised_count": 0, "collapsed": [], "budget_dropped": 0},
+                 "denoised_count": 0, "collapsed": [], "budget_dropped": 0,
+                 "line_truncated": _line_truncated(prepared.log_lines)},
                 ensure_ascii=False,
             ),
         }
@@ -1141,6 +1153,7 @@ async def analyze_snippet(
         redacted_count=result.redacted_count + retrieval_redacted,
         denoised_count=result.denoised_count,
         budget_dropped=result.budget_dropped,
+        line_truncated=result.line_truncated,
         truncated=result.truncated,
     )
 
@@ -1199,6 +1212,9 @@ async def analyze_snippet_stream(
                     "denoised_count": prepared.denoised_count,
                     "collapsed": collapsed,
                     "budget_dropped": budget_dropped,
+                    # 单行被字符预算截断（` …[truncated]`）—— 行数没变，
+                    # `budget_dropped` 是 0，不给这个标志读者就看不到任何提示。
+                    "line_truncated": _line_truncated(prepared.log_lines),
                 },
                 ensure_ascii=False,
             ),
@@ -1302,6 +1318,7 @@ async def analyze_logs(
         redacted_count=result.redacted_count + retrieval_redacted,
         denoised_count=result.denoised_count,
         budget_dropped=result.budget_dropped,
+        line_truncated=result.line_truncated,
         truncated=result.truncated,
     )
 
@@ -1402,6 +1419,9 @@ async def analyze_stream(
                     "denoised_count": prepared.denoised_count,
                     "collapsed": collapsed,
                     "budget_dropped": budget_dropped,
+                    # 单行被字符预算截断（` …[truncated]`）—— 行数没变，
+                    # `budget_dropped` 是 0，不给这个标志读者就看不到任何提示。
+                    "line_truncated": _line_truncated(prepared.log_lines),
                 },
                 ensure_ascii=False,
             ),

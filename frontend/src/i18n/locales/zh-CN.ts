@@ -1266,6 +1266,7 @@ export default {
     redactedNotice: '已遮蔽 {count} 处疑似凭据',
     denoisedNotice: '已折叠 {count} 行重复日志',
     budgetNotice: '已按证据预算裁掉前面 {count} 行',
+    lineTruncatedNotice: '有一行超出证据预算，被截断后发送（标记 …[truncated] 是服务端加的，不是日志原文）',
     snippetTitle: 'AI 粘贴片段分析',
     snippetDescription: '分析一段粘贴进来的日志或文本 —— 它不属于任何 Pod，也不来自本集群',
     snippetQuestionHint: '留空则默认分析根因、异常点与建议。也可以就这段文本提问——某个时间段、某个错误、某个 trace。',

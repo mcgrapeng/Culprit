@@ -1260,6 +1260,11 @@ export interface components {
              */
             budget_dropped: number;
             /**
+             * Line Truncated
+             * @default false
+             */
+            line_truncated: boolean;
+            /**
              * Truncated
              * @default false
              */

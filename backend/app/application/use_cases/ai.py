@@ -52,6 +52,13 @@ def _is_placeholder_key(key: str) -> bool:
     return not key or "***" in key
 
 
+def _any_line_truncated(lines: list[str]) -> bool:
+    """有行被字符预算单行截断吗（` …[truncated]`）？"""
+    from app.domain.services.log_budget import TRUNCATION_MARK
+
+    return any(line.endswith(TRUNCATION_MARK) for line in lines)
+
+
 class AIUseCases:
     def __init__(
         self,
@@ -247,6 +254,7 @@ class AIUseCases:
             redacted_count=evidence.redacted_count,
             denoised_count=evidence.denoised_count,
             budget_dropped=budget_dropped,
+            line_truncated=_any_line_truncated(evidence.log_lines),
             truncated=result.finish_reason == "length",
         )
 

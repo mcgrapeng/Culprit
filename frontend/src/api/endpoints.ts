@@ -837,6 +837,8 @@ export interface AnalyzeEvidence {
   denoisedCount: number
   collapsed: [number, number][]
   budgetDropped: number
+  /** 发出的行里有被字符预算单行截断的（` …[truncated]`）—— 见后端 `_line_truncated`。 */
+  lineTruncated?: boolean
 }
 
 /**
@@ -922,6 +924,7 @@ async function consumeAnalyzeStream(
         denoised_count?: number
         collapsed?: [number, number][]
         budget_dropped?: number
+        line_truncated?: boolean
       }
       onEvidence?.({
         redactedCount: info.redacted_count ?? 0,
@@ -929,6 +932,7 @@ async function consumeAnalyzeStream(
         denoisedCount: info.denoised_count ?? 0,
         collapsed: info.collapsed ?? [],
         budgetDropped: info.budget_dropped ?? 0,
+        lineTruncated: info.line_truncated ?? false,
       })
     } else if (frame.event === 'usage') {
       // `null` 原样传上去：provider 没报就是没读到，不是 0。整帧缺席同样
