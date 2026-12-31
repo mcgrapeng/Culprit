@@ -59,6 +59,11 @@ def import_litellm():
 # time to receive the error.
 LLM_CALL_TIMEOUT_SECONDS = 45
 
+# 推理型模型的 `reasoning_content` 分片到达得极密（成百上千个）。它只用来当
+# 「模型还在想」的进展信号，所以每个秒级窗口发一帧空文本 delta 就够了 ——
+# 不必一帧一个地往浏览器推。
+_REASONING_PROGRESS_INTERVAL_S = 1.0
+
 
 def _call_timeout() -> int:
     """Per-call model timeout: a deployment setting with a safe default.
@@ -203,6 +208,9 @@ class LiteLLMAIRepository(AIRepositoryPort):
         #: …), or "" when the provider reported none. `length` means the
         #: answer was cut off at `max_tokens`.
         self.last_stream_finish_reason: str = ""
+        #: 上一次为 `reasoning_content` 发进展帧的时刻（`time.monotonic()`），
+        #: 用来按 `_REASONING_PROGRESS_INTERVAL_S` 节流。
+        self._last_reasoning_progress: float = 0.0
 
     async def list_providers(self) -> list[AIProviderConfig]:
         return await self._providers.list()
@@ -319,6 +327,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
         kwargs["stream_options"] = {"include_usage": True}
         self.last_stream_usage = None
         self.last_stream_finish_reason = ""
+        self._last_reasoning_progress = 0.0
         stream = None
         try:
             try:
@@ -350,6 +359,20 @@ class LiteLLMAIRepository(AIRepositoryPort):
                 text = getattr(delta, "content", None) if delta is not None else None
                 if text:
                     yield text
+                    continue
+                # 推理型模型先吐 `reasoning_content`（思考过程，不是答案）。
+                # 这些分片会让上游的**读**超时不断重置 —— 所以「连接活着、
+                # 模型在想、一个答案字都还没有」是一种正常的长时间静默，前端的
+                # 产出看门狗必须能把它和「真卡住」区分开。用空字符串当进展
+                # 信号（见 `AIRepositoryPort.stream_analyze` 与
+                # `endpoints.consumeAnalyzeStream`）：它不是答案文本，前端不会
+                # 渲染它，但它是一帧，会重置产出计时。
+                # 按秒节流：推理分片可能成百上千，没必要每个都发一帧。
+                if delta is not None and getattr(delta, "reasoning_content", None):
+                    now = time.monotonic()
+                    if now - self._last_reasoning_progress >= _REASONING_PROGRESS_INTERVAL_S:
+                        self._last_reasoning_progress = now
+                        yield ""
         except asyncio.CancelledError:
             # Client disconnected (or the task was cancelled): stop the upstream
             # provider request in `finally` without logging it as a model error.

@@ -227,3 +227,55 @@ describe('流式请求体的 target_kind', () => {
     expect('target_kind' in body).toBe(false)
   })
 })
+
+describe('产出看门狗接线', () => {
+  beforeEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  /**
+   * 只发注释 ping、永不出真帧的流：连接活着（idleMs 会被 ping 重置），
+   * 但模型一点产出都没有。`consumeAnalyzeStream` 必须把 `progressMs`
+   * 传下去，否则读者只会看到无限转圈。
+   */
+  it('只有 keepalive ping 没有真帧：90s 后抛 StalledStreamError', async () => {
+    vi.useFakeTimers()
+    const PING = ': ping - keepalive\n\n'
+    const body = {
+      getReader: () => {
+        let cancelled = false
+        let pending: ((r: { done: boolean; value?: Uint8Array }) => void) | null = null
+        return {
+          read: () =>
+            new Promise<{ done: boolean; value?: Uint8Array }>((resolve) => {
+              if (cancelled) { resolve({ done: true }); return }
+              pending = resolve
+              setTimeout(() => {
+                if (cancelled) resolve({ done: true })
+                else resolve({ done: false, value: enc.encode(PING) })
+              }, 15_000)
+            }),
+          cancel: async () => {
+            cancelled = true
+            pending?.({ done: true })
+          },
+          releaseLock: () => {},
+        }
+      },
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true, status: 200, json: async () => ({}), body,
+    } as unknown as Response)))
+
+    const run = aiApi
+      .analyzeStream('c', 'ns', 'pod', 1, ['l1'], 'q', '', vi.fn())
+      .then(() => null, (e: unknown) => e as Error)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await vi.advanceTimersByTimeAsync(70_000)
+    const err = await run
+    expect(err, '只发 ping 的流没有在产出上限内判停').not.toBeNull()
+    expect(err!.name).toBe('StalledStreamError')
+  })
+})

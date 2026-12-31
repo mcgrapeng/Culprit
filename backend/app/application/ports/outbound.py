@@ -91,6 +91,13 @@ class AIRepositoryPort(Protocol):
         of seconds, and a reader staring at a spinner for that long has no
         way to tell "working" from "stuck". The streaming variant lets the
         panel render the answer as it arrives.
+
+        **空字符串是进展信号，不是答案文本。** 推理型模型先吐 `reasoning_content`
+        （思考过程），在第一个答案 token 之前可能沉默几十秒 —— 而它的分片会
+        不断重置上游的读超时，所以后端也不会报超时。适配器在这种「还在想」
+        的时刻 yield `""`：消费方不该把它渲染成答案字符，但它证明模型还在
+        产出，前端的产出看门狗据此区分「在想」与「真卡住」。非推理模型永远
+        不会 yield 空字符串。
         """
         ...
 
