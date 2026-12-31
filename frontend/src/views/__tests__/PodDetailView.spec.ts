@@ -396,6 +396,32 @@ describe('PodDetailView failure reporting', () => {
     expect(wrapper.text()).toContain('CrashLoopBackOff')
   })
 
+  it('says 未就绪 when a container runs but the readiness probe fails', async () => {
+    // WARNING 也有来路：容器在运行、ready=false（就绪探针未通过）。
+    // `verdict_kind` 是 'container'，但没有 error 容器 → `verdictLabel` 为 null
+    // → 两个 ReasonChip 都不渲染（`v-if` 失败 + `v-else-if` 要求 'restarts'）。
+    // 只剩一颗琥珀色的「运行中 Running」，读者看不出为什么。
+    const wrapper = await mountWith({
+      ...CRASH_LOOPING,
+      restart_count: 0,
+      containers: [{ name: 'redis', image: 'redis:7', ready: false, state: 'running', reason: null }],
+    })
+    const strip = wrapper.find('h1').element.closest('.flex-wrap') as HTMLElement
+    // 判定在说话，要说出来的是什么 —— 不是「反复重启」（它没重启）。
+    expect(strip.textContent).not.toContain('CrashLoopBackOff')
+    expect(strip.textContent).toMatch(/未就绪|not ready/)
+  })
+
+  it('says the state could not be read when a container state is unknown', async () => {
+    const wrapper = await mountWith({
+      ...CRASH_LOOPING,
+      restart_count: 0,
+      containers: [{ name: 'redis', image: 'redis:7', ready: false, state: 'unknown', reason: null }],
+    })
+    const strip = wrapper.find('h1').element.closest('.flex-wrap') as HTMLElement
+    expect(strip.textContent).toMatch(/读不到|could not be read|unknown/i)
+  })
+
   it('shows no error chip for a healthy pod', async () => {
     const wrapper = await mountWith({
       ...CRASH_LOOPING,

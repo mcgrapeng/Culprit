@@ -202,6 +202,14 @@ export default {
     // terms, via ReasonChip's explicit explanation.
     frequentRestartsWhat: 'Anything past 10 restarts is marked "needs a look". The ladder is 10 / 100 / 1000 and it only decides whether a pod is worth mentioning, not whether it is well — a pod that restarted 21,320 times is still Running. It has not failed. It needs a person.',
     frequentRestartsNext: 'Start from the "current instance since" line in the log status bar: a restart replaces a run, so the log only covers what came after it, and the earlier crashes are not on this screen. Then read the container reason and the events tab.',
+    // The container axis has its own WARNING drivers (running but not ready /
+    // state unreadable). Before, only an error container got a chip.
+    containerNotReady: 'Not ready',
+    containerNotReadyWhat: 'The container is running, but its readiness probe is failing — it started, yet it does not serve.',
+    containerNotReadyNext: 'Check the readiness probe, then the events tab and the reason on its last restarts.',
+    containerStateUnreadable: 'State unreadable',
+    containerStateUnreadableWhat: 'Reading this container\'s runtime state returned nothing (the apiserver gave no state). Unreadable is not healthy — it is unknown.',
+    containerStateUnreadableNext: 'Reload the page; if it still says unreadable, confirm kubelet and the apiserver are both responding.',
     evidenceWindow: 'Current instance: {detail}',
   },
   // ponytail: see zh-CN.ts. The phase names are K8s API field values — the
