@@ -214,7 +214,14 @@ const subtitle = computed(() => {
   const total = scopeTotal.value
   const kind = t(`access.tab${tab.value.charAt(0).toUpperCase()}${tab.value.slice(1)}` as any)
   if (!total) return t('access.subtitleEmpty', { kind })
+  // 与 ServicesView 同一条：`facets` 是搜索之后算的，`scope_total` 是搜索前的。
+  const shown = facets.value.all ?? total
   const bad = facets.value.error ?? 0
+  if (shown !== total) {
+    return bad
+      ? t('access.subtitleFilteredWithIssues', { shown, total, kind, count: bad })
+      : t('access.subtitleFiltered', { shown, total, kind })
+  }
   return bad
     ? t('access.subtitleWithIssues', { total, kind, count: bad })
     : t('access.subtitle', { total, kind })

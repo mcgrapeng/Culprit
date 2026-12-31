@@ -415,6 +415,8 @@ export default {
   services: {
     subtitle: '{total} 个 Service',
     subtitleWithIssues: '{total} 个 Service · {count} 个不通',
+    subtitleFiltered: '筛后 {shown} / 共 {total} 个 Service',
+    subtitleFilteredWithIssues: '筛后 {shown} / 共 {total} 个 Service · {count} 个不通',
     subtitleEmpty: '尚无 Service',
     subtitleDenied: 'Service 列表不可读',
     refresh: '刷新',
@@ -467,6 +469,8 @@ export default {
   workloads: {
     subtitle: '{total} 个 {kind}',
     subtitleWithIssues: '{total} 个 {kind} · {count} 个有问题',
+    subtitleFiltered: '筛后 {shown} / 共 {total} 个 {kind}',
+    subtitleFilteredWithIssues: '筛后 {shown} / 共 {total} 个 {kind} · {count} 个有问题',
     subtitleEmpty: '尚无 {kind}',
     subtitleDenied: '工作负载列表不可读',
     refresh: '刷新',
@@ -788,6 +792,8 @@ export default {
   access: {
     subtitle: '{total} 个 {kind}',
     subtitleWithIssues: '{total} 个 {kind} · {count} 个有问题',
+    subtitleFiltered: '筛后 {shown} / 共 {total} 个 {kind}',
+    subtitleFilteredWithIssues: '筛后 {shown} / 共 {total} 个 {kind} · {count} 个有问题',
     subtitleEmpty: '尚无 {kind}',
     subtitleDenied: '这组资源不可读',
     refresh: '刷新',
