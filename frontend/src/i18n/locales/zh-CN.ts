@@ -311,6 +311,7 @@ export default {
     issueResourcePressure: '资源压力 · {which}',
     issueNetwork: '节点网络不可用',
     issuePodOverCapacity: 'Pod 密度超出上限 {count} 个',
+    issueNotReadyPods: '{count} 个 Pod 没就绪',
     pressureMemory: '内存',
     pressureDisk: '磁盘',
     pressurePid: 'PID',

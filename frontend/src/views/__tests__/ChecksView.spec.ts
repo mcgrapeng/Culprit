@@ -174,6 +174,23 @@ describe('ChecksView', () => {
     expect(w.text()).toContain('workload.single_replica_no_pdb')
   })
 
+  it('does not count errors that the current status filter hides', async () => {
+    // 副标题里的 total 是**状态筛选后**的条数，而 facets.error 是筛选**前**的
+    // （那个数是给「换状态会看到几行」的芯片用的）。混着用：status=info 时
+    // 副标题写「12 条发现 · 40 条故障级」，而表里一条故障级都没有。
+    list.mockResolvedValue(payload(
+      [
+        finding({ rule_id: 'node.pressure', severity: 'info' }),
+        finding({ rule_id: 'pvc.pending', severity: 'info', name: 'p2' }),
+      ],
+      { all: 42, error: 40, warning: 0, info: 2 },
+    ))
+    routeRef.query = { status: 'info' }
+    const w = await mountView()
+    expect(w.text()).not.toContain('40 条故障级')
+    expect(w.text()).toContain('2 条发现')
+  })
+
   it('renders the full rule catalogue, including rules that did not fire', async () => {
     const w = await mountView()
     // 三条规则都在，尽管只有一条触发了。

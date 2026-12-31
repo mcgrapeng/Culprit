@@ -57,6 +57,12 @@ class NodeIssueKind(str, Enum):
     RESOURCE_PRESSURE = "resource_pressure"
     NETWORK = "network"
     POD_OVER_CAPACITY = "pod_over_capacity"
+    #: 节点自己是 Ready，但它上跑的 Pod 里有没就绪的。
+    #:
+    #: `not_ready_pod_count` 早就被 adapter 数好了、写进了实体与 DTO，却没有
+    #: 任何判定读它 —— 一个 Ready 的节点上跑着 12 个 CrashLoop 的 Pod，节点页
+    #: 仍然是绿的（adapter 注释里写明的那个意图，`node_verdict` 没接上）。
+    NOT_READY_PODS = "not_ready_pods"
 
 
 #: allocatable / capacity 比例低于这个百分比就算「余量不多」。
@@ -247,6 +253,15 @@ def node_verdict(node: Node) -> NodeVerdict:
         unknown.append("network_unavailable")
     elif node.network_unavailable:
         return _verdict(NodeTone.ERROR, NodeIssueKind.NETWORK)
+
+    # ── 节点上有没有没就绪的 Pod ────────────────────────────────────
+    #
+    # 节点自己是 Ready，但上面的 Pod 没跑起来 —— 这不是节点坏，而是这个
+    # 节点上有人在跑的东西出了问题。与 Pod 超上限同级（WARNING）。
+    if node.not_ready_pod_count is None:
+        unknown.append("not_ready_pod_count")
+    elif node.not_ready_pod_count > 0:
+        return _verdict(NodeTone.WARNING, NodeIssueKind.NOT_READY_PODS)
 
     # ── Pod 超上限 ──────────────────────────────────────────────────
     over = pod_over_capacity(node)

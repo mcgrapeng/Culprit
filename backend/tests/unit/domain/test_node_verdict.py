@@ -172,6 +172,27 @@ def test_a_full_pod_capacity_is_capped_at_100():
 # ── 余量 ───────────────────────────────────────────────────────────────
 
 
+def test_a_node_hosting_not_ready_pods_is_flagged():
+    """一个 Ready 的节点上跑着 12 个没就绪的 Pod —— 节点页此前是全绿的。
+
+    adapter 的注释写明了这个意图（「一个 Ready 的节点上跑着 12 个 CrashLoop
+    的 Pod，在节点页上仍然是绿的」），而 `node_verdict` 从没读过
+    `not_ready_pod_count`：字段读进实体、传给 DTO、写进 AI 上下文，就是不进判定。
+    """
+    v = node_verdict(_node(not_ready_pod_count=12))
+    assert v.tone is NodeTone.WARNING
+    assert v.issue is NodeIssueKind.NOT_READY_PODS
+
+
+def test_a_node_with_all_pods_ready_stays_success():
+    assert node_verdict(_node(not_ready_pod_count=0)).tone is NodeTone.SUCCESS
+
+
+def test_an_unreadable_not_ready_pod_count_is_listed_as_unknown():
+    v = node_verdict(_node(not_ready_pod_count=None))
+    assert "not_ready_pod_count" in v.unknown_dimensions
+
+
 def test_low_headroom_is_a_warning():
     v = node_verdict(_node(cpu_allocatable="100m", cpu_capacity="4"))
     assert v.tone is NodeTone.WARNING
