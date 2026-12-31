@@ -486,3 +486,32 @@ async def test_ingress_backend_reports_a_missing_service():
         kind="Ingress", cluster="prod", namespace="web", name="web",
     )
     assert "not found" in ctx.prompt
+
+
+async def test_service_prompt_names_the_endpoint_addresses():
+    """地址本身，不只是数量。
+
+    「3 就绪」能说「有没有冗余」，说不了「流量落到哪台机器上」—— 模型要从
+    「这个 Pod 的 IP 不在 Service 的地址里」推出「它没被这个 Service 选中」，
+    得先看得见地址。
+    """
+    svc = _service(
+        endpoint_count=2, not_ready_endpoint_count=1,
+        ready_endpoint_addresses=("10.0.0.7", "10.0.0.8"),
+        not_ready_endpoint_addresses=("10.0.1.9",),
+    )
+    repo = _FakeRepo(services=[svc], pods=[_pod("web-abc12")], events=[])
+    ctx = await build_resource_context(repo, "Service", "web", "web", cluster="prod")
+
+    assert "ready_endpoint_addresses: 10.0.0.7, 10.0.0.8" in ctx.prompt
+    assert "not_ready_endpoint_addresses: 10.0.1.9" in ctx.prompt
+
+
+async def test_a_service_without_addresses_omits_the_line():
+    """没有地址时不写一行空的 —— 一行空的不是事实。"""
+    svc = _service(endpoint_count=0, not_ready_endpoint_count=0)
+    repo = _FakeRepo(services=[svc], pods=[], events=[])
+    ctx = await build_resource_context(repo, "Service", "web", "web", cluster="prod")
+
+    assert "ready_endpoint_addresses" not in ctx.prompt
+    assert "not_ready_endpoint_addresses" not in ctx.prompt

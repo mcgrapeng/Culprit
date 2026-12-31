@@ -1021,3 +1021,28 @@ def test_a_kind_without_a_progress_deadline_keeps_none_not_zero():
     obj = _workload_obj(status=_status())
     w = map_workload(obj, kind="StatefulSet", now=_NOW)
     assert w.progress_deadline_seconds is None
+
+
+def test_endpoint_addresses_are_read_not_just_counted():
+    """地址列表，不只是地址数。
+
+    「3 就绪 / 7 未就绪」能说「有没有冗余」，说不了「流量落到哪台机器上」——
+    而 `kubectl get endpoints` 给的就是地址。模型要从「这个 Pod 的 IP 不在
+    Service 的地址里」推出「它没被这个 Service 选中」。
+    """
+    from app.infrastructure.k8s.mapper.mappers import endpoint_addresses
+
+    ready, not_ready = endpoint_addresses(_endpoints(addresses=2, not_ready=1))
+    assert ready == ("10.0.0.0", "10.0.0.1")
+    assert not_ready == ("10.0.1.0",)
+
+
+def test_endpoint_addresses_tolerate_missing_fields():
+    from app.infrastructure.k8s.mapper.mappers import endpoint_addresses
+
+    assert endpoint_addresses(NS(subsets=None)) == ((), ())
+    assert endpoint_addresses(
+        NS(subsets=[NS(addresses=None, not_ready_addresses=None)]),
+    ) == ((), ())
+    # 没有 ip 的地址（只有 targetRef）不能编一个出来。
+    assert endpoint_addresses(NS(subsets=[NS(addresses=[NS()], not_ready_addresses=None)])) == ((), ())

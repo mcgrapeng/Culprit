@@ -138,6 +138,19 @@ def _service_section(svc: Service) -> tuple[list[str], str, Optional[str]]:
     # `endpoint_count` 的 None 与 0 是两件事：None 是没读到，0 是读到的事实。
     lines.append(f"  endpoint_count: {_num(svc.endpoint_count)}")
     lines.append(f"  not_ready_endpoint_count: {_num(svc.not_ready_endpoint_count)}")
+    # **地址本身**。只有数量的话，模型知道「3 就绪」却说不出「流量落到
+    # 哪台机器上」—— 也就推不出「这个 Pod 的 IP 不在地址里，所以它没被
+    # 这个 Service 选中」。没有地址时（空 tuple）不写一行空的。
+    if svc.ready_endpoint_addresses:
+        lines.append(
+            "  ready_endpoint_addresses: "
+            + ", ".join(_one_line(a) for a in svc.ready_endpoint_addresses)
+        )
+    if svc.not_ready_endpoint_addresses:
+        lines.append(
+            "  not_ready_endpoint_addresses: "
+            + ", ".join(_one_line(a) for a in svc.not_ready_endpoint_addresses)
+        )
     if svc.endpoints_error:
         lines.append(f"  endpoints_error: {_one_line(svc.endpoints_error)}")
     lines.extend(_verdict_lines(v))
@@ -328,11 +341,25 @@ async def _backend_services(repo, cluster, namespace, backends):
         # 与 `_service_section` **同一口径** —— 此前这里只送 `endpoint_count`，
         # 于是一个「3 就绪 + 7 未就绪」的后端在 Ingress 这条路上被读成正常。
         # `unreadable` 与 0 也要分开（None 是没读到，0 是读到的事实）。
+        # 纯地址这一块与 `_service_section` 同口径：Ingress 这条路上也要能
+        # 看见「地址是谁」，不然「后端有 3 个就绪」仍然答不了「哪台在接流量」。
+        addr_lines: list[str] = []
+        if svc.ready_endpoint_addresses:
+            addr_lines.append(
+                "    ready_addresses: "
+                + ", ".join(_one_line(a) for a in svc.ready_endpoint_addresses)
+            )
+        if svc.not_ready_endpoint_addresses:
+            addr_lines.append(
+                "    not_ready_addresses: "
+                + ", ".join(_one_line(a) for a in svc.not_ready_endpoint_addresses)
+            )
         lines.append(
             f"- {_one_line(b)}: endpoint_count={_num(svc.endpoint_count)} "
             f"not_ready_endpoint_count={_num(svc.not_ready_endpoint_count)} "
             f"verdict: {v.tone.value} / {_issue_str(v)}"
         )
+        lines.extend(addr_lines)
     return lines, None
 
 

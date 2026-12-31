@@ -199,6 +199,12 @@ class Service:
     not_ready_endpoint_count: int | None = None
     # 读 Endpoints 时拿到的错（若是失败）。None = 没出错。
     endpoints_error: str | None = None
+    # **地址本身**（就绪 / 未就绪），不只是数量。`kubectl get endpoints`
+    # 给的就是这个 —— 「这个 Pod 的 IP 不在 Service 的地址里」是「它没被
+    # 选中」的直接证据，只有数量推不出来。
+    # 空 tuple = 没读到 / 确实没有（由 `endpoint_count` 的 None 区分）。
+    ready_endpoint_addresses: tuple[str, ...] = ()
+    not_ready_endpoint_addresses: tuple[str, ...] = ()
 
     @property
     def age(self) -> str | None:
