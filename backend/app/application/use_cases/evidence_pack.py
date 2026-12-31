@@ -97,12 +97,48 @@ def _verdict_text(pod, tone) -> str:
     `VerdictTone` 只有 error / warning 两档 —— `None` 是「没话可说」，
     也就是健康（`pod_verdict.py` 里写明的语义）。措辞是**描述事实**，
     不是「应该做什么」：报告里不指挥读者。
+
+    ## 每一档要说自己是**哪条来路**
+
+    WARNING 不是只有「反复重启」一种来路（`pod_verdict.py` 的 `pod_tone`
+    折叠了三条：running 但未就绪、状态读不到、重启次数多）。把它们一律
+    写成「有容器在反复重启」，等于替这个 Pod 说了一句它没有证据支持的话
+    —— 一个 restart_count=0、只是就绪探针没过的容器会被报告说成在反复重启。
+    所以这里按 `container_tone` 逐条读出真实来路。
     """
+    from app.domain.services.pod_verdict import (
+        ContainerTone,
+        container_tone,
+        is_noisy_restarts,
+    )
+
     if tone is None:
         return "该 Pod 判定正常：没有未就绪的容器，也没有异常重启"
+
+    tones = [(c, container_tone(c)) for c in pod.containers]
     if tone.value == "error":
+        broken = [c for c, t in tones if t is ContainerTone.ERROR]
+        if broken:
+            c = broken[0]
+            return f"该 Pod 处于故障状态：容器 {c.name} {c.reason or c.state}"
         return "该 Pod 处于故障状态：有容器未就绪"
-    return "该 Pod 需要看一眼：有容器在反复重启"
+
+    # WARNING —— 按真实来路说，不把一条原因套到另一条上。
+    unreadable = [c for c, t in tones if t is ContainerTone.UNREADABLE]
+    if unreadable:
+        return (
+            f"该 Pod 需要看一眼：容器 {unreadable[0].name} 的状态读不到"
+            "（不是正常，是无法判断）"
+        )
+    not_ready = [c for c, t in tones if t is ContainerTone.WARNING]
+    if not_ready:
+        return (
+            f"该 Pod 需要看一眼：容器 {not_ready[0].name} 在运行但未就绪"
+            "（就绪探针未通过）"
+        )
+    if is_noisy_restarts(pod.restart_count):
+        return f"该 Pod 需要看一眼：容器已重启 {pod.restart_count} 次"
+    return "该 Pod 需要看一眼"
 
 
 class EvidencePackUseCases:
@@ -164,13 +200,18 @@ class EvidencePackUseCases:
             if not events:
                 body = "<p>这个 Pod 没有事件。</p>"
             else:
+                cap_note = (
+                    f'<p class="meta">只取了最近 {EVENT_LIMIT} 条事件'
+                    f"（仓库按条数截断且不报总数）—— 更早的事件可能还有。</p>"
+                    if len(events) >= EVENT_LIMIT else ""
+                )
                 rows = "".join(
                     f"<tr><td>{_esc(e.type)}</td><td>{_esc(e.reason)}</td>"
                     f"<td>{e.count}</td><td>{_esc(e.last_seen or '—')}</td>"
                     f"<td>{_esc(redact_text(e.message).text)}</td></tr>"
                     for e in events
                 )
-                body = (
+                body = cap_note + (
                     "<table><thead><tr><th>类型</th><th>原因</th><th>次数</th>"
                     f"<th>最近</th><th>消息</th></tr></thead><tbody>{rows}</tbody></table>"
                 )
@@ -209,20 +250,26 @@ class EvidencePackUseCases:
             sections.append(EvidenceSection(
                 "检查器发现", missing="没有读权限或 apiserver 失败"))
         else:
-            findings = [
+            matched = [
                 f for f in run_checks(snapshot)
                 if f.name == name and (f.namespace or namespace) == namespace
-            ][:MAX_FINDINGS]
+            ]
+            findings = matched[:MAX_FINDINGS]
             reads.append(f"检查器 {len(findings)} 条发现")
             if not findings:
                 body = "<p>这个对象没有检查器发现。</p>"
             else:
+                cut = (
+                    f'<p class="meta">共 {len(matched)} 条发现，报告只列出前'
+                    f" {MAX_FINDINGS} 条 —— 更多见界面上的检查器面板。</p>"
+                    if len(matched) > MAX_FINDINGS else ""
+                )
                 rows = "".join(
                     f"<tr><td>{_esc(f.severity.value)}</td>"
                     f"<td>{_esc(f.rule_id)}</td><td>{_esc(f.message)}</td></tr>"
                     for f in findings
                 )
-                body = (
+                body = cut + (
                     "<table><thead><tr><th>严重度</th><th>规则</th>"
                     f"<th>说明</th></tr></thead><tbody>{rows}</tbody></table>"
                 )
