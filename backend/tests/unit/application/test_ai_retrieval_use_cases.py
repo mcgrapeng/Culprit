@@ -325,17 +325,21 @@ class TestPreviousInstance:
         assert repo.read_calls[0][0] == "p1"
         assert repo.previous_calls == [True]
 class TestUnknownJsonFieldsAreNotMatches:
-    """`key=value` 在读不出字段的行上**保留**该行（不藏证据）—— 但它不是命中。
+    """`key=value` 的口径与前端 `useLogFilters` 一致。
 
-    纯文本日志上跑 `status=500`：三行全被保留，而真实命中是 0。prompt 头却写
-    「3 matched the query」—— 那是一句关于证据的假事实，模型会据此说「有三行
-    status=500」。
+    - key 不是**这批行**的字段名 → 回落成子串匹配（`a=b` 可能是 base64
+      的一段）；不匹配的行排除 —— 前端 `jsonKeyIsField` 做的正是这件事。
+    - key 是字段名，但这一行不是 JSON / 没有这个字段 → **保留**（不藏证据），
+      只是不算命中。
 
-    保留是**有意的**（`log_match._json_state`：读不出字段 ≠ 字段不等），所以改的
-    是**计数**：命中数与「因读不出字段而保留」分开报。
+    此前后端从不告诉 matcher 这批行有哪些字段名（`_json_keys` 恒为 None），
+    于是纯文本行永远走「读不出字段 → 保留」那条，前端却按子串把它丢掉 ——
+    同一个查询两边给的行数不同。
     """
 
-    async def test_plain_text_lines_are_kept_but_not_counted_as_matches(self):
+    async def test_a_key_that_is_not_a_field_of_the_batch_falls_back_to_substring(self):
+        """纯文本日志上跑 `status=500`：`status` 不是这批行的字段名 →
+        回落成子串 → 三行都不含 `status=500` → 全部排除（与前端一致）。"""
         repo = FakeRepo(
             pods=[_pod("web-1")],
             logs={"web-1": [
@@ -347,11 +351,26 @@ class TestUnknownJsonFieldsAreNotMatches:
         out = await _uc(repo).retrieve(
             None, RetrievalRequest(namespace="default", query="status=500"),
         )
-        # 不藏证据：读不出字段的行照旧保留。
-        assert len(out.lines) == 3, "读不出字段的行不能被悄悄丢掉"
-        # 但它们不是命中。
-        assert out.matched == 0, f"纯文本行不是命中，实际报 {out.matched}"
-        assert out.unreadable_field_kept == 3
+        assert out.lines == ()
+        assert out.matched == 0
+
+    async def test_plain_text_lines_are_kept_when_the_key_is_a_real_field(self):
+        """字段名确实存在、只是这一行不是 JSON → 保留，但不计命中。"""
+        repo = FakeRepo(
+            pods=[_pod("web-1")],
+            logs={"web-1": [
+                _entry('{"status": 500, "msg": "boom"}'),
+                _entry("connection refused to upstream"),
+                _entry("retry failed"),
+            ]},
+        )
+        out = await _uc(repo).retrieve(
+            None, RetrievalRequest(namespace="default", query="status=500"),
+        )
+        # 命中的 JSON 行 + 两行读不出字段的纯文本行都保留。
+        assert len(out.lines) == 3
+        assert out.matched == 1
+        assert out.unreadable_field_kept == 2
 
     async def test_a_real_json_match_is_still_counted(self):
         repo = FakeRepo(

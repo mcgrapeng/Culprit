@@ -82,6 +82,7 @@ from app.domain.services.aggregate_logs import (
 from app.domain.services.log_match import (
     LogQueryMatcher,
     MatchableLine,
+    json_field_names,
 )
 from app.domain.services.since import (
     normalize_until,
@@ -264,6 +265,14 @@ class AIRetrievalUseCases:
         # 条件只在查询里真有 `trace:` 时才算 —— 整批扫一遍正则不是白做的。
         if matcher.has_trace_term():
             matcher = matcher.with_trace_ids_from([l.content for l in candidates])
+        # **这批行有哪些 JSON 字段名** —— `a=b` 可能是 base64 的一段。前端
+        # `useLogFilters` 的 `jsonFieldNames` 做的是同一件事；不传的话
+        # `_json_keys` 恒为 None，于是 `a=b` 在纯文本行上按「字段读不出来」
+        # 保留，而前端按子串判不匹配就丢掉 —— 同一个查询两边给的行数不同。
+        if matcher.has_json_term():
+            matcher = matcher.with_json_keys(
+                json_field_names([l.content for l in candidates]),
+            )
         # **保留**与**命中**是两件事（`LogQueryMatcher.classify`）：
         # 读不出 JSON 字段的行照旧保留（不藏证据），但不能算进 `matched` ——
         # 否则纯文本日志上跑 `status=500` 会报「3 matched」而真实命中是 0，
