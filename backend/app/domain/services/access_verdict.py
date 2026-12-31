@@ -217,6 +217,11 @@ def hpa_verdict(hpa: HorizontalPodAutoscaler) -> HPAVerdict:
 
     if cur is None:
         unknown.append("current_replicas")
+    # `metrics_unavailable=None` 是「没读到这个字段」—— 不是「有指标」。
+    # 此前它落在 SUCCESS 且 unknown_dimensions 为空：一个根本没读到状态的
+    # HPA 被判成健康。与其它维度同一条线（读不到不是健康）。
+    if hpa.metrics_unavailable is None:
+        unknown.append("metrics_unavailable")
 
     # ── controller 自己的 condition 说它扩不动 ─────────────────────────
     # `AbleToScale=False`（FailedGetScale：scale target 被删了）或
