@@ -164,6 +164,21 @@ def test_metrics_unknown_is_not_unavailable():
     assert v.issue is not HPAIssueKind.METRICS_UNAVAILABLE
 
 
+def test_an_unread_metrics_flag_is_listed_as_unknown():
+    """`metrics_unavailable=None` 是「没读到这个字段」—— 不是「有指标」。
+
+    此前它落在 SUCCESS 且 `unknown_dimensions` 为空：一个我们根本没读到
+    状态的 HPA 被判成健康、没有任何未读维度。
+    """
+    v = hpa_verdict(_hpa(metrics_unavailable=None))
+    assert "metrics_unavailable" in v.unknown_dimensions
+
+
+def test_a_readable_metrics_flag_is_not_unknown():
+    v = hpa_verdict(_hpa(metrics_unavailable=False))
+    assert "metrics_unavailable" not in v.unknown_dimensions
+
+
 def test_unreadable_current_replicas_is_a_warning_not_zero():
     v = hpa_verdict(_hpa(current_replicas=None))
     assert v.tone is ResourceTone.WARNING
