@@ -82,7 +82,13 @@ def since_to_seconds(since: str) -> int:
     if seconds is not None:
         return seconds
     dt = _parse_iso(since, "since")
-    return max(1, int((datetime.now(timezone.utc) - dt).total_seconds()))
+    delta = int((datetime.now(timezone.utc) - dt).total_seconds())
+    # `since` 指向未来：那个窗口里不可能有任何一行。此前 `max(1, …)` 把
+    # 负秒数压成 1 秒 —— 一个不可能有日志的窗口被悄悄改写成「最近 1 秒」，
+    # 读者拿到的看起来像那个窗口下的真实答案。拒绝，而不是替换。
+    if delta < 0:
+        raise ValueError(f"since 是一个未来时刻: {since!r}")
+    return max(1, delta)
 
 
 def since_cutoff(since: str, *, now: datetime | None = None) -> datetime:
