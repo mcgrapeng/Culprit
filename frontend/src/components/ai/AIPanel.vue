@@ -1505,6 +1505,20 @@ const citedExcerpt = computed<string>(() => {
 })
 
 /**
+ * 与 `citedExcerpt` 同一坐标系、同一条折叠链，但**不遮蔽**。
+ *
+ * 给 `indexExcerpt` 做碰撞检测用：两行不同的原文（`password=hunter2` 与
+ * `password=s3cret`）被遮成同一行 `password=***` 之后，模型引用的那句就同时
+ * 对应两个位置 —— 无论标哪一个都可能指错。原文也重复时不算碰撞（那两行确实
+ * 一模一样），只有「遮蔽后相同、原文不同」才剔除角标。
+ */
+const citedExcerptOrigin = computed<string>(() => {
+  if (restored.value) return ''
+  if (isSnippetTarget.value) return ''
+  return applyCollapse(sentExcerpt.value.split('\n'), collapsed.value).join('\n')
+})
+
+/**
  * 角标指向的文本 → 要跳到的那一行。
  *
  * 角标认的是模型引用的那句（**遮蔽后**的），而日志面板里只有**原文**
@@ -2143,6 +2157,7 @@ function originalLineFor(text: string): string {
               :text="result"
               :pods="linkablePods"
               :excerpt="citedExcerpt"
+              :excerpt-origin="citedExcerptOrigin"
               @cite="(quote) => ai.requestCite(originalLineFor(quote))"
             />
             <span v-if="loading" class="animate-pulse" aria-hidden="true">▍</span>
