@@ -130,6 +130,12 @@ class AIAnalysisRequest:
     # Earlier turns ((question, answer), oldest first), already redacted and
     # bounded by the use case. Sent as messages before the current prompt.
     history: tuple[tuple[str, str], ...] = ()
+    #: 因 `HISTORY_MAX_TOTAL_CHARS` 被整轮丢掉的旧轮数（服务端自己数的）。
+    #:
+    #: 读者在界面上展开历史看到的是全部轮次（UI 不按预算裁），而模型收到的
+    #: 是砍过的。不说，模型会把「我只看到 2 轮」当成「对话就这 2 轮」——
+    #: 读者问「第 3 轮说的那个建议」时它答「我没看到」，读者以为它撒谎。
+    history_dropped_turns: int = 0
     # 服务端取证取到的那段证据（**独立的一段**，不与 `log_lines` 混排 ——
     # 两者的行号不在同一个坐标系里，混排会让引用角标指向错的行）。
     #

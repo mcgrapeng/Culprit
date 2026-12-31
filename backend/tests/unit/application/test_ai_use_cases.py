@@ -1000,9 +1000,10 @@ def test_a_long_question_from_the_reader_does_not_422_on_the_followup():
 def test_use_case_still_bounds_what_reaches_the_model():
     """DTO 放宽不等于放开：用例层照旧截断并按总预算丢弃最旧的轮次。"""
     uc = AIUseCases(FakeAIRepo())
-    kept = uc._prepare_history([("q", "中" * 20_000)])
+    kept, dropped = uc._prepare_history([("q", "中" * 20_000)])
     assert len(kept) == 1
     assert len(kept[0][1]) <= 4000
+    assert dropped == 0
 
 
 def test_a_bounded_history_answer_says_it_was_cut():
@@ -1014,7 +1015,7 @@ def test_a_bounded_history_answer_says_it_was_cut():
     from app.application.use_cases.ai import HISTORY_TRUNCATION_MARK
 
     uc = AIUseCases(FakeAIRepo())
-    kept = uc._prepare_history([("上一问", "中" * 20_000)])
+    kept, _ = uc._prepare_history([("上一问", "中" * 20_000)])
     answer = kept[0][1]
     assert answer.endswith(HISTORY_TRUNCATION_MARK), (
         "历史答案被砍过却没留标记 —— 模型会把它当成完整结论"
@@ -1028,9 +1029,10 @@ def test_a_history_answer_that_fits_is_left_alone():
     from app.application.use_cases.ai import HISTORY_TRUNCATION_MARK
 
     uc = AIUseCases(FakeAIRepo())
-    kept = uc._prepare_history([("上一问", "这是一份完整的根因分析。")])
+    kept, dropped = uc._prepare_history([("上一问", "这是一份完整的根因分析。")])
     assert kept[0][1] == "这是一份完整的根因分析。"
     assert HISTORY_TRUNCATION_MARK not in kept[0][1]
+    assert dropped == 0
 
 
 def test_a_question_that_is_too_long_is_cut_without_a_marker():
@@ -1043,6 +1045,44 @@ def test_a_question_that_is_too_long_is_cut_without_a_marker():
     from app.application.use_cases.ai import HISTORY_TRUNCATION_MARK
 
     uc = AIUseCases(FakeAIRepo())
-    kept = uc._prepare_history([("为什么" * 2000, "答案")])
+    kept, _ = uc._prepare_history([("为什么" * 2000, "答案")])
     assert len(kept[0][0]) <= 2000
     assert HISTORY_TRUNCATION_MARK not in kept[0][0]
+
+
+def test_turns_dropped_by_the_history_budget_are_counted():
+    """总字符预算丢掉最旧的整轮时，`dropped` 要数得上来。
+
+    读者在界面上展开历史看到的是**全部**轮次（UI 不按预算裁），而模型只
+    收到装得下的那些。不数出来，prompt 就没法说「更早的轮次被预算丢了」。
+    """
+    uc = AIUseCases(FakeAIRepo())
+    # 六轮满长答案：每轮 4000 字符 + 问题，12000 的总预算只装得下两轮。
+    turns = [(f'第{i}问：为什么这个 Pod 一直重启？', 'x' * 4000) for i in range(1, 7)]
+    kept, dropped = uc._prepare_history(turns)
+    assert len(kept) == 2
+    assert dropped == 4
+
+
+def test_more_turns_than_the_turn_cap_are_counted_as_dropped():
+    """轮数上限（6）之外的那几轮同样是「模型看不到」—— 计入同一个数。
+
+    八轮对话，前端只送最近 6 轮（`history.slice(-6)`），所以用例层看到
+    的是 6 轮——这里测的是用例层自己再遇到更多轮的情形。
+    """
+    from app.application.use_cases.ai import HISTORY_MAX_TURNS
+
+    uc = AIUseCases(FakeAIRepo())
+    turns = [(f'第{i}问', '答案') for i in range(1, HISTORY_MAX_TURNS + 4)]
+    kept, dropped = uc._prepare_history(turns)
+    assert len(kept) == HISTORY_MAX_TURNS
+    assert dropped == 3
+
+
+def test_empty_turns_are_not_counted_as_budget_dropped():
+    """空轮次不是「被预算丢掉的」—— 那是关于预算的一句假事实。"""
+    uc = AIUseCases(FakeAIRepo())
+    turns = [("", "答案"), ("问题", "答案"), ("问题", "")]
+    kept, dropped = uc._prepare_history(turns)
+    assert len(kept) == 1
+    assert dropped == 0

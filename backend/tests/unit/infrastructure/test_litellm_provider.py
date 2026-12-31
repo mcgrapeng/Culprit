@@ -755,6 +755,47 @@ def test_history_turns_are_sent_before_the_current_prompt():
     assert ctx_msgs[2]["content"] == "first answer"
 
 
+def test_dropped_history_turns_are_disclosed_in_the_prompt():
+    """整轮被历史预算丢掉，要在 prompt 里说出来。
+
+    读者展开历史看到的是全部轮次（UI 不按预算裁），模型收到的是装得下的
+    那些。不说，模型会把「我只看到 2 轮」当成「对话就这两轮」。
+    """
+    req = AIAnalysisRequest(
+        provider_id=1,
+        pod_ref=ResourceRef(cluster="c", namespace="ns", kind="Pod", name="p"),
+        log_lines=["boom"], question="why now?",
+        history=(("first question", "first answer"),),
+        history_dropped_turns=4,
+    )
+    msgs = LiteLLMAIRepository._build_messages(req)
+    user_prompt = msgs[-1]["content"]
+    assert "4 earlier conversation turn(s) were omitted" in user_prompt
+    # 披露要出现**在**那一轮里，不能在 system prompt（那是给模型的规则，
+    # 不是本次的事实）。
+    assert "earlier conversation turn(s) were omitted" not in msgs[0]["content"]
+
+
+def test_no_history_note_when_nothing_was_dropped():
+    """没丢东西不能加这句话 —— 那是关于这次请求的一句假事实。"""
+    req = AIAnalysisRequest(
+        provider_id=1,
+        pod_ref=ResourceRef(cluster="c", namespace="ns", kind="Pod", name="p"),
+        log_lines=["boom"], question="why now?",
+        history=(("first question", "first answer"),),
+        history_dropped_turns=0,
+    )
+    msgs = LiteLLMAIRepository._build_messages(req)
+    assert "were omitted" not in msgs[-1]["content"]
+
+    bare = AIAnalysisRequest(
+        provider_id=1,
+        pod_ref=ResourceRef(cluster="c", namespace="ns", kind="Pod", name="p"),
+        log_lines=["boom"], question="why now?",
+    )
+    assert "were omitted" not in LiteLLMAIRepository._build_messages(bare)[-1]["content"]
+
+
 def test_one_reader_request_is_one_model_call():
     """一次读者请求 = 一次模型调用。
 
