@@ -54,6 +54,12 @@ export type PodFacts = {
   // （app/domain/services/pod_verdict.py 的枚举），读口按字面量比较。
   verdict?: string | null
   verdict_kind?: string | null
+  /**
+   * False = 后端的 `status.containerStatuses` 字段没读到（不是「没有容器」）。
+   * 旧缓存没有这个字段（undefined 按读到处理）；只有显式的 false 才把
+   * 本地回退判定抬到 warning —— 与后端 `pod_verdict_tone` 同一条线。
+   */
+  containers_readable?: boolean
 }
 
 /** 重启次数的统一读口。缺字段当 0 —— 不是「有很多次」。 */
@@ -76,6 +82,9 @@ export function podVerdictTone(p: PodFacts): ContainerTone | undefined {
     if (p.verdict === 'error' || p.verdict === 'warning') return p.verdict
     return undefined
   }
+  // 容器状态字段整个没读到（不是读到空列表）：与后端 pod_verdict_tone 同一条线
+  // —— 读不到不是健康，落到 warning。
+  if (p.containers_readable === false) return 'warning'
   const c = podTone(p.containers ?? [])
   if (c === 'error') return 'error'
   // 重启次数最多只能把结论提到「要人看一眼」，永远不提成「坏了」：
@@ -95,6 +104,7 @@ export function podVerdictKind(p: PodFacts): PodVerdictKind {
     if (p.verdict_kind === 'container' || p.verdict_kind === 'restarts') return p.verdict_kind
     return null
   }
+  if (p.containers_readable === false) return 'container'
   const c = podTone(p.containers ?? [])
   if (c === 'error' || c === 'warning') return 'container'
   return isNoisyRestarts(restartCountOf(p)) ? 'restarts' : null

@@ -589,6 +589,16 @@ const budgetDropped = ref(0)
  * 否则读者看不到任何「有一行被截断了」。模型那边 prompt 已有同一条说明。
  */
 const lineTruncated = ref(false)
+/**
+ * 服务端取证的覆盖事实 —— 与给模型那份 prompt 里的头同一组事实。
+ *
+ * 此前它们只写进了模型看到的 prompt：模型知道证据不全，读者却不知道。
+ * 答案的边界必须对两边都成立。
+ */
+const retrievalUnreadablePods = ref<string[]>([])
+const retrievalSkippedPods = ref<string[]>([])
+const retrievalScanDropped = ref(0)
+const retrievalBudgetDropped = ref(0)
 
 /**
  * 本次调用用了多少 token。
@@ -1047,6 +1057,10 @@ async function runRequest(): Promise<void> {
   collapsed.value = []
   denoisedCount.value = 0
   budgetDropped.value = 0
+  retrievalUnreadablePods.value = []
+  retrievalSkippedPods.value = []
+  retrievalScanDropped.value = 0
+  retrievalBudgetDropped.value = 0
   // 上一次的用量不属于这一次（`null` = 这次还没读到，不是 0）。
   usage.value = { inputTokens: null, outputTokens: null }
   // 只有非流式那两条会 arm（见 ASK_TIMEOUT_MS）；流式的超时是空闲看门狗，
@@ -1102,6 +1116,10 @@ async function runRequest(): Promise<void> {
       // 节点这条不是流式的 —— 一次拿回完整答案，直接写进结果。
       result.value = res.answer
       answerModel.value = res.model
+      retrievalUnreadablePods.value = res.retrievalUnreadablePods ?? []
+      retrievalSkippedPods.value = res.retrievalSkippedPods ?? []
+      retrievalScanDropped.value = res.retrievalScanDropped ?? 0
+      retrievalBudgetDropped.value = res.retrievalBudgetDropped ?? 0
       if (res.truncated) {
         truncated.value = true
         error.value = t('ai.streamTruncatedByLength')
@@ -1137,6 +1155,10 @@ async function runRequest(): Promise<void> {
       result.value = res.answer
       answerModel.value = res.model
       redactedCount.value = res.redactedCount
+      retrievalUnreadablePods.value = res.retrievalUnreadablePods ?? []
+      retrievalSkippedPods.value = res.retrievalSkippedPods ?? []
+      retrievalScanDropped.value = res.retrievalScanDropped ?? 0
+      retrievalBudgetDropped.value = res.retrievalBudgetDropped ?? 0
       if (res.truncated) {
         truncated.value = true
         error.value = t('ai.streamTruncatedByLength')
@@ -1156,6 +1178,10 @@ async function runRequest(): Promise<void> {
       collapsed: [number, number][]
       budgetDropped: number
       lineTruncated?: boolean
+      retrievalUnreadablePods?: string[]
+      retrievalSkippedPods?: string[]
+      retrievalScanDropped?: number
+      retrievalBudgetDropped?: number
     }) => {
       if (mine !== answerSeq) return
       // 首帧到了：流已经活着，总时长上限让位给空闲看门狗。
@@ -1166,6 +1192,10 @@ async function runRequest(): Promise<void> {
       denoisedCount.value = info.denoisedCount ?? 0
       budgetDropped.value = info.budgetDropped ?? 0
       lineTruncated.value = info.lineTruncated ?? false
+      retrievalUnreadablePods.value = info.retrievalUnreadablePods ?? []
+      retrievalSkippedPods.value = info.retrievalSkippedPods ?? []
+      retrievalScanDropped.value = info.retrievalScanDropped ?? 0
+      retrievalBudgetDropped.value = info.retrievalBudgetDropped ?? 0
     }
     /** `usage` 帧到了：读到就是读到，`null` 原样留（没读到 ≠ 0）。 */
     const usageCb = (u: { inputTokens: number | null; outputTokens: number | null }) => {
@@ -2213,6 +2243,28 @@ function originalLineFor(text: string): string {
               v-if="lineTruncated"
               class="text-xs text-muted-foreground tabular-nums"
             >{{ t('ai.lineTruncatedNotice') }}</span>
+            <!--
+              服务端取证的覆盖事实：几个 Pod 读不到 / 几个被跳过 / 扫描与预算各裁了多少行。
+              此前这些只在给模型的 prompt 里 —— 模型知道证据不全，读者不知道。
+            -->
+            <span
+              v-if="retrievalUnreadablePods.length"
+              class="text-xs text-warning tabular-nums"
+              :title="retrievalUnreadablePods.join(', ')"
+            >{{ t('ai.retrievalUnreadableNotice', { count: retrievalUnreadablePods.length }) }}</span>
+            <span
+              v-if="retrievalSkippedPods.length"
+              class="text-xs text-muted-foreground tabular-nums"
+              :title="retrievalSkippedPods.join(', ')"
+            >{{ t('ai.retrievalSkippedNotice', { count: retrievalSkippedPods.length }) }}</span>
+            <span
+              v-if="retrievalScanDropped > 0"
+              class="text-xs text-muted-foreground tabular-nums"
+            >{{ t('ai.retrievalScanDroppedNotice', { count: retrievalScanDropped }) }}</span>
+            <span
+              v-if="retrievalBudgetDropped > 0"
+              class="text-xs text-muted-foreground tabular-nums"
+            >{{ t('ai.retrievalBudgetNotice', { count: retrievalBudgetDropped }) }}</span>
             <Button
               variant="ghost"
               size="xs"

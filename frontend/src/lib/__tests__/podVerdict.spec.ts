@@ -63,6 +63,19 @@ describe('podVerdictTone：两条轴折叠成一个答案', () => {
     expect(podVerdictTone({ ...healthy, restart_count: 10 })).toBe('warning')
   })
 
+  it('容器状态字段没读到（containers_readable: false）是 warning，不是「没事」', () => {
+    const unreadable: PodFacts = {
+      phase: 'Running', containers: [], containers_readable: false,
+    }
+    expect(podVerdictTone(unreadable)).toBe('warning')
+    expect(podVerdictKind(unreadable)).toBe('container')
+    expect(podAcuityClass(unreadable)).toBe('bg-warning')
+    expect(podMatchesFilter(unreadable, 'ok')).toBe(false)
+    expect(podMatchesFilter(unreadable, 'warning')).toBe(true)
+    // 反例：读到但空列表仍是无话可说（与上面的 undefined 断言同义）。
+    expect(podVerdictTone({ phase: 'Running', containers: [], containers_readable: true })).toBeUndefined()
+  })
+
   it('restarts 与 restart_count 两个字段名等价 —— 两套 API 不能让判定分叉', () => {
     expect(restartCountOf({ restarts: 283 })).toBe(283)
     expect(restartCountOf({ restart_count: 283 })).toBe(283)

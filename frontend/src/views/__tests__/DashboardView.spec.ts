@@ -46,6 +46,7 @@ function podOf(name: string, restarts: number) {
     pod_ip: '10.0.0.1', age: '1d', reason: null, message: null, labels: {},
     restart_count: restarts, owner_kind: 'ReplicaSet', owner_name: name,
     cluster: 'demo-cluster',
+    containers_readable: true,
     containers: [{ name: 'app', image: 'app:1', ready: true, state: 'running', reason: null }],
   }
 }

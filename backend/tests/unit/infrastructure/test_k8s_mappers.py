@@ -211,6 +211,20 @@ def test_map_pod_maps_an_unknown_phase_to_unknown():
     assert map_pod(pod, now=_NOW).phase == "Unknown"
 
 
+def test_map_pod_distinguishes_missing_container_statuses_from_an_empty_list():
+    """字段缺席（读不到）与读到空列表（真的没有容器状态）是两件事。"""
+    pod = _pod()
+    del pod.status.container_statuses
+    unreadable = map_pod(pod, now=_NOW)
+    assert unreadable.containers == []
+    assert unreadable.containers_readable is False
+
+    empty = _pod()  # container_statuses=[] —— 读了，确实是空
+    mapped = map_pod(empty, now=_NOW)
+    assert mapped.containers == []
+    assert mapped.containers_readable is True
+
+
 # ── namespaces and nodes ────────────────────────────────────────────────
 
 

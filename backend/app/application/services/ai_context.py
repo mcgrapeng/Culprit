@@ -320,8 +320,8 @@ def _pod_section(pod: Pod) -> tuple[list[str], list[str]]:
     """Pod 自己的字段。返回 (行, 读不到的维度)。"""
     # `Pod.restart_count` 是**容器重启数之和** —— 容器状态读不到时它算出来是
     # 0，而那是「读不到」，不是「一次都没重启过」。写成 0 就是一句关于集群的
-    # 假话，而模型会照着它说。
-    restarts = str(pod.restart_count) if pod.containers else "unreadable"
+    # 假话，而模型会照着它说。读到但一个容器也没有是另一种事实：0 是真的。
+    restarts = str(pod.restart_count) if pod.containers_readable or pod.containers else "unreadable"
     lines = [
         "## Pod",
         f"- name: {_one_line(pod.name)}",
@@ -339,9 +339,15 @@ def _pod_section(pod: Pod) -> tuple[list[str], list[str]]:
 
 
 def _container_sections(pod: Pod) -> tuple[list[str], list[str]]:
-    """每个容器的状态。空列表 = 读不到容器状态，**不是**「没有容器」。"""
-    if not pod.containers:
+    """每个容器的状态。三态：字段读不到 / 读到但空 / 逐条。
+
+    `containers_readable=False` 是 apiserver 没给 `status.containerStatuses`
+    —— 与「读到了，一个容器也没有」是两件事（与 `_condition_section` 同形）。
+    """
+    if not pod.containers_readable:
         return ["## Containers", "- containers: unreadable"], ["containers"]
+    if not pod.containers:
+        return ["## Containers", "- none"], []
     lines = ["## Containers"]
     # 单个容器读不到状态也要进 unavailable —— 此前只有「列表整体为空」才算，
     # 于是一个 `state=unknown` 的容器被报成 neutral，模型会说「正常启动中」。
@@ -491,10 +497,10 @@ async def build_pod_context(
         f"# Verdict: {tone_text} / {kind or 'none'}",
         f"# As of: {_one_line(sampled_at)}",
     ]
-    if not pod.containers:
+    if not pod.containers_readable:
         # 判定是容器轴 + 重启轴的折叠（`pod_verdict`）。容器状态读不到时它
-        # 返回「没话可说」—— 那不是「这个 Pod 没问题」，是「判定没有依据」。
-        # 不说明的话，模型会把 `# Verdict: none` 读成健康。
+        # 落在 WARNING（读不到不是健康）—— 但「为什么」必须写出来，否则模型
+        # 只看到 `# Verdict: warning / container` 而没有容器的 reason。
         parts.append(
             "# Verdict basis: unreadable (container statuses could not be read)"
         )

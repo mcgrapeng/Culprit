@@ -149,6 +149,18 @@ describe('AccessView', () => {
     expect(w.text()).toContain('没有入口地址')
   })
 
+  it('does not paint a success verdict green when dimensions are unreadable', async () => {
+    ingresses.mockResolvedValue(payload([
+      ing({ name: 'unread', load_balancer_readable: false, load_balancer_ips: [],
+            verdict_tone: 'success', verdict_issue: null,
+            verdict_unknown_dimensions: ['load_balancer'] }),
+    ]))
+    const w = await mountView()
+    const cell = w.find('tbody .acuity-cell')
+    expect(cell.classes()).toContain('bg-muted-foreground/65')
+    expect(cell.classes()).not.toContain('bg-success')
+  })
+
   it('does not repeat the no_load_balancer issue as both a chip and the address cell', async () => {
     ingresses.mockResolvedValue(payload([
       ing({ name: 'nolb', load_balancer_ips: [], verdict_tone: 'error',

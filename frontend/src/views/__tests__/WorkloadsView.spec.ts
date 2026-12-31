@@ -122,6 +122,17 @@ describe('WorkloadsView', () => {
     expect(w.text()).toContain('读不到副本数')
   })
 
+  it('does not paint a success verdict green when dimensions are unreadable', async () => {
+    workloadsList.mockResolvedValue(payload([
+      wl({ ready_replicas: 3, verdict_tone: 'success', verdict_issue: null,
+           verdict_unknown_dimensions: ['ready_replicas'] }),
+    ]))
+    const w = await mountView()
+    const cell = w.find('tbody .acuity-cell')
+    expect(cell.classes()).toContain('bg-muted-foreground/65')
+    expect(cell.classes()).not.toContain('bg-success')
+  })
+
   it('keeps multiple images to one row plus a count', async () => {
     workloadsList.mockResolvedValue(payload([
       wl({ images: ['nginx:1.25', 'sidecar:2.0', 'metrics:3.1'] }),

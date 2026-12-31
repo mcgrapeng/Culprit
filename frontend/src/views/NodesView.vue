@@ -249,6 +249,8 @@ function nodeAcuityClass(d: typeof nodeDisplays.value[number]): string {
   const tone = d.node.verdict_tone
   if (tone === 'error') return 'bg-error'
   if (tone === 'warning') return 'bg-warning'
+  // tone 说 success 但仍有读不到的维度：不是「稳定」—— 落到灰（与其它三页同一个函数）。
+  if (unknownDims(d.node).length > 0) return 'bg-muted-foreground/65'
   if (tone) return 'bg-success'
   return d.node.status === 'Ready' ? 'bg-success' : 'bg-error'
 }

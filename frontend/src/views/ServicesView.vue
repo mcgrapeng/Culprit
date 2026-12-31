@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { motion } from 'motion-v'
 import { useLiftMotion } from '@/composables/useLiftMotion'
 import { cn } from '@/lib/utils'
+import { verdictAcuityClass } from '@/lib/verdictAcuity'
 import { servicesApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useCachedFetch } from '@/composables/useCachedFetch'
@@ -162,11 +163,9 @@ watch(
 
 /** 严重度格子的颜色 —— 与 Pod 行、节点卡同一套四色。 */
 function acuityClass(s: ServiceOut): string {
+  // 读不到的维度不是「稳定」—— 落到灰（与其它三页同一个函数）。
   // 单就绪地址能用、只是无冗余：advisory，不是 warning（后端也归 ok）。
-  if (s.verdict_issue === 'single_endpoint') return 'bg-success'
-  if (s.verdict_tone === 'error') return 'bg-error'
-  if (s.verdict_tone === 'warning') return 'bg-warning'
-  return 'bg-success'
+  return verdictAcuityClass(s.verdict_tone, unknownDims(s))
 }
 
 /** 读不到的维度。列表可能整个不存在（旧后端）—— 兜一层，别让整页崩掉。 */

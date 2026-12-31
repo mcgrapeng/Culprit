@@ -839,6 +839,16 @@ export interface AnalyzeEvidence {
   budgetDropped: number
   /** 发出的行里有被字符预算单行截断的（` …[truncated]`）—— 见后端 `_line_truncated`。 */
   lineTruncated?: boolean
+  /**
+   * 服务端取证的覆盖事实（与给模型那份 prompt 里的头同一组事实）。
+   *
+   * 此前它们只写进了模型看到的 prompt：模型知道证据不全，读者却不知道。
+   * 可选字段：没开取证、或旧后端不发时为空 —— 保持既有 fixture 兼容。
+   */
+  retrievalUnreadablePods?: string[]
+  retrievalSkippedPods?: string[]
+  retrievalScanDropped?: number
+  retrievalBudgetDropped?: number
 }
 
 /**
@@ -925,6 +935,10 @@ async function consumeAnalyzeStream(
         collapsed?: [number, number][]
         budget_dropped?: number
         line_truncated?: boolean
+        retrieval_unreadable_pods?: string[]
+        retrieval_skipped_pods?: string[]
+        retrieval_scan_dropped?: number
+        retrieval_budget_dropped?: number
       }
       onEvidence?.({
         redactedCount: info.redacted_count ?? 0,
@@ -933,6 +947,10 @@ async function consumeAnalyzeStream(
         collapsed: info.collapsed ?? [],
         budgetDropped: info.budget_dropped ?? 0,
         lineTruncated: info.line_truncated ?? false,
+        retrievalUnreadablePods: info.retrieval_unreadable_pods ?? [],
+        retrievalSkippedPods: info.retrieval_skipped_pods ?? [],
+        retrievalScanDropped: info.retrieval_scan_dropped ?? 0,
+        retrievalBudgetDropped: info.retrieval_budget_dropped ?? 0,
       })
     } else if (frame.event === 'usage') {
       // `null` 原样传上去：provider 没报就是没读到，不是 0。整帧缺席同样

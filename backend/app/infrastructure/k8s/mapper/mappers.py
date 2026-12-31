@@ -104,7 +104,11 @@ def _exit_code(cstatus) -> int | None:
 
 def map_pod(pod_obj, *, cluster: str = "", now: datetime | None = None) -> Pod:
     """Map a single Pod. `now` is hoisted by callers doing batch maps."""
-    cs = pod_obj.status.container_statuses or []
+    # 字段缺席（apiserver 没给 / 精简快照 / SDK 不认）与「读到空列表」是两件事：
+    # 前者是「读不到」，后者是「这个 Pod 没有容器状态」这个事实。塌成同一个
+    # 空列表会让读不到状态的 Pod 落进 `ok` 桶（判定说「没话可说」）。
+    raw_cs = getattr(pod_obj.status, "container_statuses", None)
+    cs = raw_cs or []
     containers: list[Container] = []
     for c in cs:
         state_name, reason, msg = _container_state(c)
@@ -166,6 +170,7 @@ def map_pod(pod_obj, *, cluster: str = "", now: datetime | None = None) -> Pod:
         cluster=cluster,
         conditions=_workload_conditions(pod_obj.status),
         conditions_readable=raw_conditions is not None,
+        containers_readable=raw_cs is not None,
     )
 
 

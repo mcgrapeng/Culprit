@@ -1132,6 +1132,12 @@ const emptyDescription = computed(() => {
               </td>
               <td :class="densityClass.cell">
                 <div class="flex items-center gap-2">
+                  <span
+                    v-if="row.containers_readable === false"
+                    class="text-xs text-warning"
+                    :title="t('pods.containersUnreadableHint')"
+                  >{{ t('pods.containersUnreadable') }}</span>
+                  <template v-else>
                   <div
                     role="img"
                     class="flex items-center gap-1"
@@ -1155,6 +1161,7 @@ const emptyDescription = computed(() => {
                     // 到」。数字用中性灰，绿只留给全部就绪。
                     readyOf(row) === row.containers.length ? 'text-success' : 'text-muted-foreground',
                   )">{{ readyOf(row) }}/{{ row.containers.length }}</span>
+                  </template>
                 </div>
               </td>
               <td class="text-right" :class="densityClass.cell">
@@ -1313,6 +1320,12 @@ const emptyDescription = computed(() => {
               按钮名覆盖了内容名）。
             -->
             <span
+              v-if="row.containers_readable === false"
+              class="text-warning"
+              :title="t('pods.containersUnreadableHint')"
+            >{{ t('pods.containersUnreadable') }}</span>
+            <span
+              v-else
               role="img"
               class="flex items-center gap-1"
               :aria-label="t('pods.containersReady', { ready: readyOf(row), total: row.containers.length })"

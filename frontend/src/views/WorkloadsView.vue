@@ -13,6 +13,7 @@ import ResourceAskAiButton from '@/components/ai/ResourceAskAiButton.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
+import { verdictAcuityClass } from '@/lib/verdictAcuity'
 import { workloadsApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
 import { useCachedFetch } from '@/composables/useCachedFetch'
@@ -169,9 +170,7 @@ watch(
 // ── 判定：后端算，前端读字段（与 Pod / Node / Service 页同一个理由）──
 
 function acuityClass(w: WorkloadOut): string {
-  if (w.verdict_tone === 'error') return 'bg-error'
-  if (w.verdict_tone === 'warning') return 'bg-warning'
-  return 'bg-success'
+  return verdictAcuityClass(w.verdict_tone, unknownDims(w))
 }
 
 function unknownDims(w: WorkloadOut): string[] {

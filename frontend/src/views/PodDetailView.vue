@@ -123,6 +123,7 @@ const verdictLabel = computed(() => brokenContainers.value[0]?.reason ?? null)
  * 只剩一颗琥珀色的「运行中 Running」，读者看不出为什么是琥珀色。
  */
 const containerWarning = computed<'not_ready' | 'unreadable' | null>(() => {
+  if (pod.value?.containers_readable === false) return 'unreadable'
   const cs = pod.value?.containers ?? []
   if (cs.some((c) => (c.state ?? '') === 'unknown')) return 'unreadable'
   if (cs.some((c) => containerTone(c) === 'warning' && (c.state ?? '') !== 'unknown')) {
@@ -1015,6 +1016,13 @@ function searchByName() {
       <div class="flex items-baseline gap-1.5">
         <span class="text-muted-foreground">{{ t('pod.metaContainers') }}</span>
         <span class="flex items-center gap-1.5">
+          <template v-if="pod.containers_readable === false">
+            <span
+              class="font-medium text-warning"
+              :title="t('pod.containersUnreadableHint')"
+            >{{ t('pod.containersUnreadable') }}</span>
+          </template>
+          <template v-else>
           <span role="img" :aria-label="containerStateLabel" class="flex items-center gap-1">
             <span
               v-for="c in pod.containers"
@@ -1028,6 +1036,7 @@ function searchByName() {
             class="font-mono tabular-nums font-medium"
             :class="brokenContainers.length ? 'text-error' : ''"
           >{{ healthyContainers }}/{{ pod.containers.length }}</span>
+          </template>
         </span>
       </div>
       <!--
@@ -1210,7 +1219,11 @@ function searchByName() {
             <Card variant="glass" class="p-0">
               <CardContent class="p-4">
                 <h2 class="text-base font-semibold mb-3">{{ t('pod.containers', { count: pod.containers.length }) }}</h2>
-                <div class="space-y-2">
+                <p
+                  v-if="pod.containers_readable === false"
+                  class="text-base text-warning"
+                >{{ t('pod.containersUnreadableHint') }}</p>
+                <div v-else class="space-y-2">
                   <div
                     v-for="c in pod.containers"
                     :key="c.name"

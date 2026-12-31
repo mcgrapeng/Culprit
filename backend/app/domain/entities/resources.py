@@ -61,6 +61,10 @@ class Pod:
     #: 是否读到了 conditions。False = apiserver 没给这个字段（或 SDK 版本
     #: 不认），**不是**「这个 Pod 没有条件」—— 后者是关于 Pod 的事实。
     conditions_readable: bool = True
+    #: 是否读到了 `status.containerStatuses` 字段。False = apiserver 没给
+    #: 这个字段（或 SDK 不认），**不是**「这个 Pod 没有容器」—— 后者是关于
+    #: Pod 的事实（读到空列表）。`map_pod` 读不到时留 False。
+    containers_readable: bool = True
 
     @property
     def restart_count(self) -> int:

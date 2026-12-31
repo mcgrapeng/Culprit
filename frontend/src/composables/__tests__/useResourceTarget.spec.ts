@@ -26,6 +26,8 @@ describe('useResourceTarget', () => {
       answer: '根因是 selector 不匹配', model: 'm1', redactedCount: 2,
       truncated: false,
       inputTokens: null, outputTokens: null,
+      retrievalUnreadablePods: [], retrievalSkippedPods: [],
+      retrievalScanDropped: 0, retrievalBudgetDropped: 0,
     })
     // 最后一项是**服务端取证**：没给就是 undefined —— 不取证时请求与以前逐字
     // 不变（一个字节的日志都不读）。

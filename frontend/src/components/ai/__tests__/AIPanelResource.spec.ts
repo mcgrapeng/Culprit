@@ -60,6 +60,7 @@ describe('AIPanel — 跨资源诊断目标', () => {
       answer: 'selector 与 Pod 标签不匹配', model: 'qwen2.5', latency_ms: 12,
       input_tokens: 100, output_tokens: 30, redacted_count: 0, denoised_count: 0,
       budget_dropped: 0, line_truncated: false, truncated: false,
+      retrieval_scan_dropped: 0, retrieval_budget_dropped: 0,
     })
 
     const store = useAiStore()

@@ -327,3 +327,15 @@ class AIAnalyzeOut(BaseModel):
     # 模型的回答在 max_tokens 处被截断了（finish_reason=length）。截断的
     # 「根因 + 下一步」不能被当成完整结论 —— 必须明确告诉读者。
     truncated: bool = False
+    # ── 服务端取证的覆盖事实（读者也要看到）──────────────────────────────
+    #
+    # 此前这些只进了模型那份 prompt（`build_retrieval_prompt`）：模型知道
+    # 证据不全，读者却不知道。答案的边界必须对两边都成立。
+    #: 取证时**读不到日志**的 Pod（读失败 —— 不是「没有日志」）。
+    retrieval_unreadable_pods: list[str] = Field(default_factory=list)
+    #: 取证时**超过上限没读**的 Pod（没读，不是读不到）。
+    retrieval_skipped_pods: list[str] = Field(default_factory=list)
+    #: 取证时到扫描上限而**根本没看过**的行数（与「看过而没命中」不同）。
+    retrieval_scan_dropped: int = 0
+    #: 取证段被字符预算从前面裁掉的行数。
+    retrieval_budget_dropped: int = 0

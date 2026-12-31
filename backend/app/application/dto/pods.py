@@ -35,6 +35,10 @@ class PodOut(BaseModel):
     containers: list[ContainerOut]
     owner_kind: Optional[str] = None
     owner_name: Optional[str] = None
+    #: False = 没读到 `status.containerStatuses` 字段（不是「没有容器」）。
+    #: `verdict` 已经跟着落到 warning / container；这个字段让界面能说清
+    #: 「读不到」而不是渲染成 `0/0`。
+    containers_readable: bool = True
     # 判定：后端是唯一源（app/domain/services/pod_verdict.py）。前端
     # podVerdict.ts 读这两个字段，自己不再算 —— 只在数据里没有它们时
     # （30 秒缓存里的旧快照）才回退到本地计算。
