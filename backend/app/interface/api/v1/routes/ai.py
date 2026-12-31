@@ -1160,10 +1160,13 @@ async def analyze_snippet_stream(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    bounded = uc._bounded(payload.log_lines)
+    bounded = uc._bounded(payload.log_lines, payload.explicit_selection)
     offset0 = max(0, len(payload.log_lines) - len(bounded))
-    window, budget_dropped = uc.fit_budget(bounded)
-    offset = offset0 + budget_dropped
+    window, budget_dropped = uc.fit_budget(
+        bounded, payload.explicit_selection,
+    )
+    # 同 `/ai/analyze/.../stream`：keep_head 时保留的行从第 0 行开始。
+    offset = 0 if payload.explicit_selection else offset0 + budget_dropped
     redacted = prepare_evidence(window, payload.context)
     masked_lines = {
         str(offset + i): new
@@ -1349,10 +1352,15 @@ async def analyze_stream(
     # 发送上限是 500 行，且字符预算可能再从前面裁掉若干行 —— `_bounded`
     # 与 `fit_budget` 都在用例里跑同一份逻辑。先用偏移量把界内行的编号对
     # 上去，不然行号会整体错位。
-    bounded = uc._bounded(payload.log_lines)
+    bounded = uc._bounded(payload.log_lines, payload.explicit_selection)
     offset0 = max(0, len(payload.log_lines) - len(bounded))
-    window, budget_dropped = uc.fit_budget(bounded)
-    offset = offset0 + budget_dropped
+    window, budget_dropped = uc.fit_budget(
+        bounded, payload.explicit_selection,
+    )
+    # keep_head（显式选中）时裁掉的是**尾部**，保留下来的行从客户端列表的
+    # 第 0 行开始 —— 偏移量不是 offset0 + budget_dropped。不区分的话，
+    # 模型收到的是头部，而 masked_lines / collapsed 的坐标全指向尾部窗口。
+    offset = 0 if payload.explicit_selection else offset0 + budget_dropped
     # 先把遮蔽算出来：**它的行数与传入的一致**，所以 `zip` 不会错位
     # （降噪会折行，折过的列表再与 `window` zip 就会把后一行对到前一行）。
     # 这一次不开降噪（纯遮蔽）—— 幂等，所以与下面那次降噪后的遮蔽一致。

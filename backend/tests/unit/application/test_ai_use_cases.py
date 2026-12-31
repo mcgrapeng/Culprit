@@ -30,6 +30,7 @@ class FakeAIRepo(InMemoryAIRepository):
             yield piece
 
 
+
 @pytest.fixture
 def uc():
     return AIUseCases(FakeAIRepo())
@@ -656,6 +657,46 @@ async def test_streaming_path_also_discloses_tail_truncation(uc):
     assert "window=last:500/700" in req.scope
     assert len(req.log_lines) == 500
     assert "".join(pieces) == "mock answer streamed"
+
+
+async def test_an_explicit_selection_does_not_claim_a_tail_window(uc):
+    """选中 800 行时一行都没裁 —— scope 不能再说 `window=last:500/800`。
+
+    `_with_window_scope` 在 `_bounded(..., explicit_selection)` 之前跑，且不看
+    那个开关，于是显式选中 800 行（全部发出去）时 prompt 仍写着「这是 800 行里
+    的最后 500 行，更早的匹配行已省略」，还告诉模型「别假设最早根因可见」——
+    而最早根因恰恰是读者选中这些行的理由。
+    """
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        [f"l{i}" for i in range(800)], "?",
+        explicit_selection=True,
+    )
+    _, req = uc._repo.analysis_calls[-1]
+    assert len(req.log_lines) == 800
+    assert "window=last:" not in req.scope
+
+
+async def test_a_head_budget_cut_says_head_not_last(uc):
+    """keep_head 裁掉的是尾部 —— scope 不能写 `budget=last:`。"""
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="m", api_key="k",
+    ))
+    # 800 行 × 100 字符 > 32000 字符预算 → 必须裁。
+    lines = [("l%03d " % i) + "x" * 96 for i in range(800)]
+    await uc.analyze_logs(
+        saved.id,
+        ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        lines, "?",
+        explicit_selection=True,
+    )
+    _, req = uc._repo.analysis_calls[-1]
+    assert "budget=last:" not in req.scope
+    assert "budget=head:" in req.scope
 
 
 async def test_test_provider_works_even_when_disabled(uc):

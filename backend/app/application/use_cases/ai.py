@@ -211,13 +211,17 @@ class AIUseCases:
         # picking 500 silently sent 200, contradicting the product promise
         # that the reader decides what leaves their machine. Keep the largest
         # preset; the DTO's 2000-line ceiling still guards the transport.
-        scope = self._with_window_scope(log_lines, scope)
         bounded = self._bounded(log_lines, explicit_selection)
+        scope = self._with_window_scope(
+            log_lines, scope, explicit_selection=explicit_selection,
+        )
         # 这两个数是**服务端自己数的**，与 scope 里客户端声明的窗口无关 ——
         # prompt 只对它们做断言。
         server_omitted = len(log_lines) - len(bounded)
         kept, budget_dropped = self.fit_budget(bounded, explicit_selection)
-        scope = self.with_budget_scope(scope, len(kept), len(bounded))
+        scope = self.with_budget_scope(
+            scope, len(kept), len(bounded), keep_head=explicit_selection,
+        )
         evidence = self.prepare_evidence(kept, context)
         req = AIAnalysisRequest(
             provider_id=provider_id, pod_ref=ref, log_lines=evidence.log_lines,
@@ -329,12 +333,19 @@ class AIUseCases:
         return fit_lines_budget(log_lines, max(1, int(max_chars)))
 
     @staticmethod
-    def with_budget_scope(scope: str, kept: int, total: int) -> str:
+    def with_budget_scope(
+        scope: str, kept: int, total: int, *, keep_head: bool = False,
+    ) -> str:
         """把字符预算裁掉的量写进范围声明 —— 不声明，模型会把截取后的
-        尾部当成完整证据。"""
-        if total <= kept or "budget=last:" in scope:
+        尾部当成完整证据。
+
+        `keep_head=True` 时被裁掉的是**尾部**（显式选中模式），token 必须说
+        `budget=head:` —— 写 `budget=last:` 是把方向说反了。
+        """
+        prefix = "budget=head:" if keep_head else "budget=last:"
+        if total <= kept or prefix in scope:
             return scope
-        token = f"budget=last:{kept}/{total}"
+        token = f"{prefix}{kept}/{total}"
         if not scope:
             return token
         budget = 500 - len(token) - 1
@@ -344,7 +355,9 @@ class AIUseCases:
         return f"{trimmed} {token}" if trimmed else token
 
     @staticmethod
-    def _with_window_scope(log_lines: list[str], scope: str) -> str:
+    def _with_window_scope(
+        log_lines: list[str], scope: str, *, explicit_selection: bool = False,
+    ) -> str:
         """Declare server-side tail truncation even when the caller had no UI.
 
         The panel normally adds `window=last:N/M` itself, but an API caller (or
@@ -352,8 +365,13 @@ class AIUseCases:
         plain scope. Silently sending only the tail makes the model mistake a
         truncated excerpt for the complete evidence — so add the disclosure
         token here, once, at the single choke point.
+
+        **`explicit_selection` 一行都不裁**（`_bounded` 也这么选）：此时再说
+        「这是 800 行里的最后 500 行，更早的匹配行已省略」是把没发生过的截断
+        说成事实，还告诉模型「别假设最早根因可见」——而最早根因恰恰是读者
+        选中这些行的理由。所以那个开关下不加这个 token。
         """
-        if len(log_lines) <= 500 or "window=last:" in scope:
+        if explicit_selection or len(log_lines) <= 500 or "window=last:" in scope:
             return scope
         token = f"window=last:500/{len(log_lines)}"
         if not scope:
@@ -437,13 +455,17 @@ class AIUseCases:
         self.last_stream_usage = None
         self.last_stream_truncated = False
         cfg = await self._require_enabled_provider(provider_id)
-        scope = self._with_window_scope(log_lines, scope)
         bounded = self._bounded(log_lines, explicit_selection)
+        scope = self._with_window_scope(
+            log_lines, scope, explicit_selection=explicit_selection,
+        )
         # 服务端自己数的两个截断量 —— prompt 只对它们做断言（与 `analyze_logs`
         # 同一条纪律；流式是前端实际走的那条路，漏了它等于没修）。
         server_omitted = len(log_lines) - len(bounded)
         kept, budget_dropped = self.fit_budget(bounded, explicit_selection)
-        scope = self.with_budget_scope(scope, len(kept), len(bounded))
+        scope = self.with_budget_scope(
+            scope, len(kept), len(bounded), keep_head=explicit_selection,
+        )
         evidence = self.prepare_evidence(kept, context)
         req = AIAnalysisRequest(
             provider_id=provider_id, pod_ref=ref, log_lines=evidence.log_lines,
