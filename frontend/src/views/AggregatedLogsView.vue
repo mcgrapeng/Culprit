@@ -68,6 +68,18 @@ const since = ref<string | null>(null)
  */
 const until = ref<string | null>(null)
 
+/**
+ * 读**上一个实例**（崩溃前那一轮）——`kubectl logs --previous`。
+ *
+ * 与 `since`/`until` 同一层：这是**证据的边界**，不是筛选。一个
+ * Deployment 整体 CrashLoopBackOff 时，根因在崩溃前那一轮输出里，而当前
+ * 实例可能只说了句「starting」。
+ *
+ * 不进持久化（同窗口）：下次进页不小心带着「上一轮」去看，屏幕上是一份
+ * 死掉的进程的输出，而读者以为是现在的。
+ */
+const previousInstance = ref(false)
+
 const fetchHandle = useCachedFetch<AggregatedLogsOut | null>({
   key: '',
   fetcher: () => logsApi.aggregate({
@@ -84,6 +96,7 @@ const fetchHandle = useCachedFetch<AggregatedLogsOut | null>({
     // 正则 / 区分大小写开着时**不发** —— 后端这门语言没有这两个维度，
     // 那种模式下由前端自己筛（见 `useAggregatedLogFilter` 的 `serverQuery`）。
     query: serverQuery.value || undefined,
+    previous: previousInstance.value || undefined,
   }),
   data,
   loading,
@@ -197,8 +210,11 @@ async function load() {
   // 「读到 10:00」的快照也不能水合给「读到最新」。没设上界时键保持原样。
   const sinceKey = since.value ?? 'all'
   const windowKey = until.value ? `${sinceKey}:u=${until.value}` : sinceKey
+  // `previous` 进缓存键：「上一轮」的快照不能水合给「当前」—— 那会让读者
+  // 把死掉的进程的输出当成现在的状态。
+  const modeKey = previousInstance.value ? ':prev' : ''
   fetchHandle.rekey(
-    `agglogs:${cluster.activeCluster}:${namespace.value}:${kind.value}:${name.value}:${windowKey}`,
+    `agglogs:${cluster.activeCluster}:${namespace.value}:${kind.value}:${name.value}:${windowKey}${modeKey}`,
   )
   if (!sameTarget) {
     // 换目标先丢旧轴，避免新标题下挂着上一个集群/工作负载的行。
@@ -282,6 +298,16 @@ function setUntil(v: string | null): void {
   void load()
 }
 
+/** 换实例 = 换一份证据（同 `setSince`）：上一轮的行不能留在当前实例的标题下。 */
+function setPrevious(v: boolean): void {
+  if (v === previousInstance.value) return
+  previousInstance.value = v
+  data.value = null
+  axisKey.value = null
+  stale.reset()
+  void load()
+}
+
 /** 把一段本地可读的时刻写出来；解析不了就原样显示（不编一个看似精确的时间）。 */
 function formatUntil(iso: string): string {
   const d = new Date(iso)
@@ -314,6 +340,11 @@ const subtitle = computed(() => {
   // 读起来像整条轴，而它只是最近 5 分钟那一段。
   if (since.value || until.value) {
     parts.push(t('aggregatedLogs.subtitleWindow', { window: windowLabel.value }))
+  }
+  // 上一轮**必须**在副标题里说出来 —— 读者要一眼看出手里这些是死掉的
+  // 那个进程的输出，不是现在的状态。
+  if (previousInstance.value) {
+    parts.push(t('aggregatedLogs.subtitlePrevious'))
   }
   // 「筛后剩几行 / 符合条件的一共几行」与四个 Pod 计数并列 —— 一个筛选后的
   // 子集被读成整条轴，和「只读了 2 个副本」说的是同一类谎。
@@ -489,7 +520,7 @@ watch([namespace, name, kind], () => {
 
     <!-- 读不到的 / 被跳过的 Pod。读不到 ≠ 没有日志。 -->
     <div
-      v-if="!permissionDenied && (data?.unreadable_pods?.length || data?.skipped_pods?.length)"
+      v-if="!permissionDenied && (data?.unreadable_pods?.length || data?.skipped_pods?.length || data?.no_previous_instance_pods?.length)"
       class="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-foreground space-y-1"
       role="status"
     >
@@ -500,6 +531,14 @@ watch([namespace, name, kind], () => {
       <div v-if="data?.skipped_pods?.length">
         <span class="font-medium">{{ t('aggregatedLogs.skippedTitle', { n: data.skipped_pods.length }) }}</span>
         <span class="text-muted-foreground"> · {{ data.skipped_pods.join('、') }}</span>
+      </div>
+      <!--
+        「从未重启过」是**读成功**，答案是「没有上一轮」—— 不能混进
+        `unreadableTitle`（那会让读者去查一个不存在的权限/网络问题）。
+      -->
+      <div v-if="data?.no_previous_instance_pods?.length">
+        <span class="font-medium">{{ t('aggregatedLogs.noPreviousTitle', { n: data.no_previous_instance_pods.length }) }}</span>
+        <span class="text-muted-foreground"> · {{ data.no_previous_instance_pods.join('、') }}</span>
       </div>
     </div>
 
@@ -541,8 +580,10 @@ watch([namespace, name, kind], () => {
         :filter="filter"
         :since="since"
         :until="until"
+        :previous-instance="previousInstance"
         @update:since="setSince"
         @update:until="setUntil"
+        @update:previous-instance="setPrevious"
         @next-hit="nextHit"
         @prev-hit="prevHit"
       />

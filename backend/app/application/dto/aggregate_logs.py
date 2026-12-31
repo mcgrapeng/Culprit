@@ -47,4 +47,7 @@ class AggregatedLogsOut(BaseModel):
     pods_read: int = 0
     unreadable_pods: list[str] = Field(default_factory=list)
     skipped_pods: list[str] = Field(default_factory=list)
+    #: 这些 Pod **从未重启过** —— 读成功，答案是「没有上一轮」。
+    #: 与 `unreadable_pods` 分开：混进去会让读者去查一个不存在的权限/网络问题。
+    no_previous_instance_pods: list[str] = Field(default_factory=list)
     items: list[AggregatedLineOut] = Field(default_factory=list)

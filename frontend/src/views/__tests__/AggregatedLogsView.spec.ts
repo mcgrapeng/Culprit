@@ -1481,3 +1481,23 @@ describe('AggregatedLogsView · AI 入口（第二轮）', () => {
     expect(still[0].text()).toContain('second')
   })
 })
+
+
+describe('AggregatedLogsView · 上一轮（崩溃前）', () => {
+  it('defaults to the current instance and sends no previous flag', async () => {
+    await mountView()
+    expect(aggregate).toHaveBeenCalled()
+    expect(aggregate.mock.calls[0][0].previous).toBeUndefined()
+  })
+
+  it('toggles to the previous instance and refetches with previous=true', async () => {
+    const w = await mountView()
+    const btn = w.findAll('button').find((b) =>
+      (b.attributes('aria-label') || '').includes('上一轮')
+      || (b.text() || '').includes('上一轮'))
+    expect(btn, '聚合页要有「上一轮」开关').toBeTruthy()
+    await btn!.trigger('click')
+    await flushPromises()
+    expect(aggregate.mock.calls.at(-1)![0].previous).toBe(true)
+  })
+})

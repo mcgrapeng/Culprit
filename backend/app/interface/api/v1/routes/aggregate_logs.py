@@ -47,6 +47,10 @@ async def aggregate_logs(
         default=None, max_length=200,
         description="query language filter (level:err, container:app, pod:xxx, trace:…, key=value); case-insensitive bare words match content, container or severity",
     ),
+    previous: bool = Query(
+        default=False,
+        description="read each container's PREVIOUS instance (the crash before the restart) — kubectl logs --previous",
+    ),
     uc: AggregateLogUseCases = Depends(aggregate_log_uc),
 ):
     """One workload's logs, merged into a single time-ordered axis.
@@ -88,6 +92,7 @@ async def aggregate_logs(
             uc.read_workload_logs(
                 context, namespace, kind, name, tail_lines, container,
                 since=since, until=until, level=level, query=query,
+                previous=previous,
             ),
             what="读取聚合日志",
         )

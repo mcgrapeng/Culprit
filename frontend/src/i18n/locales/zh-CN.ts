@@ -525,6 +525,10 @@ export default {
     // 「不限」时不出现：没切窗口就不需说一句「时间窗：不限」（与副标题的
     // 纪律一致：不占着说一件没发生的事）。
     subtitleWindow: '时间窗 {window}',
+    // 看的是上一轮（崩溃前）的日志 —— 必须说出来，否则读者会把死掉的进程
+    // 的输出当成现在的状态。
+    subtitlePrevious: '上一轮（崩溃前）的日志',
+    noPreviousTitle: '{n} 个 Pod 从未重启过 —— 没有上一轮可读',
     windowUntil: '截至 {until}',
     windowBetween: '{from} 至 {to}',
     untilLabel: '截止时间',

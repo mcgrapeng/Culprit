@@ -503,6 +503,9 @@ export default {
     subtitleTruncated: 'showing the latest {shown} lines',
     // Only shown when a window is set: no window means nothing to say about one.
     subtitleWindow: 'window {window}',
+    // 上一轮（崩溃前）的日志 —— 必须说出来。
+    subtitlePrevious: 'previous instance (before the restart) logs',
+    noPreviousTitle: '{n} Pods never restarted — no previous instance to read',
     windowUntil: 'until {until}',
     windowBetween: '{from} until {to}',
     untilLabel: 'End time',

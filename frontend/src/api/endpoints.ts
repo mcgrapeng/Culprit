@@ -286,6 +286,13 @@ export const logsApi = {
      * 服务端，所以 `total` 是「符合条件且读到的行数」。
      */
     query?: string | null
+    /**
+     * 读每个容器的**上一个实例**（重启前那一轮）—— `kubectl logs --previous`。
+     *
+     * 一个 Deployment 整体 CrashLoopBackOff 时，根因在崩溃前那一轮输出里，
+     * 而当前实例可能只说了句「starting」。没有这个开关，聚合页永远看不到它。
+     */
+    previous?: boolean
   }) =>
     http.get<AggregatedLogsOut>('/logs/aggregate', {
       params: {
@@ -298,6 +305,7 @@ export const logsApi = {
         until: params.until || undefined,
         tail_lines: params.tailLines || undefined,
         query: params.query || undefined,
+        previous: params.previous || undefined,
       },
     }).then((r) => r.data),
 }
