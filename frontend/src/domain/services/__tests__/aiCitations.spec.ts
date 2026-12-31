@@ -38,6 +38,33 @@ describe('indexExcerpt', () => {
     const idx = indexExcerpt('same\nother\nsame')
     expect(idx.get('same')?.line).toBe(1)
   })
+
+  // 遮蔽碰撞：两行**不同的原文**被遮成同一行之后，模型引用的那句同时对应
+  // 两个位置 —— 标哪一个都可能是错的，所以这种 key 不进索引（不给角标）。
+  // 原文也重复时不算碰撞（两行真的一模一样），仍保留第一次。
+  it('遮蔽碰撞的行不进索引', () => {
+    const masked = [
+      'line-0 plain',
+      'password=*** rest',
+      'password=*** rest',
+    ].join('\n')
+    const origin = [
+      'line-0 plain',
+      'password=hunter2 rest',
+      'password=s3cret rest',
+    ].join('\n')
+    const idx = indexExcerpt(masked, origin.split('\n'))
+    expect(idx.has('password=*** rest')).toBe(false)
+    expect(findCitation('password=*** rest', idx)).toBeNull()
+    // 没碰撞的行照常可查。
+    expect(idx.get('line-0 plain')?.line).toBe(1)
+  })
+
+  it('原文也相同的重复行仍保留第一次（不是碰撞）', () => {
+    const masked = 'same\nother\nsame'
+    const idx = indexExcerpt(masked, masked.split('\n'))
+    expect(idx.get('same')?.line).toBe(1)
+  })
 })
 
 describe('findCitation', () => {

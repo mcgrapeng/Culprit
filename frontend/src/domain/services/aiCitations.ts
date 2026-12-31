@@ -125,15 +125,41 @@ export function citationPlainText(s: string): string {
   return ansiToHtml(s).plain.trim()
 }
 
-export function indexExcerpt(excerpt: string): Map<string, ExcerptLine> {
+/**
+ * 把片段拆成「引用文本 → 第几行」的索引。
+ *
+ * `originalLines` 是片段每一行**遮蔽前**的原文（同一条折叠链、同一行数），
+ * 用来识别**遮蔽碰撞**：两行不同的原文（`password=hunter2` 与
+ * `password=s3cret`）被遮成同一行 `password=***` 之后，模型引用的那句
+ * 同时对应两个位置 —— 标哪一个都会有一半概率是错的。所以这类 key 不进
+ * 索引（`findCitation` 返回 null，界面不给角标），而不是「取第一次出现」：
+ * 取第一个会让读者点过去看到 `password=hunter2`，以为那就是模型说的那行。
+ *
+ * 原文也重复（`same` 出现在两处）时仍保留第一次 —— 两行内容确实一模一样，
+ * 点过去看到的就是被引用的那句，没有误导；碰撞则不同，被指的那行原文
+ * 与被引用的文本**并不相同**。
+ */
+export function indexExcerpt(
+  excerpt: string,
+  originalLines?: readonly string[],
+): Map<string, ExcerptLine> {
   const map = new Map<string, ExcerptLine>()
+  const originalsByKey = new Map<string, Set<string>>()
   const lines = excerpt.split('\n')
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i].trim()
     const key = citationPlainText(raw)
+    if (!key) continue
     // key 用去 ANSI 的文本（模型引用不带 ESC），value.text 保留原始行（含 ANSI），
     // 供点击角标跳回日志面板时按原文精确定位。
-    if (key && !map.has(key)) map.set(key, { line: i + 1, text: raw })
+    if (!map.has(key)) map.set(key, { line: i + 1, text: raw })
+    const source = originalLines?.[i] ?? raw
+    let seen = originalsByKey.get(key)
+    if (!seen) originalsByKey.set(key, (seen = new Set()))
+    seen.add(citationPlainText(source))
+  }
+  for (const [key, seen] of originalsByKey) {
+    if (seen.size > 1) map.delete(key)
   }
   return map
 }

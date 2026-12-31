@@ -50,9 +50,17 @@ const props = withDefaults(defineProps<{
    * ask 模式不给：那里的上下文是集群快照，不是日志行，没有行号可给。
    */
   excerpt?: string
+  /**
+   * 与 `excerpt` 同一坐标系、**遮蔽前**的原文（行数相同、同一折叠链）。
+   *
+   * 用来识别遮蔽碰撞：两行不同的原文被遮成同一行之后，模型引用的那句同时
+   * 对应两个位置 —— 标哪一个都可能指错，所以这种 key 不给角标。
+   */
+  excerptOrigin?: string
 }>(), {
   pods: () => [],
   excerpt: '',
+  excerptOrigin: '',
 })
 
 /**
@@ -71,9 +79,11 @@ const emit = defineEmits<{
 const blocks = computed(() => parseMarkdown(ansiToHtml(props.text).plain))
 
 /** 片段的行索引；没有片段时是 null（findCitation 会直接返回 null）。 */
-const excerptIndex = computed(() =>
-  props.excerpt ? indexExcerpt(props.excerpt) : null,
-)
+const excerptIndex = computed(() => {
+  if (!props.excerpt) return null
+  const origin = props.excerptOrigin
+  return indexExcerpt(props.excerpt, origin ? origin.split('\n') : undefined)
+})
 
 /**
  * 剥掉模型给引用行加的列表前缀。

@@ -79,6 +79,28 @@ describe('MarkdownAnswer — 引用标注行号', () => {
     )
     expect(w.text()).toContain('OOMKilled container web')
   })
+
+  // 遮蔽碰撞：两行不同原文被遮成同一行 —— 引用同时对应两个位置，
+  // 标行号会有一半概率指错，所以不给角标。
+  it('两行不同原文被遮成同一行时不给角标', () => {
+    const masked = 'line-0 plain\npassword=*** rest\npassword=*** rest'
+    const origin = 'line-0 plain\npassword=hunter2 rest\npassword=s3cret rest'
+    const w = mount(MarkdownAnswer, {
+      props: { text: '`password=*** rest`', excerpt: masked, excerptOrigin: origin },
+      global: { stubs: { RouterLink: RouterLinkStub }, plugins: [getI18n()] },
+    })
+    expect(w.text()).not.toMatch(/L\d/)
+  })
+
+  it('遮蔽后唯一（原文也唯一）的行照常给角标', () => {
+    const masked = 'line-0 plain\npassword=*** rest\nline-2 end'
+    const origin = 'line-0 plain\npassword=hunter2 rest\nline-2 end'
+    const w = mount(MarkdownAnswer, {
+      props: { text: '`password=*** rest`', excerpt: masked, excerptOrigin: origin },
+      global: { stubs: { RouterLink: RouterLinkStub }, plugins: [getI18n()] },
+    })
+    expect(w.text()).toContain('L2')
+  })
 })
 
 /**
