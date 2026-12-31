@@ -27,6 +27,17 @@ export function useLogCitationReveal(opts: {
   const citedSeq = ref(0)
   let citedTimer: ReturnType<typeof setTimeout> | null = null
 
+  /**
+   * 一条轴上的行是否就是被引用的那一行。
+   *
+   * 原始内容可能含内嵌换行（API 输入 / 历史后端 message 的原样输出），而
+   * 发送时按 `\n` 拆开、每行都带归属前缀 —— 模型引用的只是其中一行。
+   * 所以整条拼接后的文本相等之外，还要比它拆开后的每一行。
+   */
+  const matches = (l: AggregatedLineOut, needle: string): boolean =>
+    attributedEvidenceLine(l).split('\n')
+      .some((part) => citationPlainText(part) === needle)
+
   watch(() => ai.citeSeq, (n) => {
     if (!n || !ai.citeLine) return
     const needle = citationPlainText(ai.citeLine)
@@ -35,9 +46,9 @@ export function useLogCitationReveal(opts: {
     if (citedTimer) { clearTimeout(citedTimer); citedTimer = null }
 
     const findVisible = () => opts.visibleLines.value
-      .find((l) => citationPlainText(attributedEvidenceLine(l)) === needle)
+      .find((l) => matches(l, needle))
     let hit = findVisible()
-    if (!hit && opts.items.value.some((l) => citationPlainText(attributedEvidenceLine(l)) === needle)) {
+    if (!hit && opts.items.value.some((l) => matches(l, needle))) {
       opts.clearAllFilters({ persist: false })
       hit = findVisible()
     }

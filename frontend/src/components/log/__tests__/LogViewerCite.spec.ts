@@ -211,3 +211,35 @@ describe('LogViewer — 引用跳转与自动跟随', () => {
     expect(w.emitted('update:autoFollow')).toBeFalsy()
   })
 })
+
+/**
+ * 多行条目：一条 `content` 里嵌着换行时，它发送时被拆成多行（每行带归属前缀）。
+ * 模型引用其中一行（续行），`revealLine` 用整条 `content` 比对就永远找不到。
+ */
+describe('LogViewer — 多行条目的引用定位', () => {
+  it('引用多行条目里的续行时定位到那一条并高亮', async () => {
+    const w = mountViewer([
+      line('older line that is long enough'),
+      line('first line of the entry\nsecond line of the entry'),
+    ])
+    await w.vm.$nextTick()
+    ;(w.vm as unknown as Exposed).revealLine('second line of the entry')
+    await w.vm.$nextTick()
+    await w.vm.$nextTick()
+    const marked = w.findAll('.cite-row')
+    expect(marked.length, '没有高亮任何一行').toBeGreaterThan(0)
+    expect(marked.some((r) => r.text().includes('second line of the entry'))).toBe(true)
+  })
+
+  it('引用整条多行内容仍能定位（不回归）', async () => {
+    const w = mountViewer([
+      line('older line that is long enough'),
+      line('first line of the entry\nsecond line of the entry'),
+    ])
+    await w.vm.$nextTick()
+    ;(w.vm as unknown as Exposed).revealLine('first line of the entry\nsecond line of the entry')
+    await w.vm.$nextTick()
+    await w.vm.$nextTick()
+    expect(w.findAll('.cite-row').length).toBeGreaterThan(0)
+  })
+})

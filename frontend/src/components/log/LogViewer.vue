@@ -3308,7 +3308,14 @@ function revealLine(text: string): void {
   const needle = text.trim()
   if (!needle) return
   const find = () => {
-    const line = displayedLines.value.find((l) => l.raw.content.trim() === needle)
+    // 原始条目可能含内嵌换行（API 输入 / 历史后端 message 的原样输出），
+    // 而发送时按行拆开、每行都带归属前缀 —— 引用指向的是其中某一行。
+    // 所以整条相等之外，还要比它拆开后的每一行。
+    const line = displayedLines.value.find((l) => {
+      const content = l.raw.content.trim()
+      return content === needle
+        || content.split('\n').some((part) => part.trim() === needle)
+    })
     if (!line) return null
     const key = lineId(line.raw)
     const gi = groups.value.findIndex((g) => g.lines.some((l) => lineId(l.raw) === key))
