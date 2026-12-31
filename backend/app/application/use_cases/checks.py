@@ -49,6 +49,36 @@ def _scope_total(snap: ClusterSnapshot) -> int:
     )
 
 
+#: 快照里「读不到」的规则族 → 被它们挡住的规则 id。
+#:
+#: 这些规则在 `checks/rules_*.py` 里会 `return` 掉（读不到时跳过，
+#: 不把「不知道」说成「没有」）。但「跳过」只发生在 domain 里 —— DTO 上
+#: 没有痕迹，界面于是照样说「38 条规则全部通过」。
+_UNREADABLE_RULES: tuple[tuple[str, str], ...] = (
+    ("pdbs_readable", "workload.single_replica_no_pdb"),
+    ("pdbs_readable", "cluster.pdb_selects_nothing"),
+    ("pdbs_readable", "cluster.pdb_blocks_eviction"),
+    ("netpols_readable", "cluster.namespace_without_netpol"),
+    ("netpols_readable", "cluster.netpol_selects_nothing"),
+    ("netpols_readable", "cluster.netpol_deny_all"),
+    ("deprecated_api_served", "cluster.deprecated_api_served"),
+)
+
+
+def _skipped_rules(snap: ClusterSnapshot) -> list[str]:
+    """这次快照读不到的规则族 —— 那些规则没有跑过。
+
+    `deprecated_api_served is None` 是「没读到 discovery」那一条；PDB 与
+    NetworkPolicy 是显式的 readable 旗标。
+    """
+    unreadable = {
+        "pdbs_readable": not snap.pdbs_readable,
+        "netpols_readable": not snap.netpols_readable,
+        "deprecated_api_served": snap.deprecated_api_served is None,
+    }
+    return [rule_id for flag, rule_id in _UNREADABLE_RULES if unreadable[flag]]
+
+
 def _to_out(rec: FindingRecord) -> FindingOut:
     return FindingOut(
         rule_id=rec.rule_id,
@@ -147,5 +177,6 @@ class ChecksUseCases:
             scope_total=_scope_total(snap),
             rules_total=len(ALL_RULES),
             rules=rules,
+            skipped_rules=_skipped_rules(snap),
             items=items_sorted,
         )
