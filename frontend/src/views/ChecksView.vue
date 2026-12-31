@@ -196,7 +196,10 @@ const subtitle = computed(() => {
   if (permissionDenied.value) return t('checks.subtitleDenied')
   if (!data.value) return ''
   const total = data.value.total
-  const bad = facets.value.error ?? 0
+  // `bad` 要数**当前这一批行**（状态筛选之后）里的 error —— 与 total 同一个
+  // 集合。此前拿 `facets.error`（状态筛选**之前**的数，是给芯片用的），于是
+  // `?status=info` 时副标题写「12 条发现 · 40 条故障级」而表里没有故障级。
+  const bad = items.value.filter((i) => i.severity === 'error').length
   if (total === 0 && scopeTotal.value === 0) return t('checks.subtitleNothingChecked')
   if (total === 0 && skippedRules.value.length) {
     return t('checks.subtitleCleanSkipped', {
