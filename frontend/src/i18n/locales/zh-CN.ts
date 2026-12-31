@@ -213,6 +213,15 @@ export default {
     // ReasonChip 的显式解释，和 K8s 术语同一个入口。
     frequentRestartsWhat: '重启一过 10 次就标成「需要人看一眼」。这条阶梯是 10 / 100 / 1000，它只决定值不值得提，不判断好坏 —— 一个重启了 21,320 次的 Pod 仍然是 Running，它没失败，它需要人。',
     frequentRestartsNext: '先看日志底栏那个「当前实例自」的时刻：重启会换掉一次运行，日志只覆盖那之后的输出，更早的崩溃现场不在这块屏幕里。再看容器的 reason 和事件页。',
+    // 容器轴的 WARNING 也有两条来路（`pod_tone` 折叠的），此前没有芯片：
+    // `verdictLabel` 只认 error 容器的 reason，于是「运行中但没就绪」和
+    // 「状态读不到」只剩一颗琥珀色的「运行中 Running」，读者看不出为什么。
+    containerNotReady: '未就绪',
+    containerNotReadyWhat: '容器在运行，但就绪探针未通过 —— 它起来了，却不提供服务。',
+    containerNotReadyNext: '看这个容器的就绪探针配置，再看事件页，以及它最近几次重启的 reason。',
+    containerStateUnreadable: '状态读不到',
+    containerStateUnreadableWhat: '读取这个容器的运行时状态时没拿到结果（apiserver 没给 state）。读不到不是正常，是无法判断。',
+    containerStateUnreadableNext: '刷新这一页；如果仍然是「状态读不到」，再确认 kubelet 与 apiserver 是否都在正常响应。',
     // 证据窗口：只陈述自己的事实（容器的 started_at + 重启次数），
     // 不替 k8s 的行为下结论。
     evidenceWindow: '当前实例：{detail}',

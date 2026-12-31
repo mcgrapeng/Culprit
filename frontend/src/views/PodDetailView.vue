@@ -114,6 +114,23 @@ const podReason = computed(() => pod.value?.reason ?? null)
 const verdictLabel = computed(() => brokenContainers.value[0]?.reason ?? null)
 
 /**
+ * 容器轴 WARNING 的来路（未就绪 / 状态读不到）。
+ *
+ * `verdictLabel` 只认 error 容器（`containerTone === 'error'`）的 reason。
+ * 容器轴还有两条 WARNING：running 但未就绪、状态读不到。之前它们没芯片
+ * ——`v-else-if` 要求 `verdictKind === 'restarts'`，于是两个芯片都不渲染，
+ * 只剩一颗琥珀色的「运行中 Running」，读者看不出为什么是琥珀色。
+ */
+const containerWarning = computed<'not_ready' | 'unreadable' | null>(() => {
+  const cs = pod.value?.containers ?? []
+  if (cs.some((c) => (c.state ?? '') === 'unknown')) return 'unreadable'
+  if (cs.some((c) => containerTone(c) === 'warning' && (c.state ?? '') !== 'unknown')) {
+    return 'not_ready'
+  }
+  return null
+})
+
+/**
  * 标题区的判定：与 Pod 列表的状态列、dashboard 的英雄行**同一个**函数。
  *
  * 之前这里只读容器轴（podTone），于是两条轴对同一个问题给出两个答案：
@@ -826,6 +843,27 @@ function searchByName() {
         size="xs"
         :what="t('verdict.frequentRestartsWhat')"
         :next="t('verdict.frequentRestartsNext')"
+        class="shrink-0"
+      />
+      <!--
+        容器轴的 WARNING：running 但未就绪 / 状态读不到。此前没有芯片 ——
+        `verdictLabel` 只认 error 容器的 reason，而 `v-else-if` 又只认
+        'restarts'，于是这两个状态两个芯片都不渲染。
+      -->
+      <ReasonChip
+        v-else-if="verdictKind === 'container' && containerWarning"
+        :term="containerWarning === 'unreadable'
+          ? t('verdict.containerStateUnreadable')
+          : t('verdict.containerNotReady')"
+        :context="pod.name"
+        tone="warning"
+        size="xs"
+        :what="containerWarning === 'unreadable'
+          ? t('verdict.containerStateUnreadableWhat')
+          : t('verdict.containerNotReadyWhat')"
+        :next="containerWarning === 'unreadable'
+          ? t('verdict.containerStateUnreadableNext')
+          : t('verdict.containerNotReadyNext')"
         class="shrink-0"
       />
       <span class="hidden xl:inline text-xs text-muted-foreground font-mono truncate">
