@@ -7,6 +7,7 @@ from app.application.dto import LogStreamParams
 from app.application.ports.outbound import K8sRepositoryPort
 from app.domain.services.log_classifier import get_classifier
 from app.domain.services.log_parser import parse_timestamp, strip_app_prefix
+from app.domain.services.log_query import severity_bucket
 from app.domain.services.since import since_cutoff, until_to_datetime
 from app.domain.value_objects.enums import LogSeverity
 from app.domain.value_objects.primitives import LogFilter, ResourceRef
@@ -111,14 +112,21 @@ def apply_filter(entry: LogStreamParams, flt: LogFilter) -> bool:
     if flt.severities:
         requested = {_severity_of(s) for s in flt.severities}
         entry_sev = _severity_of(entry.severity)
-        # Threshold semantics ("warn or worse"): pick the lowest requested
-        # rank by semantic order, not str/Enum lexicographic order (where
-        # "error" < "warn"). UNKNOWN has no rank and never clears a real
-        # threshold; asking for only UNKNOWN matches only unclassified rows.
+        # 阈值语义（「warn 及以上」）走**共享的档位阶梯** `severity_bucket`
+        # （`log_query.py`）—— 与 `LogQueryMatcher` 和前端 `mapLevel` 同一把
+        # 尺子。此前这里用 `LogSeverity.rank()`（trace=0 / debug=1 / info=2 /
+        # notice=3），把 trace 判成比 debug 低一档，于是同一个「级别下限」
+        # 三个入口给出三套行集：`level=debug` 排除 TRACE、`level:debug` 与
+        # 前端 include 它。档位阶梯里 trace/debug/info/notice 同属档 1（「有
+        # 级别」的行），所以 `level=debug` 与 `level:info` 都保留所有已识别
+        # 级别的行 —— 与前端芯片、查询语法逐字一致。
+        #
+        # UNKNOWN 没有档位（0）且永不通过真实阈值；只要 UNKNOWN 的请求只
+        # 命中未分类行。
         known = [s for s in requested if s is not LogSeverity.UNKNOWN]
         if known:
-            threshold = min(known, key=lambda s: s.rank())
-            if not entry_sev.is_at_least(threshold):
+            threshold = min(max(severity_bucket(s), 1) for s in known)
+            if severity_bucket(entry_sev) < threshold:
                 return False
         elif entry_sev is not LogSeverity.UNKNOWN:
             return False

@@ -44,6 +44,26 @@ def _iso(moment: datetime) -> str:
     return moment.isoformat().replace("+00:00", "Z")
 
 
+def exclusive_end(end: str) -> str:
+    """把 Culprit 的闭区间上界（**含**）转成 VictoriaLogs 的 `end` 参数。
+
+    VL 的 `/select/logsql/query` 把 `start`/`end` 当作 `[start, end)` ——
+    `end` 那一瞬**不包含**在里面（官方文档，v1.38 起还把 `end` 改成开区间）。
+    而 Culprit 的 `until` 是**含**的：读者选 10:00:00，10:00:00.000 那一行
+    就在窗口里（adapter 的 apiserver 路径与 stream 都是 `moment > cutoff`
+    才丢）。两边口径差一个端点，同一段 `[since, until]` 在实时的单 Pod
+    面板与历史检索会差一行。
+
+    送出前给上界加 1 微秒：产品里所有时间戳都归一化到**毫秒**，1 微秒足以
+    把「等于上界」的那一行纳入，又不会把下一毫秒的行拉进来（亚微秒的差
+    别低于整个产品的时间精度）。认不出的字符串原样返回 —— 让后端自己报错。
+    """
+    moment = parse_history_timestamp(end)
+    if moment is None:
+        return end
+    return _iso(moment + timedelta(microseconds=1))
+
+
 def narrow_window(
     since: str | None,
     until: str | None,
@@ -55,6 +75,9 @@ def narrow_window(
     返回 `{"start", "end", "narrowed_from"}`：
 
     - `start` / `end` 送后端的绝对时间（认不出的原样送出，让后端自己处理）；
+      窗口是**闭区间** `[since, until]` —— `until` 那一瞬的行在窗口里（与
+      apiserver 那条路、stream 同口径）。需要开区间的后端自己转（VL 用
+      `exclusive_end`）；
     - `narrowed_from` 非空 = 读者要的窗口太宽，我们保留了**最近**那一段，
       值是读者原本的起点。
     """

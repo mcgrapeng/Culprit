@@ -78,7 +78,13 @@ class HistoryQuery:
     container: str | None = None
     #: 起始时刻（含）。`None` = 不限起点。
     since: str | None = None
-    #: 结束时刻（不含）。`None` = 到现在。
+    #: 结束时刻（**含**）。`None` = 到现在。
+    #:
+    #: 窗口是闭区间 `[since, until]`：上界那一瞬的行属于窗口 —— 与单 Pod
+    #: 面板（adapter 的 apiserver 路径按 `moment > cutoff` 裁）和 stream
+    #: 同口径。此前这里写「不含」，而两条实现都是含的，于是同一段
+    #: `[since, until]` 在实时与历史两个面给出的行集差一行。需要开区间的
+    #: 后端自己转（VictoriaLogs 走 `log_window.exclusive_end`）。
     until: str | None = None
     #: 全文关键词（子串匹配，**大小写不敏感** —— 与实时面板同一个口径；
     #: 实时面默认不敏感，历史面以前敏感，同一个词在两个面板里命中不同）。

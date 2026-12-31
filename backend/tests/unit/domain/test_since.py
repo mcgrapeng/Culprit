@@ -134,3 +134,37 @@ def test_normalize_until_is_utc_with_z():
 def test_since_cutoff_uses_the_same_short_form_rule():
     base = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
     assert since_cutoff("5m", now=base) == base - timedelta(minutes=5)
+
+
+# ── 历史检索的上界是**闭区间** ─────────────────────────────────────────
+#
+# `until` 的契约（`ports/historical_logs.py`）写的是「含」：adapter 的
+# apiserver 路径与 use case 的 stream 都是 `moment > cutoff` 才丢一行。
+# VictorianLogs 的 `/select/logsql/query` 是 `[start, end)` —— 它的 `end`
+# 是开区间（官方文档）。两边差一个端点，同一段窗口在历史页少一行。
+
+
+def test_exclusive_end_moves_the_boundary_past_the_last_millisecond():
+    from app.domain.services.log_window import exclusive_end
+
+    assert exclusive_end("2026-12-12T11:00:00Z") == "2026-12-12T11:00:00.000001Z"
+    # 毫秒形状也保留毫秒精度 —— 产品里的时间戳都是毫秒。
+    assert exclusive_end("2026-12-12T11:00:00.123Z") == "2026-12-12T11:00:00.123001Z"
+
+
+def test_exclusive_end_leaves_an_unparseable_string_alone():
+    """认不出的上界原样送出，让后端报错 —— 不在这里编一个时间。"""
+    from app.domain.services.log_window import exclusive_end
+
+    assert exclusive_end("yesterday-ish") == "yesterday-ish"
+
+
+def test_an_ununtil_ed_window_ends_at_now_and_is_still_exclusive():
+    """没给 `until` 时，窗口结束于「现在」—— 同样按含转成 VL 的 end。"""
+    from app.domain.services.log_window import exclusive_end, narrow_window
+
+    win = narrow_window("2026-12-12T10:00:00Z", None)
+    end = exclusive_end(win["end"])
+    # win["end"] 是 now 的 ISO；+1µs 之后一定严格晚于它。
+    assert datetime.fromisoformat(end.replace("Z", "+00:00")) > datetime.fromisoformat(
+        win["end"].replace("Z", "+00:00"))

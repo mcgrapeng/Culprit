@@ -146,13 +146,19 @@ async def test_limit_is_clamped_to_the_adapter_ceiling():
 
 
 async def test_time_window_is_forwarded():
+    """`until` 是**含**的，VL 的 `end` 是 `[start, end)` —— 送出时加 1 微秒。
+
+    不转的话，恰好落在 `until` 那一毫秒的行在历史页看不到，而单 Pod
+    面板看得到（它按 `moment > cutoff` 裁）。同一个窗口在两个面必须给出
+    同一行集。
+    """
     adapter, transport = _adapter(_ndjson())
     await adapter.search(
         HistoryQuery(namespace="prod", since="2026-12-12T10:00:00Z", until="2026-12-12T11:00:00Z"),
     )
     form = _form(transport.requests[0])
     assert form["start"] == "2026-12-12T10:00:00Z"
-    assert form["end"] == "2026-12-12T11:00:00Z"
+    assert form["end"] == "2026-12-12T11:00:00.000001Z"
     assert form["sort_direction"] == "asc"
 
 
@@ -614,7 +620,7 @@ async def test_replay_of_real_ndjson_parses_filters_time_limit_and_levels():
     assert '"kubernetes.container.name":="app"' in form["query"]
     assert '"_msg":~"(?i)timeout"' in form["query"]
     assert form["start"] == "2026-12-12T09:00:00Z"
-    assert form["end"] == "2026-12-12T11:00:00Z"
+    assert form["end"] == "2026-12-12T11:00:00.000001Z"
     # 多要一行（`limit + 1`）：`has_more` 的唯一诚实来源 —— LogsQL 不给总数。
     assert form["limit"] == "3"
     assert form["sort_direction"] == "asc"
