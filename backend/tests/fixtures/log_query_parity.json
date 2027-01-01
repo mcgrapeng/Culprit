@@ -1,0 +1,51 @@
+{
+  "_doc": [
+    "同一个查询在两侧（前端 useLogFilters / 后端 LogQueryMatcher）必须选中同一批行。",
+    "这是一份**对拍契约**：前端 vitest 与后端 pytest 各读一遍，任何一侧的语义漂移都会红。",
+    "cases 里的 expect 是「命中的行下标」，两侧各自断言自己得到的结果等于它。",
+    "约束：这里的查询都不带 regex / caseSensitive 开关 —— 后端这门语言没有这两个维度",
+    "（log_match.py 模块文档），开开关的匹配属于前端独有的能力，不在对拍范围。",
+    "JSON 字段条件（key=value）的「读不出字段就保留」语义是两侧共同的：非 JSON 行、",
+    "缺该字段的行都保留；字段读得出来但值不等才排除。",
+    "第 12/13 行的正文里带字面量 pod:web-1 / POD:WEB-1 而没有归属字段 —— 这正是",
+    "pod: 曾经分叉的那类行（前端回落成子串会命中，后端严格不认）。"
+  ],
+  "lines": [
+    { "content": "ERROR boom connection refused", "severity": "error", "container": "app", "pod": "web-1" },
+    { "content": "WARN slow request", "severity": "warn", "container": "app", "pod": "web-10" },
+    { "content": "INFO started", "severity": "info", "container": "sidecar", "pod": "web-1" },
+    { "content": "DEBUG trace detail", "severity": "debug", "container": "app", "pod": "" },
+    { "content": "GET /healthz 200", "severity": "info", "container": "app", "pod": "" },
+    { "content": "{\"result\":\"success\",\"status\":200}", "severity": "info", "container": "app", "pod": "web-1" },
+    { "content": "{\"result\":\"failed\",\"status\":500}", "severity": "error", "container": "app", "pod": "web-1" },
+    { "content": "result=success plain text", "severity": "info", "container": "app", "pod": "" },
+    { "content": "unclassified line", "severity": "unknown", "container": "app", "pod": "" },
+    { "content": "session=11111111-2222-3333-4444-555555555555 request=aaaaaaaa-1111-2222-3333-444444444444", "severity": "info", "container": "app", "pod": "web-1" },
+    { "content": "session=11111111-2222-3333-4444-555555555555 request=bbbbbbbb-1111-2222-3333-444444444444", "severity": "info", "container": "app", "pod": "web-1" },
+    { "content": "payload a=b here", "severity": "info", "container": "app", "pod": "" },
+    { "content": "pod:web-1 is crashing", "severity": "info", "container": "app", "pod": "" },
+    { "content": "POD:WEB-1 restarting", "severity": "info", "container": "app", "pod": "" }
+  ],
+  "cases": [
+    { "query": "level:err", "expect": [0, 6] },
+    { "query": "level>=warn", "expect": [0, 1, 6] },
+    { "query": "level:debug", "expect": [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13] },
+    { "query": "level:unknown", "expect": [8] },
+    { "query": "container:app", "expect": [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] },
+    { "query": "container:APP", "expect": [0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] },
+    { "query": "-container:app", "expect": [2] },
+    { "query": "pod:web-1", "expect": [0, 2, 5, 6, 9, 10] },
+    { "query": "pod:web-10", "expect": [1] },
+    { "query": "-pod:web-1", "expect": [1, 3, 4, 7, 8, 11, 12, 13] },
+    { "query": "connection refused", "expect": [0] },
+    { "query": "\"connection refused\"", "expect": [0] },
+    { "query": "-healthz", "expect": [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13] },
+    { "query": "status=200", "expect": [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13] },
+    { "query": "result=success", "expect": [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13] },
+    { "query": "-result=success", "expect": [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13] },
+    { "query": "a=b", "expect": [11] },
+    { "query": "trace:11111111-2222-3333-4444-555555555555", "expect": [9, 10] },
+    { "query": "level:err container:app", "expect": [0, 6] },
+    { "query": "\"connection refused", "expect": [] }
+  ]
+}

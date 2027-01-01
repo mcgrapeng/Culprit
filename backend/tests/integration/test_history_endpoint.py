@@ -171,13 +171,19 @@ def test_the_limit_is_bounded(client, backend):
 
 
 def test_query_syntax_and_offset_reach_the_backend(client, backend):
+    """不带级别条件时，`offset` 原样交给后端（逐字不变）。
+
+    带级别条件时不——级别要后端精筛，所以 `offset` 指的是「精筛后的
+    第几行」，不能直接交给后端（那样第二页会重复/漏行）。那一条在
+    级别节里行。
+    """
     r = client.get(
         "/api/v1/logs/history",
-        params={"namespace": "prod", "query": "level:err -healthz", "offset": 100},
+        params={"namespace": "prod", "query": "container:app -healthz", "offset": 100},
     )
     assert r.status_code == 200
     q = backend.queries[0]
-    assert q.query == "level:err -healthz"
+    assert q.query == "container:app -healthz"
     assert q.offset == 100
 
 

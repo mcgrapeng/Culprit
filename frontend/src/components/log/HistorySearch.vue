@@ -439,6 +439,28 @@ function downloadLogs(): void {
       <span>{{ t('history.traceMessageFallback') }}</span>
     </p>
 
+    <!--
+      级别条件在历史后端侧是**近似**（多候选字段 OR + 正文级别词 + OTel
+      数值区间），Culprit 的分类器才是权威 —— 所以后端会再筛一遍。
+      常驻说明：只在这次真的带了级别条件时出现，说清「读了多少、筛掉多少」。
+    -->
+    <details
+      v-if="available === true && result?.level_exact"
+      class="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground"
+    >
+      <summary class="cursor-pointer">
+        {{
+          t('history.levelExactNote', {
+            read: result.level_read ?? 0,
+            dropped: result.level_dropped ?? 0,
+          })
+        }}
+      </summary>
+      <p class="mt-2">
+        {{ t('history.levelExactNoteWhy') }}
+      </p>
+    </details>
+
     <!-- 查询语法：与实时日志面板同一门语言 -->
     <div class="flex flex-col gap-1">
       <label for="history-query" class="text-xs text-muted-foreground">

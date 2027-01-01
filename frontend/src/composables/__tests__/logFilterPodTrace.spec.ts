@@ -2,7 +2,8 @@
  * 过滤器的 pod 条件、trace 向后兼容、JSON 字段名缓存的行为契约。
  *
  * pod 条件是聚合页的维度：带 `pod` 字段的行精确匹配（`web-1` 不命中
- * `web-10`）；不带该字段的单 Pod 行回落成文本匹配 —— 旧搜索词的行为不丢。
+ * `web-10`）。**没有 `pod` 字段的行（单 Pod 面板）不满足这个条件** ——
+ * 与后端 `log_match.py` 同一条线，两个面板必须给出同一个答案。
  */
 import { describe, expect, it } from 'vitest'
 import { ref } from 'vue'
@@ -47,27 +48,27 @@ describe('useLogFilters — pod 条件', () => {
     expect(filtered.value.map((l) => l.content)).toEqual(['b'])
   })
 
-  it('无 pod 字段的行回落文本匹配：按老 token 形态 pod:<value> 子串命中', () => {
-    // 单 Pod 页没有 pod 字段：`pod:foo` 的旧行为是「pod:foo 当子串搜」，
-    // 回落必须保住这个语义，而不是悄悄扩大成搜 foo。
+  it('没有 pod 字段的行不满足 pod: 条件（不回落成文本匹配）', () => {
+    // 单 Pod 页的行没有 pod 字段：条件不成立。
+    //
+    // 以前这里回落成「文本里含 pod:<value>」—— 同一个查询在实时面板
+    // （回落，命中）与取证（后端严格，不命中）给出不同的行集。后端严格
+    // 语义是唯一权威：没有归属就是没有，猜一个会拉进无关的行。
     const lines = ref<readonly PodLine[]>([
       line('pod:web-1 is crashing'),
       line('just foo here'),
     ])
     const { filtered } = useLogFilters({ lines, search: ref('pod:web-1'), minSeverity: ref(0) })
-    expect(filtered.value.map((l) => l.content)).toEqual(['pod:web-1 is crashing'])
+    expect(filtered.value).toEqual([])
   })
 
-  it('pod 回落也吃正则/大小写选项（与 text 条件同口径）', () => {
+  it('没有归属字段时 -pod:web-1 也不排除任何行（排除项同样不成立）', () => {
     const lines = ref<readonly PodLine[]>([
-      line('POD:WEB-1 is crashing'),
       line('pod:web-1 is crashing'),
+      line('just foo here'),
     ])
-    const { filtered } = useLogFilters({
-      lines, search: ref('pod:web-1'), minSeverity: ref(0), caseSensitive: ref(true),
-    })
-    // 区分大小写：只有字面含 pod:web-1 的行命中，POD:WEB-1 不算。
-    expect(filtered.value.map((l) => l.content)).toEqual(['pod:web-1 is crashing'])
+    const { filtered } = useLogFilters({ lines, search: ref('-pod:web-1'), minSeverity: ref(0) })
+    expect(filtered.value.map((l) => l.content)).toEqual(['pod:web-1 is crashing', 'just foo here'])
   })
 })
 
@@ -139,8 +140,10 @@ describe('useLogFilters — JSON 字段名缓存', () => {
     expect(filtered.value).toHaveLength(0)
     const l2 = line('{"status":200}')
     lines.value = [l1, l2]
-    // status 成了字段 → 值条件：命中 l2；l1 是 JSON 但没有这个字段 → 不命中。
-    expect(filtered.value.map((l) => l.content)).toEqual(['{"status":200}'])
+    // status 成了字段 → 值条件：命中 l2；l1 是 JSON 但没有这个字段 → unknown
+    // （保留，与后端 `_json_state` 同一口径：读不出字段不构成排除的理由）。
+    expect(filtered.value.map((l) => l.content))
+      .toEqual(['{"other":"x"}', '{"status":200}'])
   })
 
   it('同一行对象被复用（数组换了引用、行没换）时不重复解析出新 key', () => {
