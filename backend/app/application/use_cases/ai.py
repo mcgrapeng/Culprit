@@ -65,6 +65,7 @@ class AIUseCases:
         repo: AIRepositoryPort,
         *,
         allow_insecure_api_base: bool = False,
+        allow_keyless: bool = False,
         address_checker: Callable[[str], None] | None = None,
         evidence_budget_tokens: int = 8_000,
         detect_window: Callable[[str, str], int | None] | None = None,
@@ -74,6 +75,12 @@ class AIUseCases:
         # policy lives in the composition root, not here: the use case only
         # carries it to the entity, which owns the rule.
         self._allow_insecure_api_base = allow_insecure_api_base
+        # Same shape, different rule: an operator's opt-in for a model service
+        # that runs **without authentication** (an internal vLLM / LiteLLM
+        # proxy / one-api with auth off). Providers that have no key concept at
+        # all (ollama / bedrock / vertex_ai / sagemaker) do not need it — the
+        # entity decides which is which.
+        self._allow_keyless = allow_keyless
         # The DNS half of the address gate. The entity already refuses
         # metadata and link-local targets from the address alone; this one
         # catches a NAME that points at one ("internal.example" resolving to
@@ -137,26 +144,41 @@ class AIUseCases:
             # anyone who can edit a provider can choose one.
             if stored is not None and _is_placeholder_key(cfg.api_key):
                 if (cfg.api_base or "") != (stored.api_base or ""):
-                    # Ollama has no key to protect, so a moved local
-                    # endpoint is not a problem.
-                    if cfg.provider != "ollama":
+                    if cfg.provider == "ollama":
+                        # Ollama 不需要 key，所以这把 key **不会发给新端点** ——
+                        # 但它也不该被抹掉。
+                        #
+                        # 之前的写法在这里就把 cfg.api_key 留成空串，于是保存时
+                        # 库里的那把 key 被空串覆盖掉了：读者把一个远端 provider
+                        # 改成 ollama（或者反过来），那把 API key 就没了 —— 而
+                        # 他要改回来还得重新去厂商那儿拿一把。
+                        #
+                        # 留着它不产生任何暴露：新端点是 ollama，调用时不会带上
+                        # api_key（见 litellm_provider._build_call_kwargs）。
+                        cfg = replace(cfg, api_key=stored.api_key)
+                    elif stored.api_key:
+                        # 这条守卫存在的理由是：**存量的 key 属于存量的
+                        # api_base**。把它接到另一个端点上，等于把运维的 key
+                        # 送到「谁改了这个 provider 谁就选了」的地方去。
                         raise ValueError(
                             "api_base 已变更：请重新输入该端点的 API Key"
                         )
-                    # Ollama 不需要 key，所以这把 key **不会发给新端点** ——
-                    # 但它也不该被抹掉。
-                    #
-                    # 之前的写法在这里就把 cfg.api_key 留成空串，于是保存时
-                    # 库里的那把 key 被空串覆盖掉了：读者把一个远端 provider
-                    # 改成 ollama（或者反过来），那把 API key 就没了 —— 而
-                    # 他要改回来还得重新去厂商那儿拿一把。
-                    #
-                    # 留着它不产生任何暴露：新端点是 ollama，调用时不会带上
-                    # api_key（见 litellm_provider._build_call_kwargs）。
-                    cfg = replace(cfg, api_key=stored.api_key)
+                    else:
+                        # 库里**没有** key 时，没有东西可以误送 —— 这个守卫就管不着
+                        # 这种情况了。能不能不填 key 保存，是 `validate()` 的事（免
+                        # key 的 provider、或运维显式打开的免鉴权网关）。没有这一
+                        # 支，一个免鉴权网关建好之后就连改端点都做不到。
+                        #
+                        # 但占位符必须在这里清掉：「保留库里的 key」而库里没有 key，
+                        # 结果就是把**掩码本身**（`sk-a***b3cd`）当成一把真 key 存
+                        # 进去 —— 调用时它会带着那串星号去请求。
+                        cfg = replace(cfg, api_key="")
                 elif stored.provider == cfg.provider:
                     cfg = replace(cfg, api_key=stored.api_key)
-        cfg.validate(allow_insecure_api_base=self._allow_insecure_api_base)
+        cfg.validate(
+            allow_insecure_api_base=self._allow_insecure_api_base,
+            allow_keyless=self._allow_keyless,
+        )
         # The DNS half of the address gate: a name that resolves to a
         # metadata endpoint is the same attack as writing the address out.
         self._check_address(cfg.api_base)

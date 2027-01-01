@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from typing import TYPE_CHECKING, AsyncIterator
 
@@ -122,8 +123,15 @@ def _safe_error_text(e: Exception, cfg: AIProviderConfig) -> str:
     return redact_text(text).text[:500]
 
 
-def _classify_provider_error(e: Exception) -> LLMProviderError | None:
-    """Map a provider SDK exception to an actionable, user-safe error."""
+def _classify_provider_error(
+    e: Exception, extra_keys: "tuple[str, ...] | set[str]" = (),
+) -> LLMProviderError | None:
+    """Map a provider SDK exception to an actionable, user-safe error.
+
+    `extra_keys` are the passthrough parameters the operator configured. They
+    matter for the message: Culprit **never** drops one of those on its own, so
+    saying "we removed it and it still failed" about them would be false.
+    """
     name = type(e).__name__
     status = getattr(e, "status_code", None)
     low = str(e).lower()
@@ -143,6 +151,47 @@ def _classify_provider_error(e: Exception) -> LLMProviderError | None:
     if name in ("NotFoundError",) or status == 404:
         return LLMProviderError("not_found", "模型或接口不存在：请检查模型名与模型地址")
     if name in ("BadRequestError",) or status == 400:
+        # 一个**点名某个参数**的拒绝比「模型拒绝了请求」能多告诉读者一件事：
+        # 问题在参数上，不在模型名、key 或上下文长度上。旧文案把推理型模型拒
+        # `temperature` 归到 `bad_request`，读者去查的是模型名。
+        #
+        # **只认点名**。`_rejects_stream_options` 还认「unknown parameter」这类
+        # 通用措辞（重发路径需要它），但这里不能用：那种措辞不点名任何参数，
+        # 拿它去说「某某参数被拒」就是编的。
+        #
+        # **先看读者自己配的 `extra`**：Culprit 不会替他去掉那个（去掉等于让一个
+        # 显式配置悄悄失效，而界面上还显示着它），所以不能说「去掉后重发」。
+        # `temperature` / `max_tokens` 在 `_RESERVED_EXTRA_KEYS` 里，不会与这里
+        # 撞名。
+        #
+        # **按词边界匹配**：`n` / `p` / `top` 这类短键是子串的话，会命中几乎任何
+        # 一句 400（「unknown parameter: not_supported」里有 `n`），然后把一句
+        # 无关的拒绝说成「你的 `n` 被拒」—— 读者会去改一个根本没问题的参数。
+        configured = next(
+            (k for k in extra_keys if re.search(rf"\b{re.escape(k.lower())}\b", low)),
+            None,
+        )
+        if configured is not None:
+            return LLMProviderError(
+                "param_shape",
+                f"模型不接受你配置的参数 {configured}：Culprit 不会自动去掉它，"
+                "请按该模型的写法修改，或从「高级参数」里删掉它",
+            )
+        # 同样按词边界：`_OPTIONAL_CALL_PARAMS` 里的名字够长，子串匹配在这里
+        # 侥幸不出错，但用同一种判据才不会在以后加一个短名字时静默变松。
+        named = next(
+            (
+                p for p in (*_OPTIONAL_CALL_PARAMS, "stream_options")
+                if re.search(rf"\b{re.escape(p)}\b", low)
+            ),
+            None,
+        )
+        if named is not None:
+            return LLMProviderError(
+                "param_shape",
+                f"模型不接受参数 {named}：去掉它重发后仍然失败，"
+                "请检查模型名与模型地址",
+            )
         return LLMProviderError("bad_request", "模型拒绝了请求：请检查模型名、参数与上下文长度")
     if name in ("APIConnectionError", "ConnectTimeout", "APIConnectionTimeoutError"):
         return LLMProviderError("connection", "连不上模型服务：请检查模型地址与网络")
@@ -176,6 +225,86 @@ def _rejects_stream_options(e: Exception) -> bool:
     if "stream_options" in low:
         return True
     return status == 400 and any(hint in low for hint in _STREAM_OPTIONS_REJECTED)
+
+
+#: Culprit 无条件发给**每个**模型的参数。推理型模型与老网关会拒掉它们，而
+#: 「配了就能存、存了就调不通」正是这条约束的形状 —— 读者看到的是一句「模型
+#: 拒绝了请求」，查的是模型名和 key，不是参数。
+_OPTIONAL_CALL_PARAMS = ("temperature", "max_tokens")
+
+#: 一次调用里最多去掉几个参数。三样各一次：`temperature`、`max_tokens`、
+#: `stream_options`（仅流式路径）。有上限是因为「拒一个参数」的重发必须收敛
+#: —— 一个永远报 400 的端点不能被无限重试。
+_MAX_PARAM_DROPS = 3
+
+
+def _rejected_optional_param(e: Exception) -> str | None:
+    """Which of our unconditional params the provider refused, if any.
+
+    Same narrowness as `_rejects_stream_options`, and for the same reason: a
+    timeout, an auth failure or a rate limit must NOT be retried — retrying
+    those would call (and bill) the model twice. Only a **request-shape**
+    rejection that names one of these two parameters qualifies.
+
+    Never returns a parameter from `extra`: the operator asked for those by
+    name, and dropping one silently would make a configured setting not take
+    effect while the interface still shows it. Those rejections surface as a
+    `param_shape` error instead (see `_classify_provider_error`).
+    """
+    status = getattr(e, "status_code", None)
+    if status is not None and status != 400:
+        return None
+    low = str(e).lower()
+    for name in _OPTIONAL_CALL_PARAMS:
+        # Word boundary, same as `_classify_provider_error`: a substring match
+        # would read "unknown parameter: max_tokens_per_minute" as a rejection
+        # of `max_tokens` and drop a parameter that was never the problem.
+        if re.search(rf"\b{re.escape(name)}\b", low):
+            return name
+    return None
+
+
+async def _acompletion_dropping_rejected(litellm, kwargs: dict, *, provider: str, model: str):
+    """`acompletion`, dropping a parameter the provider refused **by name**.
+
+    Returns whatever `acompletion` returns (a response, or a stream when
+    `stream=True`).
+
+    **为什么重发不会重复计费**：这些拒绝发生在 LiteLLM 的**参数映射**阶段，
+    在任何 HTTP 请求之前 —— 实测 `openai/o1` + `temperature=0.2` 抛
+    `UnsupportedParamsError`，而 `api_base` 指向一个没人监听的端口时**没有**连接
+    尝试（去掉 `temperature` 后同一个调用才走到 `Connection error`）。所以「去掉
+    再发」压根没跑到模型那里。这与 `_rejects_stream_options` 依赖的是同一个前提，
+    不是一条新的假设。
+    """
+    dropped: set[str] = set()
+    while True:
+        try:
+            return await litellm.acompletion(**kwargs)
+        except Exception as e:
+            # A parameter is only a candidate if this call actually sent it —
+            # dropping one we never sent would burn a retry on a no-op and
+            # then re-raise the same error.
+            #
+            # **顺序要紧**：先按**名字**判，再退到 `stream_options` 那组通用措辞
+            # （`unknown parameter` / `extra fields not permitted`）。反过来会让
+            # 一个「unknown parameter: temperature」被当成 `stream_options` 被拒
+            # —— 去掉一个错的参数，再抛同一个错。
+            named = _rejected_optional_param(e)
+            if named is not None and named in kwargs:
+                name: str | None = named
+            elif "stream_options" in kwargs and _rejects_stream_options(e):
+                name = "stream_options"
+            else:
+                name = None
+            if name is None or name in dropped or len(dropped) >= _MAX_PARAM_DROPS:
+                raise
+            dropped.add(name)
+            kwargs.pop(name, None)
+            log.info(
+                "ai.call.param_unsupported", param=name,
+                provider=provider, model=model, error_type=type(e).__name__,
+            )
 
 
 def _chunk_usage(chunk) -> tuple[int | None, int | None] | None:
@@ -257,7 +386,9 @@ class LiteLLMAIRepository(AIRepositoryPort):
         kwargs["timeout"] = _call_timeout()
         started = time.perf_counter()
         try:
-            response = await litellm.acompletion(**kwargs)
+            response = await _acompletion_dropping_rejected(
+                litellm, kwargs, provider=cfg.provider, model=cfg.model,
+            )
         except Exception as e:
             log.error(
                 "ai.call.failed", error=_safe_error_text(e, cfg),
@@ -267,7 +398,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
                 raise LLMTimeoutError(
                     f"模型响应超时（{_call_timeout()}s）"
                 ) from e
-            classified = _classify_provider_error(e)
+            classified = _classify_provider_error(e, cfg.extra.keys())
             if classified is not None:
                 raise classified from e
             raise
@@ -330,19 +461,9 @@ class LiteLLMAIRepository(AIRepositoryPort):
         self._last_reasoning_progress = 0.0
         stream = None
         try:
-            try:
-                stream = await litellm.acompletion(**kwargs)
-            except Exception as e:
-                if not _rejects_stream_options(e):
-                    raise
-                # 第一次调用在发请求前就被拒了（未知参数），所以这次重发不
-                # 重复计费 —— 它压根没跑到模型那里。
-                log.info(
-                    "ai.stream.usage_unsupported", provider=cfg.provider,
-                    model=cfg.model, error_type=type(e).__name__,
-                )
-                kwargs.pop("stream_options", None)
-                stream = await litellm.acompletion(**kwargs)
+            stream = await _acompletion_dropping_rejected(
+                litellm, kwargs, provider=cfg.provider, model=cfg.model,
+            )
             async for chunk in stream:
                 usage = _chunk_usage(chunk)
                 if usage is not None:
@@ -386,7 +507,7 @@ class LiteLLMAIRepository(AIRepositoryPort):
                 raise LLMTimeoutError(
                     f"模型响应超时（{_call_timeout()}s）"
                 ) from e
-            classified = _classify_provider_error(e)
+            classified = _classify_provider_error(e, cfg.extra.keys())
             if classified is not None:
                 raise classified from e
             raise

@@ -1176,3 +1176,116 @@ async def test_a_cjk_log_hits_the_budget_sooner_than_a_latin_one(uc):
 async def test_budget_for_an_unknown_provider_falls_back_to_the_default(uc):
     """"provider 不存在" 的 400 由用例层报，这里不抢它的错误。"""
     assert await uc.budget_for(999) == 8_000
+# ── 免 key 的 provider ──────────────────────────────────────────────────
+#
+# `allow_keyless` 是**部署**的属性（模型服务认不认 key），由运维在
+# `AI_ALLOW_KEYLESS_PROVIDER` 里打开；provider 本身没有 key 概念的那几个不需要
+# 这个开关。两者的区别见 `entities/ai.py` 的 `_keyless_ok`。
+
+
+async def test_bedrock_saves_without_a_key_and_without_the_opt_in():
+    """Bedrock 走 AWS 凭证链 —— 没有「API Key」这种东西可填。"""
+    uc = AIUseCases(FakeAIRepo())
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="Bedrock", provider="bedrock", model="anthropic.claude-v2",
+        api_key="", enabled=False,
+    ))
+    assert saved.id is not None
+
+
+async def test_an_unauthenticated_gateway_needs_the_opt_in():
+    """内网免鉴权网关：provider=openai，但部署没开鉴权。"""
+    cfg = AIProviderConfig(
+        id=None, name="gw", provider="openai", model="my-model", api_key="",
+        api_base="https://llm.internal.example/v1", enabled=False,
+    )
+    with pytest.raises(ValueError):
+        await AIUseCases(FakeAIRepo()).upsert_provider(cfg)
+    saved = await AIUseCases(FakeAIRepo(), allow_keyless=True).upsert_provider(cfg)
+    assert saved.id is not None
+
+
+async def test_the_opt_in_does_not_let_a_remote_provider_skip_its_key():
+    """打开开关后，一个**该有 key** 的远端 provider 漏填 key 照样被拒。
+
+    否则这把 key（它会花钱）会在每次调用时 401，而读者以为配好了。
+    """
+    uc = AIUseCases(FakeAIRepo(), allow_keyless=True)
+    with pytest.raises(ValueError):
+        await uc.upsert_provider(AIProviderConfig(
+            id=None, name="x", provider="anthropic", model="claude-3-5-sonnet",
+            api_key="", enabled=False,
+        ))
+
+
+async def test_a_non_string_extra_survives_the_round_trip():
+    """`top_p` / `stop` / `thinking` 不是字符串，存进去再读出来还是原形状。"""
+    uc = AIUseCases(FakeAIRepo())
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="gpt-4o-mini", api_key="k",
+        enabled=False, extra={"top_p": 0.9, "stop": ["END"],
+                              "thinking": {"type": "enabled"}},
+    ))
+    fetched = next(p for p in await uc.list_providers() if p.id == saved.id)
+    assert fetched.extra == {"top_p": 0.9, "stop": ["END"],
+                             "thinking": {"type": "enabled"}}
+
+
+async def test_a_keyless_gateway_can_still_have_its_endpoint_corrected():
+    """免鉴权网关建好之后，改端点不该被「请重新输入 API Key」挡住。
+
+    库里没有 key，就没有 key 可以被误送到新端点 —— 那条守卫管的是「存量的 key
+    属于存量的 api_base」。没有这一支，一个免鉴权网关连改错端点都改不回来。
+    """
+    uc = AIUseCases(FakeAIRepo(), allow_keyless=True)
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="gw", provider="openai", model="my-model", api_key="",
+        api_base="https://llm.internal.example/v1", enabled=False,
+    ))
+
+    moved = await uc.upsert_provider(AIProviderConfig(
+        id=saved.id, name="gw", provider="openai", model="my-model", api_key="",
+        api_base="https://llm2.internal.example/v1", enabled=False,
+    ))
+
+    assert moved.api_base == "https://llm2.internal.example/v1"
+    assert moved.api_key == "", "库里没有 key，掩码不该被当成真 key 存进去"
+
+
+async def test_a_masked_key_is_never_saved_as_a_real_one_on_a_move():
+    """编辑往返带回来的是**掩码**（`sk-a***b3cd`），而库里是空的。
+
+    没有清空占位符这一步，那串星号会被当成一把真 key 存进去，调用时带着它去
+    请求 —— 而界面上显示的是「未配置密钥」。
+    """
+    uc = AIUseCases(FakeAIRepo(), allow_keyless=True)
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="gw", provider="openai", model="my-model", api_key="",
+        api_base="https://llm.internal.example/v1", enabled=False,
+    ))
+
+    moved = await uc.upsert_provider(AIProviderConfig(
+        id=saved.id, name="gw", provider="openai", model="my-model",
+        api_key="sk-a***b3cd", api_base="https://llm2.internal.example/v1",
+        enabled=False,
+    ))
+
+    assert moved.api_key == ""
+
+
+async def test_moving_a_provider_that_holds_a_key_still_demands_it():
+    """守卫本身不能松：库里有 key 时，换端点必须重新输入那把 key。
+
+    否则那把 key 会被送到「谁改了这个 provider 谁就选了」的地址上去。
+    """
+    uc = AIUseCases(FakeAIRepo(), allow_keyless=True)
+    saved = await uc.upsert_provider(AIProviderConfig(
+        id=None, name="Prod", provider="openai", model="gpt-4o",
+        api_key="sk-secret", api_base="https://api.openai.com/v1", enabled=False,
+    ))
+
+    with pytest.raises(ValueError):
+        await uc.upsert_provider(AIProviderConfig(
+            id=saved.id, name="Prod", provider="openai", model="gpt-4o",
+            api_key="", api_base="https://elsewhere.example/v1", enabled=False,
+        ))

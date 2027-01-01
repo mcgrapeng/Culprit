@@ -107,6 +107,19 @@ class Settings(BaseSettings):
     # 等于接受「API key 和日志原文明文过网」—— 只在模型前面确实没有 TLS 监听
     # 的实验环境用。
     ai_allow_insecure_api_base: bool = False
+    # 模型服务**没有鉴权**（内网 vLLM / LiteLLM proxy / one-api 关掉鉴权）时
+    # 打开它，AI provider 才能不填 API Key 保存。
+    #
+    # 这是**部署**的属性，不是 provider 的属性 —— 所以它是运维开关而不是表单
+    # 字段：读者填不填 key 是「这个模型要不要 key」，而「本机模型服务认不认
+    # key」只有部署的人知道。
+    #
+    # 默认关：关着的时候，一个远端 provider 漏填 key 仍然会被拒（那把 key 会
+    # 花钱）；打开后，漏填 key 会一路保存成功，然后每次调用都 401。
+    #
+    # 不影响 `ollama` / `bedrock` / `vertex_ai` / `sagemaker` —— 它们本来就没有
+    # 「API Key」这种东西（见 `entities/ai.py` 的 `_KEYLESS_PROVIDERS`）。
+    ai_allow_keyless_provider: bool = False
     # 单次模型调用的读超时（秒）。默认 45s 要在浏览器 90s 放弃之前先返回。
     # 推理型模型首字延迟长，可调大；它同时是第一帧之前的总时长上限。
     ai_llm_timeout_seconds: int = 45

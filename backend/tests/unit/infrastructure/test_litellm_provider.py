@@ -19,6 +19,7 @@ from app.domain.value_objects.primitives import ResourceRef
 from app.infrastructure.ai.prompts.templates import SYSTEM_PROMPT
 from app.infrastructure.ai.providers.litellm_provider import (
     LLM_CALL_TIMEOUT_SECONDS,
+    LLMProviderError,
     LLMTimeoutError,
     LiteLLMAIRepository,
 )
@@ -813,3 +814,285 @@ def test_one_reader_request_is_one_model_call():
     )
     kw = LiteLLMAIRepository._build_call_kwargs(cfg, [{"role": "user", "content": "hi"}])
     assert kw["max_retries"] == 0, kw.get("max_retries")
+# ── 参数被模型拒掉时的重发 ─────────────────────────────────────────────
+#
+# 推理型模型（o1/o3/gpt-5 系）拒绝 `temperature != 1`，而默认值 0.2 正好落在
+# 那个区间里：配了就能存，存了就调不通。重发是「任何符合协议标准的模型」这条
+# 承诺里唯一不需要改 schema 的做法。
+#
+# 实测依据（不是读文档）：`openai/o1` + `temperature=0.2` 抛
+# `UnsupportedParamsError`（400），而 `api_base` 指向没人监听的端口时**没有**
+# 连接尝试 —— 拒绝发生在 LiteLLM 的参数映射阶段，任何 HTTP 之前。所以重发不会
+# 重复计费。
+
+
+def _rejecting_module(monkeypatch, reject: dict[str, str], calls: list[dict]):
+    """A litellm stand-in that refuses the named params (400), then answers."""
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        for name, phrase in reject.items():
+            if name in kwargs:
+                raise _BadRequest(phrase)
+        return _response()
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+    return module
+
+
+class _BadRequest(Exception):
+    """Shaped like litellm's 400s: a `status_code` and a message naming the param."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.status_code = 400
+
+
+async def test_a_model_that_rejects_temperature_still_answers(monkeypatch):
+    """推理型模型：去掉 temperature 重发一次，拿到答案。"""
+    calls: list[dict] = []
+    _rejecting_module(monkeypatch, {"temperature": "temperature is not supported"}, calls)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    result = await repo.analyze(_cfg(), _req())
+
+    assert result.answer == "because"
+    assert len(calls) == 2, "应当只重发一次"
+    assert "temperature" in calls[0]
+    assert "temperature" not in calls[1]
+
+
+async def test_a_model_that_rejects_max_tokens_still_answers(monkeypatch):
+    """老 vLLM / 部分 Azure api-version 拒 `max_tokens`。"""
+    calls: list[dict] = []
+    _rejecting_module(monkeypatch, {"max_tokens": "unknown parameter: max_tokens"}, calls)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    result = await repo.analyze(_cfg(), _req())
+
+    assert result.answer == "because"
+    assert "max_tokens" in calls[0]
+    assert "max_tokens" not in calls[1]
+
+
+async def test_both_params_rejected_drops_both(monkeypatch):
+    """两个都被拒：各去一次，第三次拿到答案。"""
+    calls: list[dict] = []
+    _rejecting_module(monkeypatch, {
+        "temperature": "temperature is not supported",
+        "max_tokens": "unknown parameter: max_tokens",
+    }, calls)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    result = await repo.analyze(_cfg(), _req())
+
+    assert result.answer == "because"
+    assert len(calls) == 3
+    assert "temperature" not in calls[-1] and "max_tokens" not in calls[-1]
+
+
+async def test_a_rejection_that_keeps_repeating_gives_up(monkeypatch):
+    """一个永远报 400 的端点不能被无限重试。"""
+    calls: list[dict] = []
+
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        raise _BadRequest("temperature is not supported")
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    with pytest.raises(LLMProviderError) as exc:
+        await repo.analyze(_cfg(), _req())
+
+    assert exc.value.code == "param_shape"
+    assert len(calls) <= 4, f"重试必须收敛，实际调用了 {len(calls)} 次"
+
+
+async def test_a_timeout_is_not_retried(monkeypatch):
+    """超时不是「参数被拒」—— 重试它会把模型调（并计费）两次。"""
+    calls: list[dict] = []
+
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        raise TimeoutError("too slow")
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    with pytest.raises(LLMTimeoutError):
+        await repo.analyze(_cfg(), _req())
+
+    assert len(calls) == 1, "超时不重试"
+
+
+async def test_an_auth_failure_is_not_retried(monkeypatch):
+    """鉴权失败同理：重试只会重复计费。"""
+    calls: list[dict] = []
+
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        e = _BadRequest("temperature is not supported")
+        e.status_code = 401  # type: ignore[attr-defined]
+        raise e
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    with pytest.raises(LLMProviderError) as exc:
+        await repo.analyze(_cfg(), _req())
+
+    assert exc.value.code == "auth"
+    assert len(calls) == 1, "鉴权失败不重试"
+
+
+async def test_a_rejected_extra_param_is_never_dropped(monkeypatch):
+    """读者自己配的 `extra` 参数被拒时，Culprit **不**替他去掉。
+
+    去掉它等于让一个显式配置悄悄失效，而界面上还显示着它 —— 那是关于「这个
+    设置生效了吗」的一句假话。这种拒绝要说出来（`param_shape`），不能被自动
+    修掉。
+    """
+    calls: list[dict] = []
+
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        raise _BadRequest("unknown parameter: top_p")
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    with pytest.raises(LLMProviderError) as exc:
+        await repo.analyze(_cfg(extra={"top_p": 0.9}), _req())
+
+    assert exc.value.code == "param_shape"
+    assert all(c.get("top_p") == 0.9 for c in calls), "extra 参数不能被悄悄去掉"
+
+
+async def test_a_rejected_extra_param_is_not_misreported_as_stream_options(monkeypatch):
+    """`unknown parameter` 是通用措辞 —— 它可能是读者配的那个参数。
+
+    不能把「读者的 `top_p` 被拒」说成「stream_options 被拒后重发仍然失败」，
+    那句话里关于 Culprit 行为的一半是假的。
+    """
+    async def acompletion(**kwargs):
+        raise _BadRequest("unknown parameter: top_p")
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    with pytest.raises(LLMProviderError) as exc:
+        await repo.analyze(_cfg(extra={"top_p": 0.9}), _req())
+
+    assert "stream_options" not in exc.value.message
+
+
+async def test_the_streaming_path_drops_a_rejected_temperature_too(monkeypatch):
+    """流式路径与一次性路径走同一个重发逻辑。"""
+    calls: list[dict] = []
+
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        if "temperature" in kwargs:
+            raise _BadRequest("temperature is not supported")
+
+        async def gen():
+            yield _text_chunk("hi")
+
+        return gen()
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    pieces = [t async for t in repo.stream_analyze(_cfg(), _req())]
+
+    assert pieces == ["hi"]
+    assert len(calls) == 2
+    assert "temperature" not in calls[1]
+    # usage 仍然要问：去掉 temperature 不该连带把 stream_options 丢掉。
+    assert calls[1]["stream_options"] == {"include_usage": True}
+
+
+async def test_a_non_string_extra_value_reaches_the_call(fake_litellm):
+    """`top_p` 是浮点、`stop` 是数组 —— 到了调用参数里还是原来的形状。"""
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+
+    await repo.analyze(_cfg(extra={"top_p": 0.9, "stop": ["END"]}), _req())
+
+    assert fake_litellm[0]["top_p"] == 0.9
+    assert fake_litellm[0]["stop"] == ["END"]
+
+
+async def test_a_short_extra_key_does_not_match_an_unrelated_400(monkeypatch):
+    """`n` / `p` 这类短键是子串的话，会命中几乎任何一句 400。
+
+    「unknown parameter: not_supported」里就有 `n`。把它说成「你的 `n` 被拒」，
+    读者会去改一个根本没问题的参数 —— 而真正的原因在别处。
+    """
+    async def acompletion(**kwargs):
+        raise _BadRequest("unknown parameter: not_supported")
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    with pytest.raises(LLMProviderError) as exc:
+        await repo.analyze(_cfg(extra={"n": 2}), _req())
+
+    assert exc.value.code == "bad_request", "不能把无关的 400 归给读者的参数"
+    assert "n " not in exc.value.message
+
+
+async def test_an_extra_key_named_by_the_model_is_still_reported(monkeypatch):
+    """该点名的时候还是要点名 —— 收紧判据不能把真阳性也一起挡掉。"""
+    async def acompletion(**kwargs):
+        raise _BadRequest("unknown parameter: top_p")
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    with pytest.raises(LLMProviderError) as exc:
+        await repo.analyze(_cfg(extra={"top_p": 0.9}), _req())
+
+    assert exc.value.code == "param_shape"
+    assert "top_p" in exc.value.message
+
+
+async def test_a_longer_param_name_is_not_mistaken_for_max_tokens(monkeypatch):
+    """`max_tokens_per_minute` 被拒不等于 `max_tokens` 被拒。
+
+    子串匹配会把前者读成后者，于是去掉一个没问题的参数再抛同一个错 —— 而真正
+    被拒的那个（读者自己配的）还留在请求里。
+    """
+    calls: list[dict] = []
+
+    async def acompletion(**kwargs):
+        calls.append(kwargs)
+        raise _BadRequest("unknown parameter: max_tokens_per_minute")
+
+    module = types.ModuleType("litellm")
+    module.acompletion = acompletion  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "litellm", module)
+
+    repo = LiteLLMAIRepository(providers=None)  # type: ignore[arg-type]
+    with pytest.raises(LLMProviderError):
+        await repo.analyze(_cfg(), _req())
+
+    assert len(calls) == 1, "max_tokens 不是被拒的那个，不该为它重发"
+    assert all("max_tokens" in c for c in calls), "没被拒的参数不能被去掉"

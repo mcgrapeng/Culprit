@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -136,7 +136,7 @@ class SQLAIProviderRepository:
 
     @staticmethod
     def _to_entity(row: AIProviderRow) -> AIProviderConfig:
-        extra: dict[str, str] = {}
+        extra: dict[str, Any] = {}
         if row.extra_json:
             try:
                 extra = json.loads(row.extra_json)

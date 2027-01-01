@@ -254,3 +254,106 @@ describe('AIProviderForm — 上下文窗口', () => {
     w.unmount()
   })
 })
+
+describe('AIProviderForm — 高级参数 extra', () => {
+  function mountForm(initial?: Record<string, unknown>) {
+    const i18n = getI18n()
+    i18n.global.locale.value = 'zh-CN'
+    return mount(AIProviderForm, {
+      props: { open: true, initial },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+  }
+
+  function openExtra(w: Awaited<ReturnType<typeof mountForm>>) {
+    const toggle = Array.from(document.querySelectorAll('button'))
+      .find((b) => b.getAttribute('aria-controls') === 'provider-extra')
+    expect(toggle, '表单应提供「高级参数」入口').toBeTruthy()
+    toggle!.click()
+    return w.vm.$nextTick()
+  }
+
+  function submit(w: Awaited<ReturnType<typeof mountForm>>) {
+    const formEl = document.querySelector('form') as HTMLFormElement
+    formEl.dispatchEvent(new Event('submit', { cancelable: true }))
+    return w.vm.$nextTick()
+  }
+
+  it('没有入口时高级参数是收起来的（大多数模型不需要它）', async () => {
+    const w = mountForm()
+    await flushPromises()
+    expect(document.querySelector('#provider-extra'), '默认不该展开').toBeNull()
+    await openExtra(w)
+    expect(document.querySelector('#provider-extra'), '点了就该展开').toBeTruthy()
+    w.unmount()
+  })
+
+  it('编辑一个已配 extra 的模型时，入口本来就是打开的', async () => {
+    const w = mountForm({
+      name: 'x', provider: 'openai', model: 'm', api_key: 'k',
+      extra: { top_p: 0.9 },
+    })
+    await flushPromises()
+    const area = document.querySelector('#provider-extra') as HTMLTextAreaElement
+    expect(area, '已配了 extra 就该展开 —— 否则读者看不见自己在改什么').toBeTruthy()
+    expect(JSON.parse(area.value)).toEqual({ top_p: 0.9 })
+    w.unmount()
+  })
+
+  it('提交时 extra 的值保持 JSON 原形状（浮点 / 数组 / 对象），不是字符串', async () => {
+    const w = mountForm({ name: 'x', provider: 'openai', model: 'm', api_key: 'k' })
+    await flushPromises()
+    await openExtra(w)
+    const area = document.querySelector('#provider-extra') as HTMLTextAreaElement
+    area.value = '{"top_p": 0.9, "stop": ["END"], "thinking": {"type": "enabled"}}'
+    area.dispatchEvent(new Event('input'))
+    await w.vm.$nextTick()
+    await submit(w)
+
+    const saved = w.emitted('save')?.[0]?.[0] as Record<string, unknown>
+    expect(saved.extra).toEqual({ top_p: 0.9, stop: ['END'], thinking: { type: 'enabled' } })
+    w.unmount()
+  })
+
+  it('留空 = 不发任何额外参数', async () => {
+    const w = mountForm({ name: 'x', provider: 'openai', model: 'm', api_key: 'k' })
+    await flushPromises()
+    await submit(w)
+    const saved = w.emitted('save')?.[0]?.[0] as Record<string, unknown>
+    expect(saved.extra).toEqual({})
+    w.unmount()
+  })
+
+  it('JSON 解析失败时不提交、对话框不关，并就地说明', async () => {
+    const w = mountForm({ name: 'x', provider: 'openai', model: 'm', api_key: 'k' })
+    await flushPromises()
+    await openExtra(w)
+    const area = document.querySelector('#provider-extra') as HTMLTextAreaElement
+    area.value = '{"top_p": 0.9,'
+    area.dispatchEvent(new Event('input'))
+    await w.vm.$nextTick()
+    await submit(w)
+
+    expect(w.emitted('save'), '半截 JSON 不能发出去').toBeUndefined()
+    expect(w.emitted('update:open'), '对话框不能关 —— 读者得当场改').toBeUndefined()
+    const alert = document.querySelector('[role="alert"]')
+    expect(alert?.textContent ?? '').toContain('JSON')
+    w.unmount()
+  })
+
+  it('数组不是对象：同样拒绝并说明', async () => {
+    const w = mountForm({ name: 'x', provider: 'openai', model: 'm', api_key: 'k' })
+    await flushPromises()
+    await openExtra(w)
+    const area = document.querySelector('#provider-extra') as HTMLTextAreaElement
+    area.value = '[1, 2]'
+    area.dispatchEvent(new Event('input'))
+    await w.vm.$nextTick()
+    await submit(w)
+
+    expect(w.emitted('save'), '数组不是 extra 的形状').toBeUndefined()
+    expect(document.querySelector('[role="alert"]')?.textContent ?? '').toContain('对象')
+    w.unmount()
+  })
+})

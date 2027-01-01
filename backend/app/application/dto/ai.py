@@ -1,7 +1,7 @@
 """AI provider + analyze DTOs."""
 from __future__ import annotations
 
-from typing import Annotated, Optional
+from typing import Annotated, Any, Optional
 
 from pydantic import BaseModel, Field
 
@@ -18,7 +18,13 @@ class AIProviderIn(BaseModel):
     context_window: int = 0
     is_default: bool = False
     enabled: bool = True
-    extra: dict[str, str] = Field(default_factory=dict)
+    #: 透传给 LiteLLM 的 provider 参数。值是**任意 JSON 形状** —— `top_p` 是
+    #: 浮点、`stop` 是数组、`thinking` 是对象。只能是字符串的话，这些参数
+    #: 要么被类型报错拒掉、要么被静默忽略，读者以为配上了而实际没生效。
+    #:
+    #: 目的地相关的键由领域层禁掉（`entities/ai.py` 的 `_RESERVED_EXTRA_KEYS`），
+    #: 这一层只管形状。
+    extra: dict[str, Any] = Field(default_factory=dict)
 
 
 class AIProviderOut(BaseModel):
@@ -37,7 +43,7 @@ class AIProviderOut(BaseModel):
     context_window_source: str
     is_default: bool
     enabled: bool
-    extra: dict[str, str] = Field(default_factory=dict)
+    extra: dict[str, Any] = Field(default_factory=dict)
     api_key_masked: str  # never expose the secret back to UI
 
 

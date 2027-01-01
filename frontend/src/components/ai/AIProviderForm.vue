@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Save, X } from '@lucide/vue'
+import { ChevronRight, Save, X } from '@lucide/vue'
 import {
   Dialog,
   DialogContent,
@@ -146,9 +146,62 @@ function validate(): boolean {
   return Object.keys(next).length === 0
 }
 
+/**
+ * 高级参数（`extra`）—— 原样透传给 LiteLLM 的 provider 参数。
+ *
+ * 后端早就接受 `extra`，而表单**从来没有入口**：「可配置任何符合协议标准的
+ * 模型」这条承诺里，`top_p` / `seed` / `num_ctx`（Ollama）/ `thinking`
+ * （Anthropic 扩展思考）/ `reasoning_effort` 这些模型专属参数一个都配不上。
+ *
+ * 用 JSON 文本而不是一组「键 + 值」输入框：值可以是浮点、数组、对象（见
+ * `AIProviderIn.extra`），键值对输入框要么把类型抹平成字符串、要么得为每种
+ * 形状做一个控件。解析失败时**不提交**并就地说明 —— 把半截 JSON 发给后端只
+ * 会得到一句「模型拒绝了请求」，读者不知道错在哪。
+ */
+const extraText = ref('')
+/** 占位符在组件里拼：i18n 的消息编译器把 `{…}` 当插值占位符。 */
+const extraPlaceholder = `${t('ai.fieldExtraPlaceholder')}{ "top_p": 0.9, "num_ctx": 8192 }`
+const extraError = ref('')
+const extraOpen = ref(false)
+
+watch(
+  [() => props.open, () => props.initial],
+  () => {
+    const extra = form.value.extra ?? {}
+    extraText.value = Object.keys(extra).length ? JSON.stringify(extra, null, 2) : ''
+    extraError.value = ''
+    extraOpen.value = Object.keys(extra).length > 0
+  },
+  { immediate: true },
+)
+
+/** 解析 `extraText`。空 = `{}`；解析不了 = null（调用方据此拒绝提交）。 */
+function parseExtra(): Record<string, unknown> | null {
+  const raw = extraText.value.trim()
+  if (!raw) return {}
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      extraError.value = t('ai.fieldExtraNotObject')
+      return null
+    }
+    extraError.value = ''
+    return parsed as Record<string, unknown>
+  } catch {
+    extraError.value = t('ai.fieldExtraInvalid')
+    return null
+  }
+}
+
 function onSubmit() {
+  // 两个门都过了才提交：字段校验（必填项、窗口范围）与 extra 的 JSON 解析。
+  // 任一没过都不提交 —— 对话框不关，错误就地显示，读者能看见填好的内容还在。
   if (!validate()) return
-  emit('save', { ...form.value })
+  const extra = parseExtra()
+  // 解析失败就别提交：一个读不懂的 JSON 发到后端只会得到一句「模型拒绝了
+  // 请求」，而对话框已经关了 —— 读者既看不到哪一行错了，也没法改。
+  if (extra === null) return
+  emit('save', { ...form.value, extra })
   emit('update:open', false)
 }
 
@@ -333,6 +386,55 @@ function close() {
         <p v-if="form.enabled && hasEnabledOther" class="-mt-2 text-xs text-muted-foreground">
           {{ t('ai.formEnableTakesOver') }}
         </p>
+
+        <!--
+          高级参数。
+
+          收在 disclosure 后面：大多数模型不需要它，而需要它的读者找得到。
+          展开状态跟着内容走 —— 编辑一个已经配了 `extra` 的模型时它本来就是
+          打开的。
+        -->
+        <div class="grid gap-1.5">
+          <button
+            type="button"
+            class="flex items-center gap-2 text-left text-base text-muted-foreground hover:text-foreground"
+            :aria-expanded="extraOpen"
+            aria-controls="provider-extra"
+            @click="extraOpen = !extraOpen"
+          >
+            <ChevronRight
+              :size="14"
+              :stroke-width="1.75"
+              class="transition-transform"
+              :class="extraOpen ? 'rotate-90' : ''"
+            />
+            {{ t('ai.fieldExtra') }}
+          </button>
+          <template v-if="extraOpen">
+            <textarea
+              id="provider-extra"
+              v-model="extraText"
+              rows="4"
+              spellcheck="false"
+              :placeholder="extraPlaceholder"
+              :aria-invalid="!!extraError"
+              aria-describedby="provider-extra-hint"
+              class="flex w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            />
+            <!--
+              解析失败时这句话就是**为什么没保存**。对话框不会关，读者能当场改。
+            -->
+            <p
+              v-if="extraError"
+              id="provider-extra-hint"
+              class="text-xs text-error"
+              role="alert"
+            >{{ extraError }}</p>
+            <p v-else id="provider-extra-hint" class="text-xs text-muted-foreground">
+              {{ t('ai.fieldExtraHint') }}
+            </p>
+          </template>
+        </div>
       </form>
 
       <DialogFooter>

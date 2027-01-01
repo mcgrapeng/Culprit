@@ -1475,7 +1475,7 @@ export interface components {
             enabled: boolean;
             /** Extra */
             extra?: {
-                [key: string]: string;
+                [key: string]: unknown;
             };
         };
         /** AIProviderOut */
@@ -1506,7 +1506,7 @@ export interface components {
             enabled: boolean;
             /** Extra */
             extra?: {
-                [key: string]: string;
+                [key: string]: unknown;
             };
             /** Api Key Masked */
             api_key_masked: string;
