@@ -92,6 +92,8 @@ class AggregateLogUseCases:
         level: str | None = None,
         query: str | None = None,
         previous: bool = False,
+        regex: bool = False,
+        case_sensitive: bool = False,
     ) -> AggregatedLogsOut:
         if kind not in KINDS:
             raise ValueError(f"unknown workload kind: {kind}")
@@ -128,7 +130,8 @@ class AggregateLogUseCases:
         keyword = query.strip() if query and query.strip() else ""
         if keyword:
             try:
-                matcher = LogQueryMatcher.parse(keyword)
+                matcher = LogQueryMatcher.parse(
+                    keyword, regex=regex, case_sensitive=case_sensitive)
             except ValueError as e:
                 raise ValueError(f"query 无法解析：{e}") from e
 
@@ -296,6 +299,7 @@ class AggregateLogUseCases:
         *, container: str | None = None, since: str | None = None,
         until: str | None = None, level: str | None = None,
         query: str | None = None,
+        regex: bool = False, case_sensitive: bool = False,
     ) -> "AggregateStreamPlan":
         """解析跟读的目标与过滤条件（在**任何 Pod 读取之前**）。
 
@@ -318,7 +322,8 @@ class AggregateLogUseCases:
         keyword = query.strip() if query and query.strip() else ""
         if keyword:
             try:
-                matcher = LogQueryMatcher.parse(keyword)
+                matcher = LogQueryMatcher.parse(
+                    keyword, regex=regex, case_sensitive=case_sensitive)
             except ValueError as e:
                 raise ValueError(f"query 无法解析：{e}") from e
 

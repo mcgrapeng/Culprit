@@ -97,9 +97,11 @@ const fetchHandle = useCachedFetch<AggregatedLogsOut | null>({
     // **查询下推到服务端**：轴是每个 Pod 的 tail，筛选在服务端做，
     // 所以 `total` 是「符合条件且读到的行数」。
     //
-    // 正则 / 区分大小写开着时**不发** —— 后端这门语言没有这两个维度，
-    // 那种模式下由前端自己筛（见 `useAggregatedLogFilter` 的 `serverQuery`）。
+    // 正则 / 区分大小写两个开关一起下推 —— 后端认这两档（与前端同一个判定），
+    // 否则开着开关时只能筛已经读回来的窗口。
     query: serverQuery.value || undefined,
+    regex: regexMode.value || undefined,
+    caseSensitive: caseSensitive.value || undefined,
     previous: previousInstance.value || undefined,
   }),
   data,
@@ -181,6 +183,8 @@ const streamParams = computed(() => (
         since: since.value ?? undefined,
         until: until.value ?? undefined,
         query: serverQuery.value || undefined,
+        regex: regexMode.value || undefined,
+        caseSensitive: caseSensitive.value || undefined,
         previous: previousInstance.value || undefined,
       }
 ))
@@ -386,12 +390,13 @@ watch(() => [name.value, namespace.value, kind.value], () => { void load() }, { 
  *
  * `axisKey` 一起清掉 —— 与换时间窗是同一条路。
  *
- * **`serverQuery` 而不是 `appliedSearch`**：正则 / 区分大小写开着时
- * 服务端不筛（那两种维度后端没有），那种模式下**不重新拉** ——
- * 前端自己筛就够了，重新拉只会白读一次集群。
+ * **服务端筛过的条件才是轴的口径**：所以触发器看的是 `serverQuery` 与两个
+ * 开关（正则 / 区分大小写）的组合 —— 开关一变，服务端的筛选就变了，必须
+ * 重新拉一次；否则屏幕上留着的是按旧开关找到的行，摆在按新开关筛过的
+ * 页面下，就是一句关于证据的假事实。
  */
-watch(serverQuery, (v, old) => {
-  if (v === old) return
+watch([serverQuery, regexMode, caseSensitive], (v, old) => {
+  if (v[0] === old?.[0] && v[1] === old?.[1] && v[2] === old?.[2]) return
   data.value = null
   axisKey.value = null
   stale.reset()

@@ -480,3 +480,65 @@ def test_the_stream_masks_credentials_in_streamed_lines():
     with client.stream("GET", STREAM_URL) as resp:
         body = "".join(resp.iter_text())
     assert "abcdef123456" not in body
+
+
+# ── 正则 / 区分大小写（与前端开关同一门语言） ─────────────────────────
+
+
+def test_matcher_honours_case_sensitive_and_regex():
+    """纯匹配器两档语义：`case_sensitive` 区分大小写，`regex` 把裸词当正则。"""
+    from app.domain.services.log_match import LogQueryMatcher, MatchableLine
+
+    m_case = LogQueryMatcher.parse("ERROR", case_sensitive=True)
+    assert m_case.matches(MatchableLine(content="error here", container="app", severity="info")) is False
+    assert m_case.matches(MatchableLine(content="ERROR here", container="app", severity="info")) is True
+
+    # 默认（不区分大小写）与从前逐字相同。
+    m_default = LogQueryMatcher.parse("error")
+    assert m_default.matches(MatchableLine(content="ERROR here", container="app", severity="info")) is True
+
+    m_re = LogQueryMatcher.parse(r"err\d+", regex=True)
+    assert m_re.matches(MatchableLine(content="err42", container="app", severity="info")) is True
+    assert m_re.matches(MatchableLine(content="err", container="app", severity="info")) is False
+
+
+def test_bad_regex_falls_back_to_literal_like_the_frontend():
+    """非法正则回落成字面量 —— 读者打到一半的半个括号不该筛出 0 行。"""
+    from app.domain.services.log_match import LogQueryMatcher, MatchableLine
+
+    m = LogQueryMatcher.parse("err(", regex=True)
+    assert m.matches(MatchableLine(content="err( here", container="app", severity="info")) is True
+    assert m.matches(MatchableLine(content="other", container="app", severity="info")) is False
+
+
+def test_aggregate_endpoint_passes_regex_and_case_sensitive():
+    """端点把两个开关接到同一门语言上。
+
+    注意用词：`_entry("INFO TimeOut x")` 经 log_parser 剥掉应用前缀后落盘是
+    `TimeOut x` —— 级别词在行首会被解析掉，所以查询词用 `TimeOut` 而不是
+    `ERROR`（否则断言测的其实是解析器，不是大小写开关）。
+    """
+    client = _client(
+        workloads=[_workload()],
+        pods=[_pod("web-1")],
+        logs={"web-1": [_entry("INFO TimeOut x"), _entry("INFO timeout y")]},
+    )
+    r = client.get(
+        "/api/v1/logs/aggregate?namespace=default&name=web"
+        "&query=TimeOut&case_sensitive=true",
+    )
+    assert r.status_code == 200
+    assert [l["content"] for l in r.json()["items"]] == ["TimeOut x"]
+
+    # 不区分大小写时两行都在。
+    r2 = client.get("/api/v1/logs/aggregate?namespace=default&name=web&query=timeout")
+    assert r2.status_code == 200
+    assert sorted(l["content"] for l in r2.json()["items"]) == ["TimeOut x", "timeout y"]
+
+    # 正则：`^timeout` 只命中全小写那行（区分大小写）。
+    r3 = client.get(
+        "/api/v1/logs/aggregate?namespace=default&name=web"
+        "&query=^timeout&regex=true&case_sensitive=true",
+    )
+    assert r3.status_code == 200
+    assert [l["content"] for l in r3.json()["items"]] == ["timeout y"]

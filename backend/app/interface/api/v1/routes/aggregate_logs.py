@@ -70,6 +70,14 @@ async def aggregate_logs(
         default=False,
         description="read each container's PREVIOUS instance (the crash before the restart) — kubectl logs --previous",
     ),
+    regex: bool = Query(
+        default=False,
+        description="treat bare words and phrases in `query` as regular expressions",
+    ),
+    case_sensitive: bool = Query(
+        default=False,
+        description="match bare words and phrases in `query` case-sensitively (default: insensitive)",
+    ),
     uc: AggregateLogUseCases = Depends(aggregate_log_uc),
 ):
     """One workload's logs, merged into a single time-ordered axis.
@@ -111,7 +119,7 @@ async def aggregate_logs(
             uc.read_workload_logs(
                 context, namespace, kind, name, tail_lines, container,
                 since=since, until=until, level=level, query=query,
-                previous=previous,
+                previous=previous, regex=regex, case_sensitive=case_sensitive,
             ),
             what="读取聚合日志",
         )
@@ -162,6 +170,8 @@ async def stream_aggregate_logs(
     level: str | None = Query(default=None, max_length=16),
     query: str | None = Query(default=None, max_length=200),
     previous: bool = Query(default=False),
+    regex: bool = Query(default=False),
+    case_sensitive: bool = Query(default=False),
     keepalive_seconds: int = Query(default=15, ge=5, le=60),
     uc: AggregateLogUseCases = Depends(aggregate_log_uc),
     s: Session = Depends(current_session),
@@ -189,6 +199,7 @@ async def stream_aggregate_logs(
                 context, namespace, kind, name,
                 container=container, since=since, until=until,
                 level=level, query=query,
+                regex=regex, case_sensitive=case_sensitive,
             ),
             what="读取聚合日志",
         )

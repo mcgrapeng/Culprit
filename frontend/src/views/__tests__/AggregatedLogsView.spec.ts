@@ -676,7 +676,7 @@ describe('AggregatedLogsView 筛选', () => {
     expect(aggregate.mock.calls.at(-1)![0].query).toBeUndefined()
   })
 
-  it('正则模式不发查询参数 —— 后端这门语言没有正则', async () => {
+  it('正则模式把开关一起下推（后端现在认这两档）', async () => {
     aggregate.mockResolvedValue(payload([
       line({ content: 'ERROR boom', severity: 'error' }),
     ]))
@@ -691,9 +691,10 @@ describe('AggregatedLogsView 筛选', () => {
     await flushSearch()
 
     const last = aggregate.mock.calls[aggregate.mock.calls.length - 1]
-    // 正则开着时服务端**不筛**（它没有这个维度）—— 发过去会让服务端按
-    // 「忽略大小写的子串」先筛一遍，把读者特意留下的行先筛掉。
-    expect(last?.[0]?.query).toBeUndefined()
+    // 正则开着时**照常下推**，并带上 `regex=true` —— 服务端与前端同一门语言
+    // （以前后端没有这一档，开着开关只能筛已经读回来的窗口）。
+    expect(last?.[0]?.query).toBe('m-(')
+    expect(last?.[0]?.regex).toBe(true)
   })
 
   it('级别芯片的计数是阈值累积数，点下去恰好剩那么多行', async () => {

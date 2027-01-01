@@ -288,6 +288,8 @@ export const logsApi = {
     until?: string | null
     query?: string | null
     previous?: boolean
+    regex?: boolean
+    caseSensitive?: boolean
   }) => {
     const qs = new URLSearchParams()
     qs.set('namespace', params.namespace)
@@ -299,6 +301,8 @@ export const logsApi = {
     if (params.until) qs.set('until', params.until)
     if (params.query) qs.set('query', params.query)
     if (params.previous) qs.set('previous', 'true')
+    if (params.regex) qs.set('regex', 'true')
+    if (params.caseSensitive) qs.set('case_sensitive', 'true')
     return `/api/v1/logs/aggregate/stream?${qs.toString()}`
   },
   aggregate: (params: {
@@ -325,6 +329,15 @@ export const logsApi = {
      * 而当前实例可能只说了句「starting」。没有这个开关，聚合页永远看不到它。
      */
     previous?: boolean
+    /**
+     * 把裸词/短语当正则 —— 与日志面板的 `.*` 开关同一件事。
+     *
+     * 服务端此前这门语言没有这个开关，于是带正则的查询不能下推、聚合页只能
+     * 在前端筛已经读回来的那段窗口。现在服务端也认它，两边同一条口径。
+     */
+    regex?: boolean
+    /** 区分大小写 —— 与日志面板的 `Aa` 开关同一件事。 */
+    caseSensitive?: boolean
   }) =>
     http.get<AggregatedLogsOut>('/logs/aggregate', {
       params: {
@@ -338,6 +351,8 @@ export const logsApi = {
         tail_lines: params.tailLines || undefined,
         query: params.query || undefined,
         previous: params.previous || undefined,
+        regex: params.regex || undefined,
+        case_sensitive: params.caseSensitive || undefined,
       },
     }).then((r) => r.data),
 }
