@@ -2021,6 +2021,21 @@ export interface components {
              */
             offset: number;
             /**
+             * Level Exact
+             * @default false
+             */
+            level_exact: boolean;
+            /**
+             * Level Read
+             * @default 0
+             */
+            level_read: number;
+            /**
+             * Level Dropped
+             * @default 0
+             */
+            level_dropped: number;
+            /**
              * Narrowed From
              * @default
              */

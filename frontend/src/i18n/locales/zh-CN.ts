@@ -1439,6 +1439,12 @@ export default {
     sortDesc: '最新在前',
     sortAsc: '最早在前',
     traceMessageFallback: '当前未配置 trace 字段：trace 查询按日志正文子串匹配，而不是精确字段匹配',
+    // `level:` 在历史后端侧是**近似**（多候选字段 OR + 正文级别词 + OTel
+    // 数值区间），不是 Culprit 的分类器级别 —— 所以带级别条件时后端会在读
+    // 回来之后用分类器再筛一遍。这条常驻说明让读者知道那是怎么回事。
+    levelExactNote: '级别条件先由后端粗筛、再由 Culprit 的级别分类器精确判定：读入 {read} 行，筛掉 {dropped} 行',
+    levelExactNoteWhy:
+      '级别是 Culprit 的分类器算出来的，不是集群或日志后端里的字段 —— 历史后端只能按候选字段名、正文里的级别词和 OTel 严重度数值做近似粗筛。带级别条件时后端会把粗筛结果读回来，再用分类器精确判定一遍，所以「读入 N 行、筛掉 M 行」是两个阶段的真实数目。',
     searchFailed: '历史检索失败',
     narrowed: '时间窗超过上限（30 天），已收窄到最近一段；原始起点：{from}',
     pageOffset: '已跳过 {offset} 行',

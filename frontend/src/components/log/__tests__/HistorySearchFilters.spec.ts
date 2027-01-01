@@ -28,6 +28,7 @@ const i18n = getI18n()
 const EMPTY = {
   backend: 'victorialogs', available: true, unavailable_reason: '',
   total: 0, offset: 0, narrowed_from: '', has_more: false, trace_match: '',
+  level_exact: false, level_read: 0, level_dropped: 0,
   items: [],
 }
 

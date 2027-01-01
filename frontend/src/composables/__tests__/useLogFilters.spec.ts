@@ -160,9 +160,11 @@ describe('useLogFilters — 查询语法', () => {
       line('{"ok":true}'),
     ])
     const { filtered } = useLogFilters({ lines, search: ref('status=200'), minSeverity: ref(0) })
-    expect(filtered.value.map((l) => l.content)).toEqual(['{"status":200}'])
+    // `{"ok":true}` 是 JSON 但没有 status 字段 → unknown（保留）—— 与后端
+    // `_json_state` 同一口径：读不出这个字段不构成排除的理由。
+    expect(filtered.value.map((l) => l.content)).toEqual(['{"status":200}', '{"ok":true}'])
     const { filtered: ok } = useLogFilters({ lines, search: ref('ok=true'), minSeverity: ref(0) })
-    expect(ok.value.map((l) => l.content)).toEqual(['{"ok":true}'])
+    expect(ok.value.map((l) => l.content)).toEqual(['{"status":200}', '{"status":404}', '{"ok":true}'])
   })
 
   it('key=value 不把「字段不存在」的 JSON 行筛掉 —— 那是藏证据', () => {
@@ -171,8 +173,13 @@ describe('useLogFilters — 查询语法', () => {
       line('{"other":"x"}'),
     ])
     const { filtered } = useLogFilters({ lines, search: ref('result=success'), minSeverity: ref(0) })
-    // 字段不存在 → 不命中（它是 JSON，说得出「没有这个字段」）。
-    expect(filtered.value.map((l) => l.content)).toEqual(['{"result":"success"}'])
+    // 字段不存在 → unknown（保留）—— 与后端 `log_match.py` 的 `_json_state`
+    // 同一口径：「这个字段是什么」没人知道，所以它既不是命中也不是排除。
+    // 此前这里判 `miss`（排除）—— 与后端分叉，同一个查询两边行数不同。
+    expect(filtered.value.map((l) => l.content)).toEqual([
+      '{"result":"success"}',
+      '{"other":"x"}',
+    ])
   })
 
   it('key=value 对**非 JSON** 行不生效 —— 一行文字不该因为没字段而被藏掉', () => {
@@ -343,8 +350,11 @@ describe('useLogFilters — 引号短语 / JSON 字段 / 原型键（A-P2-1/P2-3
       line('{"a":1}'),
       line('{"constructor":"x"}'),
     ])
+    // `constructor` 是这批日志的字段名（第二行）→ 走字段条件；第一行是 JSON
+    // 但没有这个字段 → unknown（保留）。不抛错是这里要钉的事。
     const { filtered } = useLogFilters({ lines, search: ref('constructor=x'), minSeverity: ref(0) })
-    expect(filtered.value.map((l) => l.content)).toEqual(['{"constructor":"x"}'])
+    expect(filtered.value.map((l) => l.content)).toEqual(['{"a":1}', '{"constructor":"x"}'])
+    // `toString` 不是这批日志的字段名 → 回落子串：没有行含字面量 tostring=x。
     const { filtered: ts } = useLogFilters({ lines, search: ref('toString=x'), minSeverity: ref(0) })
     expect(ts.value.map((l) => l.content)).toEqual([])
   })

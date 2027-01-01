@@ -42,6 +42,7 @@ describe('HistorySearch', () => {
       unavailable_reason: '没有配置历史日志后端 —— 只能读当前实例的日志。',
       total: 0, offset: 0, narrowed_from: '',
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: [],
     })
     const w = mountSearch()
@@ -62,6 +63,7 @@ describe('HistorySearch', () => {
       unavailable_reason: '',
       total: 0, offset: 0, narrowed_from: '',
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: [],
     })
     const w = mountSearch()
@@ -80,6 +82,7 @@ describe('HistorySearch', () => {
       unavailable_reason: 'connection refused',
       total: 0, offset: 0, narrowed_from: '',
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: [],
     })
     const w = mountSearch()
@@ -105,6 +108,7 @@ describe('HistorySearch', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 0, offset: 0, narrowed_from: '', items: [],
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
     })
     const w = mountSearch()
     await w.find('#history-keyword').setValue('OOMKilled')
@@ -124,6 +128,7 @@ describe('HistorySearch', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 0, offset: 0, narrowed_from: '', items: [],
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
     })
     const w = mountSearch()
     const ns = w.find('#history-ns')
@@ -135,6 +140,7 @@ describe('HistorySearch', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 2, offset: 0, narrowed_from: '',
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: [
         { timestamp: '2026-12-12T10:00:00.000Z', content: 'first line', container: 'app', severity: 'info' },
         { timestamp: '2026-12-12T10:00:01.000Z', content: 'second line', container: 'app', severity: 'error' },
@@ -156,6 +162,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 0, offset: 0, narrowed_from: '', items: [],
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
     })
     const w = mountSearch()
     await w.find('#history-query').setValue('level:err -healthz')
@@ -175,6 +182,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 1, offset: 0, narrowed_from: '2026-09-01T00:00:00Z',
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'boom', container: 'app', severity: 'error' }],
     })
     const w = mountSearch()
@@ -191,6 +199,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       // 满页 = 后面可能还有；组件按「满页」判断有没有下一页，但夹具不该
       // 在交回 500 行的同时说 has_more: false —— 真后端不会这样回答。
       has_more: true, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: Array.from({ length: 500 }, (_, i) => ({
         timestamp: '2026-12-12T10:00:00.000Z', content: `line-${i}`, container: 'app', severity: 'info',
       })),
@@ -212,6 +221,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 1, offset: 0, narrowed_from: '',
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'old-pod-line', container: 'app', severity: 'error' }],
     })
     const w = mountSearch()
@@ -231,6 +241,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 500, offset, narrowed_from: '', items,
       has_more: items.length >= 500, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
     })
     const full = Array.from({ length: 500 }, (_, i) => ({
       timestamp: '2026-12-12T10:00:00.000Z', content: `line-${i}`, container: 'app', severity: 'info',
@@ -258,6 +269,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 1, offset: 0, narrowed_from: '',
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'boom', container: 'app', severity: 'error' }],
     })
     const w = mountSearch()
@@ -277,6 +289,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 500, offset: 0, narrowed_from: '',
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: Array.from({ length: 500 }, (_, i) => ({
         timestamp: '2026-12-12T10:00:00.000Z', content: `line-${i}`, container: 'app', severity: 'info',
       })),
@@ -293,6 +306,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 1, offset: 0, narrowed_from: '',
       has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: [{
         timestamp: '2026-12-12T10:00:00.000Z', content: 'boom', container: 'app',
         severity: 'error', pod: 'web-2',
@@ -311,6 +325,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: 0, offset: 0, narrowed_from: '',
       has_more: false, trace_match: 'message',
+      level_exact: false, level_read: 0, level_dropped: 0,
       items: [],
     })
     const w = mountSearch()
@@ -344,6 +359,7 @@ describe('HistorySearch 交给 AI 的行序', () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       backend: 'victorialogs', available: true, unavailable_reason: '',
       total: items.length, offset: 0, narrowed_from: '', has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
       // 后端按 sort 返回：desc = 最新在前。
       items: sort === 'desc' ? [...items].reverse() : [...items],
     })
@@ -378,4 +394,54 @@ describe('HistorySearch 交给 AI 的行序', () => {
     expect(content.logContent.split('\n')[0]).toContain('OLDEST')
   })
 
+})
+
+describe('HistorySearch — 级别条件是两步判定的披露', () => {
+  /**
+   * 级别是 Culprit 分类器给的级别，不是历史后端的字段 —— 后端只能粗筛，
+   * 后端读回来再用分类器精确判一遍。这条常驻说明只在**真的带级别条件**时
+   * 出现，并且说清「读了多少、筛掉多少」。
+   */
+  it('带级别条件时出现常驻说明，带读入/筛掉两个数', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs',
+      available: true,
+      unavailable_reason: '',
+      total: 1, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
+      level_exact: true, level_read: 40, level_dropped: 39,
+      items: [{
+        timestamp: '2026-12-12T10:00:00Z', content: 'ERROR boom',
+        container: 'app', severity: 'error', pod: 'web-0',
+      }],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    const text = w.text()
+    expect(text).toContain('40')
+    expect(text).toContain('39')
+    expect(text).toContain('筛掉')
+  })
+
+  it('没有级别条件时不出现这条说明（不制造噪声）', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs',
+      available: true,
+      unavailable_reason: '',
+      total: 1, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
+      items: [{
+        timestamp: '2026-12-12T10:00:00Z', content: 'INFO ok',
+        container: 'app', severity: 'info', pod: 'web-0',
+      }],
+    })
+    const w = mountSearch()
+    await w.find('button').trigger('click')
+    await flushPromises()
+
+    expect(w.text()).not.toContain('筛掉')
+  })
 })

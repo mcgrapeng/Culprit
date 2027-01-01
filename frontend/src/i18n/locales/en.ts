@@ -1438,6 +1438,9 @@ export default {
     sortDesc: 'Newest first',
     sortAsc: 'Oldest first',
     traceMessageFallback: 'No trace field is configured: trace queries match the message text, not an exact field',
+    levelExactNote: 'The level condition is pre-filtered by the history backend, then decided exactly by Culprit\'s classifier: read {read} lines, dropped {dropped}',
+    levelExactNoteWhy:
+      'Severity is decided by Culprit\'s classifier, not by a field in the cluster or the log backend — the history backend can only approximate it from candidate field names, level words in the message and the OTel severity number. With a level condition the backend reads that coarse result back and decides it again with the classifier, so "read N lines, dropped M" are the real numbers for the two stages.',
     searchFailed: 'The history search failed',
     narrowed: 'The window exceeds the 30-day cap and was narrowed to the most recent part; original start: {from}',
     pageOffset: 'skipped {offset} rows',

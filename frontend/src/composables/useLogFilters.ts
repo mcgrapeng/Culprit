@@ -198,17 +198,20 @@ export function useLogFilters<T extends LogLineOut = LogLineOut>(opts: UseLogFil
             : (l) => rowSeverityRank(l.severity) >= t.rank
         case 'container':
           return (l) => lowerOf(l).container === t.value
-        case 'pod': {
-          // 单 Pod 页的行没有 pod 字段：回落成文本匹配 —— 按老 token 的形态
-          // `pod:<value>` 子串命中（旧行为不丢，不是悄悄扩大成搜 <value>），
-          // 正则/大小写选项与 text 条件同口径。value 已小写归一，区分大小写
-          // 模式下大小写与原输入的差异是可接受的边界。
-          const fallback = makeTextMatcher(`pod:${t.value}`, o)
+        case 'pod':
+          // **严格等值** —— 与后端 `log_match.py` 同一条线。
+          //
+          // 这一行没有 `pod` 字段（单 Pod 面板的行就是这种）时，条件
+          // **不成立**：这一行没有归属，就是没有归属。此前这里回落成
+          // `pod:<value>` 的子串匹配，于是同一个查询在实时面板（回落，
+          // 命中若干）与取证（后端严格，不命中）给出不同的行集。
+          //
+          // 后端严格语义是唯一权威（`log_match.py` 的 POD 分支）：没有归属
+          // 字段的行不满足 `pod:` 条件 —— 猜一个会拉进无关的行。
           return (l) => {
             const p = (l as { pod?: unknown }).pod
-            return typeof p === 'string' ? p.toLowerCase() === t.value : fallback(l)
+            return typeof p === 'string' && p.toLowerCase() === t.value
           }
-        }
         case 'trace':
           return (l) => (opts.traceIdOf ? opts.traceIdOf(l) : cachedTraceId(l)) === t.value
         case 'json': {

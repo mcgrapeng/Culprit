@@ -131,9 +131,15 @@ export type JsonFieldMatch = 'match' | 'miss' | 'unknown'
 /**
  * 一行是否满足 `key=value` 的判定核心。
  *
- * `unknown` 表示这一行不是 JSON（字段未知，既不是命中也不是明确不命中）：
- * 正条件保留 unknown（不藏证据），排除条件也保留 unknown（不因为「读不懂」
- * 就把纯文本行藏掉）。
+ * `unknown` 表示这一行读不出这个字段的结论 —— 它**不是 JSON**，或者它是
+ * JSON 但没有这个字段（后端 `log_match.py` 的 `_json_state` 同一口径：
+ * 「字段读不出来」= unknown）。正条件保留 unknown（不藏证据），排除条件也
+ * 保留 unknown（不因为「读不懂」就把这一行藏掉）。
+ *
+ * 这里曾经把「JSON 行缺这个字段」判成 `miss`（直接排除）—— 与后端
+ * `_json_state` 分叉：同一个 `result=success` 在实时面板与聚合/取证里给出
+ * 不同的行集（聚合页的 `total` 还算着那些行，列表里却看不到）。
+ * 后端是唯一权威（`docs`/DESIGN.md 的 The Same Language Rule），前端跟它。
  */
 export function jsonFieldMatchResult(
   fields: JsonFields | null,
@@ -142,7 +148,7 @@ export function jsonFieldMatchResult(
 ): JsonFieldMatch {
   if (!fields) return 'unknown'
   const actual = readJsonField(fields, key)
-  if (actual === undefined) return 'miss'
+  if (actual === undefined) return 'unknown'
   const s = fieldValueToString(actual)
   return s.toLowerCase() === value.toLowerCase() ? 'match' : 'miss'
 }
