@@ -1,12 +1,22 @@
 """
 一个自定义认证插件的骨架 —— 一个文件，五个方法。
 
-把它装进你的包，然后在 `pyproject.toml` 里声明 entry point：
+**最省事的一条路：单文件。** 把 `AUTH_PLUGIN_FILE` 指到这个文件，再把它加进
+`AUTH_PROVIDERS`：
+
+    AUTH_PLUGIN_FILE=/app/plugins/corp_auth.py
+    AUTH_PROVIDERS=credentials,corp_sso
+
+不用打包、不用 `pip install`、不改主仓库一行。加载失败（路径不存在 / 语法错 /
+import 抛异常）只记 warning 并跳过 —— 不会拖垮登录页，其它登录方式照常可用。
+
+**要发给别人用：打成 pip 包**，在 `pyproject.toml` 里声明 entry point：
 
     [project.entry-points."culprit.auth"]
     "corp_sso" = "corp_auth:CORPAuthPlugin"
 
-`pip install .` 之后 `AUTH_PROVIDER=corp_sso` 就能用它，不用改主仓库一行。
+`pip install .` 之后 `AUTH_PROVIDERS=corp_sso` 就能用它。
+
 契约（方法清单、错误码表）见：`README.md` 的登录方式表，以及本文件本身的方法 docstring。
 """
 from __future__ import annotations
