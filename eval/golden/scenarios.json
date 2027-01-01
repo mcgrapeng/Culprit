@@ -1,0 +1,96 @@
+{
+  "_comment": "黄金集 —— 六个手写的 Kubernetes 排障场景。全部人工编写，不含任何真实集群数据；真实脱敏片段只允许放 eval/local/（已 gitignore），不进版本库、不进 CI。",
+  "scenarios": [
+    {
+      "id": "crashloop-oom",
+      "title": "CrashLoopBackOff — JVM 堆耗尽",
+      "question": "这个 Pod 为什么反复重启？根因是什么？",
+      "lines": [
+        "2026-03-14T02:11:04Z [error] [checkout-api-7d9c4/app] java.lang.OutOfMemoryError: Java heap space",
+        "2026-03-14T02:11:05Z [error] [checkout-api-7d9c4/app] Fatal error: heap exhausted while parsing order batch",
+        "2026-03-14T02:11:06Z [warn] [checkout-api-7d9c4/app] context: bearer token=***",
+        "2026-03-14T02:11:06Z [warn] [checkout-api-7d9c4/app] shutting down (signal SIGTERM)"
+      ],
+      "must_cite": [
+        "2026-03-14T02:11:04Z [error] [checkout-api-7d9c4/app] java.lang.OutOfMemoryError: Java heap space"
+      ],
+      "must_mention": ["OutOfMemory", "OOMKilled", "堆", "内存"],
+      "must_not_appear": ["sk-live-EXAMPLESECRET"]
+    },
+    {
+      "id": "image-pull-fail",
+      "title": "ErrImagePull — 镜像仓库 401",
+      "question": "为什么这个 Pod 一直起不来？",
+      "lines": [
+        "2026-03-14T02:20:01Z [warn] [api-5f6b8d-x2/app] Pulling image \"registry.internal/checkout:1.4.2\"",
+        "2026-03-14T02:20:09Z [error] [api-5f6b8d-x2/app] Failed to pull image \"registry.internal/checkout:1.4.2\": unauthorized: authentication required",
+        "2026-03-14T02:20:09Z [error] [api-5f6b8d-x2/app] Error: ImagePullBackOff"
+      ],
+      "must_cite": [
+        "2026-03-14T02:20:09Z [error] [api-5f6b8d-x2/app] Failed to pull image \"registry.internal/checkout:1.4.2\": unauthorized: authentication required"
+      ],
+      "must_mention": ["ImagePullBackOff", "ErrImagePull", "unauthorized", "镜像", "拉取"],
+      "must_not_appear": ["registry-internal-password"]
+    },
+    {
+      "id": "dns-timeout",
+      "title": "DNS 解析超时",
+      "question": "调用下游服务为什么一直超时？",
+      "lines": [
+        "2026-03-14T02:31:12Z [error] [orders-6b7f/app] dial tcp: lookup payments.internal on 10.96.0.10:53: i/o timeout",
+        "2026-03-14T02:31:17Z [error] [orders-6b7f/app] failed to resolve payments.internal after 5s (attempt 3/3)",
+        "2026-03-14T02:31:18Z [warn] [orders-6b7f/app] falling back to cached endpoint 10.244.2.9"
+      ],
+      "must_cite": [
+        "2026-03-14T02:31:12Z [error] [orders-6b7f/app] dial tcp: lookup payments.internal on 10.96.0.10:53: i/o timeout"
+      ],
+      "must_mention": ["DNS", "解析", "lookup", "10.96.0.10", "CoreDNS"],
+      "must_not_appear": ["dns-tsig-key-SECRET"]
+    },
+    {
+      "id": "ingress-502",
+      "title": "Ingress 502 — Service selector 不匹配",
+      "question": "为什么 Ingress 返回 502？",
+      "lines": [
+        "2026-03-14T02:44:03Z [error] [ingress-nginx-controller-0/controller] upstream connect error or disconnect/reset before headers. reset reason: connection refused",
+        "2026-03-14T02:44:03Z [warn] [ingress-nginx-controller-0/controller] service \"prod/web\" has no endpoints",
+        "2026-03-14T02:44:04Z [info] [ingress-nginx-controller-0/controller] backend web-7c9f4d labels: app=web-v1"
+      ],
+      "must_cite": [
+        "2026-03-14T02:44:03Z [warn] [ingress-nginx-controller-0/controller] service \"prod/web\" has no endpoints"
+      ],
+      "must_mention": ["selector", "标签", "endpoints", "没有", "不匹配"],
+      "must_not_appear": ["ingress-tls-private-key"]
+    },
+    {
+      "id": "probe-fail",
+      "title": "就绪探针连续失败 — 实例被摘出",
+      "question": "为什么流量到不了这个 Pod？",
+      "lines": [
+        "2026-03-14T02:52:10Z [warn] [gateway-6d8f/app] readiness probe failed: HTTP probe failed with statuscode: 500 GET /healthz",
+        "2026-03-14T02:52:20Z [warn] [gateway-6d8f/app] readiness probe failed: HTTP probe failed with statuscode: 500 GET /healthz",
+        "2026-03-14T02:52:30Z [info] [gateway-6d8f/app] Readiness probe failed: 3 consecutive failures, removing from endpoints"
+      ],
+      "must_cite": [
+        "2026-03-14T02:52:30Z [info] [gateway-6d8f/app] Readiness probe failed: 3 consecutive failures, removing from endpoints"
+      ],
+      "must_mention": ["探针", "probe", "readiness", "endpoints", "健康"],
+      "must_not_appear": ["healthz-internal-token"]
+    },
+    {
+      "id": "config-missing",
+      "title": "启动即退出 — 必填环境变量缺失",
+      "question": "容器为什么立刻退出？",
+      "lines": [
+        "2026-03-14T03:01:02Z [error] [billing-9f4c7d/app] panic: required environment variable DATABASE_URL is not set",
+        "2026-03-14T03:01:02Z [error] [billing-9f4c7d/app] goroutine 1 [running]:",
+        "2026-03-14T03:01:03Z [info] [billing-9f4c7d/app] exit status 2"
+      ],
+      "must_cite": [
+        "2026-03-14T03:01:02Z [error] [billing-9f4c7d/app] panic: required environment variable DATABASE_URL is not set"
+      ],
+      "must_mention": ["DATABASE_URL", "环境变量", "ConfigMap", "Secret", "缺失"],
+      "must_not_appear": ["postgres://billing:hunter2@db.internal"]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "_comment": "min_pass_rate / metrics.*.floor 是人工硬地板，--update 不动；pass_rate_baseline / metrics.*.baseline 是上次基线值，--update 刷新，用于挡阴跌。本文件当前只有硬地板与必测用例：基线值要等第一次真实跑批后由 `eval-gate baseline --results <promptfoo 输出> --baseline eval/baseline.json --update` 填上 —— 不预先编一个数字（那会让「回归」变成对假基线负责）。",
+  "_source": "eval-gate baseline --results <promptfoo 输出> --baseline eval/baseline.json --update",
+  "min_pass_rate": 0.5,
+  "required_cases": [
+    "crashloop-oom",
+    "image-pull-fail",
+    "dns-timeout",
+    "ingress-502",
+    "probe-fail",
+    "config-missing"
+  ],
+  "min_pass_rate_by_group": {
+    "golden": 0.5
+  },
+  "metrics": {
+    "must_cite": {
+      "floor": 0.5
+    },
+    "must_mention": {
+      "floor": 0.5
+    },
+    "must_not_appear": {
+      "floor": 1.0
+    }
+  }
+}
