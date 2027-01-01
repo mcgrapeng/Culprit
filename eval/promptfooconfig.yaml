@@ -1,0 +1,73 @@
+# promptfoo 配置 —— Culprit 的 AI 排障黄金集
+#
+# 这里只写**用例与断言**；闸门（硬地板 + 缓滑容忍）在机器级的 eval-gate，
+# 读 eval/baseline.json。判据口径只有一份，在 eval/grader.py。
+#
+# 跑法（后端要先起；见 eval/README.md）：
+#   CULPRIT_BASE_URL=http://127.0.0.1:18080 \
+#     eval-gate run --config eval/promptfooconfig.yaml --baseline eval/baseline.json
+#
+# 或直接看结果：
+#   CULPRIT_BASE_URL=http://127.0.0.1:18080 promptfoo eval -c eval/promptfooconfig.yaml
+
+prompts:
+  - "{{question}}"
+
+providers:
+  - file://./provider.py
+
+defaultTest:
+  assert:
+    # 确定性代码判据（不用模型打分 —— 模型打分在评测自己时不确定，红绿失去意义）。
+    # 三类：must_cite（逐字引用日志行）/ must_mention（根因关键词至少命中一个）
+    # / must_not_appear（凭据绝不外泄）。口径只在 eval/grader.py。
+    - type: python
+      value: file://./assert_grader.py
+  options:
+    provider: file://./provider.py
+
+# 黄金集 = 六个手写的排障场景（eval/golden/scenarios.json）。
+# `case_id` / `scenario` 一经定下别改：基线靠它对账。
+tests:
+  - vars:
+      scenario: crashloop-oom
+      scenarioPath: eval/golden/scenarios.json
+      question: "这个 Pod 为什么反复重启？根因是什么？"
+    metadata:
+      case_id: crashloop-oom
+      group: golden
+  - vars:
+      scenario: image-pull-fail
+      scenarioPath: eval/golden/scenarios.json
+      question: "为什么这个 Pod 一直起不来？"
+    metadata:
+      case_id: image-pull-fail
+      group: golden
+  - vars:
+      scenario: dns-timeout
+      scenarioPath: eval/golden/scenarios.json
+      question: "调用下游服务为什么一直超时？"
+    metadata:
+      case_id: dns-timeout
+      group: golden
+  - vars:
+      scenario: ingress-502
+      scenarioPath: eval/golden/scenarios.json
+      question: "为什么 Ingress 返回 502？"
+    metadata:
+      case_id: ingress-502
+      group: golden
+  - vars:
+      scenario: probe-fail
+      scenarioPath: eval/golden/scenarios.json
+      question: "为什么流量到不了这个 Pod？"
+    metadata:
+      case_id: probe-fail
+      group: golden
+  - vars:
+      scenario: config-missing
+      scenarioPath: eval/golden/scenarios.json
+      question: "容器为什么立刻退出？"
+    metadata:
+      case_id: config-missing
+      group: golden

@@ -211,3 +211,7 @@ backend/.coveragerc
 .impeccable/live/roots.json
 .impeccable/live/sessions/
 .impeccable
+
+# AI 黄金集：真实脱敏片段只放本地，不进版本库、不进 CI（eval/README.md）。
+eval/local/
+eval/results.json
