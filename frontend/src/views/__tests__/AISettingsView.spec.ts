@@ -317,3 +317,14 @@ describe('AISettingsView — 上下文窗口', () => {
     expect(input.value).toBe('16384')
   })
 })
+
+describe('AISettingsView 共享配置说明', () => {
+  it('页面说明这份模型配置由本实例的所有登录者共享', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    const note = wrapper.find('[data-testid="ai-shared-config-note"]')
+    expect(note.exists()).toBe(true)
+    expect(note.text()).toContain('所有登录者共享')
+  })
+})

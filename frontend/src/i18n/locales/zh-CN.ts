@@ -1149,6 +1149,7 @@ export default {
     addTitle: '添加 Provider',
     editTitle: '编辑 Provider',
     oneEnabledHint: '可以配置多个模型，但同时只启用一个。启用新的会接管当前启用的那个。',
+    sharedConfigNote: '这份配置由本实例的所有登录者共享：能进这台机器的人都会看到并可用同一个模型，改动也是共享的。',
     emptyTitle: '没有 Provider',
     emptyDescription: '点击右上角添加',
     enabled: '已启用',

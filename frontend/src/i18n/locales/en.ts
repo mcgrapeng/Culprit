@@ -1127,6 +1127,7 @@ export default {
     addTitle: 'Add provider',
     editTitle: 'Edit provider',
     oneEnabledHint: 'You can configure several models, but only one is enabled at a time. Enabling a new one takes over from the current one.',
+    sharedConfigNote: 'This configuration is shared by everyone who signs in to this instance: all of them see and can use the same models, and changes are shared too.',
     emptyTitle: 'No providers',
     emptyDescription: 'Use the button in the top right to add one',
     enabled: 'Enabled',
