@@ -37,7 +37,7 @@ Culprit 是一个自托管的 Kubernetes 控制台。`kubectl` 告诉你**正在
 
 **已确认的能力**
 
-- 多集群实时切换；Pod / 节点 / 事件 / 命名空间浏览；SSE 实时日志流（单 Pod 全容器、保留 ANSI 颜色、自动去重、可下载）；聚合日志（多副本合成时间轴，虚拟化窗口、`pod:`/`trace:`/级别/字段查询、共享 trace 列表与色轨、选中行 AI 分析、时间窗 `since`；查询在服务端执行——后端用同一门查询语法筛，分母是「符合条件且读到的行数」）；收藏夹；AI 解读（Pod 日志/事件、工作负载聚合日志、节点事实，以及由后端实时组装证据的 Service / Ingress / 工作负载副本 / PVC / HPA 跨资源诊断）；AI 服务端取证（给出查询条件与时间窗，后端自己去集群取证据，可跨 Pod；取回来的行走与屏幕上的日志同一条遮蔽与预算链路，并在 prompt 里如实说明「找过什么、找到多少、什么读不到」）；自定义 OpenAI 兼容端点接入；命令面板与键盘优先导航；三档表格行密度；可插拔鉴权（登录三种方式：集群原生凭据 `credentials`、`teleport` 两个内置 provider + JumpServer 插件包 `plugins/culprit-auth-jumpserver`；另有 `culprit.auth` entry point 第三方插件机制）；端到端类型安全（Pydantic v2 → OpenAPI → openapi-typescript）。
+- 多集群实时切换；Pod / 节点 / 事件 / 命名空间浏览；SSE 实时日志流（单 Pod 全容器、保留 ANSI 颜色、自动去重、可下载）；聚合日志（多副本合成时间轴，虚拟化窗口、`pod:`/`trace:`/级别/字段查询、共享 trace 列表与色轨、选中行 AI 分析、时间窗 `since`、实时跟读 `GET /logs/aggregate/stream`；查询在服务端执行——后端用同一门查询语法筛，分母是「符合条件且读到的行数」）；收藏夹；AI 解读（Pod 日志/事件、工作负载聚合日志、节点事实，以及由后端实时组装证据的 Service / Ingress / 工作负载副本 / PVC / HPA 跨资源诊断）；AI 服务端取证（给出查询条件与时间窗，后端自己去集群取证据，可跨 Pod；取回来的行走与屏幕上的日志同一条遮蔽与预算链路，并在 prompt 里如实说明「找过什么、找到多少、什么读不到」）；自定义 OpenAI 兼容端点接入；命令面板与键盘优先导航；三档表格行密度；可插拔鉴权（登录三种方式：集群原生凭据 `credentials`、`teleport` 两个内置 provider + JumpServer 插件包 `plugins/culprit-auth-jumpserver`；另有 `culprit.auth` entry point 第三方插件机制）；端到端类型安全（Pydantic v2 → OpenAPI → openapi-typescript）。
 
 **已确认的约束**
 
