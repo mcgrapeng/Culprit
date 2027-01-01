@@ -169,8 +169,8 @@ components:
 - **石墨字** (`#EEF1F6` 暗色 / `#18181B` 亮色)：正文与标题。
 - **石墨次字** (`#A6ADB9` 暗色 / `#4E4E56` 亮色)：次要文字。两边都在自己的表面上过 4.5:1。
 - **石墨线** (`#2B323B` 暗色 / `#E4E4E7` 亮色)：所有边框。
-- **悬停灰** (`#29313D` 暗色 / `#F4F4F5` 亮色)：`--accent`，outline 按钮 / 芯片 / 导航项的 hover 底（21 处 `hover:bg-accent`）。
-- **交互态叠层** (`hsl(--foreground / 0.08)` 悬停 / `0.12` 按下)：`--state-hover-bg` / `--state-press-bg`，列表行与密集控件的 hover / focus-visible / active 底（47 + 10 + 12 处）。**不写死颜色** —— 见下面那条规则。
+- **悬停灰** (`#29313D` 暗色 / `#F4F4F5` 亮色)：`--accent`，outline 按钮 / 芯片 / 导航项的 hover 底（10 处 `hover:bg-accent`）。
+- **交互态叠层** (`hsl(--foreground / 0.08)` 悬停 / `0.12` 按下)：`--state-hover-bg` / `--state-press-bg`，列表行与密集控件的 hover / focus-visible / active 底（47 + 10 + 5 处）。**不写死颜色** —— 见下面那条规则。
 - **次级灰** (`#252C37` 暗色 / `#F4F4F5` 亮色)：`--secondary`，Dialog / Sheet 关闭按钮的 hover 底。**`variant="secondary"` 零调用** —— Button 组件有这个变体，全项目没有一处用它。
 - **承诺色轨** (`#10151E` 暗色 / `#FFFFFF` 亮色)：侧边栏。**外壳必须有颜色，不能又一块灰** —— 导航在这里，产品的工作面在墨底上，两者一眼分得开。
 
@@ -427,6 +427,17 @@ components:
 
 三条降级路径都不是可选项：`@supports not (backdrop-filter)` 与 `prefers-reduced-transparency: reduce` 下所有玻璃退成实心表面（玻璃就是透明度）；没有 `backdrop-filter` 的浏览器上那块底必须还在，否则字没有底。
 
+**依赖版本下限（Dependency Floors）。** 前端依赖逐年升级，但两条下限不能退：
+
+- **`vue >= 3.5.22`。** `reka-ui` 2.13+ 的 peer 要求。低于这个版本升级 `reka-ui` 会装不上（peer 冲突），而 `reka-ui` 是对话框 / 弹层 / 命令面板的地基 —— 卡住它等于卡住所有浮层。已升到 `^3.5.42`。
+- **玻璃的降级口径。** `@thegw/liquidglass-vue` 是依赖栈里唯一的单人维护包（128★ / 周下载 ~2.3k / WebGL2）。**不把它当不可替换的地基**：`LoginView.vue` 的液态玻璃是唯一使用处，`lib/glassOptics.ts` 是它的光学参数。若哪天它停止维护或被移出依赖，那一处**退回 Tailwind 的 `backdrop-blur`**（`glass-toolbar` / `glass-overlay` 类已经是纯 CSS，不需要它），登录页的观感变化是「少一层折射」，不是「没有玻璃」。这条写在 `DESIGN.md` 里，不是靠记性。
+
+**Tailwind 4 升级的条件（现在是 3，不迁）。** 三个条件全部满足才评估，缺一条都不迁：
+
+1. `reka-ui`、`@thegw/liquidglass-vue`、`tailwindcss-animate` 都有与 Tailwind 4 兼容的版本（第三个包是 Tailwind 3 的插件，Tailwind 4 用 CSS `@plugin` 语法）；
+2. `DESIGN.md` 的 token 层（`colors` / `typography` / 间距）能一一映射成 Tailwind 4 的 `@theme`，不丢任何一条 —— token 是这份文档的唯一权威；
+3. 单独一批做，不塞进任何功能 PR。
+
 **The Transform-Only Rule.** 动效主体只走 `transform` 与 `opacity`。日志行里的 trace 竖条在一屏 500 行里最多有 500 个实例，所以它每帧的代价不是一次而是五百次 —— 那根竖条的 hover 加宽走 `scale-x-150`（`transform-origin: left`，左缘钉住不动），不走 `width`。单个主位数字的 `number-pulse` 额外允许一次性、共 720ms 的 `filter: brightness` 提亮，只作用在一个元素上；页面切换与事件到达同时过渡颜色/透明度，表达的是状态变化而不是装饰。
 
 **The Lamp-Ignites-Once Rule.** 灯的展开动画由**跳转**触发，不由**那一行存在**触发 —— 所以它是 Web Animations API（`LogViewer` 的 `igniteLamp`），不是 `.next-cursor` 上的一条 CSS `animation`。CSS 动画在每次挂载时重播，而日志行是虚拟滚动的：光标指向的那一行滚出缓冲区再滚回来就要重新挂载一次，于是每滚回来一次灯都再亮一遍 —— 那不是动效，是闪烁。首次挂载时 `focusKey` 由 `watch(groups)` 选定，那条路径不经过 `flashFocus`，所以开面板时灯是静的；与 `PhaseBar` 同一条取舍：**进场不播，数据变化才播**（`PhaseBar` 的首次增长是页面切换的一部分，单列在允许动效表里）。
@@ -556,6 +567,10 @@ components:
 - **Secondary / Ghost / Outline:** outline 是描边按钮（工具栏、卡片里），ghost 无描边（图标按钮），secondary 是次级填充。
 
 ### Chips
+
+**筛选芯片是另一回事，也有自己的组件。** `FilterChip.vue` 是**可切换的筛选按钮**（`aria-pressed`），不是状态徽章 —— 两者的语义不同：状态徽章描述事实，筛选芯片是读者按下去的条件。它跑在三个日志界面（实时面板 / 聚合日志 / 历史检索）的筛选条上，此前那三处各自把同一串 class 抄了 **15 遍**，差异只在 `gap-1` 与 `gap-1.5`、`py-0.5` 与不写、有没有 `font-medium` —— 那些不是设计决定，是抄写误差（同一个控件在两个页面上差 2px 行高）。现在两态由 `pressed` 决定，调用方只传状态与额外布局类（`max-w-[180px] truncate` 这种）。
+
+**它不能和 `lib/chip.ts` 合并。** 那个的三种变体（soft / solid / bare）说的是「这条信息有多重」，这个的两态说的是「这个条件现在生效吗」。合起来会得到一个既有 `variant` 又有 `pressed` 的组件，而每个调用方只用到其中一半 —— 那是把两个概念压进一个 API。
 
 - **Style:** 芯片是一个组件系统（`lib/chip.ts`），不是各处手写的样式。四种语气（success / warning / error / neutral）× 三种变体（soft 淡底 / solid 实底 / bare 纯文字）× 两种尺寸。圆角跟着尺寸走：sm 档 8px（`rounded-md`），xs 档 6px（`rounded-sm`）——更小的芯片配更紧的圆角，否则它读成一颗糖豆而不是徽章。
 - **状态:** soft 是默认；bare 保留语气色但去掉底色（用于表格里的密集行）；solid 用于需要强分隔的地方。

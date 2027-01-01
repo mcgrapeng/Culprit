@@ -19,14 +19,14 @@ importers:
         specifier: 0.2.1
         version: 0.2.1(vue@3.5.42(typescript@5.7.3))
       '@lucide/vue':
-        specifier: 1.94.0
-        version: 1.94.0(vue@3.5.42(typescript@5.7.3))
+        specifier: 1.98.0
+        version: 1.98.0(vue@3.5.42(typescript@5.7.3))
       '@number-flow/vue':
         specifier: 0.5.2
         version: 0.5.2(vue@3.5.42(typescript@5.7.3))
       '@thegw/liquidglass-vue':
-        specifier: 0.7.1
-        version: 0.7.1(vue@3.5.42(typescript@5.7.3))
+        specifier: 0.11.0
+        version: 0.11.0(vue@3.5.42(typescript@5.7.3))
       '@vueuse/core':
         specifier: 15.1.0
         version: 15.1.0(vue@3.5.42(typescript@5.7.3))
@@ -49,13 +49,13 @@ importers:
         specifier: ^2.3.0
         version: 2.3.1(typescript@5.7.3)(vue@3.5.42(typescript@5.7.3))
       reka-ui:
-        specifier: 2.12.0
-        version: 2.12.0(vue@3.5.42(typescript@5.7.3))
+        specifier: 2.13.2
+        version: 2.13.2(vue@3.5.42(typescript@5.7.3))
       tailwind-merge:
         specifier: 3.7.0
         version: 3.7.0
       vue:
-        specifier: ^3.5.13
+        specifier: ^3.5.42
         version: 3.5.42(typescript@5.7.3)
       vue-i18n:
         specifier: ^11.7.2
@@ -370,8 +370,8 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@lucide/vue@1.94.0':
-    resolution: {integrity: sha512-p5Zn9teNLyrZqF3hC5ZnynqXqOOmw+Ax5d1aZ8QgqvkU1tQ9sI+m2M3AQdz4q2JwGWnkY6sz1q0CpD2jsGIfZQ==}
+  '@lucide/vue@1.98.0':
+    resolution: {integrity: sha512-iaGR86AXOMQT/GN+yZGIE0yMG03mgeYkg60evo4G2DH9rHviYJlRYfdWrGt2O3mOwaJI1BJ7UW0+ql7dQ86M5A==}
     peerDependencies:
       vue: '>=3.0.1'
 
@@ -555,8 +555,8 @@ packages:
     peerDependencies:
       vue: ^2.7.0 || ^3.0.0
 
-  '@thegw/liquidglass-vue@0.7.1':
-    resolution: {integrity: sha512-wo5dQr4tWk8LxxBNIwNoa98MkC/i+tkjzxi4u37MYexq8oDrtfndtqOCHtg9WsDo0qCIpAbsjlFZMmQ48w1VcQ==}
+  '@thegw/liquidglass-vue@0.11.0':
+    resolution: {integrity: sha512-S+pBAYVJBh3FrR/47jf18aWhu6pxP3TDY5i/+ydgWmhAanPtH7EwK1Q1ODtwx7VynVWgOp6BNSp4mdLZw+85sQ==}
     peerDependencies:
       vue: ^3.5.0
 
@@ -1388,10 +1388,17 @@ packages:
     resolution: {integrity: sha512-hOS089on8RduqdbhvQ5Z37A0ESjsqz6qnRcffsMU3495FuTdqSm+7bhJ29JvIOsBDEEnan5DPu9t3To9VRlMzA==}
     engines: {node: '>=8.10.0'}
 
-  reka-ui@2.12.0:
-    resolution: {integrity: sha512-MRH1Pn913Ddh/3z9AklI5AykWAkeCCkNcBBDRomCF6jW4liVlXUWwXLFYi8IgXWt7OAPO1wmOBMEvuO2Rgp9cw==}
+  reka-ui@2.13.2:
+    resolution: {integrity: sha512-N6VKmnIGcuJ3jZdg7KSeTNXh9VTicHrYAawRDJzCv2JI9mAAKVh2huWtXKey1/4wWKzITrwyHrU2LnkJOVrPFQ==}
     peerDependencies:
+      '@nuxt/kit': '>=3.0.0'
+      '@nuxt/schema': '>=3.0.0'
       vue: '>= 3.5.22'
+    peerDependenciesMeta:
+      '@nuxt/kit':
+        optional: true
+      '@nuxt/schema':
+        optional: true
 
   require-from-string@2.0.2:
     resolution: {integrity: sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==}
@@ -1857,7 +1864,7 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@lucide/vue@1.94.0(vue@3.5.42(typescript@5.7.3))':
+  '@lucide/vue@1.98.0(vue@3.5.42(typescript@5.7.3))':
     dependencies:
       vue: 3.5.42(typescript@5.7.3)
 
@@ -1997,7 +2004,7 @@ snapshots:
       '@tanstack/virtual-core': 3.22.2
       vue: 3.5.42(typescript@5.7.3)
 
-  '@thegw/liquidglass-vue@0.7.1(vue@3.5.42(typescript@5.7.3))':
+  '@thegw/liquidglass-vue@0.11.0(vue@3.5.42(typescript@5.7.3))':
     dependencies:
       '@ui-sdk/core': 0.1.0-beta.13
       '@ui-sdk/vue': 0.1.0-beta.13(@ui-sdk/core@0.1.0-beta.13)(vue@3.5.42(typescript@5.7.3))
@@ -2821,7 +2828,7 @@ snapshots:
     dependencies:
       picomatch: 2.3.2
 
-  reka-ui@2.12.0(vue@3.5.42(typescript@5.7.3)):
+  reka-ui@2.13.2(vue@3.5.42(typescript@5.7.3)):
     dependencies:
       '@floating-ui/vue': 2.0.2(vue@3.5.42(typescript@5.7.3))
       '@internationalized/date': 3.12.4

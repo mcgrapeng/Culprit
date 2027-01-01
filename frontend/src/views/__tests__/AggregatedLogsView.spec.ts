@@ -1755,3 +1755,65 @@ describe('模式面板 → 查询框（端到端）', () => {
     expect(boxes.some((v) => v.includes('"connection refused from"'))).toBe(true)
   })
 })
+
+describe('AggregatedLogsView — 导出与复制当前筛选后的行', () => {
+  /**
+   * 实时面板既有下载又有复制全部，这一页以前一样都没有 —— 同一个日志界面
+   * 三个页签三种能力，读者切过来就掉档。两条能力补上，并且**只导屏幕上
+   * 看得见的那几行**（筛选后的），不是整条轴。
+   */
+  it('下载的是当前筛选后的可见行（带归属与级别）', async () => {
+    const dl = await import('@/lib/download')
+    const spy = vi.spyOn(dl, 'downloadTextFile').mockImplementation(() => {})
+    aggregate.mockResolvedValue(payload([
+      line({ pod: 'web-1', container: 'app', severity: 'error', content: 'boom' }),
+      line({ pod: 'web-2', container: 'app', severity: 'info', content: 'ok' }),
+    ]))
+    const w = await mountView()
+    // 用筛选把 web-2 那行挡掉 —— 导出的必须是剩下的那行。
+    await searchInput(w).setValue('pod:web-1')
+    await flushSearch()
+
+    const btn = w.findAll('button').find((b) => (b.text() ?? '').trim() === '下载')
+    expect(btn, '聚合日志页应当有下载按钮').toBeTruthy()
+    await btn!.trigger('click')
+
+    expect(spy).toHaveBeenCalled()
+    const text = spy.mock.calls[0]![1] as string
+    expect(text).toContain('boom')
+    expect(text).not.toContain('ok')
+    // 归属与级别在导出里 —— 否则读者拿到文件不知道哪行是哪个副本打的。
+    expect(text).toContain('web-1')
+    expect(text).toContain('error')
+    spy.mockRestore()
+  })
+
+  it('没有可导出的行时下载按钮禁用（理由写在 title 上）', async () => {
+    aggregate.mockResolvedValue(payload([]))
+    const w = await mountView()
+    const btn = w.findAll('button').find((b) => (b.text() ?? '').trim() === '下载')
+    expect(btn).toBeTruthy()
+    expect(btn!.attributes('disabled')).toBeDefined()
+    expect(btn!.attributes('title')).toContain('没有')
+  })
+
+  it('复制全部把可见行写进剪贴板', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    // happy-dom 的 `navigator.clipboard` 是只读 getter —— 用 defineProperty
+    // 换掉它（Object.assign 会炸在「has only a getter」）。
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText }, configurable: true, writable: true,
+    })
+    aggregate.mockResolvedValue(payload([
+      line({ pod: 'web-1', content: 'boom' }),
+    ]))
+    const w = await mountView()
+    const btn = w.findAll('button').find((b) => (b.text() ?? '').trim() === '复制全部')
+    expect(btn, '聚合日志页应当有复制全部按钮').toBeTruthy()
+    await btn!.trigger('click')
+    await flushPromises()
+
+    expect(writeText).toHaveBeenCalled()
+    expect(String(writeText.mock.calls[0]![0])).toContain('boom')
+  })
+})

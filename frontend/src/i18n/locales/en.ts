@@ -557,6 +557,10 @@ export default {
     // The button is disabled when no line is left; the title says why —
     // a button that will not click without a reason reads as broken.
     aiAnalyzeEmpty: 'The current filter leaves no line to analyze',
+    download: 'Download',
+    downloadEmpty: 'The current filter left no lines to download',
+    copyAll: 'Copy all',
+    copyEmpty: 'The current filter left no lines to copy',
     emptyTitle: 'No logs',
     emptyDescription: 'None of this workload\'s Pods has any readable log lines.',
     // With a window set, saying "this workload has no logs" is a lie — it may

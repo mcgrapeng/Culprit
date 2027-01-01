@@ -9,6 +9,7 @@ import {
 } from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
+import FilterChip from '@/components/ui/FilterChip.vue'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { Tooltip } from '@/components/ui/tooltip'
 import { PopoverAnchor, TooltipProvider } from 'reka-ui'
@@ -3518,39 +3519,27 @@ const helpRows = computed(() => [
       :aria-label="t('log.containerFilterLabel')"
     >
       <span class="text-xs text-muted-foreground label-caps shrink-0 mr-1">{{ t('log.container') }}</span>
-      <button
-        type="button"
-        :aria-pressed="selectedContainer === null"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border text-xs font-medium transition-colors ease-app dur-fast active:bg-state-press touch-target',
-          selectedContainer === null
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-        )"
+      <FilterChip
+        :pressed="selectedContainer === null"
+        class="font-medium"
         @click="selectedContainer = null"
       >
         {{ t('log.containerAll') }}
         <!-- 计数是次要信息，但不能用 opacity 降权（DESIGN.md：透明度会把对比度
              一起拉下去）。层级靠字重：标签是按钮的 font-medium，计数是 normal。 -->
         <span class="tabular-nums font-normal">{{ formatNumber(filtered.length) }}</span>
-      </button>
-      <button
+      </FilterChip>
+      <FilterChip
         v-for="c in availableContainers"
         :key="c"
-        type="button"
-        :aria-pressed="selectedContainer === c"
+        :pressed="selectedContainer === c"
         :title="c"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border text-xs font-medium transition-colors ease-app dur-fast active:bg-state-press max-w-[180px] truncate',
-          selectedContainer === c
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-        )"
+        class="font-medium max-w-[180px] truncate"
         @click="selectedContainer = c"
       >
         {{ c }}
         <span class="tabular-nums font-normal shrink-0">{{ formatNumber(containerCounts[c] ?? 0) }}</span>
-      </button>
+      </FilterChip>
     </div>
 
     <!-- Toolbar -->
@@ -3581,42 +3570,26 @@ const helpRows = computed(() => [
       <!-- data-filter：级别芯片组的稳定锚点（工具栏上的开关按钮也是
            aria-pressed，测试要能把「筛选档位」与「模式开关」分开数）。 -->
       <div class="flex flex-wrap items-center gap-1 shrink-0" data-filter="severity">
-      <button
-        type="button"
-        :aria-pressed="minSeverity === 0"
-        :class="cn(
-          'inline-flex items-center gap-1.5 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
-          minSeverity === 0
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-        )"
+      <FilterChip
+        :pressed="minSeverity === 0"
         @click="setSeverity(0)"
       >
         {{ t('log.filterAll') }}
         <span class="tabular-nums">{{ formatNumber(levelAllCount) }}</span>
-      </button>
+      </FilterChip>
       <span class="text-muted-foreground/50 mx-0.5">·</span>
-      <button
+      <FilterChip
         v-for="chip in severityChips"
         v-show="chipCounts[chip.bucket] > 0"
         :key="chip.bucket"
-        type="button"
-        :aria-pressed="minSeverity === chip.rank"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
-          minSeverity === chip.rank
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : cn(
-                'border-transparent hover:bg-accent hover:text-foreground',
-                SEV_CLASS[chip.bucket] ?? 'text-muted-foreground',
-              ),
-        )"
+        :pressed="minSeverity === chip.rank"
+        :class="minSeverity === chip.rank ? undefined : (SEV_CLASS[chip.bucket] ?? 'text-muted-foreground')"
         @click="setSeverity(chip.rank)"
         :title="t('log.severityLines', { bucket: chip.bucket, count: formatNumber(chipCounts[chip.bucket]) })"
       >
         <span class="uppercase tracking-wider">{{ chip.bucket }}+</span>
         <span class="tabular-nums">{{ formatNumber(chipCounts[chip.bucket]) }}</span>
-      </button>
+      </FilterChip>
       <!--
         ponytail: 「未识别」这一枚。
 
@@ -3633,22 +3606,15 @@ const helpRows = computed(() => [
         同一个数字却像两个状态，点了列表一动不动 —— 读者看到的就是一个
         坏控件。选中时照旧保留（选中态不能从面板上消失）。
       -->
-      <button
+      <FilterChip
         v-show="counts.unknown > 0 && (unknownOnly || counts.unknown !== levelAllCount)"
-        type="button"
-        :aria-pressed="unknownOnly"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
-          unknownOnly
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-        )"
+        :pressed="unknownOnly"
         @click="toggleUnknownOnly()"
         :title="t('log.severityUnknownLines', { count: formatNumber(counts.unknown) })"
       >
         <span>{{ t('log.severityUnknown') }}</span>
         <span class="tabular-nums">{{ formatNumber(counts.unknown) }}</span>
-      </button>      </div>
+      </FilterChip>      </div>
       <!--
         ponytail: 窄屏上搜索框自己占一行。
 
@@ -3876,19 +3842,16 @@ const helpRows = computed(() => [
           </div>
         </PopoverContent>
       </Popover>
-      <button
+      <FilterChip
         v-if="traceFilterActive"
-        type="button"
-        @click="clearSearch"
-        :class="cn(
-          'inline-flex items-center gap-1.5 px-2 py-0.5 min-h-6 rounded-md border text-xs font-medium transition-colors ease-app dur-fast shrink-0 touch-target-y',
-          'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground',
-        )"
+        :pressed="true"
+        class="font-medium shrink-0"
         :title="t('log.traceFilterTitle')"
+        @click="clearSearch"
       >
         <span>{{ t('log.traceFilterActive') }}</span>
         <X :size="12" :stroke-width="2" aria-hidden="true" />
-      </button>
+      </FilterChip>
       <button
         v-if="traceFilterActive"
         type="button"
@@ -4171,18 +4134,11 @@ const helpRows = computed(() => [
       class="flex items-center gap-1 px-3 py-1.5 border-b border-border bg-muted overflow-x-auto shrink-0 whitespace-nowrap"
     >
       <span class="text-xs text-muted-foreground shrink-0 mr-1">{{ t('log.field') }}</span>
-      <button
+      <FilterChip
         v-for="key in jsonFieldChips"
         :key="key"
-        type="button"
         :data-field-chip="key"
-        :aria-pressed="openField === key"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 min-h-6 rounded-md border text-xs transition-colors ease-app dur-fast',
-          openField === key
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20',
-        )"
+        :pressed="openField === key"
         :title="isHighCardinality(key) ? t('log.filterField', { field: key }) : t('log.pickFieldValue', { field: key })"
         @click="toggleFieldFilter(key)"
       >
@@ -4192,7 +4148,7 @@ const helpRows = computed(() => [
              **不是「覆盖多少行」**：结构化日志里每个字段都覆盖全部行，那个
              数字永远不动，说了等于没说。 -->
         <span class="tabular-nums font-normal">{{ jsonFieldStats.find((f) => f.key === key)?.distinct }}</span>
-      </button>
+      </FilterChip>
       <!--
         清除只在真的有字段条件时出现。以前它常驻，而搜索框空着的时候它是
         这一行唯一带文字的控件 —— 权重最高，却没什么可清。
@@ -4222,17 +4178,10 @@ const helpRows = computed(() => [
       <span class="text-xs text-muted-foreground shrink-0 mr-1">
         {{ openField }}
       </span>
-      <button
+      <FilterChip
         v-for="v in openFieldValues"
         :key="v.value"
-        type="button"
-        :aria-pressed="isFieldValueActive(openField!, v.value)"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 min-h-6 rounded-md border text-xs transition-colors ease-app dur-fast',
-          isFieldValueActive(openField!, v.value)
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20',
-        )"
+        :pressed="isFieldValueActive(openField!, v.value)"
         :title="t('log.filterByFieldValue', { field: openField!, value: v.value, count: v.count })"
         @click="applyFieldValueFilter(openField!, v.value)"
       >
@@ -4242,7 +4191,7 @@ const helpRows = computed(() => [
              **颜色继承按钮** —— 选中态是反色填充，计数字体若写死
              text-muted-foreground 就成了暗底上的暗字。 -->
         <span class="tabular-nums font-normal">{{ formatNumber(v.count) }}</span>
-      </button>
+      </FilterChip>
     </div>
 
     <!-- ponytail: the error banner belongs to the PANEL, not to the log

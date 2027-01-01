@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { RefreshCw, ArrowLeft, ScrollText, Search, X, Bot, Radio } from '@lucide/vue'
+import { RefreshCw, ArrowLeft, ScrollText, Search, X, Bot, Radio, Download, Copy } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -32,6 +32,8 @@ import { STORAGE_KEYS } from '@/storage-keys'
 import { formatNumber } from '@/lib/utils'
 import { buildTimeHistogram } from '@/lib/logHistogram'
 import { patternQueryTokens } from '@/lib/logPatterns'
+import { downloadTextFile } from '@/lib/download'
+import { toast } from 'vue-sonner'
 import type { AggregatedLineOut, AggregatedLogsOut } from '@/api/types'
 
 /**
@@ -623,6 +625,41 @@ watch(items, () => { if (selectedLines.value.size) selectedLines.value = new Set
 
 const hasVisibleLines = computed(() => visibleLines.value.length > 0)
 
+/**
+ * 导出 / 复制当前筛选后的可见行。
+ *
+ * 与实时面板同一个格式与同一个叫法（`attributedEvidenceLine`）：时间正序、
+ * 带归属与级别。**不**导未筛选的整条轴 —— 读者看到什么就拿到什么，否则他
+ * 以为导的是屏幕上那几行。
+ *
+ * 以前这一页既不能下载也不能复制（实时面板两样都有）—— 同一个日志界面
+ * 三个页签三种能力，读者从实时面板切过来会明确地感到掉档。
+ */
+function visibleText(): string {
+  return visibleLines.value.map(attributedEvidenceLine).join('\n') + '\n'
+}
+
+function downloadLogs(): void {
+  if (!visibleLines.value.length) return
+  const text = visibleText()
+  // 局部变量不能叫 `name`：外面那个 `name` 是 computed（工作负载名），
+  // 同层重名会遮蔽它。
+  const fileName = `culprit-aggregated-${namespace.value}-${name.value}.log`
+  downloadTextFile(fileName, text, 'text/plain;charset=utf-8')
+  toast.success(t('toast.logsDownloaded', { count: visibleLines.value.length }))
+}
+
+async function copyAll(): Promise<void> {
+  if (!visibleLines.value.length) return
+  try {
+    await navigator.clipboard.writeText(visibleText())
+    toast.success(t('toast.logsCopied', { count: visibleLines.value.length }))
+  } catch (err) {
+    console.error('clipboard', err)
+    toast.error(t('toast.logsCopyFailed'))
+  }
+}
+
 // 筛选变化时同步刷新 AI 片段（筛到 0 行也要刷成空，不传旧行）。
 // 行回到「本目标 + 本窗口」再刷新面板：切窗在飞或失败时 `data` 为 null，
 // 此时 `currentScope()` 会算出 `filtered=0/0 · since=5m` —— 那是一句假话
@@ -694,6 +731,35 @@ watch([namespace, name, kind], () => {
             <Radio :size="14" :stroke-width="1.75" :class="live && liveStream.connected.value ? 'text-success' : undefined" />
           </template>
           {{ live ? t('aggregatedLogs.liveOn') : t('aggregatedLogs.live') }}
+        </Button>
+        <!--
+          导出 / 复制当前筛选后的可见行。实时面板两样都有，这一页以前一样
+          都没有 —— 同一个日志界面三个页签三种能力，切过来就掉档。
+          没有可导出的行时按钮禁用，理由写在 title 上（不靠一个点不动的按钮）。
+        -->
+        <Button
+          variant="outline" size="sm"
+          :disabled="!hasVisibleLines"
+          :title="hasVisibleLines ? undefined : t('aggregatedLogs.downloadEmpty')"
+          :aria-label="t('aggregatedLogs.download')"
+          @click="downloadLogs"
+        >
+          <template #icon>
+            <Download :size="14" :stroke-width="1.75" />
+          </template>
+          {{ t('aggregatedLogs.download') }}
+        </Button>
+        <Button
+          variant="outline" size="sm"
+          :disabled="!hasVisibleLines"
+          :title="hasVisibleLines ? undefined : t('aggregatedLogs.copyEmpty')"
+          :aria-label="t('aggregatedLogs.copyAll')"
+          @click="copyAll"
+        >
+          <template #icon>
+            <Copy :size="14" :stroke-width="1.75" />
+          </template>
+          {{ t('aggregatedLogs.copyAll') }}
         </Button>
         <Button variant="outline" size="sm" :loading="loading" @click="load" :aria-label="t('aggregatedLogs.refresh')">
           <template #icon>
