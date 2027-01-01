@@ -15,7 +15,7 @@
  * `available` 与 `total` 分开报。后端挂了 → `available: false` 且带一句
  * 人话原因；查过了确实没有 → `available: true, total: 0`。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search, Loader2, History, AlertTriangle, Bot, ChevronLeft, ChevronRight, Download, X } from '@lucide/vue'
 
@@ -34,6 +34,12 @@ import {
   useHistoryLogFilter,
 } from '@/composables/useHistoryLogFilter'
 import { downloadTextFile } from '@/lib/download'
+import {
+  compileStageHighlight,
+  splitHighlightParts,
+  textMatchesHighlight,
+} from '@/lib/aggregatedStage'
+import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { cn } from '@/lib/utils'
 import { stripAnsi } from '@/domain/services/logFormat'
 import { useAiStore } from '@/stores/ai'
@@ -92,6 +98,87 @@ const {
   fieldChips, fieldStats, openFieldValues,
   isHighCardinality, isFieldValueActive,
 } = filter
+
+/**
+ * 命中高亮 —— 与聚合日志页共用同一份实现（`compileStageHighlight` /
+ * `splitHighlightParts`）。
+ *
+ * 这一页此前**完全没有高亮**：一页 500 行里搜一个词，命中的那几行和别的行
+ * 长得一样。读者只能一行行看，而这一页的轴是整个命名空间。
+ *
+ * 词取自查询语法里的文本条件（`level:err` 这类字段条件不高亮正文）—— 与
+ * 实时面板、聚合页同一口径。
+ */
+const highlightRe = computed(() => compileStageHighlight(queryInput.value, {
+  caseSensitive: caseSensitive.value,
+  regex: regexMode.value,
+}))
+
+/** 每行的 ANSI 分段 + 高亮切分（只在渲染时算，行数=一页 ≤500）。 */
+function rowSegments(row: LogLineOut) {
+  const re = highlightRe.value
+  return getAnsiSegmentsFor(row).map((seg) => ({
+    cls: seg.cls,
+    parts: re ? splitHighlightParts(seg.text, re) : [{ text: seg.text, hit: false }],
+  }))
+}
+
+/** 命中的行下标（`n` / `N` 跳转的目标）。 */
+const hitTargets = computed<number[]>(() => {
+  const re = highlightRe.value
+  if (!re) return []
+  const out: number[] = []
+  for (let i = 0; i < rows.value.length; i++) {
+    if (textMatchesHighlight(rows.value[i]!.content, re)) out.push(i)
+  }
+  return out
+})
+const hitIndex = ref(-1)
+watch([highlightRe, rows], () => { hitIndex.value = -1 })
+
+/** 当前命中行（高亮环）。 */
+const activeHitRow = computed(() => (
+  hitIndex.value >= 0 && hitIndex.value < hitTargets.value.length
+    ? hitTargets.value[hitIndex.value]!
+    : -1
+))
+
+const listEl = ref<HTMLElement | null>(null)
+const queryInputEl = ref<{ focus: () => void; blur?: () => void } | null>(null)
+
+function scrollToRow(i: number): void {
+  const el = listEl.value?.querySelector<HTMLElement>(`[data-row="${i}"]`)
+  el?.scrollIntoView({ block: 'nearest' })
+}
+
+function jumpHit(dir: 1 | -1): void {
+  const targets = hitTargets.value
+  if (!targets.length) return
+  hitIndex.value = (hitIndex.value + dir + targets.length) % targets.length
+  void nextTick(() => scrollToRow(targets[hitIndex.value]!))
+}
+
+function jumpLine(dir: 1 | -1): void {
+  if (!rows.value.length) return
+  const cur = activeHitRow.value >= 0 ? activeHitRow.value : 0
+  const next = Math.min(Math.max(cur + dir, 0), rows.value.length - 1)
+  const at = hitTargets.value.indexOf(next)
+  if (at >= 0) hitIndex.value = at
+  void nextTick(() => scrollToRow(next))
+}
+
+/**
+ * 键盘：与实时面板、聚合页**同一组键**（`/` 聚焦查询、`n`/`N` 走命中）。
+ * 此前这一页只有 Enter 能检索 —— 读者从别的日志页切过来按 `n`，什么都没
+ * 发生，而同一个键在另外两页是有用的。
+ */
+useLogKeyboardShortcuts({
+  focusSearch: () => queryInputEl.value?.focus(),
+  blurSearch: () => queryInputEl.value?.blur?.(),
+  jumpHit,
+  jumpLine,
+})
+
 
 /**
  * 级别下限 → 后端 `level` 参数的词。
@@ -485,6 +572,7 @@ function downloadLogs(): void {
       </label>
       <div class="flex items-center gap-1">
         <Input
+          ref="queryInputEl"
           id="history-query"
           v-model="queryInput"
           :placeholder="t('history.queryPlaceholder')"
@@ -732,11 +820,22 @@ function downloadLogs(): void {
           </Button>
         </div>
       </div>
-      <div class="font-mono text-xs leading-relaxed">
+      <!--
+        `role="log"`：这是一个日志区域 —— 读屏要知道。实时面板与聚合页都有，
+        这一页此前没有（三个日志界面唯一的无障碍缺口）。
+      -->
+      <div
+        ref="listEl"
+        class="font-mono text-xs leading-relaxed"
+        role="log"
+        aria-live="off"
+      >
         <div
           v-for="(row, i) in rows"
           :key="i"
+          :data-row="i"
           class="flex gap-2 border-b border-border/40 py-0.5"
+          :class="i === activeHitRow ? 'bg-warning/10' : ''"
         >
           <span class="shrink-0 text-muted-foreground">{{ row.timestamp }}</span>
           <span
@@ -755,10 +854,10 @@ function downloadLogs(): void {
             >{{ row.severity.toUpperCase() }}</span>
           </span>
           <span class="min-w-0 break-all whitespace-pre-wrap"><span
-            v-for="(seg, si) in getAnsiSegmentsFor(row)"
+            v-for="(seg, si) in rowSegments(row)"
             :key="si"
             :class="seg.cls"
-          >{{ seg.text }}</span></span>
+          ><template v-for="(part, pi) in seg.parts" :key="pi"><mark v-if="part.hit" class="hit-mark">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span></span>
         </div>
       </div>
     </div>
