@@ -35,6 +35,36 @@ and drives it through a real PTY, `test_client_ip_real.py` starts a real uvicorn
 behind a real proxy, and `test_stale_context_live.py` serves over a real socket.
 They need no cluster and no network beyond `127.0.0.1`.
 
+## AI answer evals
+
+The AI panel is a selling point, and its answer quality is not a code property —
+a passing test suite says nothing about whether the model diagnoses an OOMKilled
+pod correctly. `evals/` closes that gap: 12 real failure shapes (OOMKilled,
+connection refused, DNS failure, image pull, probe timeout, insufficient
+evidence, trace-scoped, retry storm, multi-pod aggregate, prompt injection in
+logs, permission denied, missing env var), each with deterministic checks —
+required terms, forbidden misdiagnoses, verbatim citations, structure.
+
+```bash
+# no network: validates the cases and proves the grader can fail
+python -m evals.run --self-check
+
+# one model (uses the real AIUseCases pipeline: redaction, denoise, budget)
+python -m evals.run --provider openai --model gpt-4o-mini --api-key "$OPENAI_API_KEY"
+
+# several models in one run, one table, same evidence
+cp evals/models.example.json models.json   # edit it
+python -m evals.run --matrix models.json --json evals/last.json
+
+# compare against the previous run; a case that passed and now fails exits 2
+python -m evals.run --matrix models.json --baseline evals/last.json --max-drop 0
+```
+
+The runner goes through `AIUseCases.analyze_logs` and the real LiteLLM adapter,
+so the graded evidence is exactly what the product would send. Scoring is
+deterministic (no second model judging), and `--self-check` fails if the grader
+would let a wrong answer through.
+
 ## Permissions
 
 **Culprit has no permission system of its own.** It is self-hosted and

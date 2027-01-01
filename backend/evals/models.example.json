@@ -1,0 +1,6 @@
+[
+  ["openai", "gpt-4o-mini", null, "OPENAI_API_KEY"],
+  ["anthropic", "claude-3-5-sonnet", null, "ANTHROPIC_API_KEY"],
+  ["ollama", "qwen2.5:14b", "http://127.0.0.1:11434/v1", null],
+  ["openai", "deepseek-chat", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY"]
+]

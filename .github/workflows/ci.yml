@@ -56,6 +56,11 @@ jobs:
       - name: Test
         working-directory: backend
         run: python -m pytest -q --cov=app --cov-report=term-missing --cov-report=xml
+      - name: AI eval self-check
+        # 不联网：验证 12 条答案评测用例与确定性评分器（评分器能判错也能判对）。
+        # 真跑模型（--matrix）需要 API key，是本地/人手动的事，不进 CI。
+        working-directory: backend
+        run: python -m evals.run --self-check
 
   frontend:
     name: frontend tests
