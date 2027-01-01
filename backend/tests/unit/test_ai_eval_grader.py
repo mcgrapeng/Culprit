@@ -495,3 +495,43 @@ def test_cli_regression_against_baseline_exits_nonzero(tmp_path, monkeypatch):
         "--baseline", str(bfile),
     ])
     assert rc == 2
+
+
+def test_matrix_table_prints_comparison_only_with_two_models(capsys):
+    """一个模型没有对照者 —— 不打印对照表；两个模型就打，并指出分歧用例。"""
+    from evals.grader import CaseResult
+    from evals.run import CaseRun, ModelRun, _print_matrix
+
+    def run(model: str, passed: bool):
+        return ModelRun(
+            provider="p", model=model,
+            cases=[CaseRun(case_id="a", result=CaseResult(case_id="a", passed=passed))],
+        )
+
+    _print_matrix([run("m1", True)])
+    assert "跨模型对照" not in capsys.readouterr().out
+
+    _print_matrix([run("m1", True), run("m2", False)])
+    out = capsys.readouterr().out
+    assert "跨模型对照" in out
+    # 分歧那一行说出谁过、谁没过。
+    assert "通过 m1" in out
+    assert "未过 m2" in out
+
+
+def test_matrix_table_marks_call_failures_distinctly(capsys):
+    from evals.grader import CaseResult
+    from evals.run import CaseRun, ModelRun, _print_matrix
+
+    r1 = ModelRun(provider="p", model="m1", cases=[
+        CaseRun(case_id="a", result=CaseResult(case_id="a", passed=False),
+                error="call_failed: boom"),
+    ])
+    r2 = ModelRun(provider="p", model="m2", cases=[
+        CaseRun(case_id="a", result=CaseResult(case_id="a", passed=True)),
+    ])
+    _print_matrix([r1, r2])
+    out = capsys.readouterr().out
+    # 调用失败与答案不对是两件事，标记要分开。
+    assert "!" in out
+    assert "✓" in out
