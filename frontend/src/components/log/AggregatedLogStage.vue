@@ -50,6 +50,8 @@ const emit = defineEmits<{
   filterTrace: [traceId: string]
   filterAttribution: [pod: string, container: string]
   analyzeSelection: [lines: AggregatedLineOut[]]
+  /** 行详情里对某个字段值加 / 排除条件（查询 token 由上层拼）。 */
+  filterField: [key: string, value: string, exclude: boolean]
 }>()
 
 const { t } = useI18n()
@@ -261,6 +263,20 @@ function scrollToIndex(index: number): void {
   scrollTop.value = el.scrollTop
 }
 
+/**
+ * 直方图点一个时间桶 → 跳到那一桶的第一行。
+ *
+ * 把目标留在视口**上方留一行**（同 `scrollToIndex`）：贴顶的一行读起来像被
+ * 裁掉了上半行，而读者是从图表跳过来的，他需要一眼确认「就是这一段」。
+ */
+function scrollToLine(index: number): void {
+  const el = scroller.value
+  if (!el || index < 0) return
+  const top = index * rowHeight.value
+  el.scrollTop = Math.max(0, top - rowHeight.value)
+  scrollTop.value = el.scrollTop
+}
+
 const detailKey = ref<string | null>(null)
 const detailItem = computed<DecoratedStageLine | null>(() => {
   const key = detailKey.value
@@ -396,7 +412,7 @@ watch(() => props.citedKey, (key) => {
   }
 })
 
-defineExpose({ jumpError, jumpToHit, moveSelection })
+defineExpose({ jumpError, jumpToHit, moveSelection, scrollToLine })
 </script>
 
 <template>
@@ -629,6 +645,7 @@ defineExpose({ jumpError, jumpToHit, moveSelection })
       :content="detailItem.plain"
       @close="detailKey = null"
       @filter-attribution="(pod, container) => { emit('filterAttribution', pod, container); detailKey = null }"
+      @filter-field="(key, value, exclude) => emit('filterField', key, value, exclude)"
     />
   </div>
 </template>

@@ -610,6 +610,10 @@ export default {
     stageRegionLabel: 'Aggregated log stage',
     traceJumpGroup: 'Error navigation',
     filterByThisPod: 'Filter to this Pod and container',
+    // Field-level include / exclude actions in the line detail drawer.
+    detailFields: 'Fields',
+    detailFilterInclude: 'Only {key}={value}',
+    detailFilterExclude: 'Exclude {key}={value}',
   },
   timeline: {
     subtitleTotal: '{total} changes',
@@ -1655,6 +1659,12 @@ export default {
     severityMapTitle: 'Severity map · click or drag to jump, arrow keys to scroll',
     // aria-valuetext: the raw value is pixels ("slider 43314"). Say lines.
     severityMapValue: 'Line {line} of {total}',
+    // Time histogram (log volume bucketed by time) — 'which minute has the spike'.
+    histogramLabel: 'Volume',
+    histogramEmpty: 'No log lines with a parseable timestamp to bucket',
+    histogramSummary: 'Log volume over time: busiest bucket {peak} lines, {total} lines total ({errors} errors)',
+    histogramSummaryUnparsed: 'Log volume over time: busiest bucket {peak} lines, {total} lines total ({errors} errors); {unparsed} lines have no parseable timestamp',
+    histogramJump: 'Jump to time bucket {n}',
     // Visible indicator for the trace filter (the raw `trace:<uuid>` is not self-explanatory).
     traceFilterActive: 'This trace only',
     traceFilterTitle: 'Click to clear the trace filter',

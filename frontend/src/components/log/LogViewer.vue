@@ -22,6 +22,8 @@ import { buildLogScope } from '@/lib/logScope'
 import { parseLogQuery, compileText, hasInvalidRegex, type MatchOptions } from '@/lib/logQuery'
 import { collectJsonFieldValues, fieldValueToString, buildJsonSummary, parseJsonLineForLine, SUMMARY_SKIP_KEYS, type JsonSummary } from '@/lib/logJson'
 import { buildTraceIdMap } from '@/lib/logTrace'
+import { buildTimeHistogram } from '@/lib/logHistogram'
+import LogHistogram from '@/components/log/LogHistogram.vue'
 import { orderSelection, selectRange, toggleLines } from '@/lib/logSelection'
 import { summarizeTraces, traceIdColor } from '@/lib/traceList'
 import { severityAcuityClass } from '@/lib/severityAcuity'
@@ -1594,6 +1596,39 @@ const displayedLines = computed(() => {
   if (sc) lines = lines.filter((l) => l.raw.container === sc)
   return lines
 })
+
+/**
+ * 日志量随时间的直方图 —— 「尖峰在哪一分钟」。
+ *
+ * 喂的是**当前可见的行**（筛选与容器筛完之后），不是原始 props.lines：读者
+ * 把筛选收窄到 ERROR 之后，图上的尖峰就是他正在看的那部分。
+ *
+ * 空（没有可解析时间戳的行）就不渲染 —— 空图与「这段时间没日志」长得一样。
+ */
+const histogram = computed(() => {
+  const rows = displayedLines.value
+  if (!rows.length) return null
+  return buildTimeHistogram(rows.map((l) => l.raw))
+})
+
+/**
+ * 点一个时间桶 → 跳到那一桶的第一行。
+ *
+ * 与 `revealLine` 同一条路径（`revealGroup` 负责展开折叠组并做落点确认），
+ * 只是这里的目标是「这一桶的第一行」而不是某段文本。
+ */
+function onHistogramPick(bucketIndex: number): void {
+  const bucket = histogram.value?.buckets[bucketIndex]
+  if (!bucket || bucket.firstIndex < 0) return
+  const target = displayedLines.value[bucket.firstIndex]
+  if (!target) return
+  const key = lineId(target.raw)
+  const gi = groups.value.findIndex((g) => g.lines.some((l) => lineId(l.raw) === key))
+  if (gi < 0) return
+  const g = groups.value[gi]!
+  const at = g.lines.findIndex((l) => lineId(l.raw) === key)
+  revealGroup(g, gi, at)
+}
 
 // === Auto-scroll (NEWEST AT BOTTOM → the tail is the bottom) ===
 //
@@ -4212,6 +4247,8 @@ const helpRows = computed(() => [
         {{ t('log.clearSelection') }}
       </button>
     </div>
+    <!-- 时间直方图：只在有行且能分桶时出现（空图与「没日志」长得一样）。 -->
+    <LogHistogram v-if="histogram" :histogram="histogram" @pick="onHistogramPick" />
     <div class="relative flex-1 min-h-0 flex">
     <!--
       sticky 的时间戳 / 严重度列必须跟这块滚动区同色（都是 bg-background）。

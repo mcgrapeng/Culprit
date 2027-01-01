@@ -11,6 +11,7 @@ import PermissionDenied from '@/components/common/PermissionDenied.vue'
 import { Button } from '@/components/ui/button'
 import AggregatedFilterBar from '@/components/log/AggregatedFilterBar.vue'
 import AggregatedLogStage from '@/components/log/AggregatedLogStage.vue'
+import LogHistogram from '@/components/log/LogHistogram.vue'
 import WorkloadTargetPicker from '@/components/log/WorkloadTargetPicker.vue'
 import { logsApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
@@ -29,6 +30,7 @@ import { attributedEvidenceLine } from '@/domain/services/aiCitations'
 import { timeRangeLabelKey } from '@/lib/timeRanges'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { formatNumber } from '@/lib/utils'
+import { buildTimeHistogram } from '@/lib/logHistogram'
 import type { AggregatedLineOut, AggregatedLogsOut } from '@/api/types'
 
 /**
@@ -196,7 +198,26 @@ const stageRef = ref<{
   jumpError: (dir: 1 | -1) => void
   jumpToHit: (dir: 1 | -1) => void
   moveSelection: (dir: 1 | -1) => void
+  scrollToLine: (index: number) => void
 } | null>(null)
+
+/**
+ * 日志量随时间的直方图 —— 「尖峰在哪一分钟」。
+ *
+ * 喂的是**当前可见的行**（筛选与归属筛完之后），不是整条轴：读者把筛选收窄
+ * 到某个 Pod 之后，图上的尖峰就是他正在看的那部分。图上没有行就没有图 ——
+ * 空图与「这段时间没日志」长得一样，会撒谎。
+ */
+const histogram = computed(() => (
+  visibleLines.value.length ? buildTimeHistogram(visibleLines.value) : null
+))
+
+/** 点一个时间桶 → 跳到那一桶的第一行（那一桶可能是空的，那就没有可跳的）。 */
+function onHistogramPick(bucketIndex: number): void {
+  const bucket = histogram.value?.buckets[bucketIndex]
+  if (!bucket || bucket.firstIndex < 0) return
+  stageRef.value?.scrollToLine(bucket.firstIndex)
+}
 function focusSearch(): void { filterBarRef.value?.focusSearch() }
 function blurSearch(): void { filterBarRef.value?.blurSearch() }
 function nextHit(): void { stageRef.value?.jumpToHit(1) }
@@ -253,6 +274,27 @@ function openTraceAI(): void {
 function onFilterAttribution(pod: string, container: string): void {
   filter.selectedPod.value = pod
   filter.selectedContainer.value = container
+}
+
+/**
+ * 行详情里对某个字段值加条件 / 排除条件 —— 写进查询串的同一门语法。
+ *
+ * 与 `LogViewer.applyFieldValueFilter` 同一个形状：`key=value` 加条件、
+ * `-key=value` 排除；再点一次（同一个 token 已经在串里）就把它摘掉 ——
+ * 「按这个值筛」与「撤销这一步」走同一枚按钮。
+ *
+ * 值的合法性（不能带空白/引号）由 `LogStageDetail` 把关 —— 它只给出能写成
+ * 一个 token 的字段；这里不再校验第二遍。
+ */
+function onFilterField(key: string, value: string, exclude: boolean): void {
+  const token = `${exclude ? '-' : ''}${key}=${value}`
+  const q = filter.search.value.trim()
+  const tokens = q ? q.split(/\s+/) : []
+  const lower = token.toLowerCase()
+  const already = tokens.some((t) => t.toLowerCase() === lower)
+  filter.search.value = already
+    ? tokens.filter((t) => t.toLowerCase() !== lower).join(' ')
+    : (q ? `${q} ${token}` : token)
 }
 
 /**
@@ -702,6 +744,13 @@ watch([namespace, name, kind], () => {
         @analyze-trace="openTraceAI"
       />
 
+      <!-- 时间直方图：只在有行时出现（空图与「这段时间没日志」长得一样）。 -->
+      <LogHistogram
+        v-if="histogram"
+        :histogram="histogram"
+        @pick="onHistogramPick"
+      />
+
       <AggregatedLogStage
         v-if="visibleLines.length"
         ref="stageRef"
@@ -716,6 +765,7 @@ watch([namespace, name, kind], () => {
         @update:selected-lines="selectedLines = $event"
         @filter-trace="onFilterTrace"
         @filter-attribution="onFilterAttribution"
+        @filter-field="onFilterField"
         @analyze-selection="openSelectionAI"
       />
 

@@ -142,3 +142,38 @@ describe('LogViewer — 搜索高亮不破坏 HTML 实体', () => {
     w.unmount()
   })
 })
+
+describe('时间直方图（「尖峰在哪一分钟」）', () => {
+  it('有行就有直方图，空行就不渲染', async () => {
+    const withLines = mount(LogViewer, {
+      props: { lines: [line('a'), line('b')] },
+      global: { plugins: [i18n] },
+    })
+    expect(withLines.find('[role="img"]').exists()).toBe(true)
+
+    const empty = mount(LogViewer, {
+      props: { lines: [] },
+      global: { plugins: [i18n] },
+    })
+    expect(empty.find('[role="img"]').exists()).toBe(false)
+  })
+
+  it('渲染的桶数跟着时间跨度，且每根柱带 data-histogram-bucket', async () => {
+    const rows = Array.from({ length: 6 }, (_, i) => ({
+      timestamp: `2026-01-01T00:0${i}:00Z`,
+      content: `line ${i}`,
+      container: 'web',
+      severity: i % 3 === 0 ? 'error' : 'info',
+    })) as LogLineOut[]
+    const w = mount(LogViewer, {
+      props: { lines: rows },
+      global: { plugins: [i18n] },
+    })
+    const bars = w.findAll('[data-histogram-bucket]')
+    expect(bars.length).toBeGreaterThan(1)
+    // 错误段用 fill-error 叠在柱底，且不是每根柱都有。
+    const errRects = w.findAll('rect.fill-error')
+    expect(errRects.length).toBeGreaterThan(0)
+    expect(errRects.length).toBeLessThanOrEqual(bars.length)
+  })
+})

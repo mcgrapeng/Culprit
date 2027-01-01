@@ -166,3 +166,51 @@ function errorText(w: VueWrapper): string {
   const spans = w.findAll('span').map((s) => s.text().trim()).filter((t) => /^\d+\/\d+$/.test(t))
   return spans[0] ?? ''
 }
+
+describe('行详情里的字段级加/减条件', () => {
+  const JSON_LINE = JSON.stringify({ result: 'success', status: 200, nested: { a: 1 }, spaced: 'a b' })
+
+  async function openDetail(w: ReturnType<typeof mountStage>, idx = 0) {
+    const row = w.findAll('tbody tr[data-line-index]')[idx]!
+    await row.trigger('click')
+    return w
+  }
+
+  it('点开一行后列出可筛字段（跳过对象值、跳过带空白的值）', async () => {
+    const w = mountStage([mk(0, { content: JSON_LINE })])
+    await openDetail(w)
+    const detail = w.find('[role="region"][aria-label="选中日志详情"]')
+    expect(detail.exists()).toBe(true)
+    // 只看字段区的按钮（原文本体里当然有 nested / spaced 这两个词）。
+    const labels = detail.findAll('button')
+      .map((b) => b.attributes('aria-label') ?? '')
+      .filter((l) => l.startsWith('只看 ') || l.startsWith('排除 '))
+    // result / status 可筛；nested（对象）与 spaced（值带空白）不给按钮。
+    expect(labels).toContain('只看 result=success')
+    expect(labels).toContain('排除 status=200')
+    expect(labels.some((l) => l.includes('nested'))).toBe(false)
+    expect(labels.some((l) => l.includes('spaced'))).toBe(false)
+  })
+
+  it('点 + 发 filterField(key, value, false)；点 − 发 exclude=true', async () => {
+    const w = mountStage([mk(0, { content: JSON_LINE })])
+    await openDetail(w)
+    const detail = w.find('[role="region"][aria-label="选中日志详情"]')
+    const plus = detail.findAll('button').find((b) => b.attributes('aria-label')?.includes('只看 result=success'))!
+    await plus.trigger('click')
+    const minus = detail.findAll('button').find((b) => b.attributes('aria-label')?.includes('排除 result=success'))!
+    await minus.trigger('click')
+
+    const evs = w.emitted('filterField') as unknown[][]
+    expect(evs).toHaveLength(2)
+    expect(evs[0]).toEqual(['result', 'success', false])
+    expect(evs[1]).toEqual(['result', 'success', true])
+  })
+
+  it('非 JSON 行不出现字段区', async () => {
+    const w = mountStage([mk(0, { content: 'plain text line' })])
+    await openDetail(w)
+    const detail = w.find('[role="region"][aria-label="选中日志详情"]')
+    expect(detail.text()).not.toContain('字段')
+  })
+})

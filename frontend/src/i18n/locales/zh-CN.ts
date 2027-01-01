@@ -633,6 +633,10 @@ export default {
     stageRegionLabel: '聚合日志舞台',
     traceJumpGroup: '错误跳转',
     filterByThisPod: '只看这个 Pod 的这个容器',
+    // 行详情里的字段级加/减条件。
+    detailFields: '字段',
+    detailFilterInclude: '只看 {key}={value}',
+    detailFilterExclude: '排除 {key}={value}',
   },
   timeline: {
     subtitleTotal: '{total} 条变更',
@@ -1660,6 +1664,12 @@ export default {
     // `aria-valuetext`：滑块的值是像素（读屏会念「滑块 43314」），换成能听懂的
     // 说法 —— 第几行 / 共几行。
     severityMapValue: '第 {line} 行，共 {total} 行',
+    // 时间直方图（按时间分桶的日志量）—— 「尖峰在哪一分钟」。
+    histogramLabel: '日志量',
+    histogramEmpty: '没有可按时间分桶的日志行',
+    histogramSummary: '日志量随时间分布：最高一桶 {peak} 行，共 {total} 行（其中错误 {errors} 行）',
+    histogramSummaryUnparsed: '日志量随时间分布：最高一桶 {peak} 行，共 {total} 行（其中错误 {errors} 行）；{unparsed} 行没有可解析的时间戳',
+    histogramJump: '跳到第 {n} 个时间桶',
     // trace 筛选生效时的可见指示（搜索框里那串 `trace:<uuid>` 不是自解释的）。
     traceFilterActive: '只看这条 trace',
     traceFilterTitle: '点一下清除 trace 筛选',
