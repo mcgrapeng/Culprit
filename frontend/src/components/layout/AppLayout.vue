@@ -7,6 +7,7 @@ import AppHeader from './AppHeader.vue'
 import AppSidebar from './AppSidebar.vue'
 import MobileDrawer from './MobileDrawer.vue'
 import GlassAmbient from '@/components/common/GlassAmbient.vue'
+import ShellPointerAmbient from '@/components/common/ShellPointerAmbient.vue'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
 import { useAiStore } from '@/stores/ai'
 
@@ -278,6 +279,12 @@ useKeyboardShortcuts(() => [
   <div class="shell-root relative h-dvh overflow-hidden bg-background flex flex-col">
     <!-- The glass chrome refracts this layer; opaque data surfaces sit above it. -->
     <GlassAmbient variant="shell" />
+    <!--
+      品牌层的指针环境光：一团贴着指针走的低饱和冷光（只在精细指针 + 未要求
+      reduced-motion 时挂载）。它 z-0、在所有不透明数据表面之下，所以不会
+      透到表格/日志背后 —— DESIGN.md 的「品牌层规则」第 1 条。
+    -->
+    <ShellPointerAmbient />
 
     <!-- ponytail: 边框从 <header> 挪进 AppHeader 自己的 sticky 根节点 ——
          否则两层 border-b 叠出 2px 分隔线，而且外层那条会随页面滚走，
