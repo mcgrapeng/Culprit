@@ -29,6 +29,8 @@ import {
 import { currentLocale, cn, formatNumber } from '@/lib/utils'
 import TraceList from './TraceList.vue'
 import LogStageDetail from './LogStageDetail.vue'
+import LogPatterns from '@/components/log/LogPatterns.vue'
+import { clusterPatterns, type LogPattern } from '@/lib/logPatterns'
 import { contextAround, DEFAULT_CONTEXT_RADIUS } from '@/lib/logContext'
 
 const props = defineProps<{
@@ -53,6 +55,8 @@ const emit = defineEmits<{
   analyzeSelection: [lines: AggregatedLineOut[]]
   /** 行详情里对某个字段值加 / 排除条件（查询 token 由上层拼）。 */
   filterField: [key: string, value: string, exclude: boolean]
+  /** 模式面板：只看这一类 / 排除这一类（查询串由上层拼）。 */
+  filterPattern: [template: string, exclude: boolean]
 }>()
 
 const { t } = useI18n()
@@ -206,6 +210,28 @@ const traces = computed(() => {
   return summarizeTraces(rows, 50)
 })
 const tracePanelOpen = ref(false)
+
+/**
+ * 模式聚类：把当前可见行压成模板（最多显示 12 条）。
+ *
+ * 与 trace 面板同一条理由 —— 它答的是另一个问题：trace 说「哪些请求链路有
+ * 问题」，模式说「这个工作负载在反复说什么」。
+ */
+const patternPanelOpen = ref(false)
+const patternResult = computed(() =>
+  clusterPatterns(props.lines.map((l) => ({
+    content: l.content, severity: l.severity, timestamp: l.timestamp,
+  })), 12))
+
+/** 跳到这一类的第一行。 */
+function pickPattern(p: LogPattern): void {
+  if (p.firstIndex >= 0) scrollToLine(p.firstIndex)
+}
+
+/** 把模板的固定片段变成一个「只看这一类 / 排除这一类」的查询条件。 */
+function filterPattern(p: LogPattern, exclude: boolean): void {
+  emit('filterPattern', p.template, exclude)
+}
 
 const errorIndices = computed(() => {
   const out: number[] = []
@@ -468,6 +494,19 @@ defineExpose({ jumpError, jumpToHit, moveSelection, scrollToLine })
         <span class="tabular-nums text-foreground">{{ traces.length }}</span>
       </button>
 
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 min-h-7 px-2 rounded-md border border-border text-muted-foreground hover:text-foreground hover:bg-state-hover transition-colors ease-app dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        :aria-pressed="patternPanelOpen"
+        :aria-expanded="patternPanelOpen"
+        aria-controls="agg-pattern-panel"
+        @click="patternPanelOpen = !patternPanelOpen"
+      >
+        <Layers :size="14" :stroke-width="1.75" aria-hidden="true" />
+        <span>{{ t('aggregatedLogs.patternPanelTitle') }}</span>
+        <span class="tabular-nums text-foreground">{{ patternResult.total }}</span>
+      </button>
+
       <div class="inline-flex items-center rounded-md border border-border" role="group" :aria-label="t('aggregatedLogs.traceJumpGroup')">
         <button
           type="button"
@@ -557,6 +596,23 @@ defineExpose({ jumpError, jumpToHit, moveSelection, scrollToLine })
     >
       <TraceList v-if="traces.length" :traces="traces" @select="(id) => emit('filterTrace', id)" />
       <p v-else class="py-2 text-xs text-muted-foreground">{{ t('aggregatedLogs.tracePanelEmpty') }}</p>
+    </div>
+
+    <!-- 模式抽屉板：把当前可见行压成模板（各出现多少次、哪一类在报错）。 -->
+    <div
+      v-if="patternPanelOpen"
+      id="agg-pattern-panel"
+      class="border-b border-border bg-background px-3 py-2 max-h-64 overflow-auto"
+    >
+      <LogPatterns
+        v-if="patternResult.patterns.length"
+        :patterns="patternResult.patterns"
+        :total="patternResult.total"
+        @pick="pickPattern"
+        @include="(p) => filterPattern(p, false)"
+        @exclude="(p) => filterPattern(p, true)"
+      />
+      <p v-else class="py-2 text-xs text-muted-foreground">{{ t('aggregatedLogs.patternPanelEmpty') }}</p>
     </div>
 
     <!-- 数据表面：实心 bg-background，固定表头 + 窗口化 tbody -->

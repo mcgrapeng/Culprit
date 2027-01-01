@@ -253,3 +253,40 @@ describe('行详情里的上下文（grep -C）', () => {
     expect(w.find('[data-context-block]').exists()).toBe(false)
   })
 })
+
+describe('日志模式面板（Patterns）', () => {
+  it('按「日志模式」打开面板，列出模板与次数，并如实报截断', async () => {
+    const rows = [
+      mk(0, { content: 'connection refused from 10.0.0.1', severity: 'error' }),
+      mk(1, { content: 'connection refused from 10.0.0.2', severity: 'error' }),
+      mk(2, { content: 'GET /healthz 200', severity: 'info' }),
+    ]
+    const w = mountStage(rows)
+    const toggle = w.findAll('button').find((b) => b.text().includes('日志模式'))!
+    await toggle.trigger('click')
+    const panel = w.find('#agg-pattern-panel')
+    expect(panel.exists()).toBe(true)
+    expect(panel.text()).toContain('connection refused from <IP>')
+    expect(panel.text()).toContain('2 行')
+    expect(panel.text()).toContain('其中错误 2')
+  })
+
+  it('点「只看这一类」实测发出 filterPattern（不改查询串本身）', async () => {
+    const w = mountStage([mk(0, { content: 'connection refused from 10.0.0.1' })])
+    await w.findAll('button').find((b) => b.text().includes('日志模式'))!.trigger('click')
+    const include = w.findAll('button').find((b) => b.attributes('title') === '只看这一类')!
+    await include.trigger('click')
+    const evs = w.emitted('filterPattern') as unknown[][]
+    expect(evs).toHaveLength(1)
+    expect(evs[0]![0]).toBe('connection refused from <IP>')
+    expect(evs[0]![1]).toBe(false)
+  })
+
+  it('点「排除这一类」发 exclude=true', async () => {
+    const w = mountStage([mk(0, { content: 'connection refused from 10.0.0.1' })])
+    await w.findAll('button').find((b) => b.text().includes('日志模式'))!.trigger('click')
+    await w.findAll('button').find((b) => b.attributes('title') === '排除这一类')!.trigger('click')
+    const evs = w.emitted('filterPattern') as unknown[][]
+    expect(evs[0]![1]).toBe(true)
+  })
+})

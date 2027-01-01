@@ -1708,3 +1708,18 @@ describe('聚合页查询框自动补全', () => {
     expect(opts.some((t) => t.includes('failure'))).toBe(true)
   })
 })
+
+describe('模式面板 → 查询框（端到端）', () => {
+  it('点「只看这一类」把模板的固定片段写进搜索框', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: 'connection refused from 10.0.0.1', severity: 'error' }),
+    ]))
+    const w = await mountView()
+    await w.findAll('button').find((b) => b.text().includes('日志模式'))!.trigger('click')
+    const include = w.findAll('button').find((b) => b.attributes('title') === '只看这一类')!
+    await include.trigger('click')
+    await flushPromises()
+    const boxes = w.findAll('input').map((i) => (i.element as HTMLInputElement).value)
+    expect(boxes.some((v) => v.includes('"connection refused from"'))).toBe(true)
+  })
+})

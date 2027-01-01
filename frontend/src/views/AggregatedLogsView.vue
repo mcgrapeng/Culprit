@@ -31,6 +31,7 @@ import { timeRangeLabelKey } from '@/lib/timeRanges'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { formatNumber } from '@/lib/utils'
 import { buildTimeHistogram } from '@/lib/logHistogram'
+import { patternQueryTokens } from '@/lib/logPatterns'
 import type { AggregatedLineOut, AggregatedLogsOut } from '@/api/types'
 
 /**
@@ -290,6 +291,23 @@ function onFilterAttribution(pod: string, container: string): void {
  * 值的合法性（不能带空白/引号）由 `LogStageDetail` 把关 —— 它只给出能写成
  * 一个 token 的字段；这里不再校验第二遍。
  */
+/**
+ * 模式面板的「只看这一类 / 排除这一类」→ 写进查询串。
+ *
+ * 模板 → token 的翻译在 `lib/logPatterns.ts` 的 `patternQueryTokens`（纯函数，
+ * 单独可测）；这里只负责把 token 并进搜索框，已有条件原样保留。
+ */
+function onFilterPattern(template: string, exclude: boolean): void {
+  const tokens = patternQueryTokens(template, exclude)
+  if (!tokens.length) return
+  const q = filter.search.value.trim()
+  const existing = q ? q.split(/\s+/) : []
+  // 把已有条件保留，把这一类的片段追加进去；已经存在的词不重复加。
+  const add = tokens.filter((t) => !existing.includes(t))
+  if (!add.length) return
+  filter.search.value = q ? `${q} ${add.join(' ')}` : add.join(' ')
+}
+
 function onFilterField(key: string, value: string, exclude: boolean): void {
   const token = `${exclude ? '-' : ''}${key}=${value}`
   const q = filter.search.value.trim()
@@ -771,6 +789,7 @@ watch([namespace, name, kind], () => {
         @filter-trace="onFilterTrace"
         @filter-attribution="onFilterAttribution"
         @filter-field="onFilterField"
+        @filter-pattern="onFilterPattern"
         @analyze-selection="openSelectionAI"
       />
 
