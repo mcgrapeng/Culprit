@@ -9,8 +9,9 @@
  * （`log_match.py`）给出不同的行数，是最伤信任的一种不一致。此前 `pod:`
  * 在两侧就有过实质分叉（前端回落成文本匹配，后端严格判不成立）。
  *
- * **不在对拍范围**：`regex` / `caseSensitive` 两枚开关 —— 后端这门语言没有
- * 这两个维度，它们是前端独有的能力。
+ * **对拍范围**：`regex` / `caseSensitive` 两枚开关现在**也在**里面。后端后来
+ * 补上了这两个维度（此前只有前端有 —— 于是带开关的查询在聚合页上不能下推），
+ * 开关只影响**文本**条件的匹配方式，其余算子不受影响。
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -31,6 +32,8 @@ interface FixtureLine {
 interface FixtureCase {
   query: string
   expect: number[]
+  case_sensitive?: boolean
+  regex?: boolean
 }
 
 const fixture = JSON.parse(
@@ -61,12 +64,17 @@ function traceIdOf(l: PodLine): string | null {
 
 describe('查询语义对拍 —— 与后端 LogQueryMatcher 选中同一批行', () => {
   for (const c of fixture.cases) {
-    it(`${c.query} → 下标 ${JSON.stringify(c.expect)}`, () => {
+    const label = `${c.query}`
+      + (c.case_sensitive ? ' [区分大小写]' : '')
+      + (c.regex ? ' [正则]' : '')
+    it(`${label} → 下标 ${JSON.stringify(c.expect)}`, () => {
       const { filtered } = useLogFilters({
         lines: rows,
         search: ref(c.query),
         minSeverity: ref(0),
         traceIdOf,
+        caseSensitive: ref(c.case_sensitive ?? false),
+        regexMode: ref(c.regex ?? false),
       })
       // 用 `rows.value` 做下标参考：`ref` 把行包成了响应式代理，
       // 原始 `lines` 数组里的对象引用与它不相等。
@@ -84,6 +92,9 @@ describe('查询语义对拍 —— 与后端 LogQueryMatcher 选中同一批行
     expect(queries.some((q) => q.startsWith('trace:'))).toBe(true)
     expect(queries.some((q) => q.includes('=') && !q.startsWith('-'))).toBe(true)
     expect(queries.some((q) => q.startsWith('-'))).toBe(true)
+    // 两枚开关也进了契约 —— 后端补上它们之后，它们就成了两侧都要一致的维度。
+    expect(fixture.cases.some((c) => c.case_sensitive)).toBe(true)
+    expect(fixture.cases.some((c) => c.regex)).toBe(true)
   })
 
   it('契约里有不带归属字段的行 —— pod: 的分叉只在那些行上显形', () => {

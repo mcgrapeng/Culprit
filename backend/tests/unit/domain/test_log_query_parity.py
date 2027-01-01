@@ -10,8 +10,9 @@
 回落成文本匹配，后端严格判不成立），而两侧的注释各自辩护。分叉不是取舍，
 是缺陷；修掉之后要有东西把它钉住，否则下次又漂。
 
-**不在对拍范围的**：`regex` / `caseSensitive` 两枚开关。后端这门语言没有
-这两个维度（`log_match.py` 模块文档），它们是前端独有的能力。
+**对拍范围**：`regex` / `case_sensitive` 两枚开关现在**也在**里面。后端后来
+补上了这两个维度（此前只有前端有 —— 于是带开关的查询在聚合页上不能下推），
+开关只影响**文本**条件的匹配方式，其余算子不受影响。
 """
 from __future__ import annotations
 
@@ -45,14 +46,28 @@ def _lines(data: dict) -> list[MatchableLine]:
     ]
 
 
-CASES = [(c["query"], c["expect"]) for c in _load()["cases"]]
+CASES = [
+    (
+        c["query"],
+        c["expect"],
+        c.get("case_sensitive", False),
+        c.get("regex", False),
+    )
+    for c in _load()["cases"]
+]
 
 
-@pytest.mark.parametrize(("query", "expect"), CASES)
-def test_backend_selects_the_same_lines_as_the_fixture(query, expect):
+@pytest.mark.parametrize(
+    ("query", "expect", "case_sensitive", "regex"), CASES
+)
+def test_backend_selects_the_same_lines_as_the_fixture(
+    query, expect, case_sensitive, regex,
+):
     data = _load()
     lines = _lines(data)
-    matcher = LogQueryMatcher.parse(query)
+    matcher = LogQueryMatcher.parse(
+        query, case_sensitive=case_sensitive, regex=regex,
+    )
     # 整批上下文要按需给：`key=value` 的字段名集合与 `trace:` 的跨行映射
     # 都是从「这批行」来的，逐行匹配时看不到。
     if matcher.has_json_term():
@@ -69,7 +84,7 @@ def test_the_fixture_covers_the_operators_that_had_diverged():
     `pod:`（曾经前端回落、后端严格）、`level:`（下限与 unknown 两态）、
     JSON 字段条件（三态）、`trace:`（跨行共享的那一个）、排除项。
     """
-    queries = [q for q, _ in CASES]
+    queries = [q for q, *_ in CASES]
     assert any(q.startswith("pod:") for q in queries)
     assert any(q.startswith("-pod:") for q in queries)
     assert any(q.startswith("level:") for q in queries)
@@ -77,6 +92,9 @@ def test_the_fixture_covers_the_operators_that_had_diverged():
     assert any(q.startswith("trace:") for q in queries)
     assert any("=" in q and not q.startswith("-") for q in queries)
     assert any(q.startswith("-") for q in queries)
+    # 两枚开关也进了契约 —— 后端补上它们之后，它们就成了两侧都要一致的维度。
+    assert any(case_sensitive for _, _, case_sensitive, _ in CASES)
+    assert any(regex for _, _, _, regex in CASES)
 
 
 def test_the_fixture_has_a_line_without_pod_attribution():
