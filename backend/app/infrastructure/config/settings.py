@@ -68,6 +68,14 @@ class Settings(BaseSettings):
     auth_provider: str = ""
     #: 登录页提供哪几种登录方式（逗号分隔，按顺序）。留空时退回单个 AUTH_PROVIDER。
     auth_providers: str = ""
+    #: 一个**单文件**认证插件的路径（`.py`，实现 `AuthPlugin`）。
+    #:
+    #: 不用打包、不用 pip、不用改主仓库 —— README 承诺的「写一个文件就能接一种
+    #: 登录方式」就是这一行。空 = 不加载。
+    #:
+    #: 加载失败（路径不存在 / 语法错 / import 抛异常）只记 warning，**不拖垮登录
+    #: 页** —— 一个配错的文件不该让其它登录方式一起消失。
+    auth_plugin_file: str = ""
 
     # `credentials` 插件：用户自己填 API Server 地址。默认只收 https ——
     # 明文 http 会把 Bearer Token / 账号密码裸奔在链路上，只在隔离的实验环境

@@ -579,17 +579,37 @@ class TeleportPlugin:
                 required=False,
                 hint="账号开了 MFA 才需要；从认证器 App 里取当前的 6 位码",
             ),
+            FormField(
+                name="identity_file",
+                label="Teleport identity file（SSO 部署用）",
+                type="textarea",
+                required=False,
+                advanced=True,
+                hint=(
+                    "集群用 OIDC / SAML / GitHub 登录时填：在你自己机器上跑 "
+                    "`tsh login --format=file -o identity.tar`，把那个文件的内容"
+                    "整份粘进来。填了它就不需要密码，Culprit 也不会跑 `tsh login`"
+                    "（浏览器仪式一次都不发生）。"
+                ),
+            ),
         ]
 
-    @staticmethod
-    def _env(session_dir: Path) -> dict[str, str]:
+    #: 会话目录里 identity file 的固定名字。
+    _IDENTITY_NAME = "identity.tar"
+
+    @classmethod
+    def _identity_path(cls, session_dir: Path) -> Path:
+        return session_dir / cls._IDENTITY_NAME
+
+    @classmethod
+    def _env(cls, session_dir: Path) -> dict[str, str]:
         # Absolute paths on purpose: `tsh kube login` copies TELEPORT_HOME
         # into the kubeconfig's exec credential block, and the Kubernetes SDK
         # runs that exec with CWD = the kubeconfig's own directory. A relative
         # path resolves against the wrong directory, tsh finds no profile
         # ("Having problems with relogin"), and every API call answers 403.
         base = session_dir.resolve()
-        return {
+        env = {
             "TELEPORT_HOME": str(base / "tsh"),
             "KUBECONFIG": str(base / "kubeconfig.yaml"),
             # The host's Teleport identity must not leak into a session login.
@@ -610,6 +630,16 @@ class TeleportPlugin:
             "HTTPS_PROXY": "",
             "ALL_PROXY": "",
         }
+        # identity file 存在时让 tsh 用它 —— `$TELEPORT_IDENTITY_FILE` 是 tsh
+        # 自己认的变量，等价于全局 `-i`，所以 `_list_kube_clusters`（一个模块级
+        # 函数，只收 env）不用改签名。
+        #
+        # 走环境变量而不是在每个命令行拼 `-i`：调用点有 4 处，漏一处的症状是
+        # 「Not logged in」—— 一句指向读者 SSO 的错，而真因是缺的那个 flag。
+        ident = cls._identity_path(session_dir)
+        if ident.is_file():
+            env["TELEPORT_IDENTITY_FILE"] = str(ident)
+        return env
 
     async def login(self, username: str, fields: Mapping[str, str], session_dir: Path) -> Identity:
         s = get_settings()
@@ -621,11 +651,47 @@ class TeleportPlugin:
             raise AuthError("unavailable", "服务端没有可用的 Teleport 客户端（tsh）")
         password = fields.get("password", "")
         otp = fields.get("otp", "")
+        identity_raw = fields.get("identity_file", "")
+
+        # ── identity file：SSO 部署唯一走得通的路 ──────────────────────
+        #
+        # **必须在下面的 `auth_mode` 闸之前。** 那道闸的理由是「oidc/saml 要
+        # 浏览器交互，PTY 里的两行输入答不了」—— 而 identity file 恰恰消掉了
+        # 浏览器仪式。所以它不是绕过那道闸，是那道闸的前提不成立了。
+        #
+        # `--headless` 不是替代方案（RFD 105）：私钥只在内存、证书 1 分钟 TTL、
+        # **每个** tsh 请求都要一次 WebAuthn 批准。Culprit 一次登录要调 4 次 tsh
+        # （login / kube ls / kube login / logout）= 4 次浏览器审批，且证书活不过
+        # 读者在登录页上选集群的时间。identity file 是唯一能跨请求存活的。
+        if identity_raw.strip():
+            path = self._identity_path(session_dir)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                # 0600：这是读者自己的长期凭证，不是缓存。
+                path.write_text(identity_raw, encoding="utf-8")
+                path.chmod(0o600)
+            except OSError as e:
+                log.warning("tsh.identity.write_failed", error=str(e))
+                raise AuthError(
+                    "invalid_credentials",
+                    "无法保存 identity file，请重试",
+                ) from None
+            # 之后每个 tsh 调用都从 `_env()` 拿到 `$TELEPORT_IDENTITY_FILE`，
+            # **不跑 `tsh login`** —— 浏览器仪式一次都不发生。
+            return Identity(username=username, extra={"proxy": s.teleport_proxy})
+        if "identity_file" in fields and not identity_raw.strip():
+            # 表单交了一个空的 identity file 框：既不是「用 identity file」，也不
+            # 该静默回落到密码 —— 那会让读者以为 SSO 走通了，实际去跑密码登录。
+            raise AuthError("invalid_credentials", "identity file 是空的")
+
         # Culprit drives `tsh login --auth=<TELEPORT_AUTH>` with a password (and
         # an optional TOTP code) over a PTY. Any other flow (oidc, saml, github,
         # webauthn-only, …) starts a browser/device ceremony that a pipe of two
         # lines cannot answer — so refusing it here says why, instead of
         # letting tsh stall until the timeout and reporting a wrong password.
+        #
+        # With an identity file this is never reached (see above), which is the
+        # only way an SSO cluster gets in.
         auth_mode = s.teleport_auth.strip().lower()
         if auth_mode not in ("local", "password"):
             raise AuthError(

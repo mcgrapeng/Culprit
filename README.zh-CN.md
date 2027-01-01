@@ -275,12 +275,12 @@ Kubernetes Dashboard 已于 2026 年 1 月归档，Kubernetes 项目发布了迁
 | 方式 | 设置 | 含义 |
 |---|---|---|
 | 集群原生凭据 | `AUTH_PROVIDER=credentials` | 用集群自己认的凭据登录：粘贴 kubeconfig（证书 / Token / exec 凭据插件 / 账号密码都行），或填 API Server + Bearer Token、API Server + 账号密码。按会话隔离，不写日志，也不会回落到运维自己的 kubeconfig。 |
-| Teleport | `TELEPORT_PROXY`、`TELEPORT_AUTH`、`AUTH_PROVIDER=teleport` | 每个浏览器会话自己跑一次 `tsh login`，拿到自己的 kubeconfig。真正的按用户 RBAC。 |
+| Teleport | `TELEPORT_PROXY`、`TELEPORT_AUTH`、`AUTH_PROVIDER=teleport` | 每个浏览器会话自己跑一次 `tsh login`，拿到自己的 kubeconfig。真正的按用户 RBAC。集群走 OIDC / SAML / GitHub 登录时，`TELEPORT_AUTH` 不用改，改粘一份 **identity file** 代替密码（在「高级设置」里展开）：在你自己的机器上跑 `tsh login --format=file -o identity.tar`，把那个文件的内容整份粘进来。Culprit 就不跑 `tsh login` —— 浏览器仪式一次都不发生。这份文件以 0600 写进会话目录，随会话一起删除。 |
 | JumpServer | `AUTH_PROVIDER=jumpserver` | 插件包 [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver)：账号密码（+ 一次性码）登录 JumpServer，用**连接令牌**经 KoKo 进入该 k8s 资产的会话，ServiceAccount token 不出 JumpServer。只读，桥只放行 GET。登录页与其他登录方式并列可选。 |
 
 两种部署形态不算登录方式：**开放模式**（`AUTH_PROVIDER` 与 `API_TOKEN` 都留空**并且**设 `ALLOW_OPEN_MODE=true`，不登录，读服务端 kubeconfig；没这个开关时服务端拒绝每个请求）与 **`API_TOKEN`**（脚本用的 `Authorization: Bearer` 访问闸，它决定谁能进来，不决定谁能看到什么）。开放模式和服务端 kubeconfig 是同一个 Kubernetes 身份；需要按用户区分 RBAC 时，用上面三种之一。
 
-要接自己的认证方式，写一个实现 `AuthPlugin` 的文件，或声明 `culprit.auth` 入口点的 pip 包：示例见 [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)。
+要接自己的认证方式，把 `AUTH_PLUGIN_FILE` 指到一个实现 `AuthPlugin` 的文件（不用打包、不用 `pip install` —— 加进 `AUTH_PROVIDERS` 就会出现在登录页），或装一个声明了 `culprit.auth` 入口点的 pip 包：示例见 [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)。文件加载失败只记日志并跳过 —— 不会拖垮登录页，其它已配置的登录方式照常可用。
 
 ### 登录前置检查
 
