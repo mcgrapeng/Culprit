@@ -1094,83 +1094,6 @@ async function runRequest(): Promise<void> {
       error.value = t('ai.analyzeFailed')
       return
     }
-    // 节点走**另一条路**：证据由后端组装（节点事实清单），前端不拼。
-    //
-    // 前端拼的那份会与节点页看到的判定对不上 —— 而节点级提问的全部意义
-    // 就是「模型看到的与读者看到的是同一件事」。
-    if (isNodeTarget.value) {
-      disarmDeadline = armDeadline(() => controller.abort())
-      const res = await submitNode({
-        cluster: cluster.activeCluster,
-        name: podReq.name,
-        providerId: p.id,
-        question: asked,
-        signal: controller.signal,
-        history: historyPayload,
-        // 取证是跨 Pod 的，而节点本身不属于任何命名空间 —— 所以这里没有
-        // 可推断的命名空间，`retrievalRequest` 是 undefined（面板上那枚开关
-        // 也不渲染，见 `canRetrieve`）。
-        retrieval: retrievalRequest.value,
-      })
-      if (mine !== answerSeq) return
-      // 节点这条不是流式的 —— 一次拿回完整答案，直接写进结果。
-      result.value = res.answer
-      answerModel.value = res.model
-      retrievalUnreadablePods.value = res.retrievalUnreadablePods ?? []
-      retrievalSkippedPods.value = res.retrievalSkippedPods ?? []
-      retrievalScanDropped.value = res.retrievalScanDropped ?? 0
-      retrievalBudgetDropped.value = res.retrievalBudgetDropped ?? 0
-      if (res.truncated) {
-        truncated.value = true
-        error.value = t('ai.streamTruncatedByLength')
-      }
-      usage.value = {
-        inputTokens: res.inputTokens ?? null,
-        outputTokens: res.outputTokens ?? null,
-      }
-      elapsedMs.value = Date.now() - started
-      rememberAnswer()
-      return
-    }
-    // 资源目标：后端在提交时重新实时读集群组装事实，前端只发问题与范围。
-    if (isResourceTarget.value) {
-      if (!podReq.resourceKind) {
-        error.value = t('ai.analyzeFailed')
-        return
-      }
-      disarmDeadline = armDeadline(() => controller.abort())
-      const res = await submitResource({
-        cluster: cluster.activeCluster,
-        namespace: podReq.namespace,
-        kind: podReq.resourceKind,
-        name: podReq.name,
-        providerId: p.id,
-        question: asked,
-        scope: podReq.scope ?? '',
-        signal: controller.signal,
-        history: historyPayload,
-        retrieval: retrievalRequest.value,
-      })
-      if (mine !== answerSeq) return
-      result.value = res.answer
-      answerModel.value = res.model
-      redactedCount.value = res.redactedCount
-      retrievalUnreadablePods.value = res.retrievalUnreadablePods ?? []
-      retrievalSkippedPods.value = res.retrievalSkippedPods ?? []
-      retrievalScanDropped.value = res.retrievalScanDropped ?? 0
-      retrievalBudgetDropped.value = res.retrievalBudgetDropped ?? 0
-      if (res.truncated) {
-        truncated.value = true
-        error.value = t('ai.streamTruncatedByLength')
-      }
-      usage.value = {
-        inputTokens: res.inputTokens,
-        outputTokens: res.outputTokens,
-      }
-      elapsedMs.value = Date.now() - started
-      rememberAnswer()
-      return
-    }
     const evidenceCb = (info: {
       redactedCount: number
       maskedLines: Record<string, string>
@@ -1208,6 +1131,70 @@ async function runRequest(): Promise<void> {
       if (mine !== answerSeq) return
       truncated.value = true
       error.value = t('ai.streamTruncatedByLength')
+    }
+    // 节点走**另一条路**：证据由后端组装（节点事实清单），前端不拼。
+    //
+    // 前端拼的那份会与节点页看到的判定对不上 —— 而节点级提问的全部意义
+    // 就是「模型看到的与读者看到的是同一件事」。
+    if (isNodeTarget.value) {
+      // 首帧之前按总时长掐（`armDeadline`），首帧一到由 `evidenceCb` 撤掉 ——
+      // 与其余流式路同一条口径。
+      disarmDeadline = armDeadline(() => controller.abort())
+      await submitNode({
+        cluster: cluster.activeCluster,
+        name: podReq.name,
+        providerId: p.id,
+        question: asked,
+        scope: podReq.scope ?? '',
+        signal: controller.signal,
+        history: historyPayload,
+        // 取证是跨 Pod 的，而节点本身不属于任何命名空间 —— 所以这里没有
+        // 可推断的命名空间，`retrievalRequest` 是 undefined（面板上那枚开关
+        // 也不渲染，见 `canRetrieve`）。
+        retrieval: retrievalRequest.value,
+        // 流式：节点事实的分析同样可能跑过后端硬超时，整包 JSON 意味着
+        // 超时即全丢 —— 与 Pod 事实那条路同一个理由。
+        onDelta: (text) => { disarmDeadline?.(); onDelta(text, mine) },
+        onEvidence: evidenceCb,
+        onUsage: usageCb,
+        onTruncated: truncatedCb,
+      })
+      flushDeltas(mine)
+      if (mine !== answerSeq) return
+      answerModel.value = p.model
+      elapsedMs.value = Date.now() - started
+      rememberAnswer()
+      return
+    }
+    // 资源目标：后端在提交时重新实时读集群组装事实，前端只发问题与范围。
+    if (isResourceTarget.value) {
+      if (!podReq.resourceKind) {
+        error.value = t('ai.analyzeFailed')
+        return
+      }
+      disarmDeadline = armDeadline(() => controller.abort())
+      await submitResource({
+        cluster: cluster.activeCluster,
+        namespace: podReq.namespace,
+        kind: podReq.resourceKind,
+        name: podReq.name,
+        providerId: p.id,
+        question: asked,
+        scope: podReq.scope ?? '',
+        signal: controller.signal,
+        history: historyPayload,
+        retrieval: retrievalRequest.value,
+        onDelta: (text) => { disarmDeadline?.(); onDelta(text, mine) },
+        onEvidence: evidenceCb,
+        onUsage: usageCb,
+        onTruncated: truncatedCb,
+      })
+      flushDeltas(mine)
+      if (mine !== answerSeq) return
+      answerModel.value = p.model
+      elapsedMs.value = Date.now() - started
+      rememberAnswer()
+      return
     }
     // Pod 事实这条路：证据由后端读集群组装（判定 / 容器状态与重启 /
     // conditions / 事件原文），前端**一个字节的证据都不发**。

@@ -269,6 +269,38 @@ export const logsApi = {
    * 所以后端在解析每一行的时间戳之后裁掉晚于 `until` 的行；解析不了或早于 `since`
    * 同样是 400，而且同样在读任何 Pod 之前。
    */
+  /**
+   * 聚合日志实时流的 URL（给 `EventSource` 用 —— GET，所以不用 fetch）。
+   *
+   * 与 `aggregate` 同一套查询参数；`since`/`until` 是同一个窗口的两端，
+   * `query` 走服务端同一条查询语法，`previous` 读崩溃前那一轮。
+   *
+   * **不传 `tail_lines`**：跟读的每路 poll 自己决定窗口（与快照是两件事：
+   * 快照要的是「回填多少行」，流要的是「从现在起的新行」）。
+   */
+  aggregateStreamUrl: (params: {
+    cluster?: string | null
+    namespace: string
+    name: string
+    kind?: string
+    container?: string | null
+    since?: string | null
+    until?: string | null
+    query?: string | null
+    previous?: boolean
+  }) => {
+    const qs = new URLSearchParams()
+    qs.set('namespace', params.namespace)
+    qs.set('name', params.name)
+    qs.set('kind', params.kind || 'Deployment')
+    if (params.cluster) qs.set('context', params.cluster)
+    if (params.container) qs.set('container', params.container)
+    if (params.since) qs.set('since', params.since)
+    if (params.until) qs.set('until', params.until)
+    if (params.query) qs.set('query', params.query)
+    if (params.previous) qs.set('previous', 'true')
+    return `/api/v1/logs/aggregate/stream?${qs.toString()}`
+  },
   aggregate: (params: {
     cluster?: string | null
     namespace: string
@@ -680,6 +712,77 @@ export const aiApi = {
     },
     { params: { context: cluster || undefined }, timeout: 90_000, signal },
   ).then((r) => r.data),
+  /**
+   * 流式版节点提问 —— 证据与 `analyzeNode` 完全同一份（后端读集群组装）。
+   *
+   * 节点事实的分析同样可能跑过后端硬超时，整包 JSON 意味着超时即全丢；
+   * 流式至少保住已写出的部分。SSE 协议与 `analyzePodStream` 一致。
+   */
+  analyzeNodeStream: async (
+    cluster: string | null, name: string,
+    providerId: number, question: string,
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+    onEvidence?: (info: AnalyzeEvidence) => void,
+    history?: AIHistoryTurn[],
+    onUsage?: (usage: StreamUsage) => void,
+    onTruncated?: () => void,
+    retrieval?: AIRetrievalIn,
+    scope?: string,
+  ): Promise<void> => {
+    const resp = await fetch(
+      `/api/v1/ai/nodes/${encodeURIComponent(name)}/stream`
+        + `?context=${encodeURIComponent(cluster || '')}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          provider_id: providerId, question,
+          scope: scope || undefined,
+          history: history?.length ? history : undefined,
+          // 节点事实是结构化的，答不了「它为什么 NotReady」—— 那要日志。
+          retrieval,
+        }),
+        signal,
+      },
+    )
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage, onTruncated)
+  },
+  /**
+   * 流式版资源提问 —— 证据与 `analyzeResource` 完全同一份（后端读集群组装）。
+   */
+  analyzeResourceStream: async (
+    cluster: string | null, kind: string, namespace: string, name: string,
+    providerId: number, question: string,
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+    onEvidence?: (info: AnalyzeEvidence) => void,
+    history?: AIHistoryTurn[],
+    onUsage?: (usage: StreamUsage) => void,
+    onTruncated?: () => void,
+    retrieval?: AIRetrievalIn,
+    scope?: string,
+  ): Promise<void> => {
+    const resp = await fetch(
+      `/api/v1/ai/resources/${encodeURIComponent(kind)}/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}/stream`
+        + `?context=${encodeURIComponent(cluster || '')}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          provider_id: providerId, question,
+          scope: scope || undefined,
+          history: history?.length ? history : undefined,
+          retrieval,
+        }),
+        signal,
+      },
+    )
+    await consumeAnalyzeStream(resp, onDelta, onEvidence, onUsage, onTruncated)
+  },
+
   /**
    * 就**一个 Pod** 提问 —— 证据由**后端**读集群组装（Pod 判定 / 每个容器的
    * state·reason·重启次数·started_at / conditions / 这个 Pod 的事件原文）。

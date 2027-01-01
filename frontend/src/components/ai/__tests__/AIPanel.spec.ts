@@ -19,10 +19,8 @@ vi.mock('@/api/endpoints', () => ({
     ]),
     analyze: vi.fn(),
     analyzeStream: vi.fn(),
-    // 节点级提问走这条（不是流式）。
-    analyzeNode: vi.fn(async () => ({
-      answer: 'the node is out of memory', model: 'gpt-4o-mini', latency_ms: 10,
-    })),
+    // 节点级提问现在也是流式（与 Pod 事实那条同一条纪律：证据由后端组装）。
+    analyzeNodeStream: vi.fn(async () => {}),
     // The cluster snapshot endpoint still exists for the node-level AI
     // path (slice 3), but the panel no longer calls it: cluster-level
     // asking is gone.
@@ -804,39 +802,40 @@ describe('AIPanel 节点级提问', () => {
     expect(text).not.toContain('500')
   })
 
-  it('提交时走节点那条路，不走日志那条', async () => {
-    const { store } = await openNodePanel()
-    ;(aiApi.analyzeNode as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-      answer: 'the node ran out of memory', model: 'gpt-4o-mini', latency_ms: 10,
-    })
+  it('提交时走节点那条路（流式），不走日志那条', async () => {
+    await openNodePanel()
+    ;(aiApi.analyzeNodeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      async (_c: string, _n: string, _id: number, _q: string, onDelta: (t: string) => void) => {
+        onDelta('the node ran out of memory')
+      },
+    )
     const btn = analyzeButton()
     btn.click()
     await flushPromises()
     await frame()
 
-    expect(aiApi.analyzeNode).toHaveBeenCalled()
+    expect(aiApi.analyzeNodeStream).toHaveBeenCalled()
     // 日志那条路**不能**被调用 —— 它会把节点事实当日志发。
     expect(aiApi.analyzeStream).not.toHaveBeenCalled()
-    const call = (aiApi.analyzeNode as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    const call = (aiApi.analyzeNodeStream as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
     expect(call[1]).toBe('worker-07')
     expect(document.body.textContent).toContain('the node ran out of memory')
   })
 
-  it('节点这条不传日志行', async () => {
-    const { store } = await openNodePanel()
-    ;(aiApi.analyzeNode as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-      answer: 'x', model: 'gpt-4o-mini', latency_ms: 10,
-    })
+  it('节点这条不发 log_lines，也没带前端拼的 context', async () => {
+    await openNodePanel()
+    ;(aiApi.analyzeNodeStream as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      async () => {},
+    )
     analyzeButton().click()
     await flushPromises()
     await frame()
-    const call = (aiApi.analyzeNode as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
-    // 节点的事实是结构化的，没有 log_lines 这一档；第 6 项是有界历史（此处为空），
-    // 最后一项是服务端取证 —— 面板没开它，所以是 undefined（不取证 = 一个字节
-    // 的日志都不读）。
-    expect(call.length).toBe(7)
-    expect(call[5]).toEqual([])
-    expect(call[6]).toBeUndefined()
+    const call = (aiApi.analyzeNodeStream as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    // 签名里根本没有 log_lines / context —— 证据只由后端组装；最后一项是
+    // 服务端取证（面板没开它，所以是 undefined：一个字节的日志都不读）。
+    expect(call.length).toBe(12)
+    expect(call[10]).toBeUndefined()
+    expect(call[11]).toBe('')
   })
 
   it('节点没有命名空间：取证开关不渲染，填了命名空间才出现', async () => {
@@ -1042,12 +1041,14 @@ describe('AIPanel 超时的口径', () => {
     expect(document.body.textContent).not.toContain('请求超时')
   })
 
-  it('非流式的节点提问仍按总时长掐', async () => {
+  it('节点这条是流式的：首帧一直没来仍按总时长掐', async () => {
+    // 节点接入流式之后与其余流式路同一条口径：首帧之前按总时长掐（后端
+    // 卡在组装节点事实上），首帧一到让位给空闲看门狗。
     const store = useAiStore()
     let aborted = false
-    vi.mocked(aiApi.analyzeNode).mockReset()
-    vi.mocked(aiApi.analyzeNode).mockImplementation(
-      (_c, _n, _id, _q, signal) => new Promise<never>((_, reject) => {
+    vi.mocked(aiApi.analyzeNodeStream).mockReset()
+    vi.mocked(aiApi.analyzeNodeStream).mockImplementation(
+      (_c, _n, _id, _q, _onDelta, signal) => new Promise<never>((_, reject) => {
         signal?.addEventListener('abort', () => { aborted = true; reject(abortError()) })
       }),
     )
@@ -1064,7 +1065,7 @@ describe('AIPanel 超时的口径', () => {
       analyzeButton().click()
       await vi.advanceTimersByTimeAsync(0)
       await vi.advanceTimersByTimeAsync(90_000)
-      expect(aborted, '节点这条没有总时长上限了').toBe(true)
+      expect(aborted, '首帧一直没来时要按总时长掐').toBe(true)
     } finally {
       vi.useRealTimers()
     }

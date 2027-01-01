@@ -866,6 +866,94 @@ async def analyze_node(
     )
 
 
+@router.post(
+    "/ai/nodes/{name}/stream",
+    summary="Answer a question about a node, streaming the answer",
+    dependencies=[Depends(_limit_model_calls)],
+)
+async def analyze_node_stream(
+    name: str,
+    payload: AIAnalyzeIn,
+    context: str | None = Query(default=None),
+    uc: AIUseCases = Depends(ai_uc),
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+    retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
+):
+    """流式版节点提问。证据与 `POST /ai/nodes/{name}` 完全同一份。
+
+    SSE 协议与其余流式路由一致：`evidence` → `delta`* →（可选）`usage` → `done`。
+    节点事实与一次分析经常跑过后端的硬超时；整包 JSON 意味着超时即全丢，
+    流式至少保住已写出的部分。provider 与节点事实都在**开流之前**校验，
+    所以坏请求是 400/404/503，而不是一条开了头才死的流。
+    """
+    node_ctx = await build_node_context_for_ai(k8s, cluster=context or "", focus=name)
+    if node_ctx.focus_missing:
+        raise HTTPException(
+            status_code=404,
+            detail=f"节点 {name} 不在可读取的节点列表中",
+        )
+    if not node_ctx.has_data:
+        raise HTTPException(
+            status_code=503,
+            detail="节点事实读不到 —— 不能在没有证据的情况下提问",
+        )
+    prompt = render_node_context(node_ctx)
+    ref = ResourceRef(cluster=context or "", namespace="", kind="Node", name=name)
+    try:
+        await uc.check_analyze(payload.provider_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+    # 节点事实清单也过遮蔽（kubelet 的 message / 事件原文里可能有凭据）。
+    prepared = uc.prepare_evidence([], prompt)
+    retrieval_outcome = await _retrieval_or_400(
+        uc, retrieval_uc, context or "", payload.retrieval, what="node-stream",
+        browser_context=prompt,
+    )
+
+    async def event_gen() -> AsyncIterator[dict]:
+        yield {
+            "event": "evidence",
+            "data": json.dumps(
+                {"redacted_count": prepared.redacted_count + retrieval_outcome.redacted,
+                 "masked_lines": {},
+                 "denoised_count": 0, "collapsed": [], "budget_dropped": 0,
+                 "line_truncated": _line_truncated(prepared.log_lines),
+                 **retrieval_outcome.coverage()},
+                ensure_ascii=False,
+            ),
+        }
+        try:
+            async for text in uc.analyze_stream(
+                payload.provider_id, ref, [],
+                payload.question, payload.scope,
+                prompt, False, "",
+                [(t.question, t.answer) for t in payload.history],
+                retrieval_outcome.prompt,
+            ):
+                yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
+        except LLMTimeoutError as exc:
+            log.error("ai.analyze.node.stream.timeout")
+            yield {
+                "event": "error",
+                "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
+            }
+        except Exception as exc:  # noqa: BLE001
+            log.error(
+                "ai.analyze.node.stream.failed",
+                error_type=type(exc).__name__,
+                provider_code=getattr(exc, "code", ""),
+            )
+            yield {
+                "event": "error",
+                "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
+            }
+        for frame in _tail_frames(uc):
+            yield frame
+
+    return EventSourceResponse(event_gen())
+
+
 @router.get(
     "/ai/resources/{kind}/{namespace}/{name}/context",
     response_model=AIResourceContextOut,
@@ -980,6 +1068,92 @@ async def analyze_resource(
         # 取证覆盖事实也回给读者：模型知道证据不全，读者同样要知道。
         **retrieval_outcome.coverage(),
     )
+
+
+@router.post(
+    "/ai/resources/{kind}/{namespace}/{name}/stream",
+    summary="Answer a question about a resource, streaming the answer",
+    dependencies=[Depends(_limit_model_calls)],
+)
+async def analyze_resource_stream(
+    kind: str,
+    namespace: str,
+    name: str,
+    payload: AIAnalyzeIn,
+    context: str | None = Query(default=None, description="集群（kubeconfig context）名"),
+    uc: AIUseCases = Depends(ai_uc),
+    k8s: KubernetesAdapter = Depends(k8s_repo),
+    retrieval_uc: AIRetrievalUseCases = Depends(ai_retrieval_uc),
+):
+    """流式版资源提问。证据与 `POST /ai/resources/{kind}/{ns}/{name}` 完全同一份。
+
+    证据在**开流之前**由后端读集群组装（与 GET 同一份实现）；对象不存在是
+    404，顶层读不到是 403/502，都发生在流开始之前。
+    """
+    _resource_kind_or_400(kind)
+    namespace = _resource_namespace_or_400(namespace)
+    ctx = await k8s_call(
+        build_resource_context(k8s, kind, namespace, name, cluster=context or ""),
+        what=f"查询 {kind}",
+    )
+    if not ctx.found:
+        raise HTTPException(
+            status_code=404,
+            detail=f"{kind} {name} 不在命名空间 {namespace} —— 不能对不存在的对象提问",
+        )
+    ref = ResourceRef(cluster=context or "", namespace=namespace, kind=kind, name=name)
+    try:
+        await uc.check_analyze(payload.provider_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+    prepared = uc.prepare_evidence([], ctx.prompt)
+    retrieval_outcome = await _retrieval_or_400(
+        uc, retrieval_uc, context or "", payload.retrieval, what="resource-stream",
+        browser_context=ctx.prompt,
+    )
+
+    async def event_gen() -> AsyncIterator[dict]:
+        yield {
+            "event": "evidence",
+            "data": json.dumps(
+                {"redacted_count": prepared.redacted_count + retrieval_outcome.redacted,
+                 "masked_lines": {},
+                 "denoised_count": 0, "collapsed": [], "budget_dropped": 0,
+                 "line_truncated": _line_truncated(prepared.log_lines),
+                 **retrieval_outcome.coverage()},
+                ensure_ascii=False,
+            ),
+        }
+        try:
+            async for text in uc.analyze_stream(
+                payload.provider_id, ref, [],
+                payload.question, payload.scope,
+                ctx.prompt, False, "",
+                [(t.question, t.answer) for t in payload.history],
+                retrieval_outcome.prompt,
+            ):
+                yield {"event": "delta", "data": json.dumps({"text": text}, ensure_ascii=False)}
+        except LLMTimeoutError as exc:
+            log.error("ai.analyze.resource.stream.timeout")
+            yield {
+                "event": "error",
+                "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
+            }
+        except Exception as exc:  # noqa: BLE001
+            log.error(
+                "ai.analyze.resource.stream.failed",
+                error_type=type(exc).__name__,
+                provider_code=getattr(exc, "code", ""),
+            )
+            yield {
+                "event": "error",
+                "data": json.dumps({"detail": _llm_failure(exc).detail}, ensure_ascii=False),
+            }
+        for frame in _tail_frames(uc):
+            yield frame
+
+    return EventSourceResponse(event_gen())
 
 
 @router.post(

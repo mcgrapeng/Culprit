@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -351,3 +353,130 @@ def test_an_unknown_level_is_a_400_before_any_pod_is_read():
 
 def test_an_over_long_query_is_rejected_by_the_schema(client):
     assert client.get(URL + "&query=" + "x" * 201).status_code == 422
+
+
+# ── 实时流（`GET /logs/aggregate/stream`） ──────────────────────────────
+
+
+class StreamK8s(FakeK8s):
+    """A fake whose `stream_logs` yields the given per-pod entries once then None
+    (one poll), so a stream test terminates."""
+
+    def __init__(self, *, streams=None, **kw):
+        super().__init__(**kw)
+        self._streams = streams or {}
+        self.stream_calls = []
+
+    def stream_logs(self, ref, container, tail_lines, stop_event=None):
+        self.stream_calls.append((ref.name, container))
+        for e in self._streams.get(ref.name, []):
+            yield e
+        yield None  # poll boundary — flush this poll's lines
+
+
+def _stream_client(**kw):
+    from app.interface.api.v1.dependencies import k8s_repo
+
+    k8s = StreamK8s(**kw)
+    app = create_app()
+    app.dependency_overrides[k8s_repo] = lambda: k8s
+    return TestClient(app), k8s
+
+
+
+def _sse_events(body: str) -> list[tuple[str, str]]:
+    """把 sse-starlette 的输出（CRLF 帧）解成 `[(event, data)]`。"""
+    out: list[tuple[str, str]] = []
+    norm = body.replace("\r\n", "\n")
+    for block in norm.split("\n\n"):
+        ev = "message"
+        data_lines: list[str] = []
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                ev = line[len("event:"):].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[len("data:"):].strip())
+        if data_lines:
+            out.append((ev, "\n".join(data_lines)))
+    return out
+
+
+def _stream_lines(body: str) -> list[dict]:
+    lines: list[dict] = []
+    for ev, data in _sse_events(body):
+        if ev == "log":
+            lines.extend(json.loads(data))
+    return lines
+
+STREAM_URL = "/api/v1/logs/aggregate/stream?namespace=default&name=web"
+
+
+def test_the_stream_pushes_lines_with_attribution_and_ends():
+    client, k8s = _stream_client(
+        workloads=[_workload()],
+        pods=[_pod("web-1"), _pod("web-2")],
+        streams={
+            "web-1": [_entry("from web-1", "2026-01-01T00:00:02Z")],
+            "web-2": [_entry("from web-2", "2026-01-01T00:00:01Z")],
+        },
+    )
+    with client.stream("GET", STREAM_URL) as resp:
+        assert resp.status_code == 200
+        body = "".join(resp.iter_text())
+    assert "event: log" in body
+    assert "event: end" in body
+    # 两条行都带归属 —— 那是聚合的全部意义。
+    lines = _stream_lines(body)
+    assert {(l["pod"], l["content"]) for l in lines} == {
+        ("web-1", "from web-1"), ("web-2", "from web-2"),
+    }
+    assert all(l["container"] for l in lines)
+    # 两个 Pod 都被跟了。
+    assert sorted(name for name, _ in k8s.stream_calls) == ["web-1", "web-2"]
+
+
+def test_the_stream_rejects_a_bad_since_before_reading_any_pod():
+    client, k8s = _stream_client(
+        workloads=[_workload()], pods=[_pod("web-1")], streams={},
+    )
+    r = client.get(f"{STREAM_URL}&since=not-a-window")
+    assert r.status_code == 400
+    assert not k8s.stream_calls
+
+
+def test_the_stream_rejects_an_unknown_workload_with_404():
+    client, k8s = _stream_client(
+        workloads=[_workload()], pods=[_pod("web-1")], streams={},
+    )
+    r = client.get("/api/v1/logs/aggregate/stream?namespace=default&name=ghost")
+    assert r.status_code == 404
+    assert not k8s.stream_calls
+
+
+def test_the_stream_applies_the_same_query_filter():
+    client, _ = _stream_client(
+        workloads=[_workload()],
+        pods=[_pod("web-1")],
+        streams={"web-1": [
+            # `severity` 是分类器按级别词从内容里判出来的，查询 `level:error`
+            # 看的是它 —— 这里的 content 带 ERROR 前缀是为了分类器认出它。
+            _entry("ERROR boom", "2026-01-01T00:00:02Z"),
+            _entry("INFO fine", "2026-01-01T00:00:01Z"),
+        ]},
+    )
+    with client.stream("GET", f"{STREAM_URL}&query=level:error") as resp:
+        body = "".join(resp.iter_text())
+    assert [l["content"] for l in _stream_lines(body)] == ["boom"]
+    assert all(l["severity"] == "error" for l in _stream_lines(body))
+
+
+def test_the_stream_masks_credentials_in_streamed_lines():
+    client, _ = _stream_client(
+        workloads=[_workload()],
+        pods=[_pod("web-1")],
+        # 长得像 token 的字符串（假的，不是凭据）。
+        streams={"web-1": [_entry("boom token=abcdef123456")]},  # gitleaks:allow
+    )
+    with client.stream("GET", STREAM_URL) as resp:
+        body = "".join(resp.iter_text())
+    assert "abcdef123456" not in body

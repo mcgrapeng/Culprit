@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { RefreshCw, ArrowLeft, ScrollText, Search, X, Bot } from '@lucide/vue'
+import { RefreshCw, ArrowLeft, ScrollText, Search, X, Bot, Radio } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -19,6 +19,7 @@ import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { onOnline } from '@/composables/useOnline'
 import { useStaleNotice } from '@/composables/useStaleNotice'
 import { useAggregatedLogFilter } from '@/composables/useAggregatedLogFilter'
+import { useAggregatedLogStream } from '@/composables/useAggregatedLogStream'
 import { useLogCitationReveal } from '@/composables/useLogCitationReveal'
 import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { useAiStore } from '@/stores/ai'
@@ -155,6 +156,37 @@ const {
   /** 发给服务端的查询（空 = 不筛）。见组合式里的说明。 */
   serverQuery,
 } = filter
+
+/**
+ * 实时跟读（`GET /logs/aggregate/stream`）。
+ *
+ * 默认**关**：观众打开聚合页要的是「现在这条轴」，不是自动滚动的流。
+ * 读者按「实时」才开始跟；暂停是关掉这条流，屏幕上那份仍是最后一份真数。
+ *
+ * 参数与服务端快照**同一套**（含 `serverQuery`——正则/大小写开着时不推给
+ * 服务端，那种模式下由前端自己筛，与快照同一条纪律）；换目标/换窗口/换
+ * `previous` 都会重开流。
+ */
+const live = ref(false)
+const streamParams = computed(() => (
+  !cluster.activeCluster || !name.value
+    ? null
+    : {
+        cluster: cluster.activeCluster,
+        namespace: namespace.value,
+        name: name.value,
+        kind: kind.value,
+        since: since.value ?? undefined,
+        until: until.value ?? undefined,
+        query: serverQuery.value || undefined,
+        previous: previousInstance.value || undefined,
+      }
+))
+const liveStream = useAggregatedLogStream({
+  data,
+  enabled: live,
+  params: streamParams,
+})
 
 // ── 舞台交互状态 ─────────────────────────────────────────────────
 const selectedLines = ref<Set<AggregatedLineOut>>(new Set())
@@ -566,6 +598,24 @@ watch([namespace, name, kind], () => {
             <Bot :size="14" :stroke-width="1.75" />
           </template>
           {{ t('aggregatedLogs.aiAnalyze') }}
+        </Button>
+        <!--
+          实时跟读：与服务端快照是同一个轴，区别是持续把新行推过来。
+          默认关 —— 读者要的时候才开（自动滚动在值班读日志时是干扰）。
+        -->
+        <Button
+          v-if="!permissionDenied"
+          variant="outline" size="sm"
+          :aria-pressed="live"
+          :disabled="!streamParams"
+          :aria-label="live ? t('aggregatedLogs.pauseLive') : t('aggregatedLogs.resumeLive')"
+          :title="live ? t('aggregatedLogs.pauseLiveTitle') : t('aggregatedLogs.resumeLiveTitle')"
+          @click="live = !live"
+        >
+          <template #icon>
+            <Radio :size="14" :stroke-width="1.75" :class="live && liveStream.connected.value ? 'text-success' : undefined" />
+          </template>
+          {{ live ? t('aggregatedLogs.liveOn') : t('aggregatedLogs.live') }}
         </Button>
         <Button variant="outline" size="sm" :loading="loading" @click="load" :aria-label="t('aggregatedLogs.refresh')">
           <template #icon>
