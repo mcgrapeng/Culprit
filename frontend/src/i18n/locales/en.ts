@@ -1665,6 +1665,14 @@ export default {
     histogramSummary: 'Log volume over time: busiest bucket {peak} lines, {total} lines total ({errors} errors)',
     histogramSummaryUnparsed: 'Log volume over time: busiest bucket {peak} lines, {total} lines total ({errors} errors); {unparsed} lines have no parseable timestamp',
     histogramJump: 'Jump to time bucket {n}',
+    // Query box autocomplete.
+    suggestListLabel: 'Query suggestions',
+    suggestKindField: 'field',
+    suggestKindValue: 'value',
+    suggestKindLevel: 'level',
+    suggestKindContainer: 'container',
+    suggestKindPod: 'replica',
+    suggestKindTrace: 'trace',
     // Visible indicator for the trace filter (the raw `trace:<uuid>` is not self-explanatory).
     traceFilterActive: 'This trace only',
     traceFilterTitle: 'Click to clear the trace filter',

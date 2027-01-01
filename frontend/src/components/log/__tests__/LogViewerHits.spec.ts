@@ -177,3 +177,52 @@ describe('时间直方图（「尖峰在哪一分钟」）', () => {
     expect(errRects.length).toBeLessThanOrEqual(bars.length)
   })
 })
+
+describe('查询框自动补全', () => {
+  function jsonLines() {
+    return [
+      { timestamp: '2026-01-01T00:00:01Z', content: JSON.stringify({ result: 'success', status: 200 }), container: 'app', severity: 'info' },
+      { timestamp: '2026-01-01T00:00:02Z', content: JSON.stringify({ result: 'failure', status: 500 }), container: 'app', severity: 'error' },
+    ] as never
+  }
+
+  async function type(w: ReturnType<typeof mount>, text: string) {
+    const input = w.find('input[aria-label]')
+    await input.setValue(text)
+    await input.trigger('input')
+    // 把光标放到末尾（happy-dom 的 setValue 不会设 selectionStart）。
+    const el = input.element as HTMLInputElement
+    el.setSelectionRange(text.length, text.length)
+    await input.trigger('input')
+    return input
+  }
+
+  it('敲 `res` 弹出字段候选，方向键走、Tab 接受、只改那一个 token', async () => {
+    const w = mount(LogViewer, { props: { lines: jsonLines() }, global: { plugins: [i18n] } })
+    const input = await type(w, 'res')
+    const opts = w.findAll('[role="option"]')
+    expect(opts.length).toBeGreaterThan(0)
+    expect(opts[0]!.text()).toContain('result')
+
+    await input.trigger('keydown', { key: 'Tab' })
+    await w.vm.$nextTick()
+    expect((input.element as HTMLInputElement).value).toContain('result=')
+  })
+
+  it('Esc 关掉候选面板，不清空输入', async () => {
+    const w = mount(LogViewer, { props: { lines: jsonLines() }, global: { plugins: [i18n] } })
+    const input = await type(w, 'res')
+    expect(w.findAll('[role="option"]').length).toBeGreaterThan(0)
+    await input.trigger('keydown', { key: 'Escape' })
+    await w.vm.$nextTick()
+    expect(w.findAll('[role="option"]').length).toBe(0)
+    expect((input.element as HTMLInputElement).value).toBe('res')
+  })
+
+  it('没有 JSON 字段的纯文本日志不出字段候选', async () => {
+    const w = mount(LogViewer, { props: { lines: [line('plain text')] }, global: { plugins: [i18n] } })
+    await type(w, 'result')
+    const opts = w.findAll('[role="option"]')
+    expect(opts.length).toBe(0)
+  })
+})

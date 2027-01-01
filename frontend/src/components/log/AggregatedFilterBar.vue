@@ -11,6 +11,9 @@ import { SEVERITY_FILTER_CHIPS } from '@/composables/useLogSeverityCounts'
 import type { AggregatedFilter } from '@/composables/useAggregatedLogFilter'
 import { TIME_RANGES, timeRangeLabelKey } from '@/lib/timeRanges'
 import { cn, formatNumber } from '@/lib/utils'
+import { useLogQueryAutocomplete } from '@/composables/useLogQueryAutocomplete'
+import LogQuerySuggestions from '@/components/log/LogQuerySuggestions.vue'
+import { parseJsonLine, collectJsonFieldValues } from '@/lib/logJson'
 
 /**
  * 聚合日志页的筛选栏 —— 搜索（同一套查询语法）/ 级别芯片 / Pod 与容器芯片。
@@ -64,15 +67,60 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 
+/**
+ * 查询框自动补全 —— 与 Pod 日志面板同一套（同一个算法、同一个下拉）。
+ *
+ * 候选来自这条轴：Pod / 容器芯片的清单是现成的；trace id 与 JSON 字段从
+ * 可见行里取（`traceIdOf` 是这条轴的口径）。
+ */
+const ac = useLogQueryAutocomplete({
+  query: props.filter.search,
+  sources: computed(() => {
+    const rows = props.filter.visibleLines.value
+    const traces = new Set<string>()
+    const fields = new Set<string>()
+    for (const l of rows) {
+      const id = props.filter.traceIdOf(l)
+      if (id) traces.add(id)
+      const parsed = parseJsonLine(l.content)
+      if (parsed) for (const k of Object.keys(parsed)) fields.add(k)
+    }
+    return {
+      fields: [...fields],
+      valuesOfField: (key: string) => collectJsonFieldValues(rows.map((l) => l.content), key),
+      containers: [...props.filter.containerOptions.value],
+      pods: [...props.filter.podOptions.value],
+      traces: [...traces],
+    }
+  }),
+})
+
 /** 搜索框引用：`/` / `f` 聚焦，Esc 失焦；Enter / Shift+Enter 跳命中。 */
-const searchInput = ref<{ focus: () => void; blur: () => void } | null>(null)
+const searchInput = ref<{
+  focus: () => void
+  blur: () => void
+  getElement?: () => HTMLInputElement | null
+} | null>(null)
 function focusSearch(): void {
   searchInput.value?.focus()
 }
 function blurSearch(): void {
   searchInput.value?.blur()
 }
+function searchEl(): HTMLInputElement | null {
+  return searchInput.value?.getElement?.() ?? null
+}
+
+function onSearchInput(): void {
+  const el = searchEl()
+  ac.inputEl.value = el
+  const caret = el && typeof el.selectionStart === 'number' ? el.selectionStart : props.filter.search.value.length
+  ac.refresh(caret)
+}
+
 function onSearchKeydown(e: KeyboardEvent): void {
+  // 候选面板开着时：方向键 / Tab / Enter / Esc 归它管。
+  if (ac.onKeydown(e)) return
   if (e.key !== 'Enter' || e.isComposing) return
   e.preventDefault()
   if (e.shiftKey) emit('prevHit')
@@ -231,7 +279,20 @@ const showUnknownChip = computed(() => {
           :placeholder="t('aggregatedLogs.filterSearchPlaceholder')"
           :aria-label="t('aggregatedLogs.filterSearchLabel')"
           class="pl-8 pr-8 h-7 text-xs coarse:h-9"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="ac.hasItems.value"
+          aria-controls="agg-log-query-suggestions"
+          @input="onSearchInput"
           @keydown="onSearchKeydown"
+          @blur="ac.close()"
+        />
+        <LogQuerySuggestions
+          :items="ac.hasItems.value ? ac.items.value : []"
+          :active-index="ac.activeIndex.value"
+          list-id="agg-log-query-suggestions"
+          @pick="(s) => ac.accept(ac.items.value.indexOf(s))"
+          @hover="(i) => { ac.activeIndex.value = i }"
         />
         <button
           v-if="filter.search.value"

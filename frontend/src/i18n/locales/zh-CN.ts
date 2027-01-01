@@ -1670,6 +1670,14 @@ export default {
     histogramSummary: '日志量随时间分布：最高一桶 {peak} 行，共 {total} 行（其中错误 {errors} 行）',
     histogramSummaryUnparsed: '日志量随时间分布：最高一桶 {peak} 行，共 {total} 行（其中错误 {errors} 行）；{unparsed} 行没有可解析的时间戳',
     histogramJump: '跳到第 {n} 个时间桶',
+    // 查询框自动补全。
+    suggestListLabel: '查询候选',
+    suggestKindField: '字段',
+    suggestKindValue: '取值',
+    suggestKindLevel: '级别',
+    suggestKindContainer: '容器',
+    suggestKindPod: '副本',
+    suggestKindTrace: 'trace',
     // trace 筛选生效时的可见指示（搜索框里那串 `trace:<uuid>` 不是自解释的）。
     traceFilterActive: '只看这条 trace',
     traceFilterTitle: '点一下清除 trace 筛选',

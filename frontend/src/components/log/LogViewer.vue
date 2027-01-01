@@ -22,6 +22,9 @@ import { buildLogScope } from '@/lib/logScope'
 import { parseLogQuery, compileText, hasInvalidRegex, type MatchOptions } from '@/lib/logQuery'
 import { collectJsonFieldValues, fieldValueToString, buildJsonSummary, parseJsonLineForLine, SUMMARY_SKIP_KEYS, type JsonSummary } from '@/lib/logJson'
 import { buildTraceIdMap } from '@/lib/logTrace'
+import { useLogQueryAutocomplete } from '@/composables/useLogQueryAutocomplete'
+import type { Suggestion } from '@/lib/logAutocomplete'
+import LogQuerySuggestions from '@/components/log/LogQuerySuggestions.vue'
 import { buildTimeHistogram } from '@/lib/logHistogram'
 import LogHistogram from '@/components/log/LogHistogram.vue'
 import { orderSelection, selectRange, toggleLines } from '@/lib/logSelection'
@@ -3025,6 +3028,59 @@ function isHighCardinality(key: string): boolean {
   return !!stat && stat.distinct > MAX_FIELD_VALUES
 }
 
+/**
+ * 查询框自动补全 —— 候选从这批日志里学（字段名、字段值、容器、trace）。
+ *
+ * 补齐的是**光标前那一个 token**；Tab / Enter 接受、Esc 关掉、方向键在候选里
+ * 走。面板关着时这些键全部放行（Enter 仍跳到下一个命中）。
+ */
+const autocomplete = useLogQueryAutocomplete({
+  query: search,
+  sources: computed(() => ({
+    fields: jsonFieldStats.value.map((f) => f.key),
+    valuesOfField: (key: string) => {
+      const stat = jsonFieldStats.value.find((f) => f.key === key)
+      if (!stat || stat.distinct > MAX_FIELD_VALUES) return []
+      return collectJsonFieldValues(props.lines.map((l) => l.content), key)
+    },
+    containers: availableContainers.value,
+    // trace 候选：这批行里被选定为 trace id 的那些（`TraceIdMap` 只有 `get`，
+    // 所以按行取一遍再按内容去重 —— 同一行只算一次）。
+    traces: traceCandidates.value,
+  })),
+})
+
+/** 这批日志里出现过的 trace id（去重，供自动补全）。 */
+const traceCandidates = computed<string[]>(() => {
+  const out = new Set<string>()
+  for (const l of props.lines) {
+    const id = traceIdMap.value.get(l.content)
+    if (id) out.add(id)
+  }
+  return [...out]
+})
+
+function searchEl(): HTMLInputElement | null {
+  const c = searchInput.value as unknown as { getElement?: () => HTMLInputElement | null } | null
+  return c?.getElement?.() ?? null
+}
+
+function onSearchInput(): void {
+  const el = searchEl()
+  // 接受候选之后要把光标放回替换位置 —— 把元素交给 composable。
+  autocomplete.inputEl.value = el
+  const caret = el && typeof el.selectionStart === 'number' ? el.selectionStart : search.value.length
+  autocomplete.refresh(caret)
+}
+
+function onSearchKeydownCapture(e: KeyboardEvent): void {
+  if (autocomplete.onKeydown(e)) return
+}
+
+function acceptSuggestion(s?: Suggestion): void {
+  autocomplete.accept(s ? autocomplete.items.value.indexOf(s) : undefined)
+}
+
 /** 某个字段值当前是否已经在筛选里。 */
 function isFieldValueActive(key: string, value: string): boolean {
   const token = `${key}=${value}`
@@ -3609,6 +3665,19 @@ const helpRows = computed(() => [
           :placeholder="t('log.searchPlaceholder')"
           class="pl-8 pr-8 h-7 text-xs coarse:h-9"
           :aria-label="t('log.searchLabel')"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="autocomplete.hasItems.value"
+          aria-controls="log-query-suggestions"
+          @input="onSearchInput"
+          @keydown="onSearchKeydownCapture"
+          @blur="autocomplete.close()"
+        />
+        <LogQuerySuggestions
+          :items="autocomplete.hasItems.value ? autocomplete.items.value : []"
+          :active-index="autocomplete.activeIndex.value"
+          @pick="acceptSuggestion"
+          @hover="(i) => { autocomplete.activeIndex.value = i }"
         />
         <!--
           ponytail: 清除按钮以前是一个裸的 14px 图标，命中区就是图标本身

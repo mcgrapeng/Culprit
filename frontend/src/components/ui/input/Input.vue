@@ -38,7 +38,17 @@ function focus() {
 function blur() {
   inputEl.value?.blur()
 }
-defineExpose({ focus, blur })
+/**
+ * 底层 `<input>` 元素本身。
+ *
+ * 查询框的自动补全要读光标位置（`selectionStart`），而组件实例上只有
+ * `focus()` / `blur()`。补一个 getter 比让调用方用 `$el.querySelector('input')`
+ * 去猜 DOM 结构诚实 —— 那是把组件的内部形状泄露给调用方。
+ */
+function getElement(): HTMLInputElement | null {
+  return inputEl.value
+}
+defineExpose({ focus, blur, getElement })
 </script>
 
 <template>

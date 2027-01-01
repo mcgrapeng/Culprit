@@ -1661,3 +1661,49 @@ describe('行详情字段 → 查询条件（端到端）', () => {
     expect(boxes.some((v) => v.includes('-result=success'))).toBe(true)
   })
 })
+
+describe('聚合页查询框自动补全', () => {
+  async function typeInSearch(w: Awaited<ReturnType<typeof mountView>>, text: string) {
+    const input = w.find('input[aria-label]')
+    await input.setValue(text)
+    await input.trigger('input')
+    const el = input.element as HTMLInputElement
+    el.setSelectionRange(text.length, text.length)
+    await input.trigger('input')
+    return input
+  }
+
+  it('敲 `pod:` 弹出这条轴上的副本候选', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ pod: 'web-1', content: JSON.stringify({ result: 'success' }) }),
+      line({ pod: 'web-2', content: JSON.stringify({ result: 'failure' }) }),
+    ]))
+    const w = await mountView()
+    await typeInSearch(w, 'pod:')
+    const opts = w.findAll('[role="option"]')
+    const labels = opts.map((o) => o.text())
+    expect(labels.some((l) => l.includes('web-1'))).toBe(true)
+    expect(labels.some((l) => l.includes('web-2'))).toBe(true)
+  })
+
+  it('Tab 接受候选，把 `pod:web-1` 写进输入框', async () => {
+    aggregate.mockResolvedValue(payload([line({ pod: 'web-1' })]))
+    const w = await mountView()
+    const input = await typeInSearch(w, 'pod:')
+    await input.trigger('keydown', { key: 'Tab' })
+    await flushPromises()
+    expect((input.element as HTMLInputElement).value).toContain('pod:web-1')
+  })
+
+  it('`result=` 之后补这个字段的实际取值', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: JSON.stringify({ result: 'success' }) }),
+      line({ content: JSON.stringify({ result: 'failure' }) }),
+    ]))
+    const w = await mountView()
+    await typeInSearch(w, 'result=')
+    const opts = w.findAll('[role="option"]').map((o) => o.text())
+    expect(opts.some((t) => t.includes('success'))).toBe(true)
+    expect(opts.some((t) => t.includes('failure'))).toBe(true)
+  })
+})
