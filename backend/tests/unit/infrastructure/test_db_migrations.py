@@ -41,7 +41,7 @@ def test_the_owner_column_is_added_to_an_existing_table(tmp_path):
         version = conn.execute(text("PRAGMA user_version")).scalar_one()
 
     assert "owner" in columns
-    assert version == 3  # v1 (owner) + v2 (unique index) + v3 (drop roles/app_users)
+    assert version == 4  # v1 owner, v2 unique index, v3 drop roles/app_users, v4 context_window
 
 
 def test_the_migration_is_idempotent(tmp_path):
@@ -220,7 +220,9 @@ def test_v3_drops_the_legacy_permission_tables(tmp_path):
 
     assert "roles" not in tables
     assert "app_users" not in tables
-    assert version == 3
+    # v4 (the provider's context_window) is the newest migration, so the
+    # version climbs past 3 once the list is applied.
+    assert version == 4
     # The tables this product actually owns survive.
     assert "favorites" in tables
 
@@ -255,3 +257,63 @@ def test_v3_is_idempotent(tmp_path):
 
     assert "roles" not in tables
     assert "app_users" not in tables
+
+
+# ── v4: a provider carries its model's context window ────────────────────────
+#
+# `ai_providers` shipped before the window existed. `create_all` never adds a
+# column to an existing table, so an old install would fail every provider
+# query with "no such column: context_window".
+
+OLD_AI_PROVIDERS = (
+    "CREATE TABLE ai_providers ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "name VARCHAR(128) NOT NULL, "
+    "provider VARCHAR(32) NOT NULL, "
+    "model VARCHAR(128) NOT NULL, "
+    "api_key VARCHAR(512) NOT NULL, "
+    "api_base VARCHAR(255), "
+    "temperature FLOAT NOT NULL, "
+    "max_tokens INTEGER NOT NULL, "
+    "is_default BOOLEAN NOT NULL, "
+    "enabled BOOLEAN NOT NULL, "
+    "extra_json VARCHAR(1024), "
+    "created_at DATETIME)"
+)
+
+
+def test_v4_adds_the_context_window_column_and_keeps_existing_rows(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'providers-4.db'}")
+    with engine.begin() as conn:
+        conn.execute(text(OLD_FAVORITES))
+        conn.execute(text(OLD_AI_PROVIDERS))
+        conn.execute(text(
+            "INSERT INTO ai_providers (name, provider, model, api_key,"
+            " temperature, max_tokens, is_default, enabled)"
+            " VALUES ('OpenAI', 'openai', 'gpt-4o-mini', 'k', 0.2, 1024, 1, 1)"
+        ))
+        conn.execute(text("PRAGMA user_version = 3"))
+
+    with engine.begin() as conn:
+        _apply_migrations(conn)
+        columns = {row[1] for row in conn.execute(
+            text("PRAGMA table_info(ai_providers)"))}
+        rows = conn.execute(
+            text("SELECT name, context_window FROM ai_providers")).all()
+        version = conn.execute(text("PRAGMA user_version")).scalar_one()
+
+    assert "context_window" in columns
+    # Existing rows read 0 = "not set" (auto-detect) rather than NULL.
+    assert rows == [("OpenAI", 0)]
+    assert version == 4
+
+
+def test_v4_is_skipped_when_the_provider_table_does_not_exist(tmp_path):
+    """A v1-era database has favorites only — the migration must not raise."""
+    engine = _engine_with_old_favorites(tmp_path)
+
+    with engine.begin() as conn:
+        _apply_migrations(conn)
+        version = conn.execute(text("PRAGMA user_version")).scalar_one()
+
+    assert version == 4

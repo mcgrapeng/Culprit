@@ -14,6 +14,8 @@ class AIProviderIn(BaseModel):
     api_base: Optional[str] = Field(default=None, max_length=2048)
     temperature: float = 0.2
     max_tokens: int = 1024
+    #: 这个模型的上下文窗口（token）。**0 = 不填** —— 服务端按模型目录自动探测。
+    context_window: int = 0
     is_default: bool = False
     enabled: bool = True
     extra: dict[str, str] = Field(default_factory=dict)
@@ -27,6 +29,12 @@ class AIProviderOut(BaseModel):
     api_base: Optional[str] = None
     temperature: float
     max_tokens: int
+    #: 读者填的窗口（0 = 自动探测）。
+    context_window: int
+    #: **实际生效**的窗口与来源（manual / auto / fallback）—— 界面上要显示
+    #: 「这个 8192 是你填的还是我们猜的」，只给一个数字是在冒充事实。
+    context_window_effective: int
+    context_window_source: str
     is_default: bool
     enabled: bool
     extra: dict[str, str] = Field(default_factory=dict)

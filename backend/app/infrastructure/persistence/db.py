@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Callable
 
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -25,11 +25,15 @@ _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 # list, or the running database keeps the old shape and every query that
 # mentions the new column fails with "no such column".
 #
-# Each entry is (version, table, column). The column is added only when it is
-# missing, so the list is safe to run against a fresh database too.
-_MIGRATIONS: tuple[tuple[int, str, str], ...] = (
+# Each entry is (version, table, column, column DDL). The column is added only
+# when it is missing, so the list is safe to run against a fresh database too.
+#
+# v4: a provider carries its model's context window (`context_window`, token).
+# 0 means "not set" — auto-detected from the model catalog at request time.
+_MIGRATIONS: tuple[tuple[int, str, str, str], ...] = (
     # v1: favorites belong to a user (see the Favorite entity's `owner`).
-    (1, "favorites", "owner"),
+    (1, "favorites", "owner", "TEXT NOT NULL DEFAULT ''"),
+    (4, "ai_providers", "context_window", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 # Statements that cannot be expressed as "add a column if missing".
@@ -85,23 +89,60 @@ _STATEMENT_MIGRATIONS: tuple[tuple[int, tuple[str, ...]], ...] = (
 
 
 def _apply_migrations(conn) -> None:
+    """Run every pending migration, **in version order**.
+
+    The two lists used to be walked one after the other, which only worked
+    while every column migration had a lower version than every statement
+    migration. The moment a column migration is newer than a statement
+    migration (v4 column vs v2/v3 statements), the first loop stamps
+    `user_version = 4` and then the second loop walks v2 and v3 again — its
+    `PRAGMA user_version = 2` moves the version BACKWARDS, so on the next
+    start all of them run a second time. Merging into one ordered pass is
+    what keeps "applied once" true.
+    """
     current = conn.execute(text("PRAGMA user_version")).scalar_one()
-    for version, table, column in _MIGRATIONS:
+    steps: list[tuple[int, Callable[[], None]]] = []
+    for version, table, column, ddl in _MIGRATIONS:
+        steps.append((version, _column_step(conn, table, column, ddl)))
+    for version, statements in _STATEMENT_MIGRATIONS:
+        steps.append((version, _statement_step(conn, statements)))
+    for version, step in sorted(steps, key=lambda item: item[0]):
         if version <= current:
             continue
-        columns = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
-        if column not in columns:
-            conn.execute(
-                text(f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-            )
+        step()
         conn.execute(text(f"PRAGMA user_version = {version}"))
 
-    for version, statements in _STATEMENT_MIGRATIONS:
-        if version <= current:
-            continue
+
+def _column_step(conn, table: str, column: str, ddl: str):
+    """Add `column` when the table exists and the column is missing.
+
+    A table that does not exist yet is skipped, not created: on a fresh
+    database `create_all` has already built it with every column, and on a
+    database predating the feature the table simply may not exist (the
+    provider table arrived long after favorites — a v1 database has no
+    `ai_providers`). `ALTER TABLE` on a missing table raises, and that
+    would make the app refuse to start on an old install.
+    """
+    def run() -> None:
+        tables = {
+            row[0] for row in conn.execute(
+                text("SELECT name FROM sqlite_master WHERE type = 'table'")
+            )
+        }
+        if table not in tables:
+            return
+        columns = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
+        if column not in columns:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+    return run
+
+
+def _statement_step(conn, statements: tuple[str, ...]):
+    """Run a batch of idempotent SQL statements."""
+    def run() -> None:
         for statement in statements:
             conn.execute(text(statement))
-        conn.execute(text(f"PRAGMA user_version = {version}"))
+    return run
 
 
 def _ensure_sqlite_dir(url: str) -> None:

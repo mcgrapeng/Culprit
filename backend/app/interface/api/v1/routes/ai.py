@@ -48,6 +48,7 @@ from app.domain.value_objects.primitives import ResourceRef
 from app.infrastructure.ai.prompts.templates import build_retrieval_prompt
 from app.infrastructure.ai.providers.litellm_provider import LLMProviderError, LLMTimeoutError
 from app.infrastructure.logging import get_logger
+from app.domain.services.model_window import resolve_window
 from app.interface.api.v1.dependencies import (
     ai_retrieval_uc,
     ai_uc,
@@ -293,6 +294,7 @@ def _to_entity(p: AIProviderIn, *, id: int | None = None) -> AIProviderConfig:
         name=p.name, provider=p.provider, model=p.model,
         api_key=p.api_key, api_base=p.api_base,
         temperature=p.temperature, max_tokens=p.max_tokens,
+        context_window=p.context_window,
         is_default=p.is_default, enabled=p.enabled, extra=p.extra,
     )
 
@@ -379,6 +381,7 @@ async def _retrieve_prompt(
     uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
     cluster: str, req: AIRetrievalIn,
     *, browser_lines: list[str] | None = None, browser_context: str = "",
+    budget: int | None = None,
 ) -> RetrievalOutcome:
     """去集群取证，造出那段 prompt。
 
@@ -411,7 +414,7 @@ async def _retrieve_prompt(
     # 浏览器那份**用剩的**（`retrieval_budget_for`），不是另外一整份。
     lines, budget_dropped = uc.fit_retrieval_budget(
         prepared.log_lines,
-        uc.retrieval_budget_for(browser_lines or [], browser_context),
+        uc.retrieval_budget_for(browser_lines or [], browser_context, budget=budget),
     )
     return RetrievalOutcome(
         prompt=build_retrieval_prompt(
@@ -456,6 +459,7 @@ async def _retrieval_or_400(
     uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
     cluster: str, retrieval: AIRetrievalIn | None, *, what: str,
     browser_lines: list[str] | None = None, browser_context: str = "",
+    budget: int | None = None,
 ) -> RetrievalOutcome:
     """`payload.retrieval` 给了就取证，没给就返回空的 `RetrievalOutcome`。
 
@@ -463,6 +467,9 @@ async def _retrieval_or_400(
     同一套错误映射：坏输入 → 400（读集群之前拒），读集群失败 → 502。原来只有
     `/ai/analyze` 那两条路有，另外四条**拿不到任何服务端日志** —— 问「这个节点
     为什么 NotReady」「这个 Ingress 为什么不通」时，模型只有结构化事实。
+
+    `budget`：这个模型的证据总预算（字符）。给了就按它算「取证段能用剩下的
+    多少」—— 窗口小的模型（8k）不会因为写死的 32k 预算被撑爆。
     """
     if not retrieval:
         return NO_RETRIEVAL
@@ -470,6 +477,7 @@ async def _retrieval_or_400(
         return await _retrieve_prompt(
             uc, retrieval_uc, cluster, retrieval,
             browser_lines=browser_lines, browser_context=browser_context,
+            budget=budget,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -531,12 +539,30 @@ def _to_out(p: AIProviderConfig, *, reveal_key: bool = True) -> AIProviderOut:
     credential on each end, and `ai.use` is a much weaker permission than
     `ai.manage`.
     """
+    window, source = provider_window(p)
     return AIProviderOut(
         id=p.id or 0, name=p.name, provider=p.provider, model=p.model,
         api_base=p.api_base, temperature=p.temperature, max_tokens=p.max_tokens,
+        context_window=p.context_window,
+        context_window_effective=window,
+        context_window_source=source,
         is_default=p.is_default, enabled=p.enabled, extra=p.extra,
         api_key_masked=_mask_key(p.api_key) if reveal_key else "",
     )
+
+
+def provider_window(p: AIProviderConfig) -> tuple[int, str]:
+    """这个 provider 实际生效的窗口与来源。
+
+    `context_window` 填了就是它（manual），没填就问模型目录（auto），
+    目录里没有就按兜底 8k（fallback）—— 见 `domain/services/model_window.py`。
+    """
+    detected = None
+    if not p.context_window:
+        from app.infrastructure.ai.model_catalog import detect_context_window
+
+        detected = detect_context_window(p.provider, p.model)
+    return resolve_window(p.context_window, detected)
 
 
 @router.get(
@@ -851,9 +877,10 @@ async def analyze_node(
     prompt = render_node_context(node_ctx)
     # **服务端取证**：节点事实是结构化的（条件 / 分配量 / taint），答不了
     # 「它为什么 NotReady」—— 那要日志。给了 `retrieval` 就后端自己去取。
+    budget = await uc.budget_for(payload.provider_id)
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="node",
-        browser_context=prompt,
+        browser_context=prompt, budget=budget,
     )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
@@ -969,9 +996,10 @@ async def analyze_resource(
         )
     # **服务端取证**：Service / Ingress 的事实清单答不了「为什么 502」—— 那要
     # 后端 Pod 的日志。给了 `retrieval` 就后端自己去取。
+    budget = await uc.budget_for(payload.provider_id)
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="resource",
-        browser_context=ctx.prompt,
+        browser_context=ctx.prompt, budget=budget,
     )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
@@ -1044,9 +1072,10 @@ async def analyze_pod(
     )
     # **服务端取证**：Pod 事实（判定 / 容器状态 / conditions / 事件原文）答不了
     # 「它为什么重启」—— 那要日志本身。给了 `retrieval` 就后端自己去取。
+    budget = await uc.budget_for(payload.provider_id)
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="pod",
-        browser_context=ctx.prompt,
+        browser_context=ctx.prompt, budget=budget,
     )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
@@ -1120,9 +1149,10 @@ async def analyze_pod_stream(
     # `masked_lines` / `collapsed` 是日志行的坐标系，这里如实为空。
     prepared = uc.prepare_evidence([], ctx.prompt)
     # 与非流式那条路同一份取证（Pod 事实答不了「为什么重启」—— 那要日志）。
+    budget = await uc.budget_for(payload.provider_id)
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="pod-stream",
-        browser_context=ctx.prompt,
+        browser_context=ctx.prompt, budget=budget,
     )
 
     async def event_gen() -> AsyncIterator[dict]:
@@ -1199,9 +1229,10 @@ async def analyze_snippet(
     # 粘贴的片段来自工单 / 聊天记录，读者常常想拿集群里**现在的**日志对照着看。
     # 这条路没有 `context`（集群名）参数 —— 片段不属于任何集群对象，取证用
     # 当前生效的那个 context。
+    budget = await uc.budget_for(payload.provider_id)
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, "", payload.retrieval, what="snippet",
-        browser_lines=payload.log_lines, browser_context=payload.context,
+        browser_lines=payload.log_lines, browser_context=payload.context, budget=budget,
     )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
@@ -1257,10 +1288,11 @@ async def analyze_snippet_stream(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
+    budget = await uc.budget_for(payload.provider_id)
     bounded = uc._bounded(payload.log_lines, payload.explicit_selection)
     offset0 = max(0, len(payload.log_lines) - len(bounded))
     window, budget_dropped = uc.fit_budget(
-        bounded, payload.explicit_selection,
+        bounded, payload.explicit_selection, budget=budget,
     )
     # 同 `/ai/analyze/.../stream`：keep_head 时保留的行从第 0 行开始。
     offset = 0 if payload.explicit_selection else offset0 + budget_dropped
@@ -1274,7 +1306,7 @@ async def analyze_snippet_stream(
     collapsed = [[offset + idx, count] for idx, count in prepared.collapsed]
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, "", payload.retrieval, what="snippet-stream",
-        browser_lines=payload.log_lines, browser_context=payload.context,
+        browser_lines=payload.log_lines, browser_context=payload.context, budget=budget,
     )
 
     async def event_gen() -> AsyncIterator[dict]:
@@ -1366,9 +1398,10 @@ async def analyze_logs(
         cluster=context or "", namespace=namespace,
         kind=_target_kind(payload.target_kind), name=name,
     )
+    budget = await uc.budget_for(payload.provider_id)
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="analyze",
-        browser_lines=payload.log_lines, browser_context=payload.context,
+        browser_lines=payload.log_lines, browser_context=payload.context, budget=budget,
     )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
@@ -1447,9 +1480,10 @@ async def analyze_stream(
 
     # 取证在**开流之前**做完 —— 读集群失败要是一个能说清的状态码，而不是
     # 一条开了头才死的流。
+    budget = await uc.budget_for(payload.provider_id)
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="analyze-stream",
-        browser_lines=payload.log_lines, browser_context=payload.context,
+        browser_lines=payload.log_lines, browser_context=payload.context, budget=budget,
     )
 
     # 遮蔽在流开始前做，因为**遮蔽了几处、哪几行变了**要先告诉读者。
@@ -1462,7 +1496,7 @@ async def analyze_stream(
     bounded = uc._bounded(payload.log_lines, payload.explicit_selection)
     offset0 = max(0, len(payload.log_lines) - len(bounded))
     window, budget_dropped = uc.fit_budget(
-        bounded, payload.explicit_selection,
+        bounded, payload.explicit_selection, budget=budget,
     )
     # keep_head（显式选中）时裁掉的是**尾部**，保留下来的行从客户端列表的
     # 第 0 行开始 —— 偏移量不是 offset0 + budget_dropped。不区分的话，
