@@ -214,3 +214,42 @@ describe('行详情里的字段级加/减条件', () => {
     expect(detail.text()).not.toContain('字段')
   })
 })
+
+describe('行详情里的上下文（grep -C）', () => {
+  async function openRow(w: ReturnType<typeof mountStage>, idx: number) {
+    const row = w.findAll('tbody tr[data-line-index]')[idx]!
+    await row.trigger('click')
+    return w
+  }
+
+  it('中间那行显示前后相邻行，按轴顺序（跨副本）', async () => {
+    const rows = Array.from({ length: 9 }, (_, i) =>
+      mk(i, { content: `line-${i}`, pod: i % 2 === 0 ? 'web-a' : 'web-b' }))
+    const w = mountStage(rows)
+    await openRow(w, 4)
+    const block = w.find('[data-context-block]')
+    expect(block.exists()).toBe(true)
+    expect(block.text()).toContain('line-1')
+    expect(block.text()).toContain('line-7')
+    // 中间的详情行也在上下文列表里（它是锚点）。
+    expect(block.text()).toContain('line-4')
+  })
+
+  it('第一行没有前置上下文，后面只到半径为止', async () => {
+    // 默认半径是 3：第 0 行后面是 line-1..line-3，再往后的没有。
+    const rows = Array.from({ length: 9 }, (_, i) => mk(i, { content: `line-${i}` }))
+    const w = mountStage(rows)
+    await openRow(w, 0)
+    const block = w.find('[data-context-block]')
+    expect(block.exists()).toBe(true)
+    expect(block.text()).toContain('line-1')
+    expect(block.text()).toContain('line-3')
+    expect(block.text()).not.toContain('line-4')
+  })
+
+  it('只有一行的轴：上下文区不渲染（没有可说的邻居）', async () => {
+    const w = mountStage([mk(0, { content: 'only line' })])
+    await openRow(w, 0)
+    expect(w.find('[data-context-block]').exists()).toBe(false)
+  })
+})

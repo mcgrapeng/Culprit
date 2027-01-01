@@ -612,6 +612,7 @@ export default {
     filterByThisPod: 'Filter to this Pod and container',
     // Field-level include / exclude actions in the line detail drawer.
     detailFields: 'Fields',
+    detailContext: 'Context',
     detailFilterInclude: 'Only {key}={value}',
     detailFilterExclude: 'Exclude {key}={value}',
   },

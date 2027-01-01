@@ -635,6 +635,7 @@ export default {
     filterByThisPod: '只看这个 Pod 的这个容器',
     // 行详情里的字段级加/减条件。
     detailFields: '字段',
+    detailContext: '上下文',
     detailFilterInclude: '只看 {key}={value}',
     detailFilterExclude: '排除 {key}={value}',
   },

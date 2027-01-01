@@ -29,6 +29,7 @@ import {
 import { currentLocale, cn, formatNumber } from '@/lib/utils'
 import TraceList from './TraceList.vue'
 import LogStageDetail from './LogStageDetail.vue'
+import { contextAround, DEFAULT_CONTEXT_RADIUS } from '@/lib/logContext'
 
 const props = defineProps<{
   lines: readonly AggregatedLineOut[]
@@ -278,15 +279,44 @@ function scrollToLine(index: number): void {
 }
 
 const detailKey = ref<string | null>(null)
-const detailItem = computed<DecoratedStageLine | null>(() => {
+/** 详情那一行在 `props.lines` 里的下标（-1 = 没有 / 已被筛选挤掉）。 */
+const detailIndex = computed(() => {
   const key = detailKey.value
-  if (!key) return null
+  if (!key) return -1
   for (let i = 0; i < props.lines.length; i++) {
-    const l = props.lines[i]!
-    if (stageLineKey(l, i) === key) return decorateStageLine(l, i, resolveTraceId(l))
+    if (stageLineKey(props.lines[i]!, i) === key) return i
   }
-  return null
+  return -1
 })
+const detailItem = computed<DecoratedStageLine | null>(() => {
+  const i = detailIndex.value
+  if (i < 0) return null
+  return decorateStageLine(props.lines[i]!, i, resolveTraceId(props.lines[i]!))
+})
+
+/**
+ * 详情那一行前后的相邻行（同一条轴上，跨副本）。
+ *
+ * 上下文是「grep -C」那件事：报错行本身不说明谁在连谁，它前后那几行才说明。
+ */
+const detailContext = computed(() => {
+  const i = detailIndex.value
+  if (i < 0) return { before: [], after: [], index: -1 }
+  return contextAround(props.lines, i, DEFAULT_CONTEXT_RADIUS)
+})
+
+const detailBefore = computed(() => detailContext.value.before.map(toContextLine))
+const detailAfter = computed(() => detailContext.value.after.map(toContextLine))
+
+function toContextLine(l: AggregatedLineOut) {
+  return {
+    timestamp: l.timestamp,
+    pod: l.pod,
+    container: l.container,
+    severity: l.severity,
+    content: l.content,
+  }
+}
 const anchorLine = ref<AggregatedLineOut | null>(null)
 
 const orderedSelected = computed(() =>
@@ -643,6 +673,8 @@ defineExpose({ jumpError, jumpToHit, moveSelection, scrollToLine })
       :container="detailItem.line.container"
       :severity="detailItem.line.severity"
       :content="detailItem.plain"
+      :before="detailBefore"
+      :after="detailAfter"
       @close="detailKey = null"
       @filter-attribution="(pod, container) => { emit('filterAttribution', pod, container); detailKey = null }"
       @filter-field="(key, value, exclude) => emit('filterField', key, value, exclude)"

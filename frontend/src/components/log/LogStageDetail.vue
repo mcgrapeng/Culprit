@@ -18,6 +18,14 @@ import { useI18n } from 'vue-i18n'
 import { Copy, Check, X, Plus, Minus } from '@lucide/vue'
 import { parseJsonLine, fieldValueToString } from '@/lib/logJson'
 
+export interface ContextLine {
+  timestamp: string
+  pod: string
+  container: string
+  severity: string
+  content: string
+}
+
 const props = defineProps<{
   timestamp: string
   pod: string
@@ -25,6 +33,17 @@ const props = defineProps<{
   severity: string
   /** 已去 ANSI 的完整日志正文。 */
   content: string
+  /**
+   * 这一行前后的相邻行（轴上可见行的邻居）。
+   *
+   * 报错行本身信息量极低：`connection refused` 不说明谁在连谁、它前后那两行
+   * 做了什么准备。上下文就是「grep -C」的那件事 —— 而在几千行的轴上，靠滚动
+   * 数行找邻居既慢又容易数错。
+   *
+   * 空的（第一行 / 没有邻居）就不渲染上下文区：不编一个「无上下文」的框。
+   */
+  before?: readonly ContextLine[]
+  after?: readonly ContextLine[]
 }>()
 const emit = defineEmits<{
   close: []
@@ -144,6 +163,40 @@ const fields = computed<Array<{ key: string; value: string }>>(() => {
           <Minus :size="12" :stroke-width="2" aria-hidden="true" />
         </button>
       </span>
+    </div>
+
+    <!-- 上下文：这一行的相邻行（同一条轴上的前后几行）。 -->
+    <div
+      v-if="(before && before.length) || (after && after.length)"
+      class="space-y-1"
+      data-context-block
+    >
+      <span class="text-muted-foreground">{{ t('aggregatedLogs.detailContext') }}</span>
+      <ol class="font-mono text-xs rounded-md border border-border bg-background p-1.5 space-y-0.5 max-h-40 overflow-auto">
+        <li
+          v-for="(l, i) in before ?? []"
+          :key="'b' + i"
+          class="flex items-baseline gap-2 text-muted-foreground"
+        >
+          <span class="tabular-nums shrink-0">{{ l.timestamp }}</span>
+          <span class="shrink-0">{{ l.pod }}/{{ l.container }}</span>
+          <span class="whitespace-pre-wrap break-all">{{ l.content }}</span>
+        </li>
+        <li class="flex items-baseline gap-2 text-foreground font-medium">
+          <span class="tabular-nums shrink-0">{{ timestamp }}</span>
+          <span class="shrink-0">{{ pod }}/{{ container }}</span>
+          <span class="whitespace-pre-wrap break-all">{{ content }}</span>
+        </li>
+        <li
+          v-for="(l, i) in after ?? []"
+          :key="'a' + i"
+          class="flex items-baseline gap-2 text-muted-foreground"
+        >
+          <span class="tabular-nums shrink-0">{{ l.timestamp }}</span>
+          <span class="shrink-0">{{ l.pod }}/{{ l.container }}</span>
+          <span class="whitespace-pre-wrap break-all">{{ l.content }}</span>
+        </li>
+      </ol>
     </div>
 
     <pre class="whitespace-pre-wrap break-all font-mono text-xs text-foreground bg-background rounded-md border border-border p-2 max-h-48 overflow-auto select-text">[{{ pod }}/{{ container }}] {{ content }}</pre>
