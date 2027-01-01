@@ -492,6 +492,8 @@ async def test_without_a_level_condition_there_is_no_re_filter():
     # 有多少行」（那个数是 `total`）。
     assert out.level_read == 0
     assert backend.queries[0].offset == 20
+    # 不带级别条件时这一页跳过的就是请求的那 20 行 —— 原样回报。
+    assert out.offset == 20
     assert len(out.items) == 2
 
 
@@ -511,6 +513,8 @@ async def test_the_level_overfetches_and_slices_the_page_after_filtering():
     assert q.limit == 8
     assert [i.content for i in out.items] == ["yes", "yes"]
     assert out.has_more is True
+    # `offset` 说的是「这一页在返回的行集里跳过了多少行」—— 第一页是 0。
+    assert out.offset == 0
 
 
 async def test_the_second_page_does_not_repeat_or_skip_lines():
@@ -521,6 +525,9 @@ async def test_the_second_page_does_not_repeat_or_skip_lines():
     page2 = await uc.search(namespace="prod", level="err", limit=2, offset=2)
     assert [i.content for i in page2.items] == ["3"]
     assert page2.has_more is False
+    # 报给读者的是**这一页跳过了多少行**（2），不是交给后端的那个（0）——
+    # 报 0 等于说「这是第一页」，翻页器会把读者绕回同一起点。
+    assert page2.offset == 2
 
 
 async def test_an_excluded_level_term_is_also_re_filtered():

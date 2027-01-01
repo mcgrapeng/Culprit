@@ -182,6 +182,14 @@ class HistoryUseCases:
             query_obj.since, query_obj.until,
         )["narrowed_from"]
 
+        # 这一页在**返回的行集**里跳过了多少行。
+        #
+        # 注意它与「交给后端的 offset」不是同一件事：带级别条件时后端那边
+        # 从 0 读（精筛会改变行的位置，把 offset 直接交出去会让第二页重复
+        # 或漏行），而这一页在**精筛后**的行集里确实跳过了 `offset` 行 ——
+        # DTO 的 `offset` 说的是后者，报 0 是在说谎。
+        page_offset = max(0, offset)
+
         # 级别条件的**精确**判定只能在读回来之后做：级别是 Culprit 的分类器
         # 算出来的，LogsQL 侧只能做近似。所以带级别条件时走「粗筛 → 超取 →
         # 后置精筛 → 裁页」，并把读了多少、筛掉多少如实报回去。
@@ -191,7 +199,7 @@ class HistoryUseCases:
             # 精筛会改变每一行的位置，所以 `offset` 指的是「精筛后的第几行」
             # —— 不能把它直接交给后端（那样第二页会重复/漏行）。从 0 读到
             # 足够判页为止，超取 `_LEVEL_OVERFETCH` 倍。
-            want = max(0, offset) + limit
+            want = page_offset + limit
             fetch_limit = min(want * _LEVEL_OVERFETCH, MAX_HISTORY_LINES)
             query_obj = HistoryQuery(
                 namespace=query_obj.namespace,
@@ -219,7 +227,7 @@ class HistoryUseCases:
                 available=False,
                 unavailable_reason=str(exc),
                 total=0,
-                offset=query_obj.offset,
+                offset=page_offset,
                 items=[],
             )
 
@@ -236,7 +244,7 @@ class HistoryUseCases:
                     kept.append(entry)
                 else:
                     level_dropped += 1
-            start = max(0, offset)
+            start = page_offset
             sliced = kept[start:start + limit]
             # 精筛后的集合内还有更多 → 有下一页；或者后端那边本身就截了
             # （读满了 fetch_limit）→ 我们不知道后面还有没有合格的行，
@@ -264,7 +272,7 @@ class HistoryUseCases:
             unavailable_reason="",
             total=len(items),
             has_more=has_more,
-            offset=query_obj.offset,
+            offset=page_offset,
             narrowed_from=narrowed_from,
             trace_match=page.trace_match,
             level_exact=level_exact,
