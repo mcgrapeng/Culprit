@@ -40,6 +40,9 @@ _ENV_LEAK_VARS = (
     "AUTH_PROVIDER",
     "AUTH_PROVIDERS",
     "API_TOKEN",
+    # **开放模式要显式开启**：测试默认就把它开起来（与以前「没配认证
+    # = 开放」的测试行为对齐），要测「没配认证 = 拒绝」的用例自己清掉它。
+    "ALLOW_OPEN_MODE",
 )
 
 # The developer's own proxy (ALL_PROXY=socks5://…) leaks in the other
@@ -84,6 +87,8 @@ def _isolate_env(monkeypatch, tmp_path):
     )
     for var in _ENV_LEAK_VARS:
         monkeypatch.setenv(var, "")
+    # 测试统一在开放模式下运行（除专门测 fail-closed 的用例）。
+    monkeypatch.setenv("ALLOW_OPEN_MODE", "true")
     # `persist_setting` 直接写 os.environ（绕过 monkeypatch），所以这些键要
     # 先登记到 monkeypatch 里，teardown 才会把测试里写进去的值抹掉。
     for var in (

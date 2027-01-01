@@ -156,9 +156,12 @@ start_backend() {
   # and can also be stale in a shell. The repo's own backend/.env is the
   # source of truth, so drop whatever the shell happens to carry.
   echo "==> backend on http://127.0.0.1:${BACKEND_PORT}  (log: $BACKEND_LOG)"
+  # 这是开发脚本：没配认证方式时显式开开放模式。开放模式现在是**显式**
+  # 开关 —— 空 AUTH_PROVIDER 本身等于拒绝每个请求。配了认证方式时
+  # `is_open_mode()` 仍然是 false，所以这里加上它不会削掉认证。
   (
     cd "$BACKEND_DIR"
-    nohup env -u AUTH_PROVIDERS \
+    nohup env -u AUTH_PROVIDERS ALLOW_OPEN_MODE="${ALLOW_OPEN_MODE:-true}" \
       .venv/bin/python -m app.server --port "$BACKEND_PORT" \
       > "$BACKEND_LOG" 2>&1 < /dev/null &
   )

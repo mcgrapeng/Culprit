@@ -105,7 +105,10 @@ hold:
 - **Anything that requires operator misconfiguration**, such as `TRUSTED_PROXY_IPS=*`,
   `CREDENTIALS_ALLOW_HTTP=true`, `AI_ALLOW_INSECURE_API_BASE=true`,
   `CREDENTIALS_EXEC_BIN_DIRS` pointing at a writable directory, or running in
-  open mode on a reachable network. These are documented trade-offs. Two of them
+  open mode on a reachable network. Open mode is now an **explicit** choice
+  (`ALLOW_OPEN_MODE=true` with no auth method set): a deployment with no auth
+  configured and no such flag refuses every request and logs
+  `auth.not_configured`. These are documented trade-offs. Two of them
   warn loudly at startup — open mode logs `auth.open_mode`, an unset
   `TRUSTED_PROXY_IPS` logs `proxy.headers.disabled` — while
   `CREDENTIALS_ALLOW_HTTP` and `AI_ALLOW_INSECURE_API_BASE` are documented only

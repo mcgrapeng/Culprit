@@ -2627,6 +2627,16 @@ export interface components {
             providers: components["schemas"]["ProviderInfoOut"][];
             /** Auth Required */
             auth_required: boolean;
+            /**
+             * Open Mode
+             * @default false
+             */
+            open_mode: boolean;
+            /**
+             * Auth Unconfigured
+             * @default false
+             */
+            auth_unconfigured: boolean;
             /** Client Session */
             client_session: boolean;
             session?: components["schemas"]["SessionInfoOut"] | null;

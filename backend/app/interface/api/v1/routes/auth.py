@@ -42,7 +42,7 @@ from app.infrastructure.auth.plugins import (
 from app.infrastructure.auth.session import Session
 from app.infrastructure.auth.plugins.base import AuthError, Identity
 from app.infrastructure.cache.ttl_cache import invalidate_scope
-from app.infrastructure.config.settings import get_settings
+from app.infrastructure.config.settings import get_settings, is_open_mode
 from app.infrastructure.k8s.client.pool import get_pool
 from app.infrastructure.logging import get_logger
 from app.interface.api.v1.dependencies import require_auth
@@ -542,13 +542,21 @@ async def status(request: Request) -> StatusOut:
     sess = _resolve_session(request)
     # Culprit 是自托管单用户：没有“这个人能做什么”的权限清单可报。
     # 他能从集群读到什么，由集群自己的 RBAC / Teleport 角色决定。
+    #
+    # **只有显式开放模式才不需要登录**，而且得真的没有可登录方式：
+    # 注册了插件就是「要登录」。没配认证方式、又没开 ALLOW_OPEN_MODE 时
+    # 服务器拒绝每个请求 —— 那也仍然「要求认证」，只是根本没有可登录的
+    # 方式（`auth_unconfigured`）。
+    _open = is_open_mode() and not providers
     return StatusOut(
         configured=bool(providers),
         # 单一方式时它仍是 `provider` —— 老前端 / 测试不必知道 `providers`
         # 这个新字段；多种方式时登录页先按 `providers` 选一种。
         provider=providers[0] if len(providers) == 1 else None,
         providers=providers,
-        auth_required=bool(providers or s.api_token),
+        auth_required=not _open,
+        open_mode=_open,
+        auth_unconfigured=not (providers or s.api_token) and not is_open_mode(),
         client_session=sess is not None,
         session=SessionInfoOut(username=sess.identity.username) if sess is not None else None,
     )
