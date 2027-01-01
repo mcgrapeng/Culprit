@@ -425,6 +425,17 @@ components:
 
 三条降级路径都不是可选项：`@supports not (backdrop-filter)` 与 `prefers-reduced-transparency: reduce` 下所有玻璃退成实心表面（玻璃就是透明度）；没有 `backdrop-filter` 的浏览器上那块底必须还在，否则字没有底。
 
+**依赖版本下限（Dependency Floors）。** 前端依赖逐年升级，但两条下限不能退：
+
+- **`vue >= 3.5.22`。** `reka-ui` 2.13+ 的 peer 要求。低于这个版本升级 `reka-ui` 会装不上（peer 冲突），而 `reka-ui` 是对话框 / 弹层 / 命令面板的地基 —— 卡住它等于卡住所有浮层。已升到 `^3.5.42`。
+- **玻璃的降级口径。** `@thegw/liquidglass-vue` 是依赖栈里唯一的单人维护包（128★ / 周下载 ~2.3k / WebGL2）。**不把它当不可替换的地基**：`LoginView.vue` 的液态玻璃是唯一使用处，`lib/glassOptics.ts` 是它的光学参数。若哪天它停止维护或被移出依赖，那一处**退回 Tailwind 的 `backdrop-blur`**（`glass-toolbar` / `glass-overlay` 类已经是纯 CSS，不需要它），登录页的观感变化是「少一层折射」，不是「没有玻璃」。这条写在 `DESIGN.md` 里，不是靠记性。
+
+**Tailwind 4 升级的条件（现在是 3，不迁）。** 三个条件全部满足才评估，缺一条都不迁：
+
+1. `reka-ui`、`@thegw/liquidglass-vue`、`tailwindcss-animate` 都有与 Tailwind 4 兼容的版本（第三个包是 Tailwind 3 的插件，Tailwind 4 用 CSS `@plugin` 语法）；
+2. `DESIGN.md` 的 token 层（`colors` / `typography` / 间距）能一一映射成 Tailwind 4 的 `@theme`，不丢任何一条 —— token 是这份文档的唯一权威；
+3. 单独一批做，不塞进任何功能 PR。
+
 **The Transform-Only Rule.** 动效主体只走 `transform` 与 `opacity`。日志行里的 trace 竖条在一屏 500 行里最多有 500 个实例，所以它每帧的代价不是一次而是五百次 —— 那根竖条的 hover 加宽走 `scale-x-150`（`transform-origin: left`，左缘钉住不动），不走 `width`。单个主位数字的 `number-pulse` 额外允许一次性、共 720ms 的 `filter: brightness` 提亮，只作用在一个元素上；页面切换与事件到达同时过渡颜色/透明度，表达的是状态变化而不是装饰。
 
 **The Lamp-Ignites-Once Rule.** 灯的展开动画由**跳转**触发，不由**那一行存在**触发 —— 所以它是 Web Animations API（`LogViewer` 的 `igniteLamp`），不是 `.next-cursor` 上的一条 CSS `animation`。CSS 动画在每次挂载时重播，而日志行是虚拟滚动的：光标指向的那一行滚出缓冲区再滚回来就要重新挂载一次，于是每滚回来一次灯都再亮一遍 —— 那不是动效，是闪烁。首次挂载时 `focusKey` 由 `watch(groups)` 选定，那条路径不经过 `flashFocus`，所以开面板时灯是静的；与 `PhaseBar` 同一条取舍：**进场不播，数据变化才播**（`PhaseBar` 的首次增长是页面切换的一部分，单列在允许动效表里）。
