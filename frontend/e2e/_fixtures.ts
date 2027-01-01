@@ -251,6 +251,10 @@ export async function installApiMocks(page: Page) {
   // A function filter, not a regex: Playwright matches a regex against the
   // **whole URL including the query string**, so `context$` never matches
   // `context?context=demo-cluster` and the exclusion silently fails.
+  //
+  // 节点提问现在走**流式**端点（`/ai/nodes/{name}/stream`），而它的路径
+  // 以前缀 `/api/v1/ai/nodes/` 开头 —— 同一个过滤器会把它一起吃掉。
+  // mock 必须说同一种语言：流式端点回 SSE，非流式端点回 JSON。
   await page.route((url) => {
     const u = new URL(url)
     return u.pathname.startsWith('/api/v1/ai/nodes/')
