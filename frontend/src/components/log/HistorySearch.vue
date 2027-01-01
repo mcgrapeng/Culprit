@@ -23,6 +23,7 @@ import { logsApi } from '@/api/endpoints'
 import type { HistorySearchOut, LogLineOut } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import AppSelect from '@/components/ui/AppSelect.vue'
 import { isFetchNetworkError, readApiError } from '@/lib/apiError'
 import { getAnsiSegmentsFor } from '@/utils/ansiToHtml'
 import { severityAcuityClass } from '@/lib/severityAcuity'
@@ -62,6 +63,12 @@ const sinceInput = ref('24h')
 const untilInput = ref('')
 // 值班时最想看的是「最近那段」—— 默认倒序（最新在前）。
 const sortInput = ref<'asc' | 'desc'>('desc')
+
+/** 排序的两个选项（文字走 i18n，值仍然是后端认的 `asc` / `desc`）。 */
+const sortOptions = computed(() => [
+  { value: 'desc', label: t('history.sortDesc') },
+  { value: 'asc', label: t('history.sortAsc') },
+])
 
 const PAGE_SIZE = 500
 const offset = ref(0)
@@ -410,16 +417,26 @@ function downloadLogs(): void {
         <label for="history-sort" class="text-xs text-muted-foreground">
           {{ t('history.sort') }}
         </label>
-        <select
+        <!--
+          AppSelect 而不是原生 `<select>` —— 全仓只有这一处裸 select，
+          它用 `text-base` 也与其余 `text-xs` 不齐（设计审计：掉档的那个控件）。
+          选项值仍然是 `asc` / `desc`，所以 `sortInput` 与后端的契约不变。
+        -->
+        <AppSelect
           id="history-sort"
-          v-model="sortInput"
-          class="h-9 rounded-md border border-input bg-background px-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <option value="desc">{{ t('history.sortDesc') }}</option>
-          <option value="asc">{{ t('history.sortAsc') }}</option>
-        </select>
+          :model-value="sortInput"
+          :options="sortOptions"
+          :aria-label="t('history.sort')"
+          size="sm"
+          @update:model-value="(v) => (sortInput = v as 'asc' | 'desc')"
+        />
       </div>
-      <Button :disabled="loading" @click="search">
+      <!--
+        检索按钮。加 `data-search` 是因为它在测试里靠「第一个 button」定位
+        —— 而它前面现在有 AppSelect 的触发按钮（也是 button）。按属性找比
+        依赖 DOM 顺序稳：后面再插入控件不会把测试改错。
+      -->
+      <Button data-search :disabled="loading" @click="search">
         <Loader2 v-if="loading" :size="14" class="animate-spin" aria-hidden="true" />
         <Search v-else :size="14" aria-hidden="true" />
         {{ t('history.search') }}
