@@ -46,7 +46,7 @@ describe('HistorySearch', () => {
       items: [],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     const text = w.text()
@@ -67,7 +67,7 @@ describe('HistorySearch', () => {
       items: [],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     const text = w.text()
@@ -86,7 +86,7 @@ describe('HistorySearch', () => {
       items: [],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     expect(w.text()).toContain('connection refused')
@@ -96,7 +96,7 @@ describe('HistorySearch', () => {
   it('检索失败时给一句人话，不亮浏览器引擎原文', async () => {
     vi.mocked(logsApi.history).mockRejectedValue(new TypeError('Failed to fetch'))
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     expect(w.text()).toContain('连不上后端')
@@ -113,7 +113,7 @@ describe('HistorySearch', () => {
     const w = mountSearch()
     await w.find('#history-keyword').setValue('OOMKilled')
     await w.find('#history-since').setValue('24h')
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
@@ -147,7 +147,7 @@ describe('HistorySearch', () => {
       ],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     expect(w.text()).toContain('first line')
@@ -167,7 +167,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     const w = mountSearch()
     await w.find('#history-query').setValue('level:err -healthz')
     await w.find('#history-until').setValue('2026-12-12T11:00:00Z')
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
@@ -186,7 +186,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'boom', container: 'app', severity: 'error' }],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
     expect(w.text()).toContain('2026-09-01T00:00:00Z')
     expect(w.text()).toContain('已收窄')
@@ -206,7 +206,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
     }
     vi.mocked(logsApi.history).mockResolvedValue(page)
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     const next = w.findAll('button').find((b) => b.text().includes('下一页'))
@@ -225,7 +225,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'old-pod-line', container: 'app', severity: 'error' }],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
     expect(w.text()).toContain('old-pod-line')
 
@@ -250,7 +250,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       .mockResolvedValueOnce(page(0, full))
       .mockResolvedValueOnce(page(500, []))
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     const next = w.findAll('button').find((b) => b.text().includes('下一页'))
@@ -273,7 +273,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       items: [{ timestamp: '2026-12-12T10:00:00.000Z', content: 'boom', container: 'app', severity: 'error' }],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     const btn = w.findAll('button').find((b) => b.text().includes('交给 AI 分析'))
@@ -295,7 +295,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       })),
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
     const next = w.findAll('button').find((b) => b.text().includes('下一页'))
     expect(next?.attributes('disabled')).toBeDefined()
@@ -313,7 +313,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       }],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
     expect(w.text()).toContain('web-2')
     expect(w.text()).toContain('ERROR')
@@ -329,7 +329,7 @@ describe('HistorySearch — 查询语法 / 分页 / 收窄 / AI', () => {
       items: [],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
     expect(w.text()).toContain('正文子串匹配')
   })
@@ -364,7 +364,7 @@ describe('HistorySearch 交给 AI 的行序', () => {
       items: sort === 'desc' ? [...items].reverse() : [...items],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
     return w
   }
@@ -416,7 +416,7 @@ describe('HistorySearch — 级别条件是两步判定的披露', () => {
       }],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     const text = w.text()
@@ -439,9 +439,60 @@ describe('HistorySearch — 级别条件是两步判定的披露', () => {
       }],
     })
     const w = mountSearch()
-    await w.find('button').trigger('click')
+    await w.find('[data-search]').trigger('click')
     await flushPromises()
 
     expect(w.text()).not.toContain('筛掉')
+  })
+})
+
+describe('HistorySearch — 高亮 / 无障碍 / 键盘', () => {
+  function stub(items: unknown[]) {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      total: items.length, offset: 0, narrowed_from: '',
+      has_more: false, trace_match: '',
+      level_exact: false, level_read: 0, level_dropped: 0,
+      items: items as never[],
+    })
+  }
+  const row = (content: string) => ({
+    timestamp: '2026-12-12T10:00:00Z', content, container: 'app',
+    severity: 'error', pod: 'web-0',
+  })
+
+  it('查询里的词高亮成 <mark class="hit-mark">', async () => {
+    stub([row('ERROR connection refused'), row('INFO ok')])
+    const w = mountSearch()
+    await w.find('[data-search]').trigger('click')
+    await flushPromises()
+
+    // 查询框里敲词；高亮读的是**查询框**（与聚合页同一口径）。
+    await w.find('#history-query').setValue('refused')
+    await flushPromises()
+
+    const marks = w.findAll('mark.hit-mark')
+    expect(marks.length, '命中的那段应当有 <mark>').toBeGreaterThan(0)
+    expect(marks[0]!.text()).toBe('refused')
+  })
+
+  it('日志区域带 role="log" 与 aria-live="off"', async () => {
+    stub([row('ERROR boom')])
+    const w = mountSearch()
+    await w.find('[data-search]').trigger('click')
+    await flushPromises()
+
+    const log = w.find('[role="log"]')
+    expect(log.exists(), '结果区应当有 role="log"').toBe(true)
+    expect(log.attributes('aria-live')).toBe('off')
+  })
+
+  it('每行带 data-row —— n/N 跳转靠它定位', async () => {
+    stub([row('ERROR a'), row('ERROR b')])
+    const w = mountSearch()
+    await w.find('[data-search]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-row="0"]').exists()).toBe(true)
+    expect(w.find('[data-row="1"]').exists()).toBe(true)
   })
 })

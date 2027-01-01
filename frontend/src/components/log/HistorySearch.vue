@@ -15,7 +15,7 @@
  * `available` 与 `total` 分开报。后端挂了 → `available: false` 且带一句
  * 人话原因；查过了确实没有 → `available: true, total: 0`。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Search, Loader2, History, AlertTriangle, Bot, ChevronLeft, ChevronRight, Download, X } from '@lucide/vue'
 
@@ -23,6 +23,8 @@ import { logsApi } from '@/api/endpoints'
 import type { HistorySearchOut, LogLineOut } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import AppSelect from '@/components/ui/AppSelect.vue'
+import FilterChip from '@/components/ui/FilterChip.vue'
 import { isFetchNetworkError, readApiError } from '@/lib/apiError'
 import { getAnsiSegmentsFor } from '@/utils/ansiToHtml'
 import { severityAcuityClass } from '@/lib/severityAcuity'
@@ -33,6 +35,12 @@ import {
   useHistoryLogFilter,
 } from '@/composables/useHistoryLogFilter'
 import { downloadTextFile } from '@/lib/download'
+import {
+  compileStageHighlight,
+  splitHighlightParts,
+  textMatchesHighlight,
+} from '@/lib/aggregatedStage'
+import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { cn } from '@/lib/utils'
 import { stripAnsi } from '@/domain/services/logFormat'
 import { useAiStore } from '@/stores/ai'
@@ -63,6 +71,12 @@ const untilInput = ref('')
 // 值班时最想看的是「最近那段」—— 默认倒序（最新在前）。
 const sortInput = ref<'asc' | 'desc'>('desc')
 
+/** 排序的两个选项（文字走 i18n，值仍然是后端认的 `asc` / `desc`）。 */
+const sortOptions = computed(() => [
+  { value: 'desc', label: t('history.sortDesc') },
+  { value: 'asc', label: t('history.sortAsc') },
+])
+
 const PAGE_SIZE = 500
 const offset = ref(0)
 
@@ -85,6 +99,87 @@ const {
   fieldChips, fieldStats, openFieldValues,
   isHighCardinality, isFieldValueActive,
 } = filter
+
+/**
+ * 命中高亮 —— 与聚合日志页共用同一份实现（`compileStageHighlight` /
+ * `splitHighlightParts`）。
+ *
+ * 这一页此前**完全没有高亮**：一页 500 行里搜一个词，命中的那几行和别的行
+ * 长得一样。读者只能一行行看，而这一页的轴是整个命名空间。
+ *
+ * 词取自查询语法里的文本条件（`level:err` 这类字段条件不高亮正文）—— 与
+ * 实时面板、聚合页同一口径。
+ */
+const highlightRe = computed(() => compileStageHighlight(queryInput.value, {
+  caseSensitive: caseSensitive.value,
+  regex: regexMode.value,
+}))
+
+/** 每行的 ANSI 分段 + 高亮切分（只在渲染时算，行数=一页 ≤500）。 */
+function rowSegments(row: LogLineOut) {
+  const re = highlightRe.value
+  return getAnsiSegmentsFor(row).map((seg) => ({
+    cls: seg.cls,
+    parts: re ? splitHighlightParts(seg.text, re) : [{ text: seg.text, hit: false }],
+  }))
+}
+
+/** 命中的行下标（`n` / `N` 跳转的目标）。 */
+const hitTargets = computed<number[]>(() => {
+  const re = highlightRe.value
+  if (!re) return []
+  const out: number[] = []
+  for (let i = 0; i < rows.value.length; i++) {
+    if (textMatchesHighlight(rows.value[i]!.content, re)) out.push(i)
+  }
+  return out
+})
+const hitIndex = ref(-1)
+watch([highlightRe, rows], () => { hitIndex.value = -1 })
+
+/** 当前命中行（高亮环）。 */
+const activeHitRow = computed(() => (
+  hitIndex.value >= 0 && hitIndex.value < hitTargets.value.length
+    ? hitTargets.value[hitIndex.value]!
+    : -1
+))
+
+const listEl = ref<HTMLElement | null>(null)
+const queryInputEl = ref<{ focus: () => void; blur?: () => void } | null>(null)
+
+function scrollToRow(i: number): void {
+  const el = listEl.value?.querySelector<HTMLElement>(`[data-row="${i}"]`)
+  el?.scrollIntoView({ block: 'nearest' })
+}
+
+function jumpHit(dir: 1 | -1): void {
+  const targets = hitTargets.value
+  if (!targets.length) return
+  hitIndex.value = (hitIndex.value + dir + targets.length) % targets.length
+  void nextTick(() => scrollToRow(targets[hitIndex.value]!))
+}
+
+function jumpLine(dir: 1 | -1): void {
+  if (!rows.value.length) return
+  const cur = activeHitRow.value >= 0 ? activeHitRow.value : 0
+  const next = Math.min(Math.max(cur + dir, 0), rows.value.length - 1)
+  const at = hitTargets.value.indexOf(next)
+  if (at >= 0) hitIndex.value = at
+  void nextTick(() => scrollToRow(next))
+}
+
+/**
+ * 键盘：与实时面板、聚合页**同一组键**（`/` 聚焦查询、`n`/`N` 走命中）。
+ * 此前这一页只有 Enter 能检索 —— 读者从别的日志页切过来按 `n`，什么都没
+ * 发生，而同一个键在另外两页是有用的。
+ */
+useLogKeyboardShortcuts({
+  focusSearch: () => queryInputEl.value?.focus(),
+  blurSearch: () => queryInputEl.value?.blur?.(),
+  jumpHit,
+  jumpLine,
+})
+
 
 /**
  * 级别下限 → 后端 `level` 参数的词。
@@ -410,16 +505,26 @@ function downloadLogs(): void {
         <label for="history-sort" class="text-xs text-muted-foreground">
           {{ t('history.sort') }}
         </label>
-        <select
+        <!--
+          AppSelect 而不是原生 `<select>` —— 全仓只有这一处裸 select，
+          它用 `text-base` 也与其余 `text-xs` 不齐（设计审计：掉档的那个控件）。
+          选项值仍然是 `asc` / `desc`，所以 `sortInput` 与后端的契约不变。
+        -->
+        <AppSelect
           id="history-sort"
-          v-model="sortInput"
-          class="h-9 rounded-md border border-input bg-background px-2 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <option value="desc">{{ t('history.sortDesc') }}</option>
-          <option value="asc">{{ t('history.sortAsc') }}</option>
-        </select>
+          :model-value="sortInput"
+          :options="sortOptions"
+          :aria-label="t('history.sort')"
+          size="sm"
+          @update:model-value="(v) => (sortInput = v as 'asc' | 'desc')"
+        />
       </div>
-      <Button :disabled="loading" @click="search">
+      <!--
+        检索按钮。加 `data-search` 是因为它在测试里靠「第一个 button」定位
+        —— 而它前面现在有 AppSelect 的触发按钮（也是 button）。按属性找比
+        依赖 DOM 顺序稳：后面再插入控件不会把测试改错。
+      -->
+      <Button data-search :disabled="loading" @click="search">
         <Loader2 v-if="loading" :size="14" class="animate-spin" aria-hidden="true" />
         <Search v-else :size="14" aria-hidden="true" />
         {{ t('history.search') }}
@@ -468,6 +573,7 @@ function downloadLogs(): void {
       </label>
       <div class="flex items-center gap-1">
         <Input
+          ref="queryInputEl"
           id="history-query"
           v-model="queryInput"
           :placeholder="t('history.queryPlaceholder')"
@@ -519,38 +625,24 @@ function downloadLogs(): void {
       而编一个数就是编一句关于集群的假事实。
     -->
     <div class="flex flex-wrap items-center gap-1" data-filter="severity">
-      <button
-        type="button"
-        :aria-pressed="minSeverity === 0"
-        :class="cn(
-          'inline-flex items-center gap-1.5 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
-          minSeverity === 0
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-        )"
+      <FilterChip
+        :pressed="minSeverity === 0"
         @click="setSeverity(0)"
       >
         {{ t('history.filterAll') }}
         <span class="tabular-nums">{{ levelCounts.all }}</span>
-      </button>
+      </FilterChip>
       <span class="text-muted-foreground/50 mx-0.5">·</span>
-      <button
+      <FilterChip
         v-for="chip in severityChips"
         v-show="levelCounts[chip.bucket] > 0"
         :key="chip.bucket"
-        type="button"
-        :aria-pressed="minSeverity === chip.rank"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
-          minSeverity === chip.rank
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-        )"
+        :pressed="minSeverity === chip.rank"
         @click="setSeverity(chip.rank)"
       >
         <span class="uppercase tracking-wider">{{ chip.bucket }}+</span>
         <span class="tabular-nums">{{ levelCounts[chip.bucket] }}</span>
-      </button>
+      </FilterChip>
     </div>
 
     <!--
@@ -564,24 +656,21 @@ function downloadLogs(): void {
       class="flex items-center gap-1 overflow-x-auto shrink-0 whitespace-nowrap"
     >
       <span class="text-xs text-muted-foreground shrink-0 mr-1">{{ t('history.field') }}</span>
-      <button
+      <!--
+        `data-field-chip` 挂在组件上：FilterChip 的根就是 `<button>`，
+        属性会落到那个元素上（测试与 AI 引用都按它定位）。
+      -->
+      <FilterChip
         v-for="key in fieldChips"
         :key="key"
-        type="button"
         :data-field-chip="key"
-        :aria-pressed="openField === key"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 min-h-6 rounded-md border text-xs transition-colors ease-app dur-fast',
-          openField === key
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20',
-        )"
+        :pressed="openField === key"
         :title="isHighCardinality(key) ? t('history.filterField', { field: key }) : t('history.pickFieldValue', { field: key })"
         @click="toggleFieldFilter(key)"
       >
         {{ key }}
         <span class="tabular-nums font-normal">{{ fieldStats.find((f) => f.key === key)?.distinct }}</span>
-      </button>
+      </FilterChip>
       <button
         v-if="hasFieldValueFilter"
         type="button"
@@ -606,23 +695,16 @@ function downloadLogs(): void {
       class="flex flex-wrap items-center gap-1"
     >
       <span class="text-xs text-muted-foreground shrink-0 mr-1">{{ openField }}</span>
-      <button
+      <FilterChip
         v-for="v in openFieldValues"
         :key="v.value"
-        type="button"
-        :aria-pressed="isFieldValueActive(queryInput, openField!, v.value)"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 min-h-6 rounded-md border text-xs transition-colors ease-app dur-fast',
-          isFieldValueActive(queryInput, openField!, v.value)
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20',
-        )"
+        :pressed="isFieldValueActive(queryInput, openField!, v.value)"
         :title="t('history.filterByFieldValue', { field: openField!, value: v.value, count: v.count })"
         @click="applyFieldValueFilter(openField!, v.value)"
       >
         <span class="font-mono truncate max-w-[180px]">{{ v.value }}</span>
         <span class="tabular-nums font-normal">{{ v.count }}</span>
-      </button>
+      </FilterChip>
     </div>
 
     <!-- 失败：说清楚是「没查成」，不是「没有」。 -->
@@ -715,11 +797,22 @@ function downloadLogs(): void {
           </Button>
         </div>
       </div>
-      <div class="font-mono text-xs leading-relaxed">
+      <!--
+        `role="log"`：这是一个日志区域 —— 读屏要知道。实时面板与聚合页都有，
+        这一页此前没有（三个日志界面唯一的无障碍缺口）。
+      -->
+      <div
+        ref="listEl"
+        class="font-mono text-xs leading-relaxed"
+        role="log"
+        aria-live="off"
+      >
         <div
           v-for="(row, i) in rows"
           :key="i"
+          :data-row="i"
           class="flex gap-2 border-b border-border/40 py-0.5"
+          :class="i === activeHitRow ? 'bg-warning/10' : ''"
         >
           <span class="shrink-0 text-muted-foreground">{{ row.timestamp }}</span>
           <span
@@ -738,10 +831,10 @@ function downloadLogs(): void {
             >{{ row.severity.toUpperCase() }}</span>
           </span>
           <span class="min-w-0 break-all whitespace-pre-wrap"><span
-            v-for="(seg, si) in getAnsiSegmentsFor(row)"
+            v-for="(seg, si) in rowSegments(row)"
             :key="si"
             :class="seg.cls"
-          >{{ seg.text }}</span></span>
+          ><template v-for="(part, pi) in seg.parts" :key="pi"><mark v-if="part.hit" class="hit-mark">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></span></span>
         </div>
       </div>
     </div>
