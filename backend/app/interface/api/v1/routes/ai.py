@@ -405,7 +405,7 @@ async def _retrieve_prompt(
     )
     result = await retrieval_uc.retrieve(cluster or None, request)
     prepared = uc.prepare_retrieval_evidence(list(result.lines))
-    # **取证段也要过字符预算。** 此前它完全绕过 `fit_budget`（那只作用于浏览器
+    # **取证段也要过 token 预算。** 此前它完全绕过 `fit_budget`（那只作用于浏览器
     # 那份），实测 500 行 × 8000 字符 → 4.0M 字符 = 预算的 125 倍；现实的
     # 200 行 × 200 字符就已经 1.55 倍。provider 会回 `context_length` 400，而
     # 界面上没有任何东西可以减 —— 读者看到的只是一句「输入超出模型上下文上限」。
@@ -582,7 +582,7 @@ async def list_providers(
 
 
 def _line_truncated(lines: list[str]) -> bool:
-    """这些行里有被字符预算截断的那一行吗（` …[truncated]`）？
+    """这些行里有被 token 预算截断的那一行吗（` …[truncated]`）？
 
     单行截断时行数不变 —— `budget_dropped` 是 0 —— 所以它需要自己的标志，
     否则读者的「已按证据预算裁掉 N 行」提示不会出现。
@@ -1321,7 +1321,7 @@ async def analyze_snippet_stream(
                     "denoised_count": prepared.denoised_count,
                     "collapsed": collapsed,
                     "budget_dropped": budget_dropped,
-                    # 单行被字符预算截断（` …[truncated]`）—— 行数没变，
+                    # 单行被 token 预算截断（` …[truncated]`）—— 行数没变，
                     # `budget_dropped` 是 0，不给这个标志读者就看不到任何提示。
                     "line_truncated": _line_truncated(prepared.log_lines),
                     # 取证覆盖事实也要到读者面前（此前只在给模型的 prompt 里）。
@@ -1490,7 +1490,7 @@ async def analyze_stream(
     # 幂等，所以 `uc.analyze_stream` 内部再算一次不会翻倍。
     #
     # 索引的坐标系是**客户端发来的那份列表**（它知道自己在第几行发出去的）。
-    # 发送上限是 500 行，且字符预算可能再从前面裁掉若干行 —— `_bounded`
+    # 发送上限是 500 行，且 token 预算可能再从前面裁掉若干行 —— `_bounded`
     # 与 `fit_budget` 都在用例里跑同一份逻辑。先用偏移量把界内行的编号对
     # 上去，不然行号会整体错位。
     bounded = uc._bounded(payload.log_lines, payload.explicit_selection)
@@ -1533,7 +1533,7 @@ async def analyze_stream(
                     "denoised_count": prepared.denoised_count,
                     "collapsed": collapsed,
                     "budget_dropped": budget_dropped,
-                    # 单行被字符预算截断（` …[truncated]`）—— 行数没变，
+                    # 单行被 token 预算截断（` …[truncated]`）—— 行数没变，
                     # `budget_dropped` 是 0，不给这个标志读者就看不到任何提示。
                     "line_truncated": _line_truncated(prepared.log_lines),
                     # 取证覆盖事实也要到读者面前（此前只在给模型的 prompt 里）。

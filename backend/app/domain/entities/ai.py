@@ -139,7 +139,7 @@ class AIAnalysisRequest:
     # 按客户端 token 断言「M-N 行被省略了」，读者写 `window=last:1/999` 而只发
     # 3 行，服务端就替他说「998 行被省略了」。
     server_omitted_lines: int = 0
-    #: 服务端**自己**因字符预算裁掉的行数（各不相同，不是重复行）。
+    #: 服务端**自己**因 token 预算裁掉的行数（各不相同，不是重复行）。
     budget_dropped_lines: int = 0
     # Earlier turns ((question, answer), oldest first), already redacted and
     # bounded by the use case. Sent as messages before the current prompt.

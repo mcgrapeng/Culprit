@@ -55,3 +55,29 @@ def test_an_out_of_range_configured_value_is_not_trusted():
     """填了一个不合法的值（绕过表单直调 API 也会被实体拒）—— 这里按探测/兜底算。"""
     assert resolve_window(1, 128_000) == (128_000, "auto")
     assert resolve_window(99_000_000, None) == (FALLBACK_CONTEXT_WINDOW, "fallback")
+
+
+# ── 预算按 token 计，且不会因为窗口小而缩成 0 ─────────────────────────────
+
+
+def test_the_budget_is_in_tokens_and_shrinks_with_a_small_window():
+    from app.domain.services.model_window import budget_tokens_for, MIN_EVIDENCE_TOKENS
+
+    # 8192 - 1024 - 512 = 6656 token
+    assert budget_tokens_for(8_192, 1024) == 6_656
+    # 一条更小的窗口给出更小的预算
+    assert budget_tokens_for(4_096, 1024) < budget_tokens_for(8_192, 1024)
+
+
+def test_a_tiny_window_still_leaves_a_usable_floor():
+    """窗口小到扣完成负的 —— 预算也不能是 0（那等于「不发证据」）。"""
+    from app.domain.services.model_window import MIN_EVIDENCE_TOKENS, budget_tokens_for
+
+    assert budget_tokens_for(2_048, 8_192) == MIN_EVIDENCE_TOKENS
+
+
+def test_the_output_reserve_is_subtracted():
+    """留给输出的 token 越多，证据能用的越少。"""
+    from app.domain.services.model_window import budget_tokens_for
+
+    assert budget_tokens_for(8_192, 512) > budget_tokens_for(8_192, 2_048)

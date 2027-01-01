@@ -327,7 +327,7 @@ def test_a_server_side_omission_is_asserted_as_fact():
 def test_a_budget_drop_is_asserted_and_kept_apart_from_folding():
     """预算裁剪与折叠是两种不同的事，不能混成一句。"""
     p = build_user_prompt("why?", _Ref(), ["a", "b"], budget_dropped_lines=3)
-    assert "3 earlier lines were dropped to fit the character budget" in p
+    assert "3 earlier lines were dropped to fit the token budget" in p
     assert "distinct lines, not repeats" in p
 
 

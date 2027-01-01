@@ -53,7 +53,7 @@ def _is_placeholder_key(key: str) -> bool:
 
 
 def _any_line_truncated(lines: list[str]) -> bool:
-    """有行被字符预算单行截断吗（` …[truncated]`）？"""
+    """有行被 token 预算单行截断吗（` …[truncated]`）？"""
     from app.domain.services.log_budget import TRUNCATION_MARK
 
     return any(line.endswith(TRUNCATION_MARK) for line in lines)
@@ -66,7 +66,7 @@ class AIUseCases:
         *,
         allow_insecure_api_base: bool = False,
         address_checker: Callable[[str], None] | None = None,
-        evidence_budget_chars: int = 32_000,
+        evidence_budget_tokens: int = 8_000,
         detect_window: Callable[[str, str], int | None] | None = None,
     ):
         self._repo = repo
@@ -81,7 +81,7 @@ class AIUseCases:
         # reach into the network — the composition root passes the
         # implementation that does the resolving.
         self._address_checker = address_checker
-        self._evidence_budget_chars = max(1_000, int(evidence_budget_chars))
+        self._evidence_budget_tokens = max(200, int(evidence_budget_tokens))
         # 模型窗口的自动探测（`provider, model -> tokens | None`）。注入，
         # 因为应用层不许 import 基础设施（litellm 的表在那儿）。没有注入
         # 就按兜底窗口算 —— 不是「猜一个 128k」，是「不知道就是 8k」。
@@ -300,7 +300,7 @@ class AIUseCases:
 
         `explicit_selection=True` 时**不裁** —— 读者逐行选中的行，根因在前面：
         框选 800 行是为了让模型看从首次报错开始的那一段，保尾会把它丢掉、只留
-        一串连锁症状的尾巴。DTO 的 2000 行上限仍然守着传输，字符预算也照旧
+        一串连锁症状的尾巴。DTO 的 2000 行上限仍然守着传输，token 预算也照旧
         （而预算裁剪会如实报出裁了多少行）。
         """
         if explicit_selection:
@@ -308,16 +308,19 @@ class AIUseCases:
         return log_lines[-500:]
 
     def _budget_for_cfg(self, cfg: AIProviderConfig) -> int:
-        """这个 provider 的证据字符预算。
+        """这个 provider 的证据 token 预算。
 
         = min(全局默认预算, 这个模型窗口能装的量)。窗口来源见
         `domain/services/model_window.py`：填的优先，其次探测，最后兜底 8k。
-        窗口小（8k）时它把预算压到一万多字符 —— 此前写死的 32k 对一个 8k
-        模型是直接撑爆（provider 回 `context_length` 400）。窗口大（128k）时
-        不再往上涨：默认预算仍然是上限，一次请求的体量不该随模型无限膨胀。
+        窗口小（8k）时它把预算压低 —— 此前写死的 32k 字符对一个 8k 模型是
+        直接撑爆（provider 回 `context_length` 400）。窗口大（128k）时不再
+        往上涨：默认预算仍然是上限，一次请求的体量不该随模型无限膨胀。
+
+        **单位是 token**：字符数在中文日志上会低估 token 数，换算由
+        `log_budget.estimate_tokens` 按内容做。
         """
         from app.domain.services.model_window import (
-            budget_chars_for,
+            budget_tokens_for,
             resolve_window,
         )
 
@@ -327,37 +330,37 @@ class AIUseCases:
             else None
         )
         window, _source = resolve_window(cfg.context_window, detected)
-        return min(self._evidence_budget_chars, budget_chars_for(window, cfg.max_tokens))
+        return min(self._evidence_budget_tokens, budget_tokens_for(window, cfg.max_tokens))
 
     async def budget_for(self, provider_id: int) -> int:
-        """按 provider id 取预算（路由要算坐标 / 取证额度时用）。
+        """按 provider id 取**token** 预算（路由要算坐标 / 取证额度时用）。
 
         provider 取不到时按默认预算 —— 真正的「provider 不存在 / 已停用」由
         用例层报 400，这里不抢它的错误。
         """
         cfg = await self._repo.get_provider(provider_id)
         if cfg is None:
-            return self._evidence_budget_chars
+            return self._evidence_budget_tokens
         return self._budget_for_cfg(cfg)
 
     def fit_budget(
         self, log_lines: list[str], explicit_selection: bool = False,
         *, cfg: AIProviderConfig | None = None, budget: int | None = None,
     ) -> tuple[list[str], int]:
-        """把（已经限过行数的）日志裁到字符预算内。
+        """把（已经限过行数的）日志裁到 token 预算内。
 
         返回 `(保留的行, 裁掉的行数)`。预算足够时原样返回。
 
         `explicit_selection=True` 时保**头部** —— 读者逐行选中的行根因在前面，
         保尾会把首次报错丢掉、只留一串连锁症状的尾巴（与 `_bounded` 同一理由）。
 
-        预算来源：`budget`（显式给的总字符数）> `cfg`（按那个模型的窗口算）>
+        预算来源：`budget`（显式给的 token 数）> `cfg`（按那个模型的窗口算）>
         全局默认。路由在拿到 cfg 前算坐标时可以直接传 `budget`。
         """
         from app.domain.services.log_budget import fit_lines_budget
 
         if budget is None:
-            budget = self._budget_for_cfg(cfg) if cfg is not None else self._evidence_budget_chars
+            budget = self._budget_for_cfg(cfg) if cfg is not None else self._evidence_budget_tokens
         return fit_lines_budget(
             log_lines, budget, keep_head=explicit_selection,
         )
@@ -366,7 +369,7 @@ class AIUseCases:
         self, log_lines: list[str], context: str = "",
         *, cfg: AIProviderConfig | None = None, budget: int | None = None,
     ) -> int:
-        """**取证段**能用多少字符 —— 浏览器那份已经用掉的不算。
+        """**取证段**能用多少 token —— 浏览器那份已经用掉的不算。
 
         两份证据进的是**同一个 prompt**，所以它们加起来要过同一个预算
         （`AIRetrievalIn.limit` 的注释就是这么写的）。给取证段一整份预算会让
@@ -374,28 +377,30 @@ class AIUseCases:
         没有东西可减。
 
         留一个下限：浏览器那份把预算吃满时，取证段仍然要能带回一点东西 ——
-        0 字符的取证段等于「没取证」，而读者明明开了它。
+        0 预算的取证段等于「没取证」，而读者明明开了它。
         """
+        from app.domain.services.log_budget import estimate_tokens
+
         if budget is None:
-            budget = self._budget_for_cfg(cfg) if cfg is not None else self._evidence_budget_chars
+            budget = self._budget_for_cfg(cfg) if cfg is not None else self._evidence_budget_tokens
         bounded = self._bounded(log_lines)
         kept, _dropped = self.fit_budget(bounded, budget=budget)
-        used = sum(len(line) + 1 for line in kept) + len(context)
-        return max(2_000, budget - used)
+        used = sum(estimate_tokens(line) + 1 for line in kept) + estimate_tokens(context)
+        return max(500, budget - used)
 
     def fit_retrieval_budget(
-        self, log_lines: list[str], max_chars: int,
+        self, log_lines: list[str], max_tokens: int,
     ) -> tuple[list[str], int]:
-        """按**给定的**字符数裁取证的行（见 `retrieval_budget_for`）。"""
+        """按**给定的** token 数裁取证的行（见 `retrieval_budget_for`）。"""
         from app.domain.services.log_budget import fit_lines_budget
 
-        return fit_lines_budget(log_lines, max(1, int(max_chars)))
+        return fit_lines_budget(log_lines, max(1, int(max_tokens)))
 
     @staticmethod
     def with_budget_scope(
         scope: str, kept: int, total: int, *, keep_head: bool = False,
     ) -> str:
-        """把字符预算裁掉的量写进范围声明 —— 不声明，模型会把截取后的
+        """把 token 预算裁掉的量写进范围声明 —— 不声明，模型会把截取后的
         尾部当成完整证据。
 
         `keep_head=True` 时被裁掉的是**尾部**（显式选中模式），token 必须说
@@ -585,7 +590,7 @@ class AIUseCases:
         total = 0
         dropped = 0
         # `history[-HISTORY_MAX_TURNS:]` 之外的轮次同样是「丢掉了」，但那是
-        # **轮数上限**丢的，不是总字符预算；两者对模型是同一件事（你看不到
+        # **轮数上限**丢的，不是总 token 预算；两者对模型是同一件事（你看不到
         # 更早的轮次），所以一起计入丢弃数。
         window = history[-HISTORY_MAX_TURNS:]
         dropped += len(history) - len(window)

@@ -749,12 +749,12 @@ async def test_history_is_bounded_and_redacted_and_denoise_count_is_disclosed(uc
     assert req.log_lines == ["dup  (x2)"]
 
 
-async def test_a_character_budget_trims_the_tail_and_discloses_it(uc):
+async def test_a_token_budget_trims_the_tail_and_discloses_it(uc):
     """500 行 × 长行超预算：从前面裁掉并写进范围声明，模型不会把尾部当成完整证据。"""
     from app.application.use_cases.ai import AIUseCases
     from app.domain.services.log_budget import fit_lines_budget
 
-    small = AIUseCases(uc._repo, evidence_budget_chars=1_000)
+    small = AIUseCases(uc._repo, evidence_budget_tokens=1_000)
     saved = await small.upsert_provider(AIProviderConfig(
         id=None, name="x", provider="openai", model="m", api_key="k",
     ))
@@ -1094,7 +1094,7 @@ def test_empty_turns_are_not_counted_as_budget_dropped():
 # （provider 回 context_length 400），对 128k 的模型则是浪费。
 
 async def test_a_small_window_shrinks_the_evidence_budget(uc):
-    """8k 窗口的模型装不下 32k 字符 —— 预算按窗口算。"""
+    """8k 窗口的模型装不下默认预算 —— 预算按窗口算（单位是 token）。"""
     from app.application.use_cases.ai import AIUseCases
 
     small = AIUseCases(uc._repo)
@@ -1104,9 +1104,9 @@ async def test_a_small_window_shrinks_the_evidence_budget(uc):
         api_key="", max_tokens=1024,
     ))
     budget = await small.budget_for(saved.id)
-    assert budget < 32_000, budget
-    # 8192 - 1024 - 512 = 6656 token × 2 = 13312 字符
-    assert budget == 13_312
+    assert budget < 8_000, budget
+    # 8192 - 1024 - 512 = 6656 token
+    assert budget == 6_656
 
 
 async def test_a_large_window_does_not_raise_the_budget_above_the_default(uc):
@@ -1115,7 +1115,7 @@ async def test_a_large_window_does_not_raise_the_budget_above_the_default(uc):
         id=None, name="big", provider="openai", model="gpt-4o-mini",
         api_key="k", context_window=128_000, max_tokens=1024,
     ))
-    assert await uc.budget_for(saved.id) == 32_000
+    assert await uc.budget_for(saved.id) == 8_000
 
 
 async def test_a_manual_window_overrides_the_detected_one_for_the_budget(uc):
@@ -1124,20 +1124,21 @@ async def test_a_manual_window_overrides_the_detected_one_for_the_budget(uc):
         id=None, name="manual", provider="openai", model="gpt-4o-mini",
         api_key="k", context_window=4_096, max_tokens=1024,
     ))
-    # 4096 - 1024 - 512 = 2560 token × 2 = 5120 字符
-    assert await uc.budget_for(saved.id) == 5_120
+    # 4096 - 1024 - 512 = 2560 token
+    assert await uc.budget_for(saved.id) == 2_560
 
 
 async def test_the_shrunk_budget_actually_trims_the_log_lines(uc):
     """预算不只是个数 —— 它真的会裁掉行（并如实报裁了多少）。"""
     from app.application.use_cases.ai import AIUseCases
+    from app.domain.services.log_budget import estimate_tokens
 
     small = AIUseCases(uc._repo)
     saved = await small.upsert_provider(AIProviderConfig(
         id=None, name="local", provider="ollama", model="unknown-7b",
         api_key="", max_tokens=1024,
     ))
-    # 40 行 × 1000 字符 = 40k > 13k 预算
+    # 40 行 × 1000 个拉丁字符 = 20,000 token > 6656 预算
     lines = [f"{i:03d}" + "x" * 997 for i in range(40)]
     out = await small.analyze_logs(
         saved.id,
@@ -1145,11 +1146,33 @@ async def test_the_shrunk_budget_actually_trims_the_log_lines(uc):
         lines, "?",
     )
     _, req = small._repo.analysis_calls[-1]
-    sent = sum(len(line) + 1 for line in req.log_lines)
-    assert sent <= 13_312, sent
+    sent = sum(estimate_tokens(line) + 1 for line in req.log_lines)
+    assert sent <= 6_656, sent
     assert out.budget_dropped > 0
+
+
+async def test_a_cjk_log_hits_the_budget_sooner_than_a_latin_one(uc):
+    """同一段字符数，中文日志更费 token —— 字符预算当年正是错在这里。"""
+    from app.application.use_cases.ai import AIUseCases
+
+    small = AIUseCases(uc._repo, evidence_budget_tokens=200)
+    saved = await small.upsert_provider(AIProviderConfig(
+        id=None, name="x", provider="openai", model="gpt-4o-mini", api_key="k",
+    ))
+    # **同样多字符**、互不相同的行：中文 120 token/行，拉丁 60 token/行。
+    zh_lines = [f"第{i:02d}行" + "错误" * 58 for i in range(20)]
+    en_lines = [f"L{i:02d} " + "ab" * 58 + " " for i in range(20)]
+    zh_out = await small.analyze_logs(
+        saved.id, ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        zh_lines, "?",
+    )
+    en_out = await small.analyze_logs(
+        saved.id, ResourceRef(cluster="", namespace="n", kind="Pod", name="p"),
+        en_lines, "?",
+    )
+    assert zh_out.budget_dropped > en_out.budget_dropped
 
 
 async def test_budget_for_an_unknown_provider_falls_back_to_the_default(uc):
     """"provider 不存在" 的 400 由用例层报，这里不抢它的错误。"""
-    assert await uc.budget_for(999) == 32_000
+    assert await uc.budget_for(999) == 8_000

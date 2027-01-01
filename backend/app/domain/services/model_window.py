@@ -2,10 +2,9 @@
 
 ## 为什么需要它
 
-证据预算是写死的字符数（`log_budget.DEFAULT_EVIDENCE_BUDGET_CHARS = 32_000`），
-不知道模型能装 128k（gpt-4o）还是只有 8k（本地 ollama）—— 同一个 32k 字符对
-前者是浪费，对后者直接撑爆（provider 回 `context_length` 400，读者只看到一句
-「输入超出模型上下文上限」）。
+证据预算曾经是个写死的字符数，不知道模型能装 128k（gpt-4o）还是只有 8k
+（本地 ollama）—— 同一个预算对前者是浪费，对后者直接撑爆（provider 回
+`context_length` 400，读者只看到一句「输入超出模型上下文上限」）。
 
 窗口有三个来源，优先级从高到低：
 
@@ -63,21 +62,20 @@ def resolve_window(
 #: 提示词固定开销（系统提示 + 问题 + 格式说明）的预留 token。
 PROMPT_OVERHEAD_TOKENS = 512
 
-#: 保守的字符 / token 比率。中文约 1–1.5 字/token，英文约 4 字符/token ——
-#: 取 **2**：中文超配一倍（由窗口余量与 provider 的 `context_length` 兜住），
-#: 英文少用一半（那一半的余量比溢出便宜）。
-CHARS_PER_TOKEN = 2
-
-#: 证据字符预算的绝对下限 —— 窗口再小也要能塞进几行日志。
-MIN_EVIDENCE_CHARS = 2_000
+#: 证据 token 预算的绝对下限 —— 窗口再小也要能塞进几行日志。
+MIN_EVIDENCE_TOKENS = 1_000
 
 
-def budget_chars_for(window: int, max_tokens: int) -> int:
-    """这个窗口给证据留多少字符（保守估计）。
+def budget_tokens_for(window: int, max_tokens: int) -> int:
+    """这个窗口给证据留多少 token。
 
-    总窗口减去留给输出的 `max_tokens` 与提示词固定开销，剩下的按
-    `CHARS_PER_TOKEN` 折成字符。下限 `MIN_EVIDENCE_CHARS`；上界由调用方
-    用全局默认预算来压 —— 这里只管「这个模型装不下更多」。
+    总窗口减去留给输出的 `max_tokens` 与提示词固定开销。下限
+    `MIN_EVIDENCE_TOKENS`；上界由调用方用全局默认预算来压 —— 这里只管
+    「这个模型装不下更多」。
+
+    **单位是 token**：字符数在中文日志上会低估 token 数（一个汉字 ≈ 一个
+    token，而英文 4 字符才一个），所以预算必须按 token 算，换算交给
+    `log_budget.estimate_tokens` 按内容做。
     """
-    usable_tokens = clamp_window(window) - max(1, max_tokens) - PROMPT_OVERHEAD_TOKENS
-    return max(MIN_EVIDENCE_CHARS, usable_tokens * CHARS_PER_TOKEN)
+    usable = clamp_window(window) - max(1, max_tokens) - PROMPT_OVERHEAD_TOKENS
+    return max(MIN_EVIDENCE_TOKENS, usable)

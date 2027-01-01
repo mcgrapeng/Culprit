@@ -208,7 +208,7 @@ def build_user_prompt(
     truncated_line_note = (
         "# A line ending with `" + TRUNCATION_MARK.strip() + "` "
         "(the marker is NOT part of the log) was cut to fit the server's "
-        "character budget: what you see is only the start of that line. "
+        "token budget: what you see is only the start of that line. "
         "Do not treat it as the complete line.\n"
         if any(line.endswith(TRUNCATION_MARK) for line in log_lines)
         else ""
@@ -241,7 +241,7 @@ def build_user_prompt(
     if budget_dropped_lines > 0:
         facts.append(
             f"{budget_dropped_lines} earlier lines were dropped to fit the "
-            f"character budget (distinct lines, not repeats — an earlier root "
+            f"token budget (distinct lines, not repeats — an earlier root "
             f"cause may be among them)"
         )
     if denoised_count > 0:
@@ -422,10 +422,10 @@ def build_retrieval_prompt(
             f"cluster\"."
         )
     if budget_dropped:
-        # 字符预算裁掉了前面的行。**裁了就必须说** —— 否则模型把截取后的段落
+        # 预算裁掉了前面的行。**裁了就必须说** —— 否则模型把截取后的段落
         # 当成完整证据（与 `with_budget_scope` 对浏览器那份做的是同一件事）。
         lines_out.append(
-            f"# Character budget: {budget_kept} of the {budget_total} fetched "
+            f"# Token budget: {budget_kept} of the {budget_total} fetched "
             f"lines are shown ({budget_dropped} earlier lines were dropped to "
             f"fit the model's context). Do not read this excerpt as the whole "
             f"result."
