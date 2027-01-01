@@ -267,3 +267,64 @@ describe('AISettingsView', () => {
     expect(document.body.textContent).toContain('启用它会停用现在正在用的那个模型')
   })
 })
+
+describe('AISettingsView — 上下文窗口', () => {
+  it('卡片上显示生效窗口与来源（自动探测）', async () => {
+    ;(aiApi.listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        ...provider,
+        context_window: 0,
+        context_window_effective: 128000,
+        context_window_source: 'auto',
+      },
+    ])
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('128000')
+    expect(wrapper.text()).toContain('自动探测')
+  })
+
+  it('读者填的窗口标「手动填写」，兜底值标「探测不到」', async () => {
+    ;(aiApi.listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { ...provider, id: 1, context_window: 32768, context_window_effective: 32768, context_window_source: 'manual' },
+      { ...provider, id: 2, context_window: 0, context_window_effective: 8192, context_window_source: 'fallback' },
+    ])
+    const wrapper = mountView()
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('手动填写')
+    expect(text).toContain('兜底值')
+    expect(text).toContain('32768')
+    expect(text).toContain('8192')
+  })
+
+  it('编辑时把 context_window 回填进表单', async () => {
+    ;(aiApi.listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { ...provider, context_window: 16384, context_window_effective: 16384, context_window_source: 'manual' },
+    ])
+    const wrapper = mountView()
+    await flushPromises()
+
+    const editBtn = wrapper.findAll('button').find((b) => b.attributes('aria-label') === '编辑')
+      ?? wrapper.findAll('button').at(-1)!
+    editBtn.trigger('click')
+    await flushPromises()
+
+    const input = document.querySelector('#provider-context-window') as HTMLInputElement
+    expect(input, '编辑表单应带上下文窗口输入').toBeTruthy()
+    expect(input.value).toBe('16384')
+  })
+})
+
+describe('AISettingsView 共享配置说明', () => {
+  it('页面说明这份模型配置由本实例的所有登录者共享', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    const note = wrapper.find('[data-testid="ai-shared-config-note"]')
+    expect(note.exists()).toBe(true)
+    expect(note.text()).toContain('所有登录者共享')
+  })
+})

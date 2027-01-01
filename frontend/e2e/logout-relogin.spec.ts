@@ -100,7 +100,7 @@ async function installOpenModeMocks(page: Page) {
       status: 200, contentType: 'application/json',
       body: JSON.stringify({
         configured: false, provider: null,
-        auth_required: false, client_session: false, session: null,
+        auth_required: false, open_mode: true, client_session: false, session: null,
       }),
     }),
   )

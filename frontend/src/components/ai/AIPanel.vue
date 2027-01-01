@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { Bot, Send, AlertTriangle, ChevronDown, ChevronRight, Copy, Check, ArrowRightLeft } from '@lucide/vue'
 import { motion, useReducedMotion } from 'motion-v'
@@ -19,7 +19,7 @@ import { useAiStore } from '@/stores/ai'
 import MarkdownAnswer from './MarkdownAnswer.vue'
 import { useClusterStore } from '@/stores/cluster'
 import { aiTargetKey } from '@/lib/aiTargetKey'
-import { aiApi } from '@/api/endpoints'
+import { aiApi, type AnalyzeEvidence } from '@/api/endpoints'
 import type { AIHistoryTurn, AIRetrievalIn } from '@/api/types'
 import { useNodeTarget } from '@/composables/useNodeTarget'
 import { useResourceTarget } from '@/composables/useResourceTarget'
@@ -33,6 +33,8 @@ import { isComposingEvent } from '@/composables/useKeyboardShortcuts'
 import { useAutoFollow } from '@/composables/useAutoFollow'
 import dayjs from '@/utils/dayjs'
 import { applyCollapse, collapseOrigins, isCollapsed, originalFromCollapsed } from '@/domain/services/logDenoise'
+import { parseRetrievalLine } from '@/lib/retrievalEvidence'
+import { severityAcuityClass } from '@/lib/severityAcuity'
 
 /**
  * Docked beside the content instead of floating over it.
@@ -64,6 +66,7 @@ defineProps<{ inline?: boolean }>()
 const { t } = useI18n()
 const shouldReduceMotion = useReducedMotion()
 const route = useRoute()
+const router = useRouter()
 const cluster = useClusterStore()
 const ai = useAiStore()
 
@@ -599,6 +602,113 @@ const retrievalUnreadablePods = ref<string[]>([])
 const retrievalSkippedPods = ref<string[]>([])
 const retrievalScanDropped = ref(0)
 const retrievalBudgetDropped = ref(0)
+/**
+ * 最终进了 prompt 的那段服务端取证行（已遮蔽、降噪、按预算裁剪）——
+ * 与给模型的 `## Retrieved logs` 逐行对应。
+ *
+ * 此前取证行只存在于给模型的 prompt 里：读者看不到模型究竟读了哪几行，
+ * 也点不到那一行。它带着自己的坐标系（与浏览器片段无关），所以角标是
+ * `R{n}` 而不是 `L{n}` —— 两套坐标不能混成一个。
+ */
+const retrievalLines = ref<string[]>([])
+/** 这次取证按什么条件、在哪个范围读的 —— 证据列表上方的来源说明。 */
+const retrievalScope = ref<{
+  query: string
+  namespace: string
+  since: string
+  until: string
+  podsRead: number
+  podsTotal: number
+}>({ query: '', namespace: '', since: '', until: '', podsRead: 0, podsTotal: 0 })
+
+/** 取证证据列表里可引用的那一行的文本（带归属前缀，与发给模型的一致）。 */
+const retrievalExcerpt = computed(() => retrievalLines.value.join('\n'))
+
+/**
+ * 把一次响应的取证证据与范围写进状态（非流式那三条路共用）。
+ *
+ * 流式那条走 `evidence` 帧（`evidenceCb`），字段名不同（snake_case → camelCase
+ * 在这里已经转好）—— 同一份数据只有一种处理方式。
+ */
+function applyRetrievalEvidence(res: {
+  retrievalLines?: string[]
+  retrievalQuery?: string
+  retrievalNamespace?: string
+  retrievalSince?: string
+  retrievalUntil?: string
+  retrievalPodsRead?: number
+  retrievalPodsTotal?: number
+  retrievalUnreadablePods?: string[]
+  retrievalSkippedPods?: string[]
+  retrievalScanDropped?: number
+  retrievalBudgetDropped?: number
+}) {
+  retrievalUnreadablePods.value = res.retrievalUnreadablePods ?? []
+  retrievalSkippedPods.value = res.retrievalSkippedPods ?? []
+  retrievalScanDropped.value = res.retrievalScanDropped ?? 0
+  retrievalBudgetDropped.value = res.retrievalBudgetDropped ?? 0
+  retrievalLines.value = res.retrievalLines ?? []
+  retrievalScope.value = {
+    query: res.retrievalQuery ?? '',
+    namespace: res.retrievalNamespace ?? '',
+    since: res.retrievalSince ?? '',
+    until: res.retrievalUntil ?? '',
+    podsRead: res.retrievalPodsRead ?? 0,
+    podsTotal: res.retrievalPodsTotal ?? 0,
+  }
+}
+
+/** 解析成「时间戳 / 级别 / 归属 / 正文」—— 证据列表按列显示。 */
+const parsedRetrievalLines = computed(() => retrievalLines.value.map(parseRetrievalLine))
+
+/**
+ * 取证条件的可读摘要：`namespace=prod · query=level:err · since=2h · Pods 2/3`。
+ *
+ * 空的条件不写（「没有过滤条件」不是一条要读的事实）；两个 Pod 数都要在 ——
+ * 「找过 3 个、只读到 2 个」与「只有 2 个 Pod」是两件事。
+ */
+const retrievalScopeText = computed(() => {
+  const s = retrievalScope.value
+  const parts: string[] = []
+  if (s.namespace) parts.push(`namespace=${s.namespace}`)
+  if (s.query) parts.push(`query=${s.query}`)
+  if (s.since) parts.push(`since=${s.since}`)
+  if (s.until) parts.push(`until=${s.until}`)
+  if (s.podsTotal || s.podsRead) parts.push(`pods ${s.podsRead}/${s.podsTotal}`)
+  return parts.join(' · ')
+})
+
+/**
+ * 读者点了取证证据里的某一行（或答案里 `R{n}` 角标）。
+ *
+ * 取证行**不是**当前 Pod 的日志面板里的行：它可能是另一个 Pod 的、也可能
+ * 是上一轮的（`previous`）。所以去向分两种：
+ *
+ * - 就是这个 Pod（`ai.pod` 是 Pod 且名字对上）：走现有 `requestCite`
+ *   跳到日志面板那一行；
+ * - 是别的 Pod：跳到那个 Pod 的详情页（`<pod>/<container>` 前缀里有名字）。
+ *   同一套坐标在别的页面上不会自动定位 —— 路由过去是诚实的那一步，而不是
+ *   在一个不含这行的缓冲里「跳」一次并 toast 找不到。
+ */
+function onCiteRetrieval(text: string): void {
+  const parsed = parseRetrievalLine(text)
+  const own = ai.pod
+  if (!parsed.pod || !own || own.kind !== 'pod' || parsed.pod === own.name) {
+    ai.requestCite(text)
+    return
+  }
+  // 取证行属于**另一个 Pod**：带上目标 Pod 再路由过去 —— 旧页面的 watcher
+  // 看到目标不是自己就不会消费它（不然会在旧缓冲里找不到而 toast）。
+  const ns = own.namespace
+  const target = ns ? `${ns}/${parsed.pod}` : parsed.pod
+  ai.requestCite(text, target)
+  if (ns) {
+    void router?.push({
+      name: 'pod-detail',
+      params: { namespace: ns, name: parsed.pod },
+    })
+  }
+}
 
 /**
  * 本次调用用了多少 token。
@@ -1061,6 +1171,9 @@ async function runRequest(): Promise<void> {
   retrievalSkippedPods.value = []
   retrievalScanDropped.value = 0
   retrievalBudgetDropped.value = 0
+  // 上一次的取证证据不属于这一次。
+  retrievalLines.value = []
+  retrievalScope.value = { query: '', namespace: '', since: '', until: '', podsRead: 0, podsTotal: 0 }
   // 上一次的用量不属于这一次（`null` = 这次还没读到，不是 0）。
   usage.value = { inputTokens: null, outputTokens: null }
   // 只有非流式那两条会 arm（见 ASK_TIMEOUT_MS）；流式的超时是空闲看门狗，
@@ -1094,18 +1207,7 @@ async function runRequest(): Promise<void> {
       error.value = t('ai.analyzeFailed')
       return
     }
-    const evidenceCb = (info: {
-      redactedCount: number
-      maskedLines: Record<string, string>
-      denoisedCount: number
-      collapsed: [number, number][]
-      budgetDropped: number
-      lineTruncated?: boolean
-      retrievalUnreadablePods?: string[]
-      retrievalSkippedPods?: string[]
-      retrievalScanDropped?: number
-      retrievalBudgetDropped?: number
-    }) => {
+    const evidenceCb = (info: AnalyzeEvidence) => {
       if (mine !== answerSeq) return
       // 首帧到了：流已经活着，总时长上限让位给空闲看门狗。
       disarmDeadline?.()
@@ -1115,10 +1217,7 @@ async function runRequest(): Promise<void> {
       denoisedCount.value = info.denoisedCount ?? 0
       budgetDropped.value = info.budgetDropped ?? 0
       lineTruncated.value = info.lineTruncated ?? false
-      retrievalUnreadablePods.value = info.retrievalUnreadablePods ?? []
-      retrievalSkippedPods.value = info.retrievalSkippedPods ?? []
-      retrievalScanDropped.value = info.retrievalScanDropped ?? 0
-      retrievalBudgetDropped.value = info.retrievalBudgetDropped ?? 0
+      applyRetrievalEvidence(info)
     }
     /** `usage` 帧到了：读到就是读到，`null` 原样留（没读到 ≠ 0）。 */
     const usageCb = (u: { inputTokens: number | null; outputTokens: number | null }) => {
@@ -2175,7 +2274,9 @@ function originalLineFor(text: string): string {
               :pods="linkablePods"
               :excerpt="citedExcerpt"
               :excerpt-origin="citedExcerptOrigin"
+              :retrieval-lines="restored ? [] : retrievalLines"
               @cite="(quote) => ai.requestCite(originalLineFor(quote))"
+              @cite-retrieval="onCiteRetrieval"
             />
             <span v-if="loading" class="animate-pulse" aria-hidden="true">▍</span>
           </div>
@@ -2264,6 +2365,51 @@ function originalLineFor(text: string): string {
               {{ copied ? t('ai.answerCopied') : t('ai.answerCopy') }}
             </Button>
           </div>
+          <!--
+            服务端取证的证据本身 —— 此前只存在于给模型的 prompt 里。
+
+            读者看不到「模型究竟读了哪几行」，就无法核对一句关于集群的结论；
+            模型逐字引用的取证行也匹配不到角标。含遮蔽后的内容（模型看到的
+            就是这一份），并写明按什么条件、在哪个范围读的。
+
+            点一行 → 跳到日志面板的那一行（同 Pod 直接钉住；不在当前 Pod 的
+            跳到那个 Pod 的详情页）。
+          -->
+          <section
+            v-if="!restored && retrievalLines.length"
+            class="mt-3"
+            :aria-label="t('ai.retrievalEvidenceLabel')"
+          >
+            <details open class="rounded-md border border-border bg-muted/30">
+              <summary class="cursor-pointer select-none px-2.5 py-2 text-xs font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md">
+                {{ t('ai.retrievalEvidenceSummary', { count: retrievalLines.length }) }}
+              </summary>
+              <p class="px-2.5 pb-2 text-xs text-muted-foreground">
+                {{ retrievalScopeText }}
+              </p>
+              <ol class="border-t border-border">
+                <li
+                  v-for="(line, i) in parsedRetrievalLines"
+                  :key="i"
+                  class="border-b border-border last:border-b-0"
+                >
+                  <button
+                    type="button"
+                    class="flex w-full items-start gap-2 px-2.5 py-1.5 text-left text-xs font-mono hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    :title="t('ai.retrievalEvidenceJump')"
+                    :aria-label="t('ai.retrievalEvidenceJumpLine', { line: i + 1 })"
+                    @click="onCiteRetrieval(line.raw)"
+                  >
+                    <span class="shrink-0 text-muted-foreground tabular-nums">R{{ i + 1 }}</span>
+                    <span v-if="line.severity" :class="severityAcuityClass(line.severity)" class="acuity-cell mt-0.5 shrink-0" aria-hidden="true" />
+                    <span class="min-w-0 flex-1 break-words text-foreground">
+                      <span v-if="line.pod || line.container" class="text-muted-foreground">[{{ line.pod ? `${line.pod}/${line.container}` : line.container }}] </span>{{ line.content }}
+                    </span>
+                  </button>
+                </li>
+              </ol>
+            </details>
+          </section>
         </div>
 
         <!--

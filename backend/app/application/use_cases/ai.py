@@ -53,7 +53,7 @@ def _is_placeholder_key(key: str) -> bool:
 
 
 def _any_line_truncated(lines: list[str]) -> bool:
-    """有行被字符预算单行截断吗（` …[truncated]`）？"""
+    """有行被 token 预算单行截断吗（` …[truncated]`）？"""
     from app.domain.services.log_budget import TRUNCATION_MARK
 
     return any(line.endswith(TRUNCATION_MARK) for line in lines)
@@ -65,14 +65,22 @@ class AIUseCases:
         repo: AIRepositoryPort,
         *,
         allow_insecure_api_base: bool = False,
+        allow_keyless: bool = False,
         address_checker: Callable[[str], None] | None = None,
-        evidence_budget_chars: int = 32_000,
+        evidence_budget_tokens: int = 8_000,
+        detect_window: Callable[[str, str], int | None] | None = None,
     ):
         self._repo = repo
         # An operator's explicit opt-in for a model with no TLS listener. The
         # policy lives in the composition root, not here: the use case only
         # carries it to the entity, which owns the rule.
         self._allow_insecure_api_base = allow_insecure_api_base
+        # Same shape, different rule: an operator's opt-in for a model service
+        # that runs **without authentication** (an internal vLLM / LiteLLM
+        # proxy / one-api with auth off). Providers that have no key concept at
+        # all (ollama / bedrock / vertex_ai / sagemaker) do not need it — the
+        # entity decides which is which.
+        self._allow_keyless = allow_keyless
         # The DNS half of the address gate. The entity already refuses
         # metadata and link-local targets from the address alone; this one
         # catches a NAME that points at one ("internal.example" resolving to
@@ -80,7 +88,11 @@ class AIUseCases:
         # reach into the network — the composition root passes the
         # implementation that does the resolving.
         self._address_checker = address_checker
-        self._evidence_budget_chars = max(1_000, int(evidence_budget_chars))
+        self._evidence_budget_tokens = max(200, int(evidence_budget_tokens))
+        # 模型窗口的自动探测（`provider, model -> tokens | None`）。注入，
+        # 因为应用层不许 import 基础设施（litellm 的表在那儿）。没有注入
+        # 就按兜底窗口算 —— 不是「猜一个 128k」，是「不知道就是 8k」。
+        self._detect_window = detect_window
         #: `(input_tokens, output_tokens)` of the last finished stream, or
         #: None when the provider reported no usage. The streaming port
         #: yields text only, so the route reads the usage from here once the
@@ -132,26 +144,41 @@ class AIUseCases:
             # anyone who can edit a provider can choose one.
             if stored is not None and _is_placeholder_key(cfg.api_key):
                 if (cfg.api_base or "") != (stored.api_base or ""):
-                    # Ollama has no key to protect, so a moved local
-                    # endpoint is not a problem.
-                    if cfg.provider != "ollama":
+                    if cfg.provider == "ollama":
+                        # Ollama 不需要 key，所以这把 key **不会发给新端点** ——
+                        # 但它也不该被抹掉。
+                        #
+                        # 之前的写法在这里就把 cfg.api_key 留成空串，于是保存时
+                        # 库里的那把 key 被空串覆盖掉了：读者把一个远端 provider
+                        # 改成 ollama（或者反过来），那把 API key 就没了 —— 而
+                        # 他要改回来还得重新去厂商那儿拿一把。
+                        #
+                        # 留着它不产生任何暴露：新端点是 ollama，调用时不会带上
+                        # api_key（见 litellm_provider._build_call_kwargs）。
+                        cfg = replace(cfg, api_key=stored.api_key)
+                    elif stored.api_key:
+                        # 这条守卫存在的理由是：**存量的 key 属于存量的
+                        # api_base**。把它接到另一个端点上，等于把运维的 key
+                        # 送到「谁改了这个 provider 谁就选了」的地方去。
                         raise ValueError(
                             "api_base 已变更：请重新输入该端点的 API Key"
                         )
-                    # Ollama 不需要 key，所以这把 key **不会发给新端点** ——
-                    # 但它也不该被抹掉。
-                    #
-                    # 之前的写法在这里就把 cfg.api_key 留成空串，于是保存时
-                    # 库里的那把 key 被空串覆盖掉了：读者把一个远端 provider
-                    # 改成 ollama（或者反过来），那把 API key 就没了 —— 而
-                    # 他要改回来还得重新去厂商那儿拿一把。
-                    #
-                    # 留着它不产生任何暴露：新端点是 ollama，调用时不会带上
-                    # api_key（见 litellm_provider._build_call_kwargs）。
-                    cfg = replace(cfg, api_key=stored.api_key)
+                    else:
+                        # 库里**没有** key 时，没有东西可以误送 —— 这个守卫就管不着
+                        # 这种情况了。能不能不填 key 保存，是 `validate()` 的事（免
+                        # key 的 provider、或运维显式打开的免鉴权网关）。没有这一
+                        # 支，一个免鉴权网关建好之后就连改端点都做不到。
+                        #
+                        # 但占位符必须在这里清掉：「保留库里的 key」而库里没有 key，
+                        # 结果就是把**掩码本身**（`sk-a***b3cd`）当成一把真 key 存
+                        # 进去 —— 调用时它会带着那串星号去请求。
+                        cfg = replace(cfg, api_key="")
                 elif stored.provider == cfg.provider:
                     cfg = replace(cfg, api_key=stored.api_key)
-        cfg.validate(allow_insecure_api_base=self._allow_insecure_api_base)
+        cfg.validate(
+            allow_insecure_api_base=self._allow_insecure_api_base,
+            allow_keyless=self._allow_keyless,
+        )
         # The DNS half of the address gate: a name that resolves to a
         # metadata endpoint is the same attack as writing the address out.
         self._check_address(cfg.api_base)
@@ -225,7 +252,7 @@ class AIUseCases:
         # 这两个数是**服务端自己数的**，与 scope 里客户端声明的窗口无关 ——
         # prompt 只对它们做断言。
         server_omitted = len(log_lines) - len(bounded)
-        kept, budget_dropped = self.fit_budget(bounded, explicit_selection)
+        kept, budget_dropped = self.fit_budget(bounded, explicit_selection, cfg=cfg)
         scope = self.with_budget_scope(
             scope, len(kept), len(bounded), keep_head=explicit_selection,
         )
@@ -295,34 +322,77 @@ class AIUseCases:
 
         `explicit_selection=True` 时**不裁** —— 读者逐行选中的行，根因在前面：
         框选 800 行是为了让模型看从首次报错开始的那一段，保尾会把它丢掉、只留
-        一串连锁症状的尾巴。DTO 的 2000 行上限仍然守着传输，字符预算也照旧
+        一串连锁症状的尾巴。DTO 的 2000 行上限仍然守着传输，token 预算也照旧
         （而预算裁剪会如实报出裁了多少行）。
         """
         if explicit_selection:
             return list(log_lines)
         return log_lines[-500:]
 
+    def _budget_for_cfg(self, cfg: AIProviderConfig) -> int:
+        """这个 provider 的证据 token 预算。
+
+        = min(全局默认预算, 这个模型窗口能装的量)。窗口来源见
+        `domain/services/model_window.py`：填的优先，其次探测，最后兜底 8k。
+        窗口小（8k）时它把预算压低 —— 此前写死的 32k 字符对一个 8k 模型是
+        直接撑爆（provider 回 `context_length` 400）。窗口大（128k）时不再
+        往上涨：默认预算仍然是上限，一次请求的体量不该随模型无限膨胀。
+
+        **单位是 token**：字符数在中文日志上会低估 token 数，换算由
+        `log_budget.estimate_tokens` 按内容做。
+        """
+        from app.domain.services.model_window import (
+            budget_tokens_for,
+            resolve_window,
+        )
+
+        detected = (
+            self._detect_window(cfg.provider, cfg.model)
+            if self._detect_window is not None
+            else None
+        )
+        window, _source = resolve_window(cfg.context_window, detected)
+        return min(self._evidence_budget_tokens, budget_tokens_for(window, cfg.max_tokens))
+
+    async def budget_for(self, provider_id: int) -> int:
+        """按 provider id 取**token** 预算（路由要算坐标 / 取证额度时用）。
+
+        provider 取不到时按默认预算 —— 真正的「provider 不存在 / 已停用」由
+        用例层报 400，这里不抢它的错误。
+        """
+        cfg = await self._repo.get_provider(provider_id)
+        if cfg is None:
+            return self._evidence_budget_tokens
+        return self._budget_for_cfg(cfg)
+
     def fit_budget(
         self, log_lines: list[str], explicit_selection: bool = False,
+        *, cfg: AIProviderConfig | None = None, budget: int | None = None,
     ) -> tuple[list[str], int]:
-        """把（已经限过行数的）日志裁到字符预算内。
+        """把（已经限过行数的）日志裁到 token 预算内。
 
         返回 `(保留的行, 裁掉的行数)`。预算足够时原样返回。
 
         `explicit_selection=True` 时保**头部** —— 读者逐行选中的行根因在前面，
         保尾会把首次报错丢掉、只留一串连锁症状的尾巴（与 `_bounded` 同一理由）。
+
+        预算来源：`budget`（显式给的 token 数）> `cfg`（按那个模型的窗口算）>
+        全局默认。路由在拿到 cfg 前算坐标时可以直接传 `budget`。
         """
         from app.domain.services.log_budget import fit_lines_budget
 
+        if budget is None:
+            budget = self._budget_for_cfg(cfg) if cfg is not None else self._evidence_budget_tokens
         return fit_lines_budget(
-            log_lines, self._evidence_budget_chars, keep_head=explicit_selection,
+            log_lines, budget, keep_head=explicit_selection,
         )
 
     def retrieval_budget_for(
-        self, log_lines: list[str], context: str = "", *,
+        self, log_lines: list[str], context: str = "",
+        *, cfg: AIProviderConfig | None = None, budget: int | None = None,
         explicit_selection: bool = False,
     ) -> int:
-        """**取证段**能用多少字符 —— 浏览器那份已经用掉的不算。
+        """**取证段**能用多少 token —— 浏览器那份已经用掉的不算。
 
         两份证据进的是**同一个 prompt**，所以它们加起来要过同一个预算
         （`AIRetrievalIn.limit` 的注释就是这么写的）。给取证段一整份预算会让
@@ -337,26 +407,35 @@ class AIUseCases:
         预算的 123%，provider 回 `context_length` 400，而界面上没有东西可减。
 
         留一个下限：浏览器那份把预算吃满时，取证段仍然要能带回一点东西 ——
-        0 字符的取证段等于「没取证」，而读者明明开了它。
+        0 预算的取证段等于「没取证」，而读者明明开了它。
         """
+        from app.domain.services.log_budget import estimate_tokens
+
+        if budget is None:
+            budget = self._budget_for_cfg(cfg) if cfg is not None else self._evidence_budget_tokens
+        # `explicit_selection` 必须透传：`_bounded` 在显式选中下不按 500 行裁、
+        # 且 `fit_budget` 是保头 —— 量错这一份，取证段就会拿到按「最后由 500 行」
+        # 算出来的虚高额度，合计超预算。
         bounded = self._bounded(log_lines, explicit_selection)
-        kept, _dropped = self.fit_budget(bounded, explicit_selection)
-        used = sum(len(line) + 1 for line in kept) + len(context)
-        return max(2_000, self._evidence_budget_chars - used)
+        kept, _dropped = self.fit_budget(
+            bounded, explicit_selection, budget=budget,
+        )
+        used = sum(estimate_tokens(line) + 1 for line in kept) + estimate_tokens(context)
+        return max(500, budget - used)
 
     def fit_retrieval_budget(
-        self, log_lines: list[str], max_chars: int,
+        self, log_lines: list[str], max_tokens: int,
     ) -> tuple[list[str], int]:
-        """按**给定的**字符数裁取证的行（见 `retrieval_budget_for`）。"""
+        """按**给定的** token 数裁取证的行（见 `retrieval_budget_for`）。"""
         from app.domain.services.log_budget import fit_lines_budget
 
-        return fit_lines_budget(log_lines, max(1, int(max_chars)))
+        return fit_lines_budget(log_lines, max(1, int(max_tokens)))
 
     @staticmethod
     def with_budget_scope(
         scope: str, kept: int, total: int, *, keep_head: bool = False,
     ) -> str:
-        """把字符预算裁掉的量写进范围声明 —— 不声明，模型会把截取后的
+        """把 token 预算裁掉的量写进范围声明 —— 不声明，模型会把截取后的
         尾部当成完整证据。
 
         `keep_head=True` 时被裁掉的是**尾部**（显式选中模式），token 必须说
@@ -482,7 +561,7 @@ class AIUseCases:
         # 服务端自己数的两个截断量 —— prompt 只对它们做断言（与 `analyze_logs`
         # 同一条纪律；流式是前端实际走的那条路，漏了它等于没修）。
         server_omitted = len(log_lines) - len(bounded)
-        kept, budget_dropped = self.fit_budget(bounded, explicit_selection)
+        kept, budget_dropped = self.fit_budget(bounded, explicit_selection, cfg=cfg)
         scope = self.with_budget_scope(
             scope, len(kept), len(bounded), keep_head=explicit_selection,
         )
@@ -546,7 +625,7 @@ class AIUseCases:
         total = 0
         dropped = 0
         # `history[-HISTORY_MAX_TURNS:]` 之外的轮次同样是「丢掉了」，但那是
-        # **轮数上限**丢的，不是总字符预算；两者对模型是同一件事（你看不到
+        # **轮数上限**丢的，不是总 token 预算；两者对模型是同一件事（你看不到
         # 更早的轮次），所以一起计入丢弃数。
         window = history[-HISTORY_MAX_TURNS:]
         dropped += len(history) - len(window)

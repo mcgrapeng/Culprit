@@ -44,9 +44,16 @@ class Settings(BaseSettings):
 
     # API access. When set, every /api/v1 route (except /auth/status and
     # /auth/login) requires either this bearer token or a session cookie
-    # issued by /auth/login. When BOTH api_token and Teleport are unset the
-    # API is open (local-dev mode) and the app logs a startup warning.
+    # issued by /auth/login.
+    #
+    # **「没配认证」不再等于「开放」**：要开放必须显式 `ALLOW_OPEN_MODE=1`。
+    # 从前它是个隐式的兜底 —— 忘了配 `AUTH_PROVIDER` 就等于把 API 交给
+    # 任何匿名调用方，而那是最容易犯的错。现在缺配置时 API 拒绝所有请求
+    # （fail closed），启动日志说清该设什么。
     api_token: str = ""
+    #: 显式允许无鉴权运行（本地开发 / 可信内网）。设为 true 且没有配置任何
+    #: 认证方式时，API 回退到共享 dev 会话（`is_open_mode()`）。默认 false。
+    allow_open_mode: bool = False
     session_ttl_seconds: int = 43200  # 12h
 
     # Reverse proxies that are allowed to set X-Forwarded-For. Empty (the
@@ -100,6 +107,19 @@ class Settings(BaseSettings):
     # 等于接受「API key 和日志原文明文过网」—— 只在模型前面确实没有 TLS 监听
     # 的实验环境用。
     ai_allow_insecure_api_base: bool = False
+    # 模型服务**没有鉴权**（内网 vLLM / LiteLLM proxy / one-api 关掉鉴权）时
+    # 打开它，AI provider 才能不填 API Key 保存。
+    #
+    # 这是**部署**的属性，不是 provider 的属性 —— 所以它是运维开关而不是表单
+    # 字段：读者填不填 key 是「这个模型要不要 key」，而「本机模型服务认不认
+    # key」只有部署的人知道。
+    #
+    # 默认关：关着的时候，一个远端 provider 漏填 key 仍然会被拒（那把 key 会
+    # 花钱）；打开后，漏填 key 会一路保存成功，然后每次调用都 401。
+    #
+    # 不影响 `ollama` / `bedrock` / `vertex_ai` / `sagemaker` —— 它们本来就没有
+    # 「API Key」这种东西（见 `entities/ai.py` 的 `_KEYLESS_PROVIDERS`）。
+    ai_allow_keyless_provider: bool = False
     # 单次模型调用的读超时（秒）。默认 45s 要在浏览器 90s 放弃之前先返回。
     # 推理型模型首字延迟长，可调大；它同时是第一帧之前的总时长上限。
     ai_llm_timeout_seconds: int = 45
@@ -211,15 +231,32 @@ def get_settings() -> Settings:
 
 
 def is_open_mode() -> bool:
-    """True when no auth provider plugin AND no static API token are configured.
+    """True only when the operator **explicitly** allowed unauthenticated use.
 
-    In open mode the API falls back to the dev session (no real auth proof),
-    matching the legacy single-tenant local-dev behavior. When EITHER is set the
-    caller must present a valid session cookie (or, if `api_token` is set,
-    a matching Bearer header — handled in `require_auth`).
+    Open mode needs BOTH: no auth provider configured AND
+    ``ALLOW_OPEN_MODE=true``. "I forgot to configure authentication" no longer
+    means "the API is open to anyone" — an unconfigured deployment now fails
+    closed (every request is refused) and the startup log says what to set.
+
+    In open mode the API falls back to the dev session (no real auth proof).
+    When a provider or `api_token` is set the caller must present a valid
+    session cookie (or, if `api_token` is set, a matching Bearer header —
+    handled in `require_auth`).
     """
     s = get_settings()
+    if not s.allow_open_mode:
+        return False
     return not (
+        (s.auth_provider or "").strip()
+        or (s.auth_providers or "").strip()
+        or (s.api_token or "").strip()
+    )
+
+
+def auth_configured() -> bool:
+    """Any auth method configured (provider plugin or static API token)."""
+    s = get_settings()
+    return bool(
         (s.auth_provider or "").strip()
         or (s.auth_providers or "").strip()
         or (s.api_token or "").strip()

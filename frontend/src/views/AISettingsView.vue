@@ -54,6 +54,19 @@ const hasEnabledOther = computed(() =>
  */
 const permissionDenied = computed(() => errorStatus.value === 403)
 
+/**
+ * 窗口来源 → i18n key 的后缀。
+ *
+ * 后端给的是 `manual` / `auto` / `fallback` 三个英文词；i18n 键用的是
+ * `Manual` / `Auto` / `Fallback`。认不出来的值按 `Auto` 显示 —— 它比
+ * 把来源说成「你填的」安全。
+ */
+function sourceKey(source: string): 'Manual' | 'Auto' | 'Fallback' {
+  if (source === 'manual') return 'Manual'
+  if (source === 'fallback') return 'Fallback'
+  return 'Auto'
+}
+
 function openCreate() {
   editing.value = undefined
   dialogOpen.value = true
@@ -63,6 +76,7 @@ function openEdit(p: AIProviderOut) {
   editing.value = {
     id: p.id, name: p.name, provider: p.provider, model: p.model,
     api_base: p.api_base, temperature: p.temperature, max_tokens: p.max_tokens,
+    context_window: p.context_window,
     is_default: p.is_default, enabled: p.enabled, extra: { ...p.extra },
   }
   dialogOpen.value = true
@@ -228,6 +242,11 @@ async function testProvider(p: AIProviderOut) {
     </template>
   </PageHeader>
 
+  <!-- Q10′：模型配置是本实例共享的，不是一个读者私有的设置 -->
+  <p class="text-xs text-muted-foreground mb-3" data-testid="ai-shared-config-note">
+    {{ t('ai.sharedConfigNote') }}
+  </p>
+
   <LoadingState v-if="loading && providers.length === 0" />
   <!-- 权限不足：不给「重试」——重试不会授予权限。 -->
   <PermissionDenied
@@ -275,6 +294,23 @@ async function testProvider(p: AIProviderOut) {
             两遍。
           -->
           <span v-if="!nameCoversModel(p.name, p.model)" class="text-xs text-muted-foreground font-mono">{{ p.model }}</span>
+          <!--
+            上下文窗口 —— **连来源一起显示**。
+
+            只给一个数会把「你填的」和「我们猜的」说成同一件事：一个 8192
+            可能是读者自己填的，也可能是目录里查不到时的兜底。来源决定了
+            这个数该不该信。
+          -->
+          <span
+            v-if="p.context_window_effective"
+            class="text-xs text-muted-foreground font-mono"
+            :title="t(`ai.contextWindowSource${sourceKey(p.context_window_source)}`)"
+          >
+            {{ t('ai.contextWindowSummary', {
+              tokens: p.context_window_effective,
+              source: t(`ai.contextWindowSource${sourceKey(p.context_window_source)}`),
+            }) }}
+          </span>
           <div class="ml-auto flex items-center gap-1">
             <!--
               密钥掩码。

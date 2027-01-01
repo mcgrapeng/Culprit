@@ -438,3 +438,142 @@ class TestTheRetrievedSectionRespectsTheCharacterBudget:
         assert "boom" in prompt and "bang" in prompt
         assert "budget" not in prompt.lower()
 
+
+class TestTheRetrievedEvidenceIsVisibleToTheReader:
+    """取证行此前**只**存在于给模型的 prompt 里。
+
+    读者看不到模型究竟读了哪几行，就无法核对一句关于集群的结论；模型逐字
+    引用的取证行也匹配不到引用角标。响应与 `evidence` 帧都要带上**模型看到
+    的那一份**（已遮蔽、降噪、按预算裁剪），以及取证条件。
+    """
+
+    def test_the_response_carries_the_exact_lines_the_model_saw(self, client, k8s, ai):
+        k8s._pods = [_pod("web-1")]
+        k8s._logs = {"web-1": [_entry("boom from the cluster")]}
+
+        r = client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={**BASE, "retrieval": {"namespace": "default", "query": "boom"}},
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        lines = body["retrieval_lines"]
+        assert len(lines) == 1
+        assert "boom from the cluster" in lines[0]
+        # 与 prompt 里那段逐行对应（同一个 `lines` 列表）。
+        assert f"- {lines[0]}" in ai.requests[0].retrieval_prompt
+
+    def test_the_response_carries_the_scope_the_lines_were_read_with(
+        self, client, k8s, ai,
+    ):
+        k8s._pods = [_pod("web-1"), _pod("web-2")]
+        k8s._logs = {"web-1": [_entry("ok")], "web-2": []}
+
+        r = client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={
+                **BASE,
+                "retrieval": {
+                    "namespace": "default", "query": "level:err", "since": "2h",
+                },
+            },
+        )
+        body = r.json()
+        assert body["retrieval_query"] == "level:err"
+        assert body["retrieval_namespace"] == "default"
+        assert body["retrieval_since"] == "2h"
+        assert body["retrieval_pods_total"] == 2
+        assert body["retrieval_pods_read"] == 2
+
+    def test_the_lines_are_the_masked_ones_not_the_raw_ones(self, client, k8s, ai):
+        """展示给读者的是**模型看到的那一份**（已遮蔽）—— 不是明文原文。"""
+        k8s._pods = [_pod("web-1")]
+        k8s._logs = {
+            "web-1": [_entry("Authorization: Bearer sk-live-SECRETVALUE123")],
+        }
+
+        r = client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={**BASE, "retrieval": {"namespace": "default"}},
+        )
+        body = r.json()
+        joined = "\n".join(body["retrieval_lines"])
+        assert "SECRETVALUE123" not in joined
+        assert "***" in joined
+
+    def test_without_retrieval_there_are_no_retrieved_lines(self, client, k8s, ai):
+        r = client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={**BASE, "log_lines": ["hello"]},
+        )
+        body = r.json()
+        assert body["retrieval_lines"] == []
+        assert body["retrieval_query"] == ""
+        assert body["retrieval_namespace"] == ""
+
+    def test_the_stream_evidence_frame_carries_the_retrieved_lines(
+        self, client, k8s, ai,
+    ):
+        k8s._pods = [_pod("web-1")]
+        k8s._logs = {"web-1": [_entry("streamed evidence")]}
+
+        with client.stream(
+            "POST", "/api/v1/ai/analyze/default/web-1/stream",
+            json={**BASE, "retrieval": {"namespace": "default"}},
+        ) as resp:
+            assert resp.status_code == 200
+            lines = list(resp.iter_lines())
+        data_line = next(
+            line for line in lines
+            if line.startswith("data:") and "retrieval_lines" in line
+        )
+        evidence = json.loads(data_line[len("data:"):].strip())
+        assert len(evidence["retrieval_lines"]) == 1
+        assert "streamed evidence" in evidence["retrieval_lines"][0]
+        assert evidence["retrieval_namespace"] == "default"
+        assert evidence["retrieval_pods_total"] == 1
+
+
+
+class TestTheWindowSetsTheRetrievalBudget:
+    """预算按**这个模型**的窗口算（单位是 token）—— 此前是写死的 32k 字符。
+
+    8k 窗口的本地模型装不下默认预算：provider 回 `context_length` 400，读者
+    只看到一句「输入超出模型上下文上限」。窗口一小，取证段就必须跟着小。
+    """
+
+    def test_a_small_window_cuts_the_retrieval_below_the_default_budget(
+        self, client, k8s, ai,
+    ):
+        # 工具的 fake provider 是 ollama/qwen2.5 —— 目录里没有，按兜底 8192
+        # token 算，预算 = 8192 - 1024 - 512 = 6656 token。
+        k8s._pods = [_pod("web-1")]
+        k8s._logs = {"web-1": [_entry(f"{i:06d} " + "x" * 3990) for i in range(20)]}
+
+        r = client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={**BASE, "retrieval": {"namespace": "default", "limit": 500}},
+        )
+        assert r.status_code == 200, r.text
+        prompt = ai.requests[0].retrieval_prompt
+        from app.domain.services.log_budget import estimate_tokens
+
+        # 一个 8k 窗口的模型装不下 8000 token 的证据。
+        assert estimate_tokens(prompt) <= 6_656 + 500, estimate_tokens(prompt)
+
+    async def test_a_large_window_leaves_the_default_budget_in_place(self, ai):
+        """128k 的模型不因为窗口大就把单次请求放大到 4 倍 —— 默认预算仍是上限。"""
+        from app.application.use_cases.ai import AIUseCases
+        from app.domain.entities.ai import AIProviderConfig
+        from app.infrastructure.ai.model_catalog import detect_context_window
+
+        class BigWindowAI(_FakeAI):
+            async def get_provider(self, pid):
+                return AIProviderConfig(
+                    id=1, name="big", provider="openai", model="gpt-4o-mini",
+                    api_key="k", enabled=True,
+                )
+
+        uc = AIUseCases(BigWindowAI(), detect_window=detect_context_window)
+        # 128000 窗口算出来远大于默认 8000 token —— 但默认预算仍是上限。
+        assert await uc.budget_for(1) == 8_000

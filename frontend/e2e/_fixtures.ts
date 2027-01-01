@@ -34,6 +34,7 @@ export async function installApiMocks(page: Page) {
           fields: [{ name: 'token', label: '访问令牌', type: 'password', required: true }],
         },
         auth_required: false,
+        open_mode: true,
         client_session: true,
         session: { username: 'dev' },
       }),

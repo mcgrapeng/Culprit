@@ -251,3 +251,62 @@ describe('MarkdownAnswer — 列表引用与 ANSI 清洗', () => {
     expect(badge, '清掉 ANSI 后引用应匹配到 L1').toBeTruthy()
   })
 })
+
+/**
+ * 服务端取证的引用 —— 与浏览器片段**不是同一套坐标**。
+ *
+ * 模型引用取证里的一行时，标 `L{n}` 会指错行（浏览器片段的第 n 行是完全
+ * 另一行）。所以用 `R{n}`，点击发出的是 `citeRetrieval`，去向也不同。
+ */
+describe('MarkdownAnswer — 服务端取证的引用', () => {
+  const RETRIEVED = [
+    '2026-01-01T00:00:01Z [error] [web-2/app] boom from the cluster',
+    '2026-01-01T00:00:02Z [info] [web-2/app] all good',
+  ]
+
+  function renderWithRetrieval(text: string, excerpt = '', retrievalLines = RETRIEVED) {
+    return mount(MarkdownAnswer, {
+      props: { text, excerpt, retrievalLines },
+      global: { stubs: { RouterLink: RouterLinkStub }, plugins: [getI18n()] },
+    })
+  }
+
+  it('逐字引用取证的行标出 R 角标（不是 L）', () => {
+    const w = renderWithRetrieval(
+      '`2026-01-01T00:00:01Z [error] [web-2/app] boom from the cluster`',
+    )
+    expect(w.text()).toContain('R1')
+    expect(w.text()).not.toMatch(/L\d/)
+  })
+
+  it('点击 R 角标发出 citeRetrieval，带那一行的原文', () => {
+    const w = renderWithRetrieval(
+      '`2026-01-01T00:00:01Z [error] [web-2/app] boom from the cluster`',
+    )
+    const badge = w.findAll('button').find((b) => b.text().trim() === 'R1')!
+    badge.trigger('click')
+    expect(w.emitted('citeRetrieval')).toEqual([
+      ['2026-01-01T00:00:01Z [error] [web-2/app] boom from the cluster'],
+    ])
+  })
+
+  it('浏览器片段里的行仍标 L，两套坐标不混用', () => {
+    const w = renderWithRetrieval(
+      '`2026-01-01 00:00:02 ERROR OOMKilled container web`',
+      EXCERPT,
+    )
+    expect(w.text()).toContain('L2')
+    const badges = w.findAll('button').map((b) => b.text().trim())
+    expect(badges.some((t) => /^R\d+$/.test(t)), '不该出现 R 角标').toBe(false)
+  })
+
+  it('取证行含内嵌换行时按数组下标计数，不串号', () => {
+    const w = renderWithRetrieval(
+      '`2026-01-01T00:00:02Z [warn] [web-2/app] second actually`',
+      '',
+      ['2026-01-01T00:00:01Z [info] [web-2/app] first\nwith a continuation line',
+       '2026-01-01T00:00:02Z [warn] [web-2/app] second actually'],
+    )
+    expect(w.text()).toContain('R2')
+  })
+})

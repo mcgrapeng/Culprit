@@ -7,6 +7,8 @@ export default {
     bearerOnlyCli: '调接口时请带上这个请求头：',
     openHint: '这台机器没开登录，直接进来就能看到服务器上的集群。',
     openEnter: '直接进入',
+    unconfigured: '这台服务器还没有配置登录方式。',
+    unconfiguredHint: '请设置 AUTH_PROVIDER 或 API_TOKEN；本地开发可以设 ALLOW_OPEN_MODE=true 来免登录运行。',
     chooseMethod: '登录方式',
     providerLabel: {
       teleport: 'Teleport',
@@ -1178,6 +1180,7 @@ export default {
     addTitle: '添加 Provider',
     editTitle: '编辑 Provider',
     oneEnabledHint: '可以配置多个模型，但同时只启用一个。启用新的会接管当前启用的那个。',
+    sharedConfigNote: '这份配置由本实例的所有登录者共享：能进这台机器的人都会看到并可用同一个模型，改动也是共享的。',
     emptyTitle: '没有 Provider',
     emptyDescription: '点击右上角添加',
     enabled: '已启用',
@@ -1212,6 +1215,13 @@ export default {
     formEnableTakesOver: '启用它会停用现在正在用的那个模型（同时只能启用一个）。',
     fieldTemperature: '温度 Temperature（0–2）',
     fieldMaxTokens: '最大输出 Token（1–8192）',
+    fieldContextWindow: '上下文窗口（token，可留空）',
+    fieldContextWindowPlaceholder: '留空 = 按模型自动探测',
+    fieldContextWindowHint: '决定每次最多能发多少日志证据。留空让服务端按模型目录探测（探测不到按 8192 算）；填了永远以填的为准。',
+    contextWindowSummary: '上下文窗口 {tokens} token（{source}）',
+    contextWindowSourceManual: '手动填写',
+    contextWindowSourceAuto: '自动探测',
+    contextWindowSourceFallback: '兜底值，探测不到这个模型',
     validation: {
       nameRequired: '名称不能为空',
       modelRequired: '模型不能为空',
@@ -1220,10 +1230,18 @@ export default {
       temperatureRange: '温度必须在 0–2 之间',
       maxTokensPositive: '最大输出 Token 必须是正数',
       maxTokensCeiling: '最大输出 Token 不能超过 {max}',
+      contextWindowRange: '上下文窗口必须是 2048–2,000,000 之间的整数，或留空自动探测',
       apiBaseInvalid: 'Base URL 必须是完整的 https:// 地址',
       apiBaseHttps: 'Base URL 必须用 https://（http:// 仅允许 127.0.0.1 / localhost / ::1）',
       providerNotFound: '这个 Provider 已不存在（可能已被删除）',
     },
+    fieldExtra: '高级参数（JSON，原样透传给模型）',
+    // 注意：占位符在组件里拼（`extraPlaceholder`）—— 消息编译器把 `{…}` 当插值
+    // 占位符，仓库里也没有字面花括号的先例。
+    fieldExtraPlaceholder: '例如：',
+    fieldExtraHint: '模型专属参数：top_p / seed / num_ctx（Ollama）/ thinking（Anthropic）等。留空 = 不发任何额外参数。',
+    fieldExtraInvalid: '这不是合法的 JSON —— 没有保存，请改正后再存。',
+    fieldExtraNotObject: '这里要的是一个 JSON 对象（花括号包起来的那种），不是数组或标量 —— 没有保存。',
     testConnection: '测试连接',
     testing: '测试中…',
     testPassed: '连接成功 — {model} 在 {ms} ms 内响应',
@@ -1314,6 +1332,13 @@ export default {
     retrievalSkippedNotice: '{count} 个 Pod 超过上限没读',
     retrievalScanDroppedNotice: '取证时有 {count} 行根本没扫描（到了扫描上限）',
     retrievalBudgetNotice: '取证段按证据预算裁掉前面 {count} 行',
+    // 取证证据本身（服务端读回来的那几行）—— 读者要能核对模型究竟读了哪几行。
+    retrievalEvidenceLabel: '服务端取证的证据',
+    retrievalEvidenceSummary: '服务端取证读到的行（{count} 行，模型看到的就是这一份）',
+    retrievalEvidenceJump: '跳到日志里这一行',
+    retrievalEvidenceJumpLine: '跳到日志里取证的 R{line} 行',
+    citeRetrievalBadgeTitle: '服务端取证的 R{line} 行',
+    citeRetrievalBadgeLabel: '跳到日志里取证的 R{line} 行（与浏览器片段不是同一套行号）',
     snippetTitle: 'AI 粘贴片段分析',
     snippetDescription: '分析一段粘贴进来的日志或文本 —— 它不属于任何 Pod，也不来自本集群',
     snippetQuestionHint: '留空则默认分析根因、异常点与建议。也可以就这段文本提问——某个时间段、某个错误、某个 trace。',
@@ -1470,6 +1495,12 @@ export default {
     sortDesc: '最新在前',
     sortAsc: '最早在前',
     traceMessageFallback: '当前未配置 trace 字段：trace 查询按日志正文子串匹配，而不是精确字段匹配',
+    // `level:` 在历史后端侧是**近似**（多候选字段 OR + 正文级别词 + OTel
+    // 数值区间），不是 Culprit 的分类器级别 —— 所以带级别条件时后端会在读
+    // 回来之后用分类器再筛一遍。这条常驻说明让读者知道那是怎么回事。
+    levelExactNote: '级别条件先由后端粗筛、再由 Culprit 的级别分类器精确判定：读入 {read} 行，筛掉 {dropped} 行',
+    levelExactNoteWhy:
+      '级别是 Culprit 的分类器算出来的，不是集群或日志后端里的字段 —— 历史后端只能按候选字段名、正文里的级别词和 OTel 严重度数值做近似粗筛。带级别条件时后端会把粗筛结果读回来，再用分类器精确判定一遍，所以「读入 N 行、筛掉 M 行」是两个阶段的真实数目。',
     searchFailed: '历史检索失败',
     narrowed: '时间窗超过上限（30 天），已收窄到最近一段；原始起点：{from}',
     pageOffset: '已跳过 {offset} 行',

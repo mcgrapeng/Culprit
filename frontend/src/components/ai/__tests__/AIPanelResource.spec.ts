@@ -57,6 +57,8 @@ describe('AIPanel — 跨资源诊断目标', () => {
     // 资源这条路现在是流式（与 Pod 事实 / 节点同一条协议）—— spy 流式接口并
     // 推一帧 delta 进去，断言发出的是什么。
     const { aiApi } = await import('@/api/endpoints')
+    // 资源这条路现在是流式（与 Pod 事实 / 节点同一条协议）—— spy 流式接口并
+    // 推一帧 delta 进去，断言发出的是什么。
     const spy = vi.spyOn(aiApi, 'analyzeResourceStream').mockImplementation(
       async (_c, _k, _ns, _n, _id, _q, onDelta) => { onDelta('selector 与 Pod 标签不匹配') },
     )

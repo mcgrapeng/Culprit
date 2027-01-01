@@ -1283,6 +1283,38 @@ export interface components {
              * @default 0
              */
             retrieval_budget_dropped: number;
+            /** Retrieval Lines */
+            retrieval_lines?: string[];
+            /**
+             * Retrieval Query
+             * @default
+             */
+            retrieval_query: string;
+            /**
+             * Retrieval Namespace
+             * @default
+             */
+            retrieval_namespace: string;
+            /**
+             * Retrieval Since
+             * @default
+             */
+            retrieval_since: string;
+            /**
+             * Retrieval Until
+             * @default
+             */
+            retrieval_until: string;
+            /**
+             * Retrieval Pods Read
+             * @default 0
+             */
+            retrieval_pods_read: number;
+            /**
+             * Retrieval Pods Total
+             * @default 0
+             */
+            retrieval_pods_total: number;
         };
         /**
          * AIContextOut
@@ -1427,6 +1459,11 @@ export interface components {
              */
             max_tokens: number;
             /**
+             * Context Window
+             * @default 0
+             */
+            context_window: number;
+            /**
              * Is Default
              * @default false
              */
@@ -1438,7 +1475,7 @@ export interface components {
             enabled: boolean;
             /** Extra */
             extra?: {
-                [key: string]: string;
+                [key: string]: unknown;
             };
         };
         /** AIProviderOut */
@@ -1457,13 +1494,19 @@ export interface components {
             temperature: number;
             /** Max Tokens */
             max_tokens: number;
+            /** Context Window */
+            context_window: number;
+            /** Context Window Effective */
+            context_window_effective: number;
+            /** Context Window Source */
+            context_window_source: string;
             /** Is Default */
             is_default: boolean;
             /** Enabled */
             enabled: boolean;
             /** Extra */
             extra?: {
-                [key: string]: string;
+                [key: string]: unknown;
             };
             /** Api Key Masked */
             api_key_masked: string;
@@ -2021,6 +2064,21 @@ export interface components {
              */
             offset: number;
             /**
+             * Level Exact
+             * @default false
+             */
+            level_exact: boolean;
+            /**
+             * Level Read
+             * @default 0
+             */
+            level_read: number;
+            /**
+             * Level Dropped
+             * @default 0
+             */
+            level_dropped: number;
+            /**
              * Narrowed From
              * @default
              */
@@ -2569,6 +2627,16 @@ export interface components {
             providers: components["schemas"]["ProviderInfoOut"][];
             /** Auth Required */
             auth_required: boolean;
+            /**
+             * Open Mode
+             * @default false
+             */
+            open_mode: boolean;
+            /**
+             * Auth Unconfigured
+             * @default false
+             */
+            auth_unconfigured: boolean;
             /** Client Session */
             client_session: boolean;
             session?: components["schemas"]["SessionInfoOut"] | null;

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -61,6 +61,7 @@ class SQLAIProviderRepository:
         row.api_base = cfg.api_base
         row.temperature = cfg.temperature
         row.max_tokens = cfg.max_tokens
+        row.context_window = cfg.context_window
         row.is_default = cfg.is_default
         row.enabled = cfg.enabled
         row.extra_json = json.dumps(cfg.extra) if cfg.extra else None
@@ -135,7 +136,7 @@ class SQLAIProviderRepository:
 
     @staticmethod
     def _to_entity(row: AIProviderRow) -> AIProviderConfig:
-        extra: dict[str, str] = {}
+        extra: dict[str, Any] = {}
         if row.extra_json:
             try:
                 extra = json.loads(row.extra_json)
@@ -145,6 +146,7 @@ class SQLAIProviderRepository:
             id=row.id, name=row.name, provider=row.provider, model=row.model,
             api_key=open_secret(row.api_key, _secret_file()), api_base=row.api_base,
             temperature=row.temperature, max_tokens=row.max_tokens,
+            context_window=row.context_window,
             is_default=row.is_default, enabled=row.enabled, extra=extra,
         )
 
@@ -154,6 +156,7 @@ class SQLAIProviderRepository:
             name=cfg.name, provider=cfg.provider, model=cfg.model,
             api_key=seal(cfg.api_key, _secret_file()), api_base=cfg.api_base,
             temperature=cfg.temperature, max_tokens=cfg.max_tokens,
+            context_window=cfg.context_window,
             is_default=cfg.is_default, enabled=cfg.enabled,
             extra_json=json.dumps(cfg.extra) if cfg.extra else None,
         )

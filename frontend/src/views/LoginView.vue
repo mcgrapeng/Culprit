@@ -203,14 +203,23 @@ async function toggleOtp() {
   }
 }
 
+// **开放模式要显式开启**（`open_mode`）。不能再靠 `auth_required === false`
+// 推：没配认证方式现在等于拒绝每个请求，那是 `auth_unconfigured`，
+// 界面得说清「该设什么」，而不是给一个点了就 401 的「直接进入」。
 const openDeployment = computed(
-  () => auth.status?.auth_required === false
+  () => auth.status?.open_mode === true
     && auth.status !== null
     && availableClusters.value.length === 0
     && providers.value.length === 0,
 )
+const authUnconfigured = computed(
+  () => auth.status?.auth_unconfigured === true
+    && auth.status !== null
+    && providers.value.length === 0,
+)
 const bearerOnly = computed(
   () => !openDeployment.value
+    && !authUnconfigured.value
     && auth.status !== null
     && !auth.clustersError
     && availableClusters.value.length === 0
@@ -218,6 +227,7 @@ const bearerOnly = computed(
 )
 const showForm = computed(
   () => !openDeployment.value
+    && !authUnconfigured.value
     && auth.status !== null
     && !auth.clustersError
     && availableClusters.value.length === 0
@@ -390,7 +400,13 @@ async function onRetryClusters() {
               </Button>
             </div>
 
-            <!-- 开放模式 -->
+            <!-- 没配认证方式：服务器拒绝每个请求（fail closed） -->
+          <div v-else-if="authUnconfigured" class="space-y-3" data-testid="login-unconfigured">
+            <p class="text-base text-muted-foreground">{{ t('login.unconfigured') }}</p>
+            <p class="text-xs text-muted-foreground">{{ t('login.unconfiguredHint') }}</p>
+          </div>
+
+          <!-- 开放模式 -->
             <div v-else-if="openDeployment" class="space-y-4">
             <p class="text-base text-muted-foreground">{{ t('login.openHint') }}</p>
             <GlassActionButton

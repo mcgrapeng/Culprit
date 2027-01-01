@@ -27,6 +27,15 @@ if [ ! -f "$BACKEND_DIR/.env" ]; then
   cp "$BACKEND_DIR/.env.example" "$BACKEND_DIR/.env"
 fi
 
+# 这是一键本地开发脚本：默认走开放模式（不需要登录）。开放模式现在是
+# **显式**开关 —— 空 AUTH_PROVIDER 本身等于拒绝每个请求（401）。这里只在
+# 本地 .env 里、而且只在没配认证方式时写上它；部署形态照旧自己配。
+if ! grep -qE '^[[:space:]]*(AUTH_PROVIDER|AUTH_PROVIDERS|API_TOKEN)=' "$BACKEND_DIR/.env" \
+   && ! grep -qE '^[[:space:]]*ALLOW_OPEN_MODE=' "$BACKEND_DIR/.env"; then
+  echo 'ALLOW_OPEN_MODE=true' >> "$BACKEND_DIR/.env"
+  echo "==> 本地开发：写入 ALLOW_OPEN_MODE=true（开放模式；联网部署请改配 AUTH_PROVIDER）"
+fi
+
 if [ ! -f "$FRONTEND_DIR/.env" ]; then
   echo "VITE_API_PROXY=http://127.0.0.1:${PORT}" > "$FRONTEND_DIR/.env"
   echo "==> wrote frontend/.env (VITE_API_PROXY=http://127.0.0.1:${PORT})"

@@ -106,6 +106,8 @@ if (hasBackend) {
         // so an empty value here wins over whatever the .env says.
         AUTH_PROVIDER: '',
         API_TOKEN: '',
+        // 开放模式现在是**显式**开关：空 AUTH_PROVIDER 不再等于开放。
+        ALLOW_OPEN_MODE: 'true',
         // The rest of backend/.env still reaches the spawned backend, and
         // DATABASE_URL is the one that matters: the default points at the
         // developer's own ./data/app.db, so the run would migrate it and

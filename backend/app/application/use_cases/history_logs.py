@@ -23,21 +23,93 @@ from __future__ import annotations
 
 from app.application.dto.logs import HistorySearchOut, LogStreamParams
 from app.application.ports.historical_logs import (
+    MAX_HISTORY_LINES,
     HistoricalLogPort,
     HistoryBackendUnavailable,
     HistoryQuery,
 )
 from app.domain.services.log_classifier import get_classifier
 from app.domain.services.log_parser import strip_app_prefix
-from app.domain.services.log_query import is_known_level
+from app.domain.services.log_query import (
+    LogTerm,
+    TermField,
+    is_known_level,
+    parse_log_query,
+)
 from app.domain.services.log_window import narrow_window, parse_history_timestamp
+
+#: 带级别条件时向后端**超取**的倍数。
+#:
+#: 级别在 VictoriaLogs 侧是近似（多字段 OR + 正文级别词 + OTel 数值区间），
+#: 不是 Culprit 分类器给的级别；精确判定只能在读回来之后做。超取是为了
+#: 「筛完之后一页还能凑满 limit 行」，否则读者会看到一页只有三五行。
+#: 上限仍然是 `MAX_HISTORY_LINES`（适配器那边也会收一刀）。
+_LEVEL_OVERFETCH = 4
+
+
+def _level_terms_of(query: str | None, level: str | None) -> tuple[LogTerm, ...]:
+    """这条检索里的**级别条件**（`query` 里的 `level:`/`severity:` 与 `level` 参数）。
+
+    `level` 参数与手写的 `level:err` 是同一条翻译路径（适配器那边也这么保证）
+    —— 这里同样过 `parse_log_query(f"level:{level}")`，不另写一套。
+    排除项（`-level:err`）也带上：它们同样要被精确地再判一次。
+    """
+    terms: list[LogTerm] = []
+    if query:
+        terms.extend(
+            t for t in parse_log_query(query).terms if t.field is TermField.LEVEL
+        )
+    if level and level.strip():
+        terms.extend(
+            t for t in parse_log_query(f"level:{level.strip()}").terms
+            if t.field is TermField.LEVEL
+        )
+    return tuple(terms)
+
+
+def _level_satisfied(term: LogTerm, severity) -> bool:
+    """一个级别条件在这一行上成立吗（排除项取反）。"""
+    hit = term.is_at_least(severity)
+    return (not hit) if term.exclude else hit
+
+
+class NamespaceNotVisible(PermissionError):
+    """调用方看不到这个命名空间 —— 历史检索**不是**权限的旁路。
+
+    历史后端（VictoriaLogs / Loki）走的是普通 HTTP，不经过 apiserver，
+    所以集群的 RBAC 对它**不生效**：一个只能读 `team-a` 的 Teleport 角色，
+    能在这个端点上把 `team-b` 的日志全查出来。这是 Culprit 自己必须补的
+    一道闸 —— 判据只有一条：**这份会话的 kubeconfig 看不看得见这个
+    命名空间**。
+
+    「算不出」同样落到这里：列不出命名空间（403、连不上、凭证过期）时不能
+    当作「看得见」。拒绝读比漏读安全 —— 而且读者该被告知的是权限事实，
+    不是后端故障。
+    """
+
+    def __init__(self, namespace: str, reason: str = "") -> None:
+        self.namespace = namespace
+        self.reason = reason
+        detail = f"没有读取命名空间 {namespace} 的权限"
+        if reason:
+            detail += f"：{reason}"
+        super().__init__(detail)
 
 
 class HistoryUseCases:
     """历史日志检索。"""
 
-    def __init__(self, backend: HistoricalLogPort | None = None) -> None:
+    def __init__(
+        self,
+        backend: HistoricalLogPort | None = None,
+        *,
+        namespace_visible=None,
+    ) -> None:
         self._backend = backend
+        #: `async (namespace) -> bool` —— 这份会话的集群凭证看不看得见它。
+        #: 注入而不是直接调 k8s：用例层不 import 基础设施（六边形边界）。
+        #: 不注入 = 不设闸（纯单测与「没有历史后端的默认安装」走这条）。
+        self._namespace_visible = namespace_visible
         self._classifier = get_classifier()
 
     @property
@@ -65,10 +137,14 @@ class HistoryUseCases:
         没有配置后端时，返回一个**说清楚为什么空**的结果，而不是一个
         看起来像「查过了，没有」的结果。
 
-        `sort` 交给适配器（它才懂后端怎么排）；这里**不**在拿到行之后再按
-        级别/关键词二次过滤 —— 后端只给了 `limit` 行，再筛一遍只会把一页筛
-        薄，读者会以为「这个范围里只有这些」。级别与关键词条件是适配器翻成
-        后端查询的一部分。
+        关键词/容器/trace 条件是适配器翻成后端查询的一部分；**级别条件
+        不完全是** —— 级别是 Culprit 的分类器算出来的，VictoriaLogs 侧
+        只能做近似（多字段 OR + 正文级别词 + OTel 数值区间）。所以带
+        级别条件时走「粗筛 → 超取 → 后端后置精筛 → 裁页」，并把「读了
+        多少行、筛掉多少行」如实报回去（`level_read` / `level_dropped`）。
+
+        不带级别条件时行为与以前**逐字相同**：`offset` 原样交给后端，
+        不超取（见下面的分支）。
 
         `total` 是**本页**行数。总数我们不知道（LogsQL 不给），所以不编：
         「后面还有没有」看 `has_more`，那是适配器多要一行换来的事实。
@@ -85,6 +161,21 @@ class HistoryUseCases:
                 total=0,
                 items=[],
             )
+
+        # **权限闸在触碰后端之前。** 历史后端不经过 apiserver，集群 RBAC
+        # 对它不生效 —— 不在这里拦，一个只能读 team-a 的会话就能把 team-b
+        # 的日志全查出来。「算不出可见范围」= 拒绝（见 `NamespaceNotVisible`）。
+        if self._namespace_visible is not None:
+            try:
+                visible = await self._namespace_visible(namespace)
+            except NamespaceNotVisible:
+                raise
+            except Exception as e:  # noqa: BLE001 — 算不出就必须拒绝
+                raise NamespaceNotVisible(
+                    namespace, f"无法确认可见范围（{type(e).__name__}）",
+                ) from e
+            if not visible:
+                raise NamespaceNotVisible(namespace)
 
         # 非法时间窗（认不出的 since / until、或 until 早于 since）是**输入
         # 错误**，不是「后端不可用」。以前它会一路传到 VictoriaLogs 拿回
@@ -137,6 +228,42 @@ class HistoryUseCases:
         narrowed_from = narrow_window(
             query_obj.since, query_obj.until,
         )["narrowed_from"]
+
+        # 这一页在**返回的行集**里跳过了多少行。
+        #
+        # 注意它与「交给后端的 offset」不是同一件事：带级别条件时后端那边
+        # 从 0 读（精筛会改变行的位置，把 offset 直接交出去会让第二页重复
+        # 或漏行），而这一页在**精筛后**的行集里确实跳过了 `offset` 行 ——
+        # DTO 的 `offset` 说的是后者，报 0 是在说谎。
+        page_offset = max(0, offset)
+
+        # 级别条件的**精确**判定只能在读回来之后做：级别是 Culprit 的分类器
+        # 算出来的，LogsQL 侧只能做近似。所以带级别条件时走「粗筛 → 超取 →
+        # 后置精筛 → 裁页」，并把读了多少、筛掉多少如实报回去。
+        level_terms = _level_terms_of(query, level)
+        level_exact = bool(level_terms)
+        if level_exact:
+            # 精筛会改变每一行的位置，所以 `offset` 指的是「精筛后的第几行」
+            # —— 不能把它直接交给后端（那样第二页会重复/漏行）。从 0 读到
+            # 足够判页为止，超取 `_LEVEL_OVERFETCH` 倍。
+            want = page_offset + limit
+            fetch_limit = min(want * _LEVEL_OVERFETCH, MAX_HISTORY_LINES)
+            query_obj = HistoryQuery(
+                namespace=query_obj.namespace,
+                pod=query_obj.pod,
+                container=query_obj.container,
+                since=query_obj.since,
+                until=query_obj.until,
+                keyword=query_obj.keyword,
+                query=query_obj.query,
+                level=query_obj.level,
+                regex=query_obj.regex,
+                case_sensitive=query_obj.case_sensitive,
+                limit=fetch_limit,
+                offset=0,
+                sort=query_obj.sort,
+            )
+
         try:
             page = await self._backend.search(query_obj)
         except HistoryBackendUnavailable as exc:
@@ -147,12 +274,35 @@ class HistoryUseCases:
                 available=False,
                 unavailable_reason=str(exc),
                 total=0,
-                offset=query_obj.offset,
+                offset=page_offset,
                 items=[],
             )
 
+        entries = list(page.entries)
+        # `level_read` 是「交给这次精筛多少行」—— 没有精筛就是 0，不是「这
+        # 一页有多少行」（那两个数在 DTO 里各自说自己，不能共用一个）。
+        level_read = len(entries) if level_exact else 0
+        level_dropped = 0
+        if level_exact:
+            kept = []
+            for entry in entries:
+                severity = self._classifier.classify(entry.content)
+                if all(_level_satisfied(t, severity) for t in level_terms):
+                    kept.append(entry)
+                else:
+                    level_dropped += 1
+            start = page_offset
+            sliced = kept[start:start + limit]
+            # 精筛后的集合内还有更多 → 有下一页；或者后端那边本身就截了
+            # （读满了 fetch_limit）→ 我们不知道后面还有没有合格的行，
+            # 如实说有（宁可多一页，不可说「只有这些」）。
+            has_more = len(kept) > start + limit or page.has_more
+            entries = sliced
+        else:
+            has_more = page.has_more
+
         items = []
-        for entry in page.entries:
+        for entry in entries:
             severity = self._classifier.classify(entry.content)
             items.append(
                 LogStreamParams(
@@ -168,9 +318,12 @@ class HistoryUseCases:
             available=True,
             unavailable_reason="",
             total=len(items),
-            has_more=page.has_more,
-            offset=query_obj.offset,
+            has_more=has_more,
+            offset=page_offset,
             narrowed_from=narrowed_from,
             trace_match=page.trace_match,
+            level_exact=level_exact,
+            level_read=level_read,
+            level_dropped=level_dropped,
             items=items,
         )

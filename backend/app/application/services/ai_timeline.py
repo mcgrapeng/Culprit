@@ -30,7 +30,7 @@ from app.domain.value_objects.primitives import LabelSelector
 
 #: 进 prompt 的时间线条数上限。
 #:
-#: 时间线可以很长（一个命名空间一天几百条事件），而 prompt 有字符预算。
+#: 时间线可以很长（一个命名空间一天几百条事件），而 prompt 有 token 预算。
 #: 取最近的一段 —— 与日志那条路「保尾」同一理由：故障排查看的是刚发生的事。
 TIMELINE_FACT_LIMIT = 20
 

@@ -394,9 +394,10 @@ describe('LoginView 默认就一张简单表单', () => {
   })
 
   it('开放模式与 bearer-only 都给直接可读的说明，不画空表单', async () => {
+    // 开放模式现在是**显式**开关：`open_mode` 才是有「直接进入」的那一种。
     const wOpen = await mountWith({
       configured: false, provider: null,
-      auth_required: false, client_session: false, session: null,
+      auth_required: false, open_mode: true, client_session: false, session: null,
     })
     expect(wOpen.text()).toContain('直接进入')
     expect(wOpen.find('form').exists()).toBe(false)
@@ -407,6 +408,18 @@ describe('LoginView 默认就一张简单表单', () => {
     })
     expect(wBearer.text()).toContain('Authorization: Bearer')
     expect(wBearer.find('form').exists()).toBe(false)
+  })
+
+  it('没配认证方式且没开开放模式时，说清该设什么 —— 不给一张点了就 401 的入口', async () => {
+    const w = await mountWith({
+      configured: false, provider: null,
+      auth_required: true, open_mode: false, auth_unconfigured: true,
+      client_session: false, session: null,
+    })
+    expect(w.text()).toContain('还没有配置登录方式')
+    expect(w.text()).toContain('ALLOW_OPEN_MODE=true')
+    expect(w.find('form').exists()).toBe(false)
+    expect(w.text()).not.toContain('直接进入')
   })
 })
 

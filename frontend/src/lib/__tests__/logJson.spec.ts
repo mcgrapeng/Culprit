@@ -74,8 +74,15 @@ describe('jsonFieldMatches', () => {
     expect(jsonFieldMatches('{"Result":"Success"}', 'result', 'SUCCESS')).toBe(true)
   })
 
-  it('字段不存在 → 不命中', () => {
-    expect(jsonFieldMatches('{"other":1}', 'result', 'success')).toBe(false)
+  it('字段不存在 → unknown（保留这一行，不判不命中）', () => {
+    // 与后端 `log_match.py` 的 `_json_state` 同一口径：这一行是 JSON，但没有
+    // `result` 这个字段 —— 「这个字段是什么」没人知道，所以 `unknown` 既不
+    // 构成命中也不构成排除（`jsonFieldMatches` 是 `!== 'miss'` 的投影）。
+    //
+    // 此前这里判 `miss`（直接排除）—— 与后端分叉：同一个 `result=success`
+    // 在实时面板与聚合/取证里给出不同的行集。
+    expect(jsonFieldMatches('{"other":1}', 'result', 'success')).toBe(true)
+    expect(jsonFieldMatchResult(parseJsonLine('{"other":1}'), 'result', 'success')).toBe('unknown')
   })
 
   it('非 JSON 行不命中（这条条件对它不成立 —— 不藏证据）', () => {
@@ -186,11 +193,14 @@ describe('parseJsonLine — 带 ANSI 颜色前缀的 JSON', () => {
 })
 
 describe('logJson — 原型键 / 摘要复用 / 三态匹配', () => {
-  it('constructor / toString 这类原型键不抛错也不命中普通 JSON 行', () => {
+  it('constructor / toString 这类原型键不抛错，也不命中普通 JSON 行', () => {
     expect(readJsonField({ a: 1 }, 'constructor')).toBeUndefined()
     expect(readJsonField({ a: 1 }, 'toString')).toBeUndefined()
-    expect(jsonFieldMatches('{"a":1}', 'constructor', 'x')).toBe(false)
-    expect(jsonFieldMatches('{"a":1}', 'toString', 'x')).toBe(false)
+    // 缺字段是 `unknown`（保留），不是命中 —— 判 `!== 'miss'` 的投影是 true。
+    // 真要在面板上排除它们靠的是「key 不是这批日志的字段名 → 回落子串」那
+    // 一步（`jsonKeyIsField` / 后端 `_json_keys`），这一层只保证不抛错。
+    expect(jsonFieldMatchResult(parseJsonLine('{"a":1}'), 'constructor', 'x')).toBe('unknown')
+    expect(jsonFieldMatchResult(parseJsonLine('{"a":1}'), 'toString', 'x')).toBe('unknown')
     expect(fieldValueToString(() => 1)).toBe('')
   })
 
@@ -200,10 +210,11 @@ describe('logJson — 原型键 / 摘要复用 / 三态匹配', () => {
     expect(buildJsonSummary(content, fields)).toEqual(buildJsonSummary(content))
   })
 
-  it('jsonFieldMatchResult 区分 match / miss / unknown（非 JSON 是 unknown）', () => {
+  it('jsonFieldMatchResult 区分 match / miss / unknown（读不出这个字段都是 unknown）', () => {
     expect(jsonFieldMatchResult(parseJsonLine('{"r":"ok"}'), 'r', 'ok')).toBe('match')
     expect(jsonFieldMatchResult(parseJsonLine('{"r":"no"}'), 'r', 'ok')).toBe('miss')
-    expect(jsonFieldMatchResult(parseJsonLine('{"other":1}'), 'r', 'ok')).toBe('miss')
+    // JSON 行缺这个字段 → unknown（与后端 `_json_state` 同一口径）。
+    expect(jsonFieldMatchResult(parseJsonLine('{"other":1}'), 'r', 'ok')).toBe('unknown')
     expect(jsonFieldMatchResult(parseJsonLine('plain'), 'r', 'ok')).toBe('unknown')
   })
 })

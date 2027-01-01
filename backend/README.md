@@ -316,9 +316,11 @@ not about the cluster.
 Three plugins ship in `app/infrastructure/auth/plugins/`: `token` (shared
 `API_TOKEN`), `teleport` (per-session `tsh login`) and `credentials` (the user
 pastes their own kubeconfig, or an API server plus a token / account +
-password). An empty `AUTH_PROVIDER` is open mode — no login, and a startup
-warning says so. Add a plugin by implementing `AuthPlugin` and registering it in
-that package's `REGISTRY`.
+password). An empty `AUTH_PROVIDER` alone is **not** open mode: with no
+provider and no `API_TOKEN` the API refuses every request (401) until you also
+set `ALLOW_OPEN_MODE=true` — then there is no login and a startup warning says
+so. Add a plugin by implementing `AuthPlugin` and registering it in that
+package's `REGISTRY`.
 
 Per-session credentials live in a `0700` directory under `data/sessions/`,
 are never written to the database or the logs, and are removed on logout.

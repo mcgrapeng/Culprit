@@ -2,13 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from app.domain.value_objects.target_address import (
     TargetPolicy,
     UnsafeTargetError,
     check_literal,
+)
+from app.domain.services.model_window import (
+    MAX_CONTEXT_WINDOW,
+    MIN_CONTEXT_WINDOW,
+    valid_window,
 )
 
 ResourceType = Literal["pod", "node", "namespace"]
@@ -62,13 +67,35 @@ class AIProviderConfig:
     model: str  # "gpt-4o-mini" | "claude-3-5-sonnet" | ...
     api_key: str  # stored as plaintext for now; rotate to secret store later
     api_base: str | None = None
+    #: 推理型模型（o1/o3/gpt-5 系）拒绝 `temperature != 1`，而默认值 0.2 正好
+    #: 落在那个区间里。这类拒绝由 `litellm_provider._acompletion_dropping_rejected`
+    #: 在收到 `UnsupportedParamsError` 时**去掉该参数重发一次**处理，不在这里存
+    #: 一个「不发」的状态 —— 那种状态要改 schema，而重发不需要。
+    #:
+    #: `max_tokens` 同理：LiteLLM 1.105.1 已经把它映射成 `max_completion_tokens`
+    #: （`llms/openai/chat/o_series_transformation.py:99`），老网关拒它时走的
+    #: 也是同一条重发路径。
     temperature: float = 0.2
     max_tokens: int = 1024
+    #: 这个模型的上下文窗口（token）。**0 = 不填，交给自动探测**（见
+    #: `domain/services/model_window.py`）。填了就永远以填的为准 ——
+    #: 探测只是没填时的一个方便，不是权威。
+    context_window: int = 0
     is_default: bool = False
     enabled: bool = True
-    extra: dict[str, str] = field(default_factory=dict)
+    #: 透传给 LiteLLM 的 provider 参数。
+    #:
+    #: 值不限于字符串：`top_p` / `seed` / `num_ctx`（Ollama）/ `thinking`
+    #: （Anthropic 扩展思考）/ `stop`（数组）都不是字符串。只能传字符串的话
+    #: 这些参数要么被类型报错拒掉、要么被静默忽略 —— 读者以为配上了，实际
+    #: 没生效。**目的地相关的键仍然禁**（见 `_RESERVED_EXTRA_KEYS`）。
+    extra: dict[str, Any] = field(default_factory=dict)
 
-    def validate(self, *, allow_insecure_api_base: bool = False) -> None:
+    def validate(
+        self, *,
+        allow_insecure_api_base: bool = False,
+        allow_keyless: bool = False,
+    ) -> None:
         if not self.name:
             raise ValueError("name required")
         if not self.provider:
@@ -80,14 +107,26 @@ class AIProviderConfig:
             )
         if not self.model:
             raise ValueError("model required")
-        if self.provider != "ollama" and not self.api_key:
-            raise ValueError("api_key required for non-ollama provider")
+        if not _keyless_ok(self.provider, allow_keyless, self.api_base) and not self.api_key:
+            raise ValueError(
+                "api_key required for this provider "
+                "(an unauthenticated gateway needs both the keyless opt-in "
+                "and its own Base URL; a provider without a key concept "
+                "needs neither)"
+            )
+        # 区间照旧校验。参数被模型拒掉（推理型模型拒 temperature ≠ 1）由
+        # litellm_provider 的重发路径处理，不在这里存「不发」的状态。
         if not 0 <= self.temperature <= 2:
             raise ValueError("temperature must be in [0,2]")
         if self.max_tokens <= 0:
             raise ValueError("max_tokens must be positive")
         if self.max_tokens > MAX_TOKENS_CEILING:
             raise ValueError(f"max_tokens must be at most {MAX_TOKENS_CEILING}")
+        if self.context_window != 0 and not valid_window(self.context_window):
+            raise ValueError(
+                "context_window must be 0 (auto) or between "
+                f"{MIN_CONTEXT_WINDOW} and {MAX_CONTEXT_WINDOW}"
+            )
         if self.api_base:
             _validate_api_base(self.api_base, allow_insecure=allow_insecure_api_base)
         if self.extra:
@@ -125,7 +164,7 @@ class AIAnalysisRequest:
     # 按客户端 token 断言「M-N 行被省略了」，读者写 `window=last:1/999` 而只发
     # 3 行，服务端就替他说「998 行被省略了」。
     server_omitted_lines: int = 0
-    #: 服务端**自己**因字符预算裁掉的行数（各不相同，不是重复行）。
+    #: 服务端**自己**因 token 预算裁掉的行数（各不相同，不是重复行）。
     budget_dropped_lines: int = 0
     # Earlier turns ((question, answer), oldest first), already redacted and
     # bounded by the use case. Sent as messages before the current prompt.
@@ -251,8 +290,55 @@ _RESERVED_EXTRA_KEYS = (
 )
 
 
-def _validate_extra(extra: dict[str, str]) -> None:
-    """Reject passthrough keys that would bypass a validated field."""
-    for key in extra:
+def _validate_extra(extra: dict[str, Any]) -> None:
+    """Reject passthrough keys that would bypass a validated field.
+
+    The **value** may be any JSON shape (`top_p` is a float, `stop` a list,
+    `thinking` a dict) — what may not change is the **destination**: the
+    reserved keys above are where the API key and the cluster's log content
+    go, and `extra` is merged into the call kwargs.
+    """
+    for key, value in extra.items():
         if key in _RESERVED_EXTRA_KEYS:
             raise ValueError(f"extra must not contain '{key}'")
+        # `extra` lands in `kwargs.update()` — a callable there would be
+        # arbitrary code inside a provider call, and a JSON round-trip through
+        # the database would not preserve it anyway (it would read back as a
+        # string and silently stop being that object).
+        if callable(value):
+            raise ValueError(f"extra['{key}'] must be a JSON value, not a callable")
+
+
+#: provider 名 → 它**本来就不需要** API Key。
+#:
+#: - `ollama`：本地模型服务通常没有认证（这是既有行为，见
+#:   `test_a_moved_local_ollama_endpoint_needs_no_key`）。
+#: - `bedrock` / `vertex_ai` / `sagemaker`：走 SDK 自己的凭证链（AWS 凭证、
+#:   ADC、IAM）—— 它们没有「API Key」这种东西可填，逼读者填一把假的，他
+#:   报错时查的是 key，而不是凭证链。
+_KEYLESS_PROVIDERS = frozenset({"ollama", "bedrock", "vertex_ai", "sagemaker"})
+
+
+def _keyless_ok(provider: str, allow_keyless: bool, api_base: str | None) -> bool:
+    """Whether this provider may be saved without an API key.
+
+    Two independent reasons, and they are not the same decision:
+
+    - The provider **has no key concept** (ollama / Bedrock / Vertex /
+      SageMaker). An empty key is the only correct configuration for them, so
+      this needs no opt-in — asking for a key there is asking for something
+      that does not exist.
+    - The deployment runs **without authentication** (an internal vLLM /
+      LiteLLM proxy / one-api with auth off). That is a property of *this*
+      deployment, not of the provider, so it stays an explicit operator
+      opt-in.
+
+    The opt-in also requires an `api_base`, because an unauthenticated service
+    is by definition **the operator's own endpoint**. Without that condition
+    the flag would also let a vendor provider be saved with a blank key — a
+    configuration that can only ever 401, while the interface shows it as
+    configured. That is worse than refusing to save it.
+    """
+    if provider in _KEYLESS_PROVIDERS:
+        return True
+    return allow_keyless and bool(api_base)

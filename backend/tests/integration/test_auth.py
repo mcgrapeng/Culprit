@@ -1136,3 +1136,68 @@ def test_the_session_cookie_is_not_secure_over_plain_http(fake_plugin, monkeypat
 def test_the_session_cookie_is_secure_over_https(fake_plugin, monkeypatch):
     header = _login_cookie_header(fake_plugin, monkeypatch, base_url="https://console.example")
     assert "Secure" in header
+
+
+# ── 没配认证配置 = 拒绝，不是开放（C2）────────────────────────────────────
+#
+# 从前 `AUTH_PROVIDER` 和 `API_TOKEN` 都留空就等于开放模式：运维忘了配，
+# API 就交给任何匿名调用方。现在要开放必须显式 `ALLOW_OPEN_MODE=true`。
+
+def test_missing_auth_configuration_refuses_requests(monkeypatch):
+    """忘了配认证方式 → 每个 API 请求都是 401，不是静默放行。"""
+    monkeypatch.setenv("AUTH_PROVIDER", "")
+    monkeypatch.setenv("AUTH_PROVIDERS", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setenv("ALLOW_OPEN_MODE", "false")
+    get_settings.cache_clear()
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    r = TestClient(app).get("/api/v1/clusters")
+    assert r.status_code == 401, r.text
+
+
+def test_explicit_open_mode_allows_requests(monkeypatch):
+    """显式 ALLOW_OPEN_MODE=true 且没配认证方式 → 放行（本地开发路径）。"""
+    monkeypatch.setenv("AUTH_PROVIDER", "")
+    monkeypatch.setenv("AUTH_PROVIDERS", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setenv("ALLOW_OPEN_MODE", "true")
+    get_settings.cache_clear()
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    r = TestClient(app).get("/api/v1/clusters")
+    # 鉴权放行了（再看集群会因没有有效 kubeconfig 报 503 —— 那是另一回事）。
+    assert r.status_code != 401, r.text
+
+
+def test_status_says_an_unconfigured_deployment_is_unconfigured(monkeypatch):
+    """status 如实报告「没有认证方式也没有开放」—— 登录页据此说清该设什么。"""
+    monkeypatch.setenv("AUTH_PROVIDER", "")
+    monkeypatch.setenv("AUTH_PROVIDERS", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setenv("ALLOW_OPEN_MODE", "false")
+    get_settings.cache_clear()
+
+    out = _status_via_dependency()
+    assert out["auth_unconfigured"] is True
+    assert out["open_mode"] is False
+    # 仍然「要求认证」：服务器拒绝每个请求。若这里报 false，前端会把它当
+    # 开放模式，把读者带到一张进不去的空壳。
+    assert out["auth_required"] is True
+
+
+def test_status_reports_open_mode_when_explicitly_enabled(monkeypatch):
+    monkeypatch.setenv("AUTH_PROVIDER", "")
+    monkeypatch.setenv("AUTH_PROVIDERS", "")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setenv("ALLOW_OPEN_MODE", "true")
+    get_settings.cache_clear()
+
+    out = _status_via_dependency()
+    assert out["open_mode"] is True
+    assert out["auth_unconfigured"] is False
+    assert out["auth_required"] is False

@@ -8,7 +8,7 @@
  * 条件语法：
  *   level:err       级别下限（err = 3 及以上）；level:unknown 只看未识别
  *   container:app   容器名精确匹配（忽略大小写）
- *   pod:web-1       副本名精确匹配（忽略大小写；聚合页的行才有 pod 字段）
+ *   pod:web-1       副本名精确匹配（忽略大小写；没有归属字段的行不满足）
  *   trace:<uuid>    精确 trace
  *   key=value       JSON 字段的值精确匹配（字段名与值都不区分大小写）
  *   -word           排除（含 -level:… / -container:… / "短语"）
@@ -42,7 +42,7 @@ export const SEVERITY_RANK: Record<string, number> = {
 export type LogTerm =
   | { exclude: boolean; field: 'level'; rank: number; unknownOnly: boolean }
   | { exclude: boolean; field: 'container'; value: string }
-  /** 副本名（聚合页的行带 `pod` 字段；单 Pod 页回落文本匹配）。 */
+  /** 副本名（聚合页的行带 `pod` 字段；没有归属字段的行不满足这个条件）。 */
   | { exclude: boolean; field: 'pod'; value: string }
   | { exclude: boolean; field: 'trace'; value: string }
   /** JSON 字段的**值**条件。`key` 保留原样（不归一大小写）—— 只有语义层知道这个 key 是不是真字段。 */

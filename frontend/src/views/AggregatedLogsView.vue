@@ -364,8 +364,21 @@ async function load() {
   // `previous` 进缓存键：「上一轮」的快照不能水合给「当前」—— 那会让读者
   // 把死掉的进程的输出当成现在的状态。
   const modeKey = previousInstance.value ? ':prev' : ''
+  // **查询也进缓存键**（与时间窗同一类理由，而且更严重）。
+  //
+  // 筛选下推在服务端做，所以「不筛」与「按 boom 筛过」是**两次不同的读取**：
+  // 回来的轴不同，`total` / `pods_read` / `unreadable_pods` 都不同。键里少了
+  // 这一维时，换查询后的 `hydrateFromCache()` 会把上一个查询的轴水合回来，
+  // 而副标题已经写着新查询（`按「boom」筛过`）—— 一句关于证据的假事实。新
+  // 请求失败时这份错轴还不会下屏（`ErrorState` 只在 `!items.length` 时出现），
+  // 于是「加载失败 · 数据更新于 0 秒前」顶着一份不属于这个查询的轴常驻。
+  //
+  // `serverQuery` 而不是 `appliedSearch`：正则 / 区分大小写开着时服务端不筛
+  // （`serverQuery` 为空），那种模式下两次读取拿回的是同一份轴，本就该共用
+  // 一个槽。`encodeURIComponent` 是因为查询里有空格、引号、冒号。
+  const queryKey = serverQuery.value ? `:q=${encodeURIComponent(serverQuery.value)}` : ''
   fetchHandle.rekey(
-    `agglogs:${cluster.activeCluster}:${namespace.value}:${kind.value}:${name.value}:${windowKey}${modeKey}`,
+    `agglogs:${cluster.activeCluster}:${namespace.value}:${kind.value}:${name.value}:${windowKey}${modeKey}${queryKey}`,
   )
   if (!sameTarget) {
     // 换目标先丢旧轴，避免新标题下挂着上一个集群/工作负载的行。

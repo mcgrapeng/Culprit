@@ -1,7 +1,7 @@
 """AI provider + analyze DTOs."""
 from __future__ import annotations
 
-from typing import Annotated, Optional
+from typing import Annotated, Any, Optional
 
 from pydantic import BaseModel, Field
 
@@ -14,9 +14,17 @@ class AIProviderIn(BaseModel):
     api_base: Optional[str] = Field(default=None, max_length=2048)
     temperature: float = 0.2
     max_tokens: int = 1024
+    #: 这个模型的上下文窗口（token）。**0 = 不填** —— 服务端按模型目录自动探测。
+    context_window: int = 0
     is_default: bool = False
     enabled: bool = True
-    extra: dict[str, str] = Field(default_factory=dict)
+    #: 透传给 LiteLLM 的 provider 参数。值是**任意 JSON 形状** —— `top_p` 是
+    #: 浮点、`stop` 是数组、`thinking` 是对象。只能是字符串的话，这些参数
+    #: 要么被类型报错拒掉、要么被静默忽略，读者以为配上了而实际没生效。
+    #:
+    #: 目的地相关的键由领域层禁掉（`entities/ai.py` 的 `_RESERVED_EXTRA_KEYS`），
+    #: 这一层只管形状。
+    extra: dict[str, Any] = Field(default_factory=dict)
 
 
 class AIProviderOut(BaseModel):
@@ -27,9 +35,15 @@ class AIProviderOut(BaseModel):
     api_base: Optional[str] = None
     temperature: float
     max_tokens: int
+    #: 读者填的窗口（0 = 自动探测）。
+    context_window: int
+    #: **实际生效**的窗口与来源（manual / auto / fallback）—— 界面上要显示
+    #: 「这个 8192 是你填的还是我们猜的」，只给一个数字是在冒充事实。
+    context_window_effective: int
+    context_window_source: str
     is_default: bool
     enabled: bool
-    extra: dict[str, str] = Field(default_factory=dict)
+    extra: dict[str, Any] = Field(default_factory=dict)
     api_key_masked: str  # never expose the secret back to UI
 
 
@@ -90,7 +104,7 @@ class AIRetrievalIn(BaseModel):
     #: 每个 Pod 取多少行。与 `/pods/{ns}/{name}/logs` 同一个区间。
     tail_lines: int = Field(default=200, ge=10, le=5000)
     #: 最多带回多少行。取证的行会与浏览器那份一起进 prompt，两份加起来
-    #: 要过字符预算（32,000），所以这里给一个独立的界。
+    #: 要过 token 预算（默认 8,000 tokens），所以这里给一个独立的界。
     limit: int = Field(default=200, ge=10, le=500)
     #: 读**上一轮**（`kubectl logs --previous` 那份）。
     #:
@@ -166,7 +180,7 @@ class AIAnalyzeIn(BaseModel):
     #: 会把根因行丢掉，只留一串连锁症状的尾巴。
     #:
     #: 所以选中模式下服务端**不按行数裁**（DTO 的 2000 行上限仍然守着传输），
-    #: 只受字符预算约束 —— 而预算裁剪会如实报出裁了多少行。
+    #: 只受 token 预算约束 —— 而预算裁剪会如实报出裁了多少行。
     explicit_selection: bool = False
     # 这些日志行属于一个 Pod 还是一个工作负载。
     #
@@ -318,9 +332,9 @@ class AIAnalyzeOut(BaseModel):
     #
     # 与 `redacted_count` 同一条纪律：读者可以核对的那个数。
     denoised_count: int = 0
-    # 本次因为字符预算从前面裁掉了几行。0 = 全量发出去了。
+    # 本次因为 token 预算从前面裁掉了几行。0 = 全量发出去了。
     budget_dropped: int = 0
-    # 发出的行里有被字符预算**单行截断**的（` …[truncated]`）。单行截断时
+    # 发出的行里有被 token 预算**单行截断**的（` …[truncated]`）。单行截断时
     # 行数不变、`budget_dropped` 为 0 —— 所以它需要自己的标志，否则读者看不到
     # 任何「有一行被截断了」的提示。
     line_truncated: bool = False
@@ -337,5 +351,17 @@ class AIAnalyzeOut(BaseModel):
     retrieval_skipped_pods: list[str] = Field(default_factory=list)
     #: 取证时到扫描上限而**根本没看过**的行数（与「看过而没命中」不同）。
     retrieval_scan_dropped: int = 0
-    #: 取证段被字符预算从前面裁掉的行数。
+    #: 取证段被 token 预算从前面裁掉的行数。
     retrieval_budget_dropped: int = 0
+    #: 最终进了 prompt 的那段取证行（已遮蔽、降噪、按预算裁剪）—— 与给模型
+    #: 的 `## Retrieved logs` 逐行对应。读者要能核对模型看到了哪几行，模型
+    #: 逐字引用的取证行也要能匹配到引用角标。
+    retrieval_lines: list[str] = Field(default_factory=list)
+    #: 这次取证**按什么条件、在哪个范围**读的 —— 证据列表上方的来源说明。
+    #: 空串/0 = 没有开取证（与 `retrieval_lines` 同一条事实）。
+    retrieval_query: str = ""
+    retrieval_namespace: str = ""
+    retrieval_since: str = ""
+    retrieval_until: str = ""
+    retrieval_pods_read: int = 0
+    retrieval_pods_total: int = 0

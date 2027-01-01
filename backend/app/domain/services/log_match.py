@@ -138,14 +138,45 @@ def json_field_value(fields: dict, key: str) -> str | None:
     **点号路径**：`a.b` 取嵌套的 `b`（前端 `logJson.ts` 的 `readJsonField`
     同款语义）。
 
+    **字段名不区分大小写**（逐段）—— 与前端 `readJsonField` 同一口径，也是
+    `log_query.ts` 的语法文档写的：`key=value` 的字段名与值都不区分大小写。
+    此前这里用 `part not in cur` 精确查，于是 `{"Result":"Success"}` 对
+    `result=SUCCESS` 读成「字段读不出来」（unknown，保留）而前端读成命中
+    —— 同一个查询两边给出不同的行集。
+
+    **先看顶层字面量键，再走点号路径**（与前端 `readJsonField` 同一顺序）：
+    结构化日志常把带点的名字放在顶层（`{"http.request.method":"GET"}`）
+    —— 那是**一个**键，不是嵌套。此前这里直接按 `.` 切开，于是那种行对
+    `http.request.method=POST` 读成 unknown（保留），而前端读成 miss（排除）
+    —— 同一个查询两边行数不同。
+
     **读不出来与「值是空」是两件事**：字段不存在 → None；字段的值是
     `null` → 空串。前端 `fieldValueToString` 把 `null` 转成空串，这里同款。
     """
     cur: object = fields
-    for part in key.split("."):
-        if not isinstance(cur, dict) or part not in cur:
+    # 顶层字面量键优先（`"http.request.method"` 是**一个**键，不是嵌套）——
+    # 与前端 `readJsonField` 同一顺序：顶层命中就不再看嵌套，找不到才
+    # 按点号拆开逐层下降。
+    parts = key.split(".")
+    if len(parts) > 1:
+        for name in cur:
+            if isinstance(name, str) and name.lower() == key.lower():
+                cur = cur[name]
+                parts = []
+                break
+    for part in parts:
+        if not isinstance(cur, dict):
             return None
-        cur = cur[part]
+        found = False
+        hit: object = None
+        for name in cur:
+            if isinstance(name, str) and name.lower() == part.lower():
+                hit = cur[name]
+                found = True
+                break
+        if not found:
+            return None
+        cur = hit
     if cur is None:
         return ""
     if isinstance(cur, bool):
@@ -532,14 +563,17 @@ class LogQueryMatcher:
         # 顺序反过来会出错：若先看「这一行是不是 JSON」，那么一个**不是**
         # 字段名的 key（如 `a=b` 里的 `a`）在纯文本行上会走到 unknown →
         # 保留 —— 而前端会把它当子串找，不匹配就排除。两边给的行数不同。
-        if self._json_keys is not None and term.key.lower() not in self._json_keys:
-            # 这个 key 不是这批日志的字段名 → 回落成子串（`a=b` 可能是
-            # base64 的一段）。
-            return (
-                "match"
-                if f"{term.key}={term.value}".lower() in line.content.lower()
-                else "miss"
-            )
+        if self._json_keys is not None:
+            lower_key = term.key.lower()
+            top = lower_key.split(".")[0]
+            if lower_key not in self._json_keys and top not in self._json_keys:
+                # 这个 key 不是这批日志的字段名 → 回落成子串（`a=b` 可能是
+                # base64 的一段）。
+                return (
+                    "match"
+                    if f"{term.key}={term.value}".lower() in line.content.lower()
+                    else "miss"
+                )
         fields = parse_json_fields(line.content)
         if fields is None:
             # 这一行不是 JSON → unknown。

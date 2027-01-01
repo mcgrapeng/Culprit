@@ -341,9 +341,10 @@ async def test_the_previous_flag_still_reaches_the_apiserver_path():
 async def test_query_syntax_reaches_the_backend_and_blank_becomes_none():
     backend = _FakeBackend([])
     uc = HistoryUseCases(backend)
-    await uc.search(namespace="prod", query="level:err -healthz", limit=10, offset=20)
+    # 带 `level:` 的查询会超取并在后端精筛 —— 见下面的级别节。
+    await uc.search(namespace="prod", query="container:app -healthz", limit=10, offset=20)
     q = backend.queries[0]
-    assert q.query == "level:err -healthz"
+    assert q.query == "container:app -healthz"
     assert q.offset == 20
 
     await uc.search(namespace="prod", query="")
@@ -439,3 +440,113 @@ async def test_the_flags_default_to_off():
     await uc.search(namespace="prod")
     assert backend.queries[0].regex is False
     assert backend.queries[0].case_sensitive is False
+
+
+# ── 级别条件：粗筛 → 后端精筛 → 如实报告 ────────────────────────────────
+
+
+async def test_a_level_condition_is_re_filtered_by_the_classifier():
+    """`level:` 是**近似**的粗筛，精确判定要在读回来之后做。
+
+    维多利亚日志（LogsQL）侧只能按候选字段名 OR + 正文级别词 + OTel 数值
+    区间近似 —— 它不是 Culprit 的分类器。一行 `"level=info msg='FATAL: x'"`
+    在 LogsQL 侧可能被 `level:err` 的正文词命中，而分类器说它是 info。
+
+    所以带级别条件时必须再筛一遍；否则同一个 `level:err` 在实时面板与
+    历史检索里给出不同的行。
+    """
+    backend = _FakeBackend([
+        _entry("ERROR boom"),
+        _entry("level=info msg='FATAL: x'"),
+        _entry("INFO ok"),
+    ])
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod", level="err")
+
+    # 只留下分类器认作 error 的那一行。
+    assert [i.content for i in out.items] == ["boom"]
+    assert out.level_exact is True
+    # 读了 3 行、筛掉 2 行 —— 读者能当场核对。
+    assert out.level_read == 3
+    assert out.level_dropped == 2
+
+
+async def test_a_level_term_inside_the_query_is_re_filtered_too():
+    """`query` 里的 `level:err` 与 `level` 参数是同一件事 —— 同样要精筛。"""
+    backend = _FakeBackend([_entry("ERROR a"), _entry("INFO b")])
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod", query="level:err")
+    assert [i.content for i in out.items] == ["a"]
+    assert out.level_exact is True
+    assert out.level_dropped == 1
+
+
+async def test_without_a_level_condition_there_is_no_re_filter():
+    """没有级别条件就不精筛 —— 行为与以前逐字相同（offset 也不动）。"""
+    backend = _FakeBackend([_entry("INFO a"), _entry("ERROR b")])
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod", query="container:app", limit=10, offset=20)
+    assert out.level_exact is False
+    assert out.level_dropped == 0
+    # `level_read` 是「交给这次精筛多少行」—— 没有精筛就是 0，不是「这一页
+    # 有多少行」（那个数是 `total`）。
+    assert out.level_read == 0
+    assert backend.queries[0].offset == 20
+    # 不带级别条件时这一页跳过的就是请求的那 20 行 —— 原样回报。
+    assert out.offset == 20
+    assert len(out.items) == 2
+
+
+async def test_the_level_overfetches_and_slices_the_page_after_filtering():
+    """精筛会改变行位置 → offset 必须在精筛之后切片。
+
+    不超取的话，`limit=2` 只读回 2 行，筛掉 1 行就只剩 1 行 —— 读者以为
+    「只有这一行符合」。所以读 `want * 4`。
+    """
+    entries = [_entry("INFO nope")] * 3 + [_entry("ERROR yes")] * 4
+    backend = _FakeBackend(entries)
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod", level="err", limit=2, offset=0)
+    q = backend.queries[0]
+    # 从 0 读、读得比一页多（超取），offset 不交给后端。
+    assert q.offset == 0
+    assert q.limit == 8
+    assert [i.content for i in out.items] == ["yes", "yes"]
+    assert out.has_more is True
+    # `offset` 说的是「这一页在返回的行集里跳过了多少行」—— 第一页是 0。
+    assert out.offset == 0
+
+
+async def test_the_second_page_does_not_repeat_or_skip_lines():
+    """第二页接着精筛后的集合走，不重复也不漏（`offset` 是精筛后的）。"""
+    entries = [_entry("ERROR 1"), _entry("ERROR 2"), _entry("ERROR 3")]
+    backend = _FakeBackend(entries)
+    uc = HistoryUseCases(backend)
+    page2 = await uc.search(namespace="prod", level="err", limit=2, offset=2)
+    assert [i.content for i in page2.items] == ["3"]
+    assert page2.has_more is False
+    # 报给读者的是**这一页跳过了多少行**（2），不是交给后端的那个（0）——
+    # 报 0 等于说「这是第一页」，翻页器会把读者绕回同一起点。
+    assert page2.offset == 2
+
+
+async def test_an_excluded_level_term_is_also_re_filtered():
+    """`-level:err` 同样要精确判 —— 否则排除掉的是「像 err」的行。"""
+    backend = _FakeBackend([
+        _entry("ERROR a"),
+        _entry("INFO b"),
+        _entry("level=info msg='ERROR inside text'"),
+    ])
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod", query="-level:err")
+    # 分类器认作 error 的那一行被排除；info 行（哪怕正文含 ERROR 词）保留。
+    assert [i.content for i in out.items] == ["b", "level=info msg='ERROR inside text'"]
+
+
+async def test_the_unavailable_path_does_not_invent_level_counts():
+    backend = _FakeBackend([], error=HistoryBackendUnavailable("挂了"))
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod", level="err")
+    assert out.available is False
+    assert out.level_read == 0
+    assert out.level_dropped == 0

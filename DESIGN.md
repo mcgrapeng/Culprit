@@ -669,6 +669,14 @@ components:
 - **语气:** 告知，不是警告。产品承诺是「你的集群、你的数据、你的模型」——模型是使用者自己配的，界面要告诉他它在哪，而不是替他做安全判断。
 - **后端也要拦:** `extra` 是透传项，它在调用参数里最后合并，所以一个 `extra={"model": "openai/gpt-4o"}` 就能改掉目的地，让内容发到厂商那边而界面还显示着内网地址。`model` 和 `api_base` 一样是保留键。
 
+### Query Semantics Disclosure
+
+**The Same Language Rule.** 同一个查询在实时面板、聚合日志与历史检索里必须选中**同一批行**。这门语言的唯一权威是后端 `log_match.py` —— 前端不做「回落成文本匹配」这类宽松解释：`pod:` 只看归属字段（没有归属的行不满足，既不命中也不因此被排除的仍是 `-pod:` 的常客）、JSON 字段条件是三态 **match / miss / unknown**（非 JSON 行、读不出这个字段的行都是 unknown —— 保留，不构成排除），字段名逐段不区分大小写。曾经的 `pod:` 前端回落与 `jsonFieldMatchResult` 缺字段判 `miss` 都和聚合同一门查询给出的行集不同，同一个查询两块屏幕两个答案。
+
+这条契约由共享 fixture `backend/tests/fixtures/log_query_parity.json` 钉住：前端 vitest 与后端 pytest 各读一遍，断言自己命中的行下标等于 `expect`，任何一侧悄悄改语义都会红。`regex` / `caseSensitive` 不在对拍范围 —— 后端这门语言没有这两个维度。
+
+**粗筛不是判定，读者要能核对。** 级别是 Culprit 的分类器算出来的，历史日志后端只能近似（候选字段名 OR + 正文级别词 + OTel 数值区间）。所以带级别条件时后端**超取**（×4，上限 `MAX_HISTORY_LINES`）、读回来用分类器精筛、再按精筛后的位置裁页（`offset` 指精筛后的第几行），并如实返回 `level_read` / `level_dropped` —— 「读入 N 行、筛掉 M 行」是读者能当场核对的两个数。界面在 `HistorySearch.vue` 常驻显示这条说明（`<details>` 展开解释为什么两段），只在这次真的带级别条件时出现 —— 不藏在 hover 里，不只在有被筛掉的行时才说。
+
 ### Log Stream Status
 
 - **三态，不是两态:** 绿色圆点 + 「实时」= 流开着；琥珀色「已暂停」= 读者自己按了暂停；红色圆点 + 「连接已断开」= 流断了。

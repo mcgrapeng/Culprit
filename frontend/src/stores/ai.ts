@@ -194,6 +194,14 @@ export const useAiStore = defineStore('ai', () => {
    */
   const citeLine = ref<string | null>(null)
   const citeSeq = ref(0)
+  /**
+   * 这次引用属于哪个 Pod（`<namespace>/<name>`），空 = 当前页的那个。
+   *
+   * 取证证据可能来自**另一个 Pod**：面板先 `requestCite` 再路由过去，但
+   * 旧页面的 watcher 会立刻抢走它（在旧缓冲里找不到 → toast）。带上目标
+   * Pod 之后，只有 `namespace/name` 对得上的页面才消费这条引用。
+   */
+  const citeTarget = ref<string>('')
 
   /**
    * 面板上那份答案与它的模型名 —— 给「导出证据包」带上。
@@ -246,16 +254,18 @@ export const useAiStore = defineStore('ai', () => {
   }
 
   /** Ask the log viewer to reveal a quoted line. */
-  function requestCite(text: string) {
+  function requestCite(text: string, target = '') {
     const q = text.trim()
     if (!q) return
     citeLine.value = q
+    citeTarget.value = target
     citeSeq.value++
   }
 
   /** 日志面板处理完了（或找不到那一行）。 */
   function clearCite() {
     citeLine.value = null
+    citeTarget.value = ''
   }
 
   /**
@@ -413,7 +423,7 @@ export const useAiStore = defineStore('ai', () => {
     open, pod, requestId, prefill, instant,
     lastAnswer, lastAnswerModel, lastAnswerEndpoint, lastAnswerTarget,
     setLastAnswer, setLastAnswerEndpoint, bindLastAnswerTo,
-    citeLine, citeSeq, requestCite, clearCite,
+    citeLine, citeSeq, citeTarget, requestCite, clearCite,
     openAnalyze, openNode, openPodFacts, openSnippet, close, refreshAnalyzeSource,
   }
 })
