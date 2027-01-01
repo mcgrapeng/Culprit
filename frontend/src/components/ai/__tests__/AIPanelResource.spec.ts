@@ -61,6 +61,10 @@ describe('AIPanel — 跨资源诊断目标', () => {
       input_tokens: 100, output_tokens: 30, redacted_count: 0, denoised_count: 0,
       budget_dropped: 0, line_truncated: false, truncated: false,
       retrieval_scan_dropped: 0, retrieval_budget_dropped: 0,
+      retrieval_lines: [], retrieval_query: '', retrieval_namespace: '',
+      retrieval_since: '', retrieval_until: '',
+      retrieval_pods_read: 0, retrieval_pods_total: 0,
+      retrieval_unreadable_pods: [], retrieval_skipped_pods: [],
     })
 
     const store = useAiStore()

@@ -849,6 +849,21 @@ export interface AnalyzeEvidence {
   retrievalSkippedPods?: string[]
   retrievalScanDropped?: number
   retrievalBudgetDropped?: number
+  /**
+   * 最终进了 prompt 的那段取证行（已遮蔽、降噪、按预算裁剪）—— 与给模型的
+   * `## Retrieved logs` 逐行对应。
+   *
+   * 读者要能核对模型到底看到了哪几行；模型逐字引用的取证行也要能匹配到
+   * 引用角标（角标认的是发出去的那一行）。可选：旧后端不发时为空数组。
+   */
+  retrievalLines?: string[]
+  /** 这次取证按什么条件、在哪个范围读的 —— 证据列表上方的来源说明。 */
+  retrievalQuery?: string
+  retrievalNamespace?: string
+  retrievalSince?: string
+  retrievalUntil?: string
+  retrievalPodsRead?: number
+  retrievalPodsTotal?: number
 }
 
 /**
@@ -939,6 +954,13 @@ async function consumeAnalyzeStream(
         retrieval_skipped_pods?: string[]
         retrieval_scan_dropped?: number
         retrieval_budget_dropped?: number
+        retrieval_lines?: string[]
+        retrieval_query?: string
+        retrieval_namespace?: string
+        retrieval_since?: string
+        retrieval_until?: string
+        retrieval_pods_read?: number
+        retrieval_pods_total?: number
       }
       onEvidence?.({
         redactedCount: info.redacted_count ?? 0,
@@ -951,6 +973,13 @@ async function consumeAnalyzeStream(
         retrievalSkippedPods: info.retrieval_skipped_pods ?? [],
         retrievalScanDropped: info.retrieval_scan_dropped ?? 0,
         retrievalBudgetDropped: info.retrieval_budget_dropped ?? 0,
+        retrievalLines: info.retrieval_lines ?? [],
+        retrievalQuery: info.retrieval_query ?? '',
+        retrievalNamespace: info.retrieval_namespace ?? '',
+        retrievalSince: info.retrieval_since ?? '',
+        retrievalUntil: info.retrieval_until ?? '',
+        retrievalPodsRead: info.retrieval_pods_read ?? 0,
+        retrievalPodsTotal: info.retrieval_pods_total ?? 0,
       })
     } else if (frame.event === 'usage') {
       // `null` 原样传上去：provider 没报就是没读到，不是 0。整帧缺席同样

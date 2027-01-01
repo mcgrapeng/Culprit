@@ -28,6 +28,10 @@ describe('useResourceTarget', () => {
       inputTokens: null, outputTokens: null,
       retrievalUnreadablePods: [], retrievalSkippedPods: [],
       retrievalScanDropped: 0, retrievalBudgetDropped: 0,
+      retrievalLines: [],
+      retrievalQuery: '', retrievalNamespace: '',
+      retrievalSince: '', retrievalUntil: '',
+      retrievalPodsRead: 0, retrievalPodsTotal: 0,
     })
     // 最后一项是**服务端取证**：没给就是 undefined —— 不取证时请求与以前逐字
     // 不变（一个字节的日志都不读）。

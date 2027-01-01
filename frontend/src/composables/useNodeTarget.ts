@@ -61,6 +61,15 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
     retrievalSkippedPods: string[]
     retrievalScanDropped: number
     retrievalBudgetDropped: number
+    /** 最终进了 prompt 的那段取证行（与给模型的那份逐行对应）。 */
+    retrievalLines: string[]
+    /** 这次取证按什么条件、在哪个范围读的。 */
+    retrievalQuery: string
+    retrievalNamespace: string
+    retrievalSince: string
+    retrievalUntil: string
+    retrievalPodsRead: number
+    retrievalPodsTotal: number
   }> {
     const res = await aiApi.analyzeNode(
       args.cluster,
@@ -81,6 +90,13 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
       retrievalSkippedPods: res.retrieval_skipped_pods ?? [],
       retrievalScanDropped: res.retrieval_scan_dropped ?? 0,
       retrievalBudgetDropped: res.retrieval_budget_dropped ?? 0,
+      retrievalLines: res.retrieval_lines ?? [],
+      retrievalQuery: res.retrieval_query ?? '',
+      retrievalNamespace: res.retrieval_namespace ?? '',
+      retrievalSince: res.retrieval_since ?? '',
+      retrievalUntil: res.retrieval_until ?? '',
+      retrievalPodsRead: res.retrieval_pods_read ?? 0,
+      retrievalPodsTotal: res.retrieval_pods_total ?? 0,
     }
   }
 

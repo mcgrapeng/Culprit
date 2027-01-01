@@ -185,3 +185,22 @@ export function findCitation(quoted: string, index: Map<string, ExcerptLine> | n
   const hit = index.get(needle)
   return hit ? { line: hit.line, text: hit.text } : null
 }
+
+/**
+ * 行**数组** → 引用索引。
+ *
+ * 与 `indexExcerpt(excerpt.split('\n'))` 的区别：一行里可能含内嵌换行
+ * （多行日志条目），按 `\n` 拆会串号 —— 取证行是「一条一项」的数组，行号
+ * 就该按数组下标算。其余规则同 `indexExcerpt`：去 ANSI、跳过空行、重复
+ * 保留第一次。
+ */
+export function indexLineArray(lines: readonly string[]): Map<string, ExcerptLine> {
+  const map = new Map<string, ExcerptLine>()
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!.trim()
+    const key = citationPlainText(raw)
+    if (!key) continue
+    if (!map.has(key)) map.set(key, { line: i + 1, text: raw })
+  }
+  return map
+}

@@ -1283,6 +1283,13 @@ export default {
     retrievalSkippedNotice: '{count} 个 Pod 超过上限没读',
     retrievalScanDroppedNotice: '取证时有 {count} 行根本没扫描（到了扫描上限）',
     retrievalBudgetNotice: '取证段按证据预算裁掉前面 {count} 行',
+    // 取证证据本身（服务端读回来的那几行）—— 读者要能核对模型究竟读了哪几行。
+    retrievalEvidenceLabel: '服务端取证的证据',
+    retrievalEvidenceSummary: '服务端取证读到的行（{count} 行，模型看到的就是这一份）',
+    retrievalEvidenceJump: '跳到日志里这一行',
+    retrievalEvidenceJumpLine: '跳到日志里取证的 R{line} 行',
+    citeRetrievalBadgeTitle: '服务端取证的 R{line} 行',
+    citeRetrievalBadgeLabel: '跳到日志里取证的 R{line} 行（与浏览器片段不是同一套行号）',
     snippetTitle: 'AI 粘贴片段分析',
     snippetDescription: '分析一段粘贴进来的日志或文本 —— 它不属于任何 Pod，也不来自本集群',
     snippetQuestionHint: '留空则默认分析根因、异常点与建议。也可以就这段文本提问——某个时间段、某个错误、某个 trace。',
