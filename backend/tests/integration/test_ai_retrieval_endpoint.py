@@ -385,6 +385,46 @@ class TestTheRetrievedSectionRespectsTheCharacterBudget:
         prompt = ai.requests[0].retrieval_prompt
         assert "budget" in prompt.lower(), "裁剪没有在取证段里声明"
 
+    def test_an_explicit_selection_shrinks_the_retrieval_budget(
+        self, client, k8s, ai,
+    ):
+        """显式选中（框选 / 粘贴）时浏览器那份不按 500 行裁 —— 取证额度必须按实发量给。
+
+        2000 行短行在 `explicit_selection=true` 下全部发出去（10,000 字符），
+        不显式时只发最后 500 行（2,500 字符）。同一份取证在显式选中下拿到的
+        额度更少 → 被裁掉的行更多。
+        """
+        k8s._pods = [_pod("web-1")]
+        k8s._logs = {
+            "web-1": [_entry(f"{i:06d} " + "y" * 390) for i in range(500)],
+        }
+        browser = ["abcd"] * 2000
+
+        plain = client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={
+                **BASE,
+                "log_lines": browser,
+                "retrieval": {"namespace": "default", "limit": 500},
+            },
+        )
+        selected = client.post(
+            "/api/v1/ai/analyze/default/web-1",
+            json={
+                **BASE,
+                "log_lines": browser,
+                "explicit_selection": True,
+                "retrieval": {"namespace": "default", "limit": 500},
+            },
+        )
+        assert plain.status_code == 200, plain.text
+        assert selected.status_code == 200, selected.text
+        # 显式选中发出去的行更多 → 取证被裁掉的更多（此前两者完全相同）。
+        assert (
+            selected.json()["retrieval_budget_dropped"]
+            > plain.json()["retrieval_budget_dropped"]
+        )
+
     def test_a_small_retrieval_is_left_alone(self, client, k8s, ai):
         """预算够的时候一个字都不动 —— 预算不是「永远裁」。"""
         k8s._pods = [_pod("web-1")]

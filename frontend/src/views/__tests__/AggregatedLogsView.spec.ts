@@ -1547,3 +1547,40 @@ describe('AggregatedLogsView · 上一轮（崩溃前）', () => {
     expect(aggregate.mock.calls.at(-1)![0].previous).toBe(true)
   })
 })
+
+describe('AggregatedLogsView · trace 级 AI 入口', () => {
+  const tid = '11111111-2222-3333-4444-555555555555'
+
+  it('trace 过滤生效时给一枚「分析这条 trace」，点了把筛后的行与问题交给面板', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: `start ${tid}`, pod: 'web-1' }),
+      line({ content: 'other noise', pod: 'web-2' }),
+    ]))
+    const w = await mountView()
+    const ai = useAiStore()
+
+    await searchInput(w).setValue(`trace:${tid}`)
+    await flushSearch()
+
+    const btn = w.findAll('button').find((b) => (b.text() || '').includes('分析这条 trace'))
+    expect(btn, 'trace 过滤生效时要有一枚专属 AI 入口').toBeTruthy()
+    await btn!.trigger('click')
+
+    expect(ai.open).toBe(true)
+    expect(ai.pod?.kind).toBe('workload')
+    // 证据是 trace 过滤后的那些行，不是整条轴。
+    expect(ai.pod?.logContent).toContain('start')
+    expect(ai.pod?.logContent).not.toContain('other noise')
+    // 预填的问题点明这条 trace —— 不把「该问什么」推回给读者。
+    expect(ai.pod?.question).toContain(tid)
+    // 范围声明照旧带着筛选事实（trace=… 与 filtered=…）。
+    expect(ai.pod?.scope).toContain(`trace=${tid}`)
+    expect(ai.pod?.scope).toContain('filtered=1/2')
+  })
+
+  it('没有 trace 过滤时那枚按钮不渲染', async () => {
+    aggregate.mockResolvedValue(payload([line({ content: 'plain', pod: 'web-1' })]))
+    const w = await mountView()
+    expect(w.findAll('button').some((b) => (b.text() || '').includes('分析这条 trace'))).toBe(false)
+  })
+})

@@ -875,6 +875,11 @@ export default {
     viewDetailOf: 'View {name} details',
     andMore: '+{count} more',
     folded: '{events} events folded into {rows} rows',
+    // Event-level AI entry: the backend reads the evidence from the cluster.
+    askAi: 'Ask AI',
+    askAiTitle: 'Ask AI what is wrong with this Pod (evidence read from the cluster)',
+    askAiAbout: 'Ask AI what is wrong with {name}',
+    aiQuestion: '{name} reported a {reason} event — why? Use the Pod state, container facts and event text to give the root cause, impact and next steps.',
   },
   favorites: {
     subtitle: '{count} favorites',

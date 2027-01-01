@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { TooltipProvider } from 'reka-ui'
-import { Clock, History, Search, X } from '@lucide/vue'
+import { Clock, History, Search, X, Bot } from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
@@ -45,6 +45,13 @@ const props = defineProps<{
    * 不是一个动作：开着的时候面板里是上一轮的行，读者必须一眼看得出。
    */
   previousInstance?: boolean
+  /**
+   * trace 过滤生效时那枚「分析这条 trace」能不能点。
+   *
+   * 与 Pod 详情页同一枚按钮（`LogViewer` 工具栏）：只筛出 0 行时不渲染 ——
+   * 点下去发不出任何证据，摆在那里是句空话。
+   */
+  traceAiAvailable?: boolean
 }>()
 const emit = defineEmits<{
   'update:since': [value: string | null]
@@ -52,6 +59,8 @@ const emit = defineEmits<{
   'update:previous-instance': [value: boolean]
   nextHit: []
   prevHit: []
+  /** 把当前 trace 过滤下的行交给 AI —— 「某个 trace 内的日志」的专属入口。 */
+  analyzeTrace: []
 }>()
 const { t } = useI18n()
 
@@ -301,6 +310,21 @@ const showUnknownChip = computed(() => {
       >
         <span>{{ t('log.traceFilterActive') }}</span>
         <X :size="12" :stroke-width="2" aria-hidden="true" />
+      </button>
+      <!--
+        「某个 trace 内的日志」的专属入口 —— 与 Pod 详情页工具栏那枚同一形状
+        （`log.traceAi`）。聚合页此前只有「AI 分析」一枚总入口：读者得先知道
+        「筛完再点顶部按钮」等于「分析这条 trace」，而多数人不会那么想。
+      -->
+      <button
+        v-if="filter.traceFilterActive.value && traceAiAvailable"
+        type="button"
+        :class="cn(CHIP_BASE, CHIP_IDLE, 'shrink-0')"
+        :title="t('log.traceAiTitle')"
+        @click="emit('analyzeTrace')"
+      >
+        <Bot :size="12" :stroke-width="1.75" aria-hidden="true" />
+        {{ t('log.traceAi') }}
       </button>
       <!--
         时间窗口：决定服务端回填的是哪一段证据（不是把已经回来的行再筛一遍）。

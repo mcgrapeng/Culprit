@@ -357,6 +357,7 @@ async def _retrieve_prompt(
     uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
     cluster: str, req: AIRetrievalIn,
     *, browser_lines: list[str] | None = None, browser_context: str = "",
+    explicit_selection: bool = False,
 ) -> RetrievalOutcome:
     """去集群取证，造出那段 prompt。
 
@@ -389,7 +390,10 @@ async def _retrieve_prompt(
     # 浏览器那份**用剩的**（`retrieval_budget_for`），不是另外一整份。
     lines, budget_dropped = uc.fit_retrieval_budget(
         prepared.log_lines,
-        uc.retrieval_budget_for(browser_lines or [], browser_context),
+        uc.retrieval_budget_for(
+            browser_lines or [], browser_context,
+            explicit_selection=explicit_selection,
+        ),
     )
     return RetrievalOutcome(
         prompt=build_retrieval_prompt(
@@ -426,6 +430,7 @@ async def _retrieval_or_400(
     uc: AIUseCases, retrieval_uc: AIRetrievalUseCases,
     cluster: str, retrieval: AIRetrievalIn | None, *, what: str,
     browser_lines: list[str] | None = None, browser_context: str = "",
+    explicit_selection: bool = False,
 ) -> RetrievalOutcome:
     """`payload.retrieval` 给了就取证，没给就返回空的 `RetrievalOutcome`。
 
@@ -440,6 +445,7 @@ async def _retrieval_or_400(
         return await _retrieve_prompt(
             uc, retrieval_uc, cluster, retrieval,
             browser_lines=browser_lines, browser_context=browser_context,
+            explicit_selection=explicit_selection,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -1172,6 +1178,7 @@ async def analyze_snippet(
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, "", payload.retrieval, what="snippet",
         browser_lines=payload.log_lines, browser_context=payload.context,
+        explicit_selection=payload.explicit_selection,
     )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
@@ -1245,6 +1252,7 @@ async def analyze_snippet_stream(
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, "", payload.retrieval, what="snippet-stream",
         browser_lines=payload.log_lines, browser_context=payload.context,
+        explicit_selection=payload.explicit_selection,
     )
 
     async def event_gen() -> AsyncIterator[dict]:
@@ -1339,6 +1347,7 @@ async def analyze_logs(
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="analyze",
         browser_lines=payload.log_lines, browser_context=payload.context,
+        explicit_selection=payload.explicit_selection,
     )
     try:
         result = await _abort_on_disconnect(request, uc.analyze_logs(
@@ -1420,6 +1429,7 @@ async def analyze_stream(
     retrieval_outcome = await _retrieval_or_400(
         uc, retrieval_uc, context or "", payload.retrieval, what="analyze-stream",
         browser_lines=payload.log_lines, browser_context=payload.context,
+        explicit_selection=payload.explicit_selection,
     )
 
     # 遮蔽在流开始前做，因为**遮蔽了几处、哪几行变了**要先告诉读者。

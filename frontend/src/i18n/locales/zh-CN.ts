@@ -898,6 +898,11 @@ export default {
     viewDetailOf: '查看 {name} 详情',
     andMore: '等 {count} 个',
     folded: '{events} 条事件合并为 {rows} 行',
+    // 事件级的 AI 入口：证据由后端读集群组装（Pod 事实 + 事件原文）。
+    askAi: '问 AI',
+    askAiTitle: '问 AI：这个 Pod 怎么了（证据由后端读集群）',
+    askAiAbout: '问 AI：{name} 怎么了',
+    aiQuestion: '{name} 为什么会出现 {reason} 事件？请结合这个 Pod 的状态、容器事实和事件原文给出根因、影响和下一步建议。',
   },
   favorites: {
     subtitle: '{count} 个收藏',

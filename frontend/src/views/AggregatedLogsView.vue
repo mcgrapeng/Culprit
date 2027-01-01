@@ -23,6 +23,7 @@ import { useLogCitationReveal } from '@/composables/useLogCitationReveal'
 import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { useAiStore } from '@/stores/ai'
 import { buildAggregatedScope } from '@/lib/aggregatedLogScope'
+import { parseLogQuery } from '@/lib/logQuery'
 import { attributedEvidenceLine } from '@/domain/services/aiCitations'
 import { timeRangeLabelKey } from '@/lib/timeRanges'
 import { STORAGE_KEYS } from '@/storage-keys'
@@ -182,6 +183,39 @@ useLogKeyboardShortcuts({
 function onFilterTrace(traceId: string): void {
   filter.search.value = `trace:${traceId}`
   filter.appliedSearch.value = `trace:${traceId}`
+}
+
+/**
+ * 当前生效的 trace 过滤的 id（`trace:<uuid>` 条件里的那个）——「分析这条
+ * trace」按钮要用它写问题。解析走共用解析器，与筛选引擎同一口径。
+ */
+const activeTraceId = computed(() => {
+  const parsed = parseLogQuery(filter.appliedSearch.value)
+  const term = parsed.terms.find((x) => x.field === 'trace' && !x.exclude)
+  return term && term.field === 'trace' ? term.value : null
+})
+
+/**
+ * 「分析这条 trace」—— 把当前 trace 过滤下的行交给 AI。
+ *
+ * 证据与范围声明跟 `openWorkloadAI` **同一份**：屏幕上剩哪几行就发哪几行
+ * （trace 过滤已经在 `visibleLines` 里生效），范围里照旧写着 filtered/缺读
+ * 那些事实。差别只有预填的问题 —— 读者点的是一枚专说「分析这条 trace」的
+ * 按钮，问题却停在一句泛泛的「分析这些日志」，等于把「该问什么」推回给他。
+ */
+function openTraceAI(): void {
+  if (!visibleLines.value.length) return
+  ai.openAnalyze({
+    kind: 'workload',
+    workloadKind: kind.value,
+    namespace: namespace.value,
+    name: name.value,
+    logContent: visibleLines.value.map(attributedLine).join('\n'),
+    scope: currentScope(),
+    question: activeTraceId.value
+      ? t('pod.traceAiQuestion', { traceId: activeTraceId.value })
+      : t('pod.traceAiQuestionAny'),
+  })
 }
 
 function onFilterAttribution(pod: string, container: string): void {
@@ -612,8 +646,10 @@ watch([namespace, name, kind], () => {
         @update:since="setSince"
         @update:until="setUntil"
         @update:previous-instance="setPrevious"
+        :trace-ai-available="hasVisibleLines"
         @next-hit="nextHit"
         @prev-hit="prevHit"
+        @analyze-trace="openTraceAI"
       />
 
       <AggregatedLogStage

@@ -295,3 +295,48 @@ describe('EventsView 切回标签页补刷', () => {
     vi.restoreAllMocks()
   })
 })
+
+describe('EventsView · 事件级 AI 入口', () => {
+  it('Pod 事件行给一枚「问 AI」，点击走 Pod 事实（后端读集群），问题点明这条事件', async () => {
+    const { createPinia, setActivePinia } = await import('pinia')
+    setActivePinia(createPinia())
+    const { useAiStore } = await import('@/stores/ai')
+    const { eventsApi } = await import('@/api/endpoints')
+    vi.mocked(eventsApi.list).mockResolvedValue([
+      {
+        name: 'ev1', namespace: 'default', type: 'Warning', reason: 'BackOff',
+        involved_kind: 'Pod', involved_name: 'cache-001', count: 4,
+        last_seen: '2026-10-21T09:00:00Z', message: LONG_MESSAGE,
+      },
+    ] as never)
+    const w = mountEvents()
+    await flushPromises()
+    const ai = useAiStore()
+    const btn = w.findAll('button').find((b) => (b.text() || '').trim() === '问 AI')
+    expect(btn, 'Pod 事件行要有问 AI 入口').toBeTruthy()
+    await btn!.trigger('click')
+    expect(ai.open).toBe(true)
+    // 证据由后端读集群组装（Pod 判定 / 容器 / events）—— 不是浏览器拼的一段文本。
+    expect(ai.pod?.kind).toBe('podFacts')
+    expect(ai.pod?.namespace).toBe('default')
+    expect(ai.pod?.name).toBe('cache-001')
+    expect(ai.pod?.question).toContain('BackOff')
+    expect(ai.pod?.logContent).toBe('')
+    w.unmount()
+  })
+
+  it('非 Pod 对象的事件行不给这枚按钮（没有对应的证据通路）', async () => {
+    const { eventsApi } = await import('@/api/endpoints')
+    vi.mocked(eventsApi.list).mockResolvedValue([
+      {
+        name: 'ev2', namespace: 'default', type: 'Warning', reason: 'FailedMount',
+        involved_kind: 'Node', involved_name: 'worker-07', count: 1,
+        last_seen: '2026-10-21T09:00:00Z', message: 'mount failed',
+      },
+    ] as never)
+    const w = mountEvents()
+    await flushPromises()
+    expect(w.findAll('button').some((b) => (b.text() || '').trim() === '问 AI')).toBe(false)
+    w.unmount()
+  })
+})
