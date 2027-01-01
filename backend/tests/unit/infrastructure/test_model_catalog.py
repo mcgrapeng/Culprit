@@ -42,16 +42,41 @@ def test_the_bundled_table_ships_with_litellm_and_is_found_without_importing_it(
     assert "litellm" not in roots
 
 
+# 只钉**跨版本稳定**的条目：litellm 的表随版本更新，某个模型的窗口会变
+# （`claude-sonnet-4-5` 在 1.105 是 1M、更新一版是 200k）。把版本相关的数字
+# 写死会在 CI 上假红 —— 那测的是 litellm 的版本，不是我们的查找逻辑。
 @pytest.mark.parametrize("provider,model,expected", [
     ("openai", "gpt-4o-mini", 128_000),
     ("openai", "gpt-4o", 128_000),
-    ("anthropic", "claude-sonnet-4-5", 1_000_000),
     ("deepseek", "deepseek-chat", 131_072),
     ("gemini", "gemini-2.5-pro", 1_048_576),
     ("ollama", "llama3", 8_192),
 ])
 def test_known_models_resolve_to_their_window(provider, model, expected):
     assert detect_context_window(provider, model) == expected
+
+
+def test_an_anthropic_model_resolves_to_whatever_the_bundled_table_says():
+    """版本会变（1M → 200k），所以断言「等于表里的那个值」，而不是一个常数。"""
+    from app.infrastructure.ai.model_catalog import _load_cost_map
+
+    window = detect_context_window("anthropic", "claude-sonnet-4-5")
+    assert window is not None and window > 0
+    assert window == _load_cost_map()["claude-sonnet-4-5"]["max_input_tokens"]
+
+
+def test_the_detected_window_always_matches_the_table_entry():
+    """探测值必须**逐字等于**表里那个键的 `max_input_tokens` —— 不能是别的字段。"""
+    from app.infrastructure.ai.model_catalog import _load_cost_map
+
+    table = _load_cost_map()
+    for provider, model in (
+        ("openai", "gpt-4o-mini"),
+        ("gemini", "gemini-2.5-pro"),
+        ("ollama", "llama3"),
+    ):
+        entry = table[model if model in table else f"{provider}/{model}"]
+        assert detect_context_window(provider, model) == entry["max_input_tokens"]
 
 
 def test_a_provider_prefixed_model_name_is_unwrapped():
