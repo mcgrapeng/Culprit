@@ -562,6 +562,16 @@ export default {
     back: '回工作负载',
     refresh: '刷新',
     loading: '正在读取聚合日志…',
+    // 实时跟读（`GET /logs/aggregate/stream`）：默认关，读者要的时候才开。
+    live: '实时',
+    liveOn: '实时中',
+    pauseLive: '暂停实时',
+    resumeLive: '开启实时跟读',
+    pauseLiveTitle: '关掉这条流，屏幕上的行留在原地',
+    resumeLiveTitle: '持续跟读这个工作负载的新日志',
+    liveDisconnected: '实时连接已断开 —— 点刷新重读这条轴',
+    liveForbidden: '集群拒绝了这个工作负载的日志读取',
+    liveUnsupported: '这个环境里开不了实时流（浏览器不支持 EventSource）',
     unreadableTitle: '{n} 个 Pod 的日志读不到',
     skippedTitle: '{n} 个 Pod 超过上限被跳过',
     selectorUnreadable: '没读到这个工作负载的 selector —— 无从得知它有哪些 Pod，不能说它没有 Pod。',
@@ -609,6 +619,17 @@ export default {
     stageHint: '⌘/Ctrl 点选行，Shift 连选；点左侧色条或顶部 trace 可只看同一条链路。',
     tracePanelTitle: '链路与错误分布',
     tracePanelEmpty: '当前筛选范围内还没有跨行共享的 trace。',
+    // 模式聚类（Patterns）。
+    patternPanelTitle: '日志模式',
+    patternPanelEmpty: '筛选范围内没有可聚类的日志行。',
+    patternCount: '{count} 行',
+    patternErrors: '其中错误 {count}',
+    patternJumpTitle: '跳到这一类的第一行',
+    patternInclude: '只看这一类',
+    patternIncludeLabel: '只看这一类：{template}',
+    patternExclude: '排除这一类',
+    patternExcludeLabel: '排除这一类：{template}',
+    patternTruncated: '共 {total} 类，显示前 {shown} 类',
     tracePanelShowAll: '收起',
     tracePanelShow: '展开',
     traceCountLabel: '{n} 条链路',
@@ -630,6 +651,11 @@ export default {
     stageRegionLabel: '聚合日志舞台',
     traceJumpGroup: '错误跳转',
     filterByThisPod: '只看这个 Pod 的这个容器',
+    // 行详情里的字段级加/减条件。
+    detailFields: '字段',
+    detailContext: '上下文',
+    detailFilterInclude: '只看 {key}={value}',
+    detailFilterExclude: '排除 {key}={value}',
   },
   timeline: {
     subtitleTotal: '{total} 条变更',
@@ -905,6 +931,11 @@ export default {
     viewDetailOf: '查看 {name} 详情',
     andMore: '等 {count} 个',
     folded: '{events} 条事件合并为 {rows} 行',
+    // 事件级的 AI 入口：证据由后端读集群组装（Pod 事实 + 事件原文）。
+    askAi: '问 AI',
+    askAiTitle: '问 AI：这个 Pod 怎么了（证据由后端读集群）',
+    askAiAbout: '问 AI：{name} 怎么了',
+    aiQuestion: '{name} 为什么会出现 {reason} 事件？请结合这个 Pod 的状态、容器事实和事件原文给出根因、影响和下一步建议。',
   },
   favorites: {
     subtitle: '{count} 个收藏',
@@ -1681,6 +1712,20 @@ export default {
     // `aria-valuetext`：滑块的值是像素（读屏会念「滑块 43314」），换成能听懂的
     // 说法 —— 第几行 / 共几行。
     severityMapValue: '第 {line} 行，共 {total} 行',
+    // 时间直方图（按时间分桶的日志量）—— 「尖峰在哪一分钟」。
+    histogramLabel: '日志量',
+    histogramEmpty: '没有可按时间分桶的日志行',
+    histogramSummary: '日志量随时间分布：最高一桶 {peak} 行，共 {total} 行（其中错误 {errors} 行）',
+    histogramSummaryUnparsed: '日志量随时间分布：最高一桶 {peak} 行，共 {total} 行（其中错误 {errors} 行）；{unparsed} 行没有可解析的时间戳',
+    histogramJump: '跳到第 {n} 个时间桶',
+    // 查询框自动补全。
+    suggestListLabel: '查询候选',
+    suggestKindField: '字段',
+    suggestKindValue: '取值',
+    suggestKindLevel: '级别',
+    suggestKindContainer: '容器',
+    suggestKindPod: '副本',
+    suggestKindTrace: 'trace',
     // trace 筛选生效时的可见指示（搜索框里那串 `trace:<uuid>` 不是自解释的）。
     traceFilterActive: '只看这条 trace',
     traceFilterTitle: '点一下清除 trace 筛选',

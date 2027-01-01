@@ -343,3 +343,77 @@ def test_event_message_newlines_cannot_forge_verdict_header(fake, client):
             fake.list_events = orig_events
         else:
             delattr(fake, "list_events")
+
+
+# ── 流式那条路 ──────────────────────────────────────────────────────────
+
+
+class _StreamAI:
+    def __init__(self):
+        self.requests = []
+
+    async def list_providers(self):
+        return []
+
+    async def get_provider(self, pid):
+        from app.domain.entities.ai import AIProviderConfig
+
+        return AIProviderConfig(
+            id=1, name="local", provider="ollama", model="qwen2.5",
+            api_key="", enabled=True,
+        )
+
+    async def stream_analyze(self, cfg, req):
+        self.requests.append(req)
+        self.last_stream_usage = None
+        yield "because"
+
+
+def test_the_resource_streaming_route_sends_the_same_evidence(fake, client):
+    from app.interface.api.v1.dependencies import ai_repo
+
+    ai = _StreamAI()
+    app.dependency_overrides[ai_repo] = lambda: ai
+    try:
+        fake.services = [_service(endpoint_count=0)]
+        fake.pods = [_pod("web-bad", ready=False, state="waiting",
+                          reason="CrashLoopBackOff", restarts=3)]
+        with client.stream(
+            "POST", "/api/v1/ai/resources/Service/web/web/stream?context=prod",
+            json={"provider_id": 1, "question": "why is it down"},
+        ) as resp:
+            assert resp.status_code == 200
+            body = "".join(resp.iter_text())
+        assert "event: evidence" in body
+        assert "event: delta" in body
+        assert "event: done" in body
+        req = ai.requests[-1]
+        assert req.pod_ref.kind == "Service"
+        assert req.pod_ref.namespace == "web"
+        assert req.pod_ref.name == "web"
+        assert req.log_lines == []
+        assert "endpoint_count: 0" in req.context
+    finally:
+        app.dependency_overrides.pop(ai_repo, None)
+
+
+def test_the_resource_streaming_route_is_404_and_400_before_the_stream(fake, client):
+    from app.interface.api.v1.dependencies import ai_repo
+
+    ai = _StreamAI()
+    app.dependency_overrides[ai_repo] = lambda: ai
+    try:
+        fake.services = []
+        r = client.post(
+            "/api/v1/ai/resources/Service/web/ghost/stream",
+            json={"provider_id": 1, "question": "where is it"},
+        )
+        assert r.status_code == 404
+        r = client.post(
+            "/api/v1/ai/resources/Pod/web/web/stream",
+            json={"provider_id": 1, "question": "why"},
+        )
+        assert r.status_code == 400
+        assert not ai.requests
+    finally:
+        app.dependency_overrides.pop(ai_repo, None)

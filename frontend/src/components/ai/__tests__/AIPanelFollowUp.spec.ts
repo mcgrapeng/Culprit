@@ -23,8 +23,8 @@ vi.mock('@/api/endpoints', () => ({
     ]),
     analyze: vi.fn(),
     analyzeStream: vi.fn(async () => {}),
-    analyzeNode: vi.fn(async () => ({ answer: 'node answer', model: 'm', latency_ms: 1 })),
-    analyzeResource: vi.fn(async () => ({ answer: 'res answer', model: 'm', latency_ms: 1 })),
+    analyzeNodeStream: vi.fn(async () => {}),
+    analyzeResourceStream: vi.fn(async () => {}),
   },
 }))
 

@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { TooltipProvider } from 'reka-ui'
-import { Clock, History, Search, X } from '@lucide/vue'
+import { Clock, History, Search, X, Bot } from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
@@ -11,6 +11,9 @@ import { SEVERITY_FILTER_CHIPS } from '@/composables/useLogSeverityCounts'
 import type { AggregatedFilter } from '@/composables/useAggregatedLogFilter'
 import { TIME_RANGES, timeRangeLabelKey } from '@/lib/timeRanges'
 import { cn, formatNumber } from '@/lib/utils'
+import { useLogQueryAutocomplete } from '@/composables/useLogQueryAutocomplete'
+import LogQuerySuggestions from '@/components/log/LogQuerySuggestions.vue'
+import { parseJsonLine, collectJsonFieldValues } from '@/lib/logJson'
 import FilterChip from '@/components/ui/FilterChip.vue'
 
 /**
@@ -46,6 +49,13 @@ const props = defineProps<{
    * 不是一个动作：开着的时候面板里是上一轮的行，读者必须一眼看得出。
    */
   previousInstance?: boolean
+  /**
+   * trace 过滤生效时那枚「分析这条 trace」能不能点。
+   *
+   * 与 Pod 详情页同一枚按钮（`LogViewer` 工具栏）：只筛出 0 行时不渲染 ——
+   * 点下去发不出任何证据，摆在那里是句空话。
+   */
+  traceAiAvailable?: boolean
 }>()
 const emit = defineEmits<{
   'update:since': [value: string | null]
@@ -53,18 +63,65 @@ const emit = defineEmits<{
   'update:previous-instance': [value: boolean]
   nextHit: []
   prevHit: []
+  /** 把当前 trace 过滤下的行交给 AI —— 「某个 trace 内的日志」的专属入口。 */
+  analyzeTrace: []
 }>()
 const { t } = useI18n()
 
+/**
+ * 查询框自动补全 —— 与 Pod 日志面板同一套（同一个算法、同一个下拉）。
+ *
+ * 候选来自这条轴：Pod / 容器芯片的清单是现成的；trace id 与 JSON 字段从
+ * 可见行里取（`traceIdOf` 是这条轴的口径）。
+ */
+const ac = useLogQueryAutocomplete({
+  query: props.filter.search,
+  sources: computed(() => {
+    const rows = props.filter.visibleLines.value
+    const traces = new Set<string>()
+    const fields = new Set<string>()
+    for (const l of rows) {
+      const id = props.filter.traceIdOf(l)
+      if (id) traces.add(id)
+      const parsed = parseJsonLine(l.content)
+      if (parsed) for (const k of Object.keys(parsed)) fields.add(k)
+    }
+    return {
+      fields: [...fields],
+      valuesOfField: (key: string) => collectJsonFieldValues(rows.map((l) => l.content), key),
+      containers: [...props.filter.containerOptions.value],
+      pods: [...props.filter.podOptions.value],
+      traces: [...traces],
+    }
+  }),
+})
+
 /** 搜索框引用：`/` / `f` 聚焦，Esc 失焦；Enter / Shift+Enter 跳命中。 */
-const searchInput = ref<{ focus: () => void; blur: () => void } | null>(null)
+const searchInput = ref<{
+  focus: () => void
+  blur: () => void
+  getElement?: () => HTMLInputElement | null
+} | null>(null)
 function focusSearch(): void {
   searchInput.value?.focus()
 }
 function blurSearch(): void {
   searchInput.value?.blur()
 }
+function searchEl(): HTMLInputElement | null {
+  return searchInput.value?.getElement?.() ?? null
+}
+
+function onSearchInput(): void {
+  const el = searchEl()
+  ac.inputEl.value = el
+  const caret = el && typeof el.selectionStart === 'number' ? el.selectionStart : props.filter.search.value.length
+  ac.refresh(caret)
+}
+
 function onSearchKeydown(e: KeyboardEvent): void {
+  // 候选面板开着时：方向键 / Tab / Enter / Esc 归它管。
+  if (ac.onKeydown(e)) return
   if (e.key !== 'Enter' || e.isComposing) return
   e.preventDefault()
   if (e.shiftKey) emit('prevHit')
@@ -219,7 +276,20 @@ const showUnknownChip = computed(() => {
           :placeholder="t('aggregatedLogs.filterSearchPlaceholder')"
           :aria-label="t('aggregatedLogs.filterSearchLabel')"
           class="pl-8 pr-8 h-7 text-xs coarse:h-9"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="ac.hasItems.value"
+          aria-controls="agg-log-query-suggestions"
+          @input="onSearchInput"
           @keydown="onSearchKeydown"
+          @blur="ac.close()"
+        />
+        <LogQuerySuggestions
+          :items="ac.hasItems.value ? ac.items.value : []"
+          :active-index="ac.activeIndex.value"
+          list-id="agg-log-query-suggestions"
+          @pick="(s) => ac.accept(ac.items.value.indexOf(s))"
+          @hover="(i) => { ac.activeIndex.value = i }"
         />
         <button
           v-if="filter.search.value"
@@ -298,6 +368,22 @@ const showUnknownChip = computed(() => {
       >
         <span>{{ t('log.traceFilterActive') }}</span>
         <X :size="12" :stroke-width="2" aria-hidden="true" />
+      </FilterChip>
+      <!--
+        「某个 trace 内的日志」的专属入口 —— 与 Pod 详情页工具栏那枚同一形状
+        （`log.traceAi`）。聚合页此前只有「AI 分析」一枚总入口：读者得先知道
+        「筛完再点顶部按钮」等于「分析这条 trace」，而多数人不会那么想。
+      -->
+      <FilterChip
+        v-if="filter.traceFilterActive.value && traceAiAvailable"
+        :pressed="false"
+        class="shrink-0"
+        :title="t('log.traceAiTitle')"
+        :aria-label="t('log.traceAi')"
+        @click="emit('analyzeTrace')"
+      >
+        <Bot :size="12" :stroke-width="1.75" aria-hidden="true" />
+        {{ t('log.traceAi') }}
       </FilterChip>
       <!--
         时间窗口：决定服务端回填的是哪一段证据（不是把已经回来的行再筛一遍）。

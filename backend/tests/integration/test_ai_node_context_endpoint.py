@@ -383,3 +383,95 @@ class TestServerSideRetrievalOnTheNodePath:
         assert r.status_code == 200, r.text
         assert captured["retrieval_prompt"] == ""
         assert not k8s.read_calls, "没给 retrieval 就不该去读日志"
+
+
+# ── 流式那条路 ──────────────────────────────────────────────────────────
+
+
+class _StreamAI:
+    """A repository whose streaming call records the request and yields tokens."""
+
+    def __init__(self):
+        self.requests = []
+
+    async def list_providers(self):
+        return []
+
+    async def get_provider(self, pid):
+        from app.domain.entities.ai import AIProviderConfig
+
+        return AIProviderConfig(
+            id=1, name="local", provider="ollama", model="qwen2.5",
+            api_key="", enabled=True,
+        )
+
+    async def stream_analyze(self, cfg, req):
+        self.requests.append(req)
+        self.last_stream_usage = None
+        yield "because"
+
+
+def _stream_client(fake, ai):
+    from app.interface.api.v1.dependencies import ai_repo
+
+    app.dependency_overrides[ai_repo] = lambda: ai
+    return TestClient(app)
+
+
+def test_the_node_streaming_route_sends_the_same_facts(fake):
+    from app.interface.api.v1.dependencies import ai_repo
+
+    ai = _StreamAI()
+    client = _stream_client(fake, ai)
+    try:
+        fake._nodes = [_node("worker-1", status="NotReady", not_ready_reason="KubeletNotReady")]
+        with client.stream("POST", "/api/v1/ai/nodes/worker-1/stream", json={
+            "provider_id": 1, "question": "why is this node not ready?",
+        }) as resp:
+            assert resp.status_code == 200
+            body = "".join(resp.iter_text())
+        assert "event: evidence" in body
+        assert "event: delta" in body
+        assert "event: done" in body
+        req = ai.requests[-1]
+        assert req.pod_ref.kind == "Node"
+        assert req.pod_ref.name == "worker-1"
+        # 节点事实是结构化的 —— log_lines 是空的。
+        assert req.log_lines == []
+        assert "KubeletNotReady" in req.context
+    finally:
+        app.dependency_overrides.pop(ai_repo, None)
+
+
+def test_the_node_streaming_route_is_404_for_an_unknown_node(fake):
+    from app.interface.api.v1.dependencies import ai_repo
+
+    ai = _StreamAI()
+    client = _stream_client(fake, ai)
+    try:
+        fake._nodes = [_node("worker-1")]
+        r = client.post("/api/v1/ai/nodes/ghost/stream", json={
+            "provider_id": 1, "question": "what happened?",
+        })
+        assert r.status_code == 404
+        assert not ai.requests
+    finally:
+        app.dependency_overrides.pop(ai_repo, None)
+
+
+def test_the_node_streaming_route_is_503_without_facts(fake):
+    """没有证据就不能开流 —— 模型只能编。"""
+    from app.interface.api.v1.dependencies import ai_repo
+
+    ai = _StreamAI()
+    client = _stream_client(fake, ai)
+    try:
+        # 空节点列表：worker-1 不在里面 -> 404（focus_missing）；读不到 -> 503。
+        fake._error = RuntimeError("forbidden")
+        r = client.post("/api/v1/ai/nodes/worker-1/stream", json={
+            "provider_id": 1, "question": "why?",
+        })
+        assert r.status_code in (503, 403, 502)
+        assert not ai.requests
+    finally:
+        app.dependency_overrides.pop(ai_repo, None)

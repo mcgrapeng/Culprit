@@ -3,9 +3,10 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentP
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useEventListener } from '@vueuse/core'
-import { RefreshCw, ChevronDown, ChevronRight, Layers, Search, X } from '@lucide/vue'
+import { RefreshCw, ChevronDown, ChevronRight, Layers, Search, X, Bot } from '@lucide/vue'
 import { eventsApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
+import { useAiStore } from '@/stores/ai'
 import { useResource } from '@/composables/useResource'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { onOnline } from '@/composables/useOnline'
@@ -48,6 +49,28 @@ function toggleExpand(name: string) {
  * （Job、Deployment…）在这个产品里没有对应页面 —— 那就不给它们一个假链接，
  * 让读者点进一个查不到东西的地方。
  */
+/**
+ * 「问 AI」—— 事件这一页的 AI 入口。
+ *
+ * 证据不由浏览器拼：走 **Pod 事实**那条路（`POST /ai/pods/{ns}/{name}/stream`），
+ * 由后端读集群组装 —— Pod 判定 / 容器状态与重启 / conditions / 这个 Pod 的
+ * 事件原文。与 Pod 详情页「事件」页签的入口是同一个端点、同一份判定。
+ *
+ * **只在能指认到唯一一个 Pod 时才给这枚按钮**：折叠行可能涉及多个 Pod
+ * （`names.length > 1`），点它等于替读者挑一个 —— 而 Node / Job 这类对象
+ * 没有对应的证据通路，画一枚点了什么都不发生的按钮是假承诺。
+ */
+function askAiAboutEvent(g: EventGroup): void {
+  if (g.involved_kind !== 'Pod' || g.names.length !== 1) return
+  const ai = useAiStore()
+  ai.openPodFacts({
+    namespace: g.namespace,
+    name: g.names[0],
+    question: t('events.aiQuestion', { name: g.names[0], reason: g.reason }),
+    scope: `evidence=pod-facts+events reason=${g.reason}`,
+  })
+}
+
 function routeFor(kind: string, namespace: string, name: string): { name: string; params?: Record<string, string>; query?: Record<string, string> } | null {
   if (kind === 'Pod') return { name: 'pod-detail', params: { namespace, name } }
   // 节点事件跳 Pod 列表并按节点名筛：后端的 Pod 搜索覆盖 node 字段
@@ -1010,6 +1033,22 @@ watch(groups, () => {
               <span>{{ t('events.times') }}</span>
             </span>
             <div class="ml-auto flex items-center gap-3">
+              <!--
+                事件级的 AI 入口（「问 AI」）：证据由后端读集群组装（Pod 判定 /
+                容器 / conditions / 这个 Pod 的事件原文）。只在能指认到唯一一个
+                Pod 时渲染 —— 折叠行涉及多个 Pod 时点它等于替读者挑一个。
+              -->
+              <button
+                v-if="g.involved_kind === 'Pod' && g.names.length === 1"
+                type="button"
+                class="relative z-10 inline-flex items-center gap-1 min-h-6 px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background rounded-sm"
+                :aria-label="t('events.askAiAbout', { name: g.names[0] })"
+                :title="t('events.askAiTitle')"
+                @click.stop="askAiAboutEvent(g)"
+              >
+                <Bot :size="12" :stroke-width="1.75" aria-hidden="true" />
+                {{ t('events.askAi') }}
+              </button>
               <button
                 v-if="overflows.has(g.key) || expanded.has(g.key)"
                 type="button"

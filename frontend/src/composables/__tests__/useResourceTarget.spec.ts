@@ -1,67 +1,53 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
-const analyzeResource = vi.fn()
+const analyzeResourceStream = vi.fn()
 vi.mock('@/api/endpoints', () => ({
   aiApi: {
     resourceContext: vi.fn(),
-    analyzeResource: (...a: unknown[]) => analyzeResource(...a),
+    analyzeResourceStream: (...a: unknown[]) => analyzeResourceStream(...a),
   },
 }))
 
 import { useResourceTarget } from '../useResourceTarget'
 
 describe('useResourceTarget', () => {
-  beforeEach(() => analyzeResource.mockReset())
+  beforeEach(() => analyzeResourceStream.mockReset())
 
-  it('提交调用 analyzeResource 且不传前端 context，返回答案与脱敏数', async () => {
-    analyzeResource.mockResolvedValue({ answer: '根因是 selector 不匹配', model: 'm1', redacted_count: 2 })
+  it('提交走流式接口，问题与范围原样传过去', async () => {
+    analyzeResourceStream.mockImplementation(async () => {})
     const pod = ref({ kind: 'resource', resourceKind: 'Service' })
     const { isResource, submitResource } = useResourceTarget(() => pod.value)
     expect(isResource.value).toBe(true)
-    const res = await submitResource({ cluster: 'c1', namespace: 'prod', kind: 'Service', name: 'web', providerId: 3, question: '为何不通' })
-    // 用量一并带回：provider 没报时是 null（不是 0），面板据此决定要不要显示这一项。
-    // `truncated` 同理：后端没报就是 false —— 一份完整的答案不会被标成被截断。
-    expect(res).toEqual({
-      answer: '根因是 selector 不匹配', model: 'm1', redactedCount: 2,
-      truncated: false,
-      inputTokens: null, outputTokens: null,
-      retrievalUnreadablePods: [], retrievalSkippedPods: [],
-      retrievalScanDropped: 0, retrievalBudgetDropped: 0,
-      retrievalLines: [],
-      retrievalQuery: '', retrievalNamespace: '',
-      retrievalSince: '', retrievalUntil: '',
-      retrievalPodsRead: 0, retrievalPodsTotal: 0,
+    const onDelta = vi.fn()
+    await submitResource({
+      cluster: 'c1', namespace: 'prod', kind: 'Service', name: 'web',
+      providerId: 3, question: '为何不通', onDelta,
     })
-    // 最后一项是**服务端取证**：没给就是 undefined —— 不取证时请求与以前逐字
-    // 不变（一个字节的日志都不读）。
-    expect(analyzeResource).toHaveBeenCalledWith('c1', 'Service', 'prod', 'web', 3, '为何不通', '', undefined, undefined, undefined)
+    expect(analyzeResourceStream).toHaveBeenCalledTimes(1)
+    const args = analyzeResourceStream.mock.calls[0] as unknown[]
+    expect(args.slice(0, 6)).toEqual(['c1', 'Service', 'prod', 'web', 3, '为何不通'])
+    // 第 7 项是 onDelta —— 面板靠它把逐字答案写进界面。
+    expect(args[6]).toBe(onDelta)
+    // 最后一项是 scope（这里没给，是 undefined）。
+    expect(args[args.length - 1]).toBeUndefined()
   })
 
-  it('给了取证条件就原样传给 analyzeResource', async () => {
-    analyzeResource.mockResolvedValue({ answer: 'ok', model: 'm1', redacted_count: 0 })
+  it('给了取证条件与 scope 就原样往下传', async () => {
+    analyzeResourceStream.mockImplementation(async () => {})
     const pod = ref({ kind: 'resource', resourceKind: 'Service' })
     const { submitResource } = useResourceTarget(() => pod.value)
     const retrieval = { namespace: 'prod', query: 'level:err', since: '', until: '',
                         container: '', pod: '', tail_lines: 200, limit: 200, previous: false }
+    const onDelta = vi.fn()
     await submitResource({
       cluster: 'c1', namespace: 'prod', kind: 'Service', name: 'web',
-      providerId: 3, question: '为何不通', retrieval,
+      providerId: 3, question: '为何不通', scope: 'kind=Service', retrieval, onDelta,
     })
-    const args = analyzeResource.mock.calls[0]
-    expect(args[args.length - 1]).toEqual(retrieval)
-  })
-
-  it('后端报告答案被截断时如实带回 truncated: true', async () => {
-    // 面板靠这个字段把「答案在 max_tokens 处被砍短」告诉读者；非流式这条路
-    // 以前完全看不到它，截断的根因穿着完整结论的衣服出场。
-    analyzeResource.mockResolvedValue({
-      answer: '根因是 selector 不匹配，但接下来', model: 'm1', redacted_count: 0, truncated: true,
-    })
-    const pod = ref({ kind: 'resource', resourceKind: 'Service' })
-    const { submitResource } = useResourceTarget(() => pod.value)
-    const res = await submitResource({ cluster: 'c1', namespace: 'prod', kind: 'Service', name: 'web', providerId: 3, question: '为何不通' })
-    expect(res.truncated).toBe(true)
+    const args = analyzeResourceStream.mock.calls[0] as unknown[]
+    // 倒数第二项是取证，最后一项是 scope。
+    expect(args[args.length - 2]).toEqual(retrieval)
+    expect(args[args.length - 1]).toBe('kind=Service')
   })
 
   it('非 resource 目标 isResource 为 false', () => {

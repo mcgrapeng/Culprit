@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -351,3 +353,192 @@ def test_an_unknown_level_is_a_400_before_any_pod_is_read():
 
 def test_an_over_long_query_is_rejected_by_the_schema(client):
     assert client.get(URL + "&query=" + "x" * 201).status_code == 422
+
+
+# ── 实时流（`GET /logs/aggregate/stream`） ──────────────────────────────
+
+
+class StreamK8s(FakeK8s):
+    """A fake whose `stream_logs` yields the given per-pod entries once then None
+    (one poll), so a stream test terminates."""
+
+    def __init__(self, *, streams=None, **kw):
+        super().__init__(**kw)
+        self._streams = streams or {}
+        self.stream_calls = []
+
+    def stream_logs(self, ref, container, tail_lines, stop_event=None):
+        self.stream_calls.append((ref.name, container))
+        for e in self._streams.get(ref.name, []):
+            yield e
+        yield None  # poll boundary — flush this poll's lines
+
+
+def _stream_client(**kw):
+    from app.interface.api.v1.dependencies import k8s_repo
+
+    k8s = StreamK8s(**kw)
+    app = create_app()
+    app.dependency_overrides[k8s_repo] = lambda: k8s
+    return TestClient(app), k8s
+
+
+
+def _sse_events(body: str) -> list[tuple[str, str]]:
+    """把 sse-starlette 的输出（CRLF 帧）解成 `[(event, data)]`。"""
+    out: list[tuple[str, str]] = []
+    norm = body.replace("\r\n", "\n")
+    for block in norm.split("\n\n"):
+        ev = "message"
+        data_lines: list[str] = []
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                ev = line[len("event:"):].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line[len("data:"):].strip())
+        if data_lines:
+            out.append((ev, "\n".join(data_lines)))
+    return out
+
+
+def _stream_lines(body: str) -> list[dict]:
+    lines: list[dict] = []
+    for ev, data in _sse_events(body):
+        if ev == "log":
+            lines.extend(json.loads(data))
+    return lines
+
+STREAM_URL = "/api/v1/logs/aggregate/stream?namespace=default&name=web"
+
+
+def test_the_stream_pushes_lines_with_attribution_and_ends():
+    client, k8s = _stream_client(
+        workloads=[_workload()],
+        pods=[_pod("web-1"), _pod("web-2")],
+        streams={
+            "web-1": [_entry("from web-1", "2026-01-01T00:00:02Z")],
+            "web-2": [_entry("from web-2", "2026-01-01T00:00:01Z")],
+        },
+    )
+    with client.stream("GET", STREAM_URL) as resp:
+        assert resp.status_code == 200
+        body = "".join(resp.iter_text())
+    assert "event: log" in body
+    assert "event: end" in body
+    # 两条行都带归属 —— 那是聚合的全部意义。
+    lines = _stream_lines(body)
+    assert {(l["pod"], l["content"]) for l in lines} == {
+        ("web-1", "from web-1"), ("web-2", "from web-2"),
+    }
+    assert all(l["container"] for l in lines)
+    # 两个 Pod 都被跟了。
+    assert sorted(name for name, _ in k8s.stream_calls) == ["web-1", "web-2"]
+
+
+def test_the_stream_rejects_a_bad_since_before_reading_any_pod():
+    client, k8s = _stream_client(
+        workloads=[_workload()], pods=[_pod("web-1")], streams={},
+    )
+    r = client.get(f"{STREAM_URL}&since=not-a-window")
+    assert r.status_code == 400
+    assert not k8s.stream_calls
+
+
+def test_the_stream_rejects_an_unknown_workload_with_404():
+    client, k8s = _stream_client(
+        workloads=[_workload()], pods=[_pod("web-1")], streams={},
+    )
+    r = client.get("/api/v1/logs/aggregate/stream?namespace=default&name=ghost")
+    assert r.status_code == 404
+    assert not k8s.stream_calls
+
+
+def test_the_stream_applies_the_same_query_filter():
+    client, _ = _stream_client(
+        workloads=[_workload()],
+        pods=[_pod("web-1")],
+        streams={"web-1": [
+            # `severity` 是分类器按级别词从内容里判出来的，查询 `level:error`
+            # 看的是它 —— 这里的 content 带 ERROR 前缀是为了分类器认出它。
+            _entry("ERROR boom", "2026-01-01T00:00:02Z"),
+            _entry("INFO fine", "2026-01-01T00:00:01Z"),
+        ]},
+    )
+    with client.stream("GET", f"{STREAM_URL}&query=level:error") as resp:
+        body = "".join(resp.iter_text())
+    assert [l["content"] for l in _stream_lines(body)] == ["boom"]
+    assert all(l["severity"] == "error" for l in _stream_lines(body))
+
+
+def test_the_stream_masks_credentials_in_streamed_lines():
+    client, _ = _stream_client(
+        workloads=[_workload()],
+        pods=[_pod("web-1")],
+        # 长得像 token 的字符串（假的，不是凭据）。
+        streams={"web-1": [_entry("boom token=abcdef123456")]},  # gitleaks:allow
+    )
+    with client.stream("GET", STREAM_URL) as resp:
+        body = "".join(resp.iter_text())
+    assert "abcdef123456" not in body
+
+
+# ── 正则 / 区分大小写（与前端开关同一门语言） ─────────────────────────
+
+
+def test_matcher_honours_case_sensitive_and_regex():
+    """纯匹配器两档语义：`case_sensitive` 区分大小写，`regex` 把裸词当正则。"""
+    from app.domain.services.log_match import LogQueryMatcher, MatchableLine
+
+    m_case = LogQueryMatcher.parse("ERROR", case_sensitive=True)
+    assert m_case.matches(MatchableLine(content="error here", container="app", severity="info")) is False
+    assert m_case.matches(MatchableLine(content="ERROR here", container="app", severity="info")) is True
+
+    # 默认（不区分大小写）与从前逐字相同。
+    m_default = LogQueryMatcher.parse("error")
+    assert m_default.matches(MatchableLine(content="ERROR here", container="app", severity="info")) is True
+
+    m_re = LogQueryMatcher.parse(r"err\d+", regex=True)
+    assert m_re.matches(MatchableLine(content="err42", container="app", severity="info")) is True
+    assert m_re.matches(MatchableLine(content="err", container="app", severity="info")) is False
+
+
+def test_bad_regex_falls_back_to_literal_like_the_frontend():
+    """非法正则回落成字面量 —— 读者打到一半的半个括号不该筛出 0 行。"""
+    from app.domain.services.log_match import LogQueryMatcher, MatchableLine
+
+    m = LogQueryMatcher.parse("err(", regex=True)
+    assert m.matches(MatchableLine(content="err( here", container="app", severity="info")) is True
+    assert m.matches(MatchableLine(content="other", container="app", severity="info")) is False
+
+
+def test_aggregate_endpoint_passes_regex_and_case_sensitive():
+    """端点把两个开关接到同一门语言上。
+
+    注意用词：`_entry("INFO TimeOut x")` 经 log_parser 剥掉应用前缀后落盘是
+    `TimeOut x` —— 级别词在行首会被解析掉，所以查询词用 `TimeOut` 而不是
+    `ERROR`（否则断言测的其实是解析器，不是大小写开关）。
+    """
+    client = _client(
+        workloads=[_workload()],
+        pods=[_pod("web-1")],
+        logs={"web-1": [_entry("INFO TimeOut x"), _entry("INFO timeout y")]},
+    )
+    r = client.get(
+        "/api/v1/logs/aggregate?namespace=default&name=web"
+        "&query=TimeOut&case_sensitive=true",
+    )
+    assert r.status_code == 200
+    assert [l["content"] for l in r.json()["items"]] == ["TimeOut x"]
+
+    # 不区分大小写时两行都在。
+    r2 = client.get("/api/v1/logs/aggregate?namespace=default&name=web&query=timeout")
+    assert r2.status_code == 200
+    assert sorted(l["content"] for l in r2.json()["items"]) == ["TimeOut x", "timeout y"]
+
+    # 正则：`^timeout` 只命中全小写那行（区分大小写）。
+    r3 = client.get(
+        "/api/v1/logs/aggregate?namespace=default&name=web"
+        "&query=^timeout&regex=true&case_sensitive=true",
+    )
+    assert r3.status_code == 200
+    assert [l["content"] for l in r3.json()["items"]] == ["timeout y"]

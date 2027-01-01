@@ -771,6 +771,49 @@ async def test_a_token_budget_trims_the_tail_and_discloses_it(uc):
     assert f"budget=last:{len(kept)}/{len(lines)}" in req.scope
 
 
+def _retrieval_budget_for(lines, explicit):
+    """按 token 预算算取证额度（与 `retrieval_budget_for` 同一把尺）。
+
+    预算单位是 token（master 的 `#209` 从字符改成了 token 估算）——
+    这里显式给一个大预算，避免受模型窗口推导影响。
+    """
+    from app.application.use_cases.ai import AIUseCases
+
+    uc = AIUseCases(object(), evidence_budget_tokens=8_000)
+    return uc.retrieval_budget_for(
+        lines, "", budget=8_000, explicit_selection=explicit,
+    )
+
+
+def test_retrieval_budget_measures_the_explicit_selection_that_is_sent():
+    """显式选中（框选 / 粘贴）时浏览器那份不按 500 行裁 —— 预算必须按实发量算。
+
+    此前这里调 `_bounded(log_lines)` 与 `fit_budget(bounded)` 都没带
+    `explicit_selection`：2000 行短行实际发出去 10,000 字符，取证额度却
+    按「最后 500 行」只算 2,500，留出 29,500 —— 两份合计 39,500 = 预算的
+    123%，provider 回 `context_length` 400 而界面上没有东西可减。
+    """
+    short_lines = ["abcd"] * 2000  # 每行 4 拉丁字符 → estimate_tokens = 1
+    explicit = _retrieval_budget_for(short_lines, True)
+    tail_window = _retrieval_budget_for(short_lines, False)
+
+    # 显式选中发出去的更多 → 留给取证的必须更少（同一份预算）。
+    assert explicit < tail_window
+    assert tail_window > 0
+
+
+def test_retrieval_budget_keeps_a_floor_even_when_the_selection_fills_it():
+    """浏览器那份把预算吃满时取证段仍要能带回一点东西（不是 0）。
+
+    用一行就超过整份预算的行：`fit_lines_budget` 会把这一行截到放得下
+    （`…[truncated]`），于是留下的行仍然把预算用到接近满，额度落到下限。
+    """
+    huge = ["y" * 100_000]  # 单行 ≈ 25,000 token，远超 8,000
+    got = _retrieval_budget_for(huge, True)
+    assert got > 0
+    assert got == 500  # `max(500, budget - used)` 的下限
+
+
 async def test_under_budget_reports_zero_dropped(uc):
     saved = await uc.upsert_provider(AIProviderConfig(
         id=None, name="x", provider="openai", model="m", api_key="k",

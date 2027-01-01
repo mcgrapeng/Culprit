@@ -641,6 +641,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/logs/aggregate/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Aggregate Logs
+         * @description 工作负载聚合日志的实时跟读。
+         *
+         *     与 `GET /logs/aggregate` 同一个轴、同一套归属与过滤，区别是**持续推送**
+         *     新增的行。每帧：
+         *
+         *         {"event": "log", "data": "<json-array-of-{timestamp,content,pod,container,severity}>"}
+         *         {"event": "end", "data": "..."}      # 所有被跟的 Pod 都走了
+         *         {"event": "denied", "data": "..."}   # 集群拒绝了读取
+         *         {"event": "ping", "data": ""}        # 保活
+         *
+         *     参数校验与权限口径与快照**逐字一致**（读不到集群 → 403/502 发生在开流
+         *     之前，坏 since / level → 400 也发生在任何 Pod 读取之前）。
+         */
+        get: operations["stream_aggregate_logs_api_v1_logs_aggregate_stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -948,6 +979,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/nodes/{name}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a question about a node, streaming the answer
+         * @description 流式版节点提问。证据与 `POST /ai/nodes/{name}` 完全同一份。
+         *
+         *     SSE 协议与其余流式路由一致：`evidence` → `delta`* →（可选）`usage` → `done`。
+         *     节点事实与一次分析经常跑过后端的硬超时；整包 JSON 意味着超时即全丢，
+         *     流式至少保住已写出的部分。provider 与节点事实都在**开流之前**校验，
+         *     所以坏请求是 400/404/503，而不是一条开了头才死的流。
+         */
+        post: operations["analyze_node_stream_api_v1_ai_nodes__name__stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/resources/{kind}/{namespace}/{name}/context": {
         parameters: {
             query?: never;
@@ -1000,6 +1056,29 @@ export interface paths {
          *     与 GET 同一个 `k8s_call` 口径。
          */
         post: operations["analyze_resource_api_v1_ai_resources__kind___namespace___name__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/resources/{kind}/{namespace}/{name}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a question about a resource, streaming the answer
+         * @description 流式版资源提问。证据与 `POST /ai/resources/{kind}/{ns}/{name}` 完全同一份。
+         *
+         *     证据在**开流之前**由后端读集群组装（与 GET 同一份实现）；对象不存在是
+         *     404，顶层读不到是 403/502，都发生在流开始之前。
+         */
+        post: operations["analyze_resource_stream_api_v1_ai_resources__kind___namespace___name__stream_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3686,6 +3765,10 @@ export interface operations {
                 query?: string | null;
                 /** @description read each container's PREVIOUS instance (the crash before the restart) — kubectl logs --previous */
                 previous?: boolean;
+                /** @description treat bare words and phrases in `query` as regular expressions */
+                regex?: boolean;
+                /** @description match bare words and phrases in `query` case-sensitively (default: insensitive) */
+                case_sensitive?: boolean;
             };
             header?: never;
             path?: never;
@@ -3700,6 +3783,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AggregatedLogsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_aggregate_logs_api_v1_logs_aggregate_stream_get: {
+        parameters: {
+            query: {
+                namespace: string;
+                name: string;
+                /** @description Deployment|StatefulSet|DaemonSet|ReplicaSet */
+                kind?: string;
+                context?: string | null;
+                container?: string | null;
+                since?: string | null;
+                until?: string | null;
+                level?: string | null;
+                query?: string | null;
+                previous?: boolean;
+                regex?: boolean;
+                case_sensitive?: boolean;
+                keepalive_seconds?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */
@@ -4281,6 +4408,43 @@ export interface operations {
             };
         };
     };
+    analyze_node_stream_api_v1_ai_nodes__name__stream_post: {
+        parameters: {
+            query?: {
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIAnalyzeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ai_resource_context_api_v1_ai_resources__kind___namespace___name__context_get: {
         parameters: {
             query?: {
@@ -4344,6 +4508,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AIAnalyzeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analyze_resource_stream_api_v1_ai_resources__kind___namespace___name__stream_post: {
+        parameters: {
+            query?: {
+                /** @description 集群（kubeconfig context）名 */
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                kind: string;
+                namespace: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIAnalyzeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

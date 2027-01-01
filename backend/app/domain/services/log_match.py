@@ -282,13 +282,25 @@ class LogQueryMatcher:
 
     __slots__ = (
         "_terms", "_legacy", "_exclude_terms", "_include_terms", "_classifier",
-        "_json_keys", "_trace_ids",
+        "_json_keys", "_trace_ids", "_case_sensitive", "_regex",
     )
 
-    def __init__(self, query: ParsedQuery, json_keys: frozenset[str] | None = None):
+    def __init__(
+        self,
+        query: ParsedQuery,
+        json_keys: frozenset[str] | None = None,
+        *,
+        case_sensitive: bool = False,
+        regex: bool = False,
+    ):
         self._terms = query.terms
         self._legacy = query.legacy
         self._classifier = get_classifier()
+        # 前端有两个开关（区分大小写 / 正则）—— 后端这门语言此前没有它们，
+        # 于是带这两个开关的查询在聚合页上**不能下推**（前端自己筛，而前端
+        # 只能筛已经读回来的那段窗口）。这里补上同一份开关，让两条路同一条。
+        self._case_sensitive = bool(case_sensitive)
+        self._regex = bool(regex)
         # 排除项与正条件分开算：排除项是「这一行**不该**被选中」，正条件是
         # 「这一行**该**被选中」。一个排除项不匹配 → 立刻出局；正条件全不
         # 匹配 → 也要出局。
@@ -303,9 +315,17 @@ class LogQueryMatcher:
 
     @classmethod
     def parse(
-        cls, query: str, json_keys: frozenset[str] | None = None,
+        cls,
+        query: str,
+        json_keys: frozenset[str] | None = None,
+        *,
+        case_sensitive: bool = False,
+        regex: bool = False,
     ) -> "LogQueryMatcher":
-        return cls(parse_log_query(query), json_keys)
+        return cls(
+            parse_log_query(query), json_keys,
+            case_sensitive=case_sensitive, regex=regex,
+        )
 
     def with_json_keys(self, json_keys: frozenset[str]) -> "LogQueryMatcher":
         """给这批日志的 JSON 字段名集合，返回**另一个** matcher。
@@ -320,6 +340,8 @@ class LogQueryMatcher:
         m = LogQueryMatcher(
             ParsedQuery(terms=self._terms, legacy=self._legacy),
             json_keys=json_keys,
+            case_sensitive=self._case_sensitive,
+            regex=self._regex,
         )
         m._trace_ids = self._trace_ids
         return m
@@ -362,6 +384,8 @@ class LogQueryMatcher:
         m = LogQueryMatcher(
             ParsedQuery(terms=self._terms, legacy=self._legacy),
             json_keys=self._json_keys,
+            case_sensitive=self._case_sensitive,
+            regex=self._regex,
         )
         m._trace_ids = trace_of
         return m
@@ -379,9 +403,8 @@ class LogQueryMatcher:
         字段而保留」报成「命中」是一句关于证据的假事实。
         """
         if self._legacy is not None:
-            needle = self._legacy.lower()
-            haystack = f"{line.content} {line.container} {line.severity}".lower()
-            return "match" if needle in haystack else "miss"
+            haystack = f"{line.content} {line.container} {line.severity}"
+            return "match" if self._text_hit(self._legacy, haystack) else "miss"
         if self._include_terms:
             states = [self._include_state(t, line) for t in self._include_terms]
             if any(s == "miss" for s in states):
@@ -471,15 +494,35 @@ class LogQueryMatcher:
             # 一颗雷（`_json_match` 已经不存在），所以明写出来而不是
             # 悄悄删掉分支。
             raise AssertionError("JSON 字段条件走 _json_state，不走这里")
-        # 裸词：子串，匹配 **content / container / severity** 三个字段
-        # （前端 `makeTextMatcher` 同一口径）。忽略大小写（后端这门语言
-        # 没有大小写开关）。
-        needle = term.value.lower()
+        # 裸词：匹配 **content / container / severity** 三个字段
+        # （前端 `makeTextMatcher` 同一口径）。
+        #
+        # 两个开关与前端一致：`case_sensitive` 决定是否区分大小写；`regex`
+        # 把裸词/短语当正则编译。**非法正则回落成字面量**（前端也是这么做的：
+        # 读者打到一半的半个括号不该让整个面板筛不出行）。
         return (
-            needle in line.content.lower()
-            or needle in line.container.lower()
-            or needle in line.severity.lower()
+            self._text_hit(term.value, line.content)
+            or self._text_hit(term.value, line.container)
+            or self._text_hit(term.value, line.severity)
         )
+
+    def _text_hit(self, value: str, haystack: str) -> bool:
+        """一个文本条件在这一段文本上成不成立。
+
+        没有开关（默认）时就是「忽略大小写的子串」—— 与改动前逐字相同。
+        """
+        if self._regex:
+            try:
+                return re.search(value, haystack, self._regex_flags) is not None
+            except re.error:
+                pass  # 非法正则 → 回落字面量，与前端 `compileText` 同一条
+        if self._case_sensitive:
+            return value in haystack
+        return value.lower() in haystack.lower()
+
+    @property
+    def _regex_flags(self) -> int:
+        return 0 if self._case_sensitive else re.IGNORECASE
 
     def _json_state(self, term: LogTerm, line: MatchableLine) -> str:
         """`key=value` —— JSON 字段的**值**精确匹配。返回三态。

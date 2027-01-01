@@ -1347,6 +1347,43 @@
   opacity: 0.18;
   animation: none;
 }
+/*
+ * 外壳品牌层的**指针环境光**（`ShellPointerAmbient.vue`）。
+ *
+ * 只挂在外壳 `<GlassAmbient>` 旁，`z-0`，被所有不透明数据表面盖住 ——
+ * 它是一层「背后没有数据」的装饰，不进任何表格/日志的背后。
+ *
+ * 它**不是**常驻循环：没有 keyframes，只有 transform 的过渡；指针不动就
+ * 停在那儿。所以它不会变成底噪。指针位置由组件写进 `--ambient-x/y`（rAF
+ * 合批，一帧最多一次），这里只负责把它变成一次很软的位移与淡入。
+ */
+.shell-pointer-ambient {
+  opacity: 0;
+  transition: opacity var(--dur-base) var(--ease);
+}
+.shell-pointer-ambient.is-active {
+  opacity: 1;
+}
+.shell-pointer-ambient__light {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 42vmax;
+  height: 42vmax;
+  margin-left: -21vmax;
+  margin-top: -21vmax;
+  border-radius: 9999px;
+  /*
+   * 低饱和冷光，与 `glass-ambient__glow` 同一族颜料 —— 品牌层不引用状态色
+   * （Signal Rule）。
+   */
+  background: radial-gradient(circle at 50% 50%,
+    hsl(210 30% 55% / 0.16), hsl(210 30% 55% / 0.05) 42%, transparent 70%);
+  transform: translate3d(var(--ambient-x, 50vw), var(--ambient-y, 40vh), 0);
+  transition: transform 400ms var(--ease);
+  will-change: transform;
+}
+
 .glass-ribbon {
   position: absolute;
   display: block;

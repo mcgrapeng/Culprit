@@ -21,7 +21,7 @@
  * 读者看到的与模型看到的是同一件事。
  */
 import { computed } from 'vue'
-import { aiApi } from '@/api/endpoints'
+import { aiApi, type AnalyzeEvidence, type StreamUsage } from '@/api/endpoints'
 import type { AIHistoryTurn, AIRetrievalIn } from '@/api/types'
 
 /**
@@ -34,70 +34,40 @@ export function useNodeTarget(pod: () => { kind?: string } | null) {
   const isNode = computed(() => pod()?.kind === 'node')
 
   /**
-   * 提交一次节点提问。
+   * 提交一次节点提问（**流式**）。
    *
-   * **不是流式的** —— 节点的事实清单是结构化的，答案通常不长，一次拿回
-   * 完整答案比逐字写出更省事，也没有「写了一半」的中间态需要交代。
-   *
-   * 返回模型名，好让面板在答案下面写「谁答的、花了多久」。
+   * 与 Pod 事实那条路同一条纪律：证据由后端读集群组装，客户端一个字节的
+   * 证据都不发。流式是因为一次节点分析同样可能跑过后端的硬超时 —— 整包
+   * JSON 意味着超时即全丢，流式至少保住已写出的部分。
    */
   async function submitNode(args: {
     cluster: string | null
     name: string
     providerId: number
     question: string
+    scope?: string
     signal?: AbortSignal
     history?: AIHistoryTurn[]
     retrieval?: AIRetrievalIn
-  }): Promise<{
-    answer: string
-    model: string
-    truncated: boolean
-    /** `null` = provider 没报（不是 0）。 */
-    inputTokens: number | null
-    outputTokens: number | null
-    /** 服务端取证的覆盖事实（读不到 / 跳过 / 扫描裁剪 / 预算裁剪）。 */
-    retrievalUnreadablePods: string[]
-    retrievalSkippedPods: string[]
-    retrievalScanDropped: number
-    retrievalBudgetDropped: number
-    /** 最终进了 prompt 的那段取证行（与给模型的那份逐行对应）。 */
-    retrievalLines: string[]
-    /** 这次取证按什么条件、在哪个范围读的。 */
-    retrievalQuery: string
-    retrievalNamespace: string
-    retrievalSince: string
-    retrievalUntil: string
-    retrievalPodsRead: number
-    retrievalPodsTotal: number
-  }> {
-    const res = await aiApi.analyzeNode(
+    onDelta: (text: string) => void
+    onEvidence?: (info: AnalyzeEvidence) => void
+    onUsage?: (usage: StreamUsage) => void
+    onTruncated?: () => void
+  }): Promise<void> {
+    await aiApi.analyzeNodeStream(
       args.cluster,
       args.name,
       args.providerId,
       args.question,
+      args.onDelta,
       args.signal,
+      args.onEvidence,
       args.history,
+      args.onUsage,
+      args.onTruncated,
       args.retrieval,
+      args.scope,
     )
-    return {
-      answer: res.answer,
-      model: res.model,
-      truncated: res.truncated ?? false,
-      inputTokens: res.input_tokens ?? null,
-      outputTokens: res.output_tokens ?? null,
-      retrievalUnreadablePods: res.retrieval_unreadable_pods ?? [],
-      retrievalSkippedPods: res.retrieval_skipped_pods ?? [],
-      retrievalScanDropped: res.retrieval_scan_dropped ?? 0,
-      retrievalBudgetDropped: res.retrieval_budget_dropped ?? 0,
-      retrievalLines: res.retrieval_lines ?? [],
-      retrievalQuery: res.retrieval_query ?? '',
-      retrievalNamespace: res.retrieval_namespace ?? '',
-      retrievalSince: res.retrieval_since ?? '',
-      retrievalUntil: res.retrieval_until ?? '',
-      retrievalPodsRead: res.retrieval_pods_read ?? 0,
-      retrievalPodsTotal: res.retrieval_pods_total ?? 0,
-    }
   }
 
   return { isNode, submitNode }

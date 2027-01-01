@@ -390,6 +390,7 @@ class AIUseCases:
     def retrieval_budget_for(
         self, log_lines: list[str], context: str = "",
         *, cfg: AIProviderConfig | None = None, budget: int | None = None,
+        explicit_selection: bool = False,
     ) -> int:
         """**取证段**能用多少 token —— 浏览器那份已经用掉的不算。
 
@@ -398,6 +399,13 @@ class AIUseCases:
         合计翻倍 —— 超出上下文时 provider 回 `context_length` 400，而界面上
         没有东西可减。
 
+        **这里量的一定要是这一次真的发出去的那份**（`explicit_selection`
+        必须传）：`_bounded` 在显式选中下**不按 500 行裁**，而上面那条
+        `fit_budget` 也是保头。此前这两个参数都没传 —— 于是读者框选/粘贴
+        2000 行短行时，实际发出去 10,000 字符，这里却按「最后 500 行」
+        只算 2,500，给取证段留了 29,500 的额度，合计可以到 39,500 ——
+        预算的 123%，provider 回 `context_length` 400，而界面上没有东西可减。
+
         留一个下限：浏览器那份把预算吃满时，取证段仍然要能带回一点东西 ——
         0 预算的取证段等于「没取证」，而读者明明开了它。
         """
@@ -405,8 +413,13 @@ class AIUseCases:
 
         if budget is None:
             budget = self._budget_for_cfg(cfg) if cfg is not None else self._evidence_budget_tokens
-        bounded = self._bounded(log_lines)
-        kept, _dropped = self.fit_budget(bounded, budget=budget)
+        # `explicit_selection` 必须透传：`_bounded` 在显式选中下不按 500 行裁、
+        # 且 `fit_budget` 是保头 —— 量错这一份，取证段就会拿到按「最后由 500 行」
+        # 算出来的虚高额度，合计超预算。
+        bounded = self._bounded(log_lines, explicit_selection)
+        kept, _dropped = self.fit_budget(
+            bounded, explicit_selection, budget=budget,
+        )
         used = sum(estimate_tokens(line) + 1 for line in kept) + estimate_tokens(context)
         return max(500, budget - used)
 

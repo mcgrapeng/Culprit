@@ -676,7 +676,7 @@ describe('AggregatedLogsView 筛选', () => {
     expect(aggregate.mock.calls.at(-1)![0].query).toBeUndefined()
   })
 
-  it('正则模式不发查询参数 —— 后端这门语言没有正则', async () => {
+  it('正则模式把开关一起下推（后端现在认这两档）', async () => {
     aggregate.mockResolvedValue(payload([
       line({ content: 'ERROR boom', severity: 'error' }),
     ]))
@@ -691,9 +691,10 @@ describe('AggregatedLogsView 筛选', () => {
     await flushSearch()
 
     const last = aggregate.mock.calls[aggregate.mock.calls.length - 1]
-    // 正则开着时服务端**不筛**（它没有这个维度）—— 发过去会让服务端按
-    // 「忽略大小写的子串」先筛一遍，把读者特意留下的行先筛掉。
-    expect(last?.[0]?.query).toBeUndefined()
+    // 正则开着时**照常下推**，并带上 `regex=true` —— 服务端与前端同一门语言
+    // （以前后端没有这一档，开着开关只能筛已经读回来的窗口）。
+    expect(last?.[0]?.query).toBe('m-(')
+    expect(last?.[0]?.regex).toBe(true)
   })
 
   it('查询进缓存键 —— 两个查询各自一份快照，不会互相水合', async () => {
@@ -1577,6 +1578,181 @@ describe('AggregatedLogsView · 上一轮（崩溃前）', () => {
     await btn!.trigger('click')
     await flushPromises()
     expect(aggregate.mock.calls.at(-1)![0].previous).toBe(true)
+  })
+})
+
+describe('AggregatedLogsView · trace 级 AI 入口', () => {
+  const tid = '11111111-2222-3333-4444-555555555555'
+
+  it('trace 过滤生效时给一枚「分析这条 trace」，点了把筛后的行与问题交给面板', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: `start ${tid}`, pod: 'web-1' }),
+      line({ content: 'other noise', pod: 'web-2' }),
+    ]))
+    const w = await mountView()
+    const ai = useAiStore()
+
+    await searchInput(w).setValue(`trace:${tid}`)
+    await flushSearch()
+
+    const btn = w.findAll('button').find((b) => (b.text() || '').includes('分析这条 trace'))
+    expect(btn, 'trace 过滤生效时要有一枚专属 AI 入口').toBeTruthy()
+    await btn!.trigger('click')
+
+    expect(ai.open).toBe(true)
+    expect(ai.pod?.kind).toBe('workload')
+    // 证据是 trace 过滤后的那些行，不是整条轴。
+    expect(ai.pod?.logContent).toContain('start')
+    expect(ai.pod?.logContent).not.toContain('other noise')
+    // 预填的问题点明这条 trace —— 不把「该问什么」推回给读者。
+    expect(ai.pod?.question).toContain(tid)
+    // 范围声明照旧带着筛选事实（trace=… 与 filtered=…）。
+    expect(ai.pod?.scope).toContain(`trace=${tid}`)
+    expect(ai.pod?.scope).toContain('filtered=1/2')
+  })
+
+  it('没有 trace 过滤时那枚按钮不渲染', async () => {
+    aggregate.mockResolvedValue(payload([line({ content: 'plain', pod: 'web-1' })]))
+    const w = await mountView()
+    expect(w.findAll('button').some((b) => (b.text() || '').includes('分析这条 trace'))).toBe(false)
+  })
+})
+
+describe('时间直方图（「尖峰在哪一分钟」）', () => {
+  it('有行就渲染直方图；一行没有就不渲染（空图与「没日志」长得一样）', async () => {
+    aggregate.mockResolvedValue(payload([line()]))
+    const w = await mountView()
+    expect(w.find('[role="img"]').exists()).toBe(true)
+
+    // 服务端筛到 0 行：直方图不出现。
+    aggregate.mockResolvedValue(payload([]))
+    const w2 = await mountView()
+    expect(w2.find('[role="img"]').exists()).toBe(false)
+  })
+
+  it('桶数跟着时间跨度走：分布在同一分钟内的两行只有一个桶', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ timestamp: '2026-01-01T00:00:01Z' }),
+      line({ timestamp: '2026-01-01T00:00:01Z' }),
+    ]))
+    const w = await mountView()
+    const bars = w.findAll('[data-histogram-bucket]')
+    expect(bars).toHaveLength(1)
+    const label = w.find('[role="img"]').attributes('aria-label') ?? ''
+    expect(label).toContain('2')
+  })
+
+  it('尖峰那一桶的柱高对（按平方根刻度）', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ timestamp: '2026-01-01T00:00:00Z' }),
+      line({ timestamp: '2026-01-01T00:00:00Z' }),
+      line({ timestamp: '2026-01-01T00:00:00Z' }),
+      line({ timestamp: '2026-01-01T00:00:00Z' }),
+      line({ timestamp: '2026-01-01T00:10:00Z' }),
+    ]))
+    const w = await mountView()
+    const bars = w.findAll('[data-histogram-bucket]')
+    expect(bars.length).toBeGreaterThan(1)
+    const heights = bars.map((b) => Number(b.attributes('height')))
+    // 最高的那根是第一根（4 行），且它比只装 1 行的桶高。
+    expect(Math.max(...heights)).toBe(heights[0])
+    expect(heights[0]).toBeGreaterThan(heights[heights.length - 1]!)
+  })
+})
+
+describe('行详情字段 → 查询条件（端到端）', () => {
+  it('点 + 把 key=value 写进搜索框；再点一次摘掉它', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: JSON.stringify({ result: 'success', status: 200 }) }),
+    ]))
+    const w = await mountView()
+    const row = w.findAll('tbody tr[data-line-index]')[0]!
+    await row.trigger('click')
+    const detail = w.find('[role="region"][aria-label="选中日志详情"]')
+    const plus = detail.findAll('button')
+      .find((b) => b.attributes('aria-label')?.includes('只看 result=success'))!
+    await plus.trigger('click')
+    await flushPromises()
+    // 搜索框里的值与防抖之后的服务端查询都说出这条条件。
+    const boxes = w.findAll('input').map((i) => (i.element as HTMLInputElement).value)
+    expect(boxes.some((v) => v.includes('result=success'))).toBe(true)
+  })
+
+  it('点 − 写 -key=value（排除这个值）', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: JSON.stringify({ result: 'success' }) }),
+    ]))
+    const w = await mountView()
+    const row = w.findAll('tbody tr[data-line-index]')[0]!
+    await row.trigger('click')
+    const detail = w.find('[role="region"][aria-label="选中日志详情"]')
+    const minus = detail.findAll('button')
+      .find((b) => b.attributes('aria-label')?.includes('排除 result=success'))!
+    await minus.trigger('click')
+    await flushPromises()
+    const boxes = w.findAll('input').map((i) => (i.element as HTMLInputElement).value)
+    expect(boxes.some((v) => v.includes('-result=success'))).toBe(true)
+  })
+})
+
+describe('聚合页查询框自动补全', () => {
+  async function typeInSearch(w: Awaited<ReturnType<typeof mountView>>, text: string) {
+    const input = w.find('input[aria-label]')
+    await input.setValue(text)
+    await input.trigger('input')
+    const el = input.element as HTMLInputElement
+    el.setSelectionRange(text.length, text.length)
+    await input.trigger('input')
+    return input
+  }
+
+  it('敲 `pod:` 弹出这条轴上的副本候选', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ pod: 'web-1', content: JSON.stringify({ result: 'success' }) }),
+      line({ pod: 'web-2', content: JSON.stringify({ result: 'failure' }) }),
+    ]))
+    const w = await mountView()
+    await typeInSearch(w, 'pod:')
+    const opts = w.findAll('[role="option"]')
+    const labels = opts.map((o) => o.text())
+    expect(labels.some((l) => l.includes('web-1'))).toBe(true)
+    expect(labels.some((l) => l.includes('web-2'))).toBe(true)
+  })
+
+  it('Tab 接受候选，把 `pod:web-1` 写进输入框', async () => {
+    aggregate.mockResolvedValue(payload([line({ pod: 'web-1' })]))
+    const w = await mountView()
+    const input = await typeInSearch(w, 'pod:')
+    await input.trigger('keydown', { key: 'Tab' })
+    await flushPromises()
+    expect((input.element as HTMLInputElement).value).toContain('pod:web-1')
+  })
+
+  it('`result=` 之后补这个字段的实际取值', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: JSON.stringify({ result: 'success' }) }),
+      line({ content: JSON.stringify({ result: 'failure' }) }),
+    ]))
+    const w = await mountView()
+    await typeInSearch(w, 'result=')
+    const opts = w.findAll('[role="option"]').map((o) => o.text())
+    expect(opts.some((t) => t.includes('success'))).toBe(true)
+    expect(opts.some((t) => t.includes('failure'))).toBe(true)
+  })
+})
+
+describe('模式面板 → 查询框（端到端）', () => {
+  it('点「只看这一类」把模板的固定片段写进搜索框', async () => {
+    aggregate.mockResolvedValue(payload([
+      line({ content: 'connection refused from 10.0.0.1', severity: 'error' }),
+    ]))
+    const w = await mountView()
+    await w.findAll('button').find((b) => b.text().includes('日志模式'))!.trigger('click')
+    const include = w.findAll('button').find((b) => b.attributes('title') === '只看这一类')!
+    await include.trigger('click')
+    await flushPromises()
+    const boxes = w.findAll('input').map((i) => (i.element as HTMLInputElement).value)
+    expect(boxes.some((v) => v.includes('"connection refused from"'))).toBe(true)
   })
 })
 

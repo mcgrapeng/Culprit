@@ -47,6 +47,7 @@ from app.domain.services.aggregate_logs import (
     gather_pods,
     pods_for,
 )
+from app.domain.services.log_redact import redact_lines
 from app.domain.services.log_match import (
     LogQueryMatcher,
     MatchableLine,
@@ -60,6 +61,8 @@ from app.domain.services.since import (
 )
 from app.domain.value_objects.enums import WORKLOAD_KINDS, LogSeverity
 from app.domain.value_objects.primitives import LabelSelector, LogFilter, ResourceRef
+
+from dataclasses import dataclass
 
 #: 可聚合的 kind。清单在 domain 里，与 Workloads 页、AI 提示头共用同一份。
 KINDS = WORKLOAD_KINDS
@@ -89,6 +92,8 @@ class AggregateLogUseCases:
         level: str | None = None,
         query: str | None = None,
         previous: bool = False,
+        regex: bool = False,
+        case_sensitive: bool = False,
     ) -> AggregatedLogsOut:
         if kind not in KINDS:
             raise ValueError(f"unknown workload kind: {kind}")
@@ -125,7 +130,8 @@ class AggregateLogUseCases:
         keyword = query.strip() if query and query.strip() else ""
         if keyword:
             try:
-                matcher = LogQueryMatcher.parse(keyword)
+                matcher = LogQueryMatcher.parse(
+                    keyword, regex=regex, case_sensitive=case_sensitive)
             except ValueError as e:
                 raise ValueError(f"query 无法解析：{e}") from e
 
@@ -280,3 +286,194 @@ class AggregateLogUseCases:
             no_previous_instance_pods=list(result.no_previous_instance_pods),
             items=[AggregatedLineOut.model_validate(l) for l in result.lines],
         )
+
+    # ── 实时跟读（`GET /logs/aggregate/stream`）────────────────────────
+    #
+    # 与快照共用**同一套**目标解析与参数校验：只换「读完再返回」为「持续跟」。
+    # 三件事必须与快照一致，否则同一条轴的两个视图会互相矛盾：
+    #   1. Pod 集合（selector 口径）；2. 过滤（level / query / container）；
+    #   3. 遮蔽（`redact_lines`，按 Pod 分组）。
+
+    async def plan_stream(
+        self, cluster: str | None, namespace: str, kind: str, name: str,
+        *, container: str | None = None, since: str | None = None,
+        until: str | None = None, level: str | None = None,
+        query: str | None = None,
+        regex: bool = False, case_sensitive: bool = False,
+    ) -> "AggregateStreamPlan":
+        """解析跟读的目标与过滤条件（在**任何 Pod 读取之前**）。
+
+        校验顺序与 `read_workload_logs` 逐字相同 —— 坏输入是 `ValueError`
+        （端点回 400），不存在的工作负载是 `LookupError`（404）。
+        """
+        if kind not in KINDS:
+            raise ValueError(f"unknown workload kind: {kind}")
+
+        severities: frozenset[str] = frozenset()
+        if level and level.strip():
+            try:
+                severity = LogSeverity(level.strip().lower())
+            except ValueError as e:
+                allowed = " / ".join(s.value for s in LogSeverity)
+                raise ValueError(f"level 无法识别：{level!r}；可选值：{allowed}") from e
+            severities = frozenset({severity.value})
+
+        matcher: LogQueryMatcher | None = None
+        keyword = query.strip() if query and query.strip() else ""
+        if keyword:
+            try:
+                matcher = LogQueryMatcher.parse(
+                    keyword, regex=regex, case_sensitive=case_sensitive)
+            except ValueError as e:
+                raise ValueError(f"query 无法解析：{e}") from e
+
+        until_norm: str | None = None
+        if since and since.strip():
+            try:
+                since_to_seconds(since)
+            except ValueError as e:
+                raise ValueError(
+                    "since 无法解析，或用了一个不存在的窗口："
+                    "示例 5m / 2h / 24h / 2026-01-01T00:00:00Z"
+                ) from e
+        if until and until.strip():
+            try:
+                until_dt = until_to_datetime(until)
+            except ValueError as e:
+                raise ValueError(
+                    "until 无法解析，或用了一个不存在的窗口："
+                    "示例 5m / 2h / 24h / 2026-01-01T00:00:00Z"
+                ) from e
+            if since and since.strip() and until_dt <= since_cutoff(since):
+                raise ValueError("until 必须晚于 since —— 时间窗的结束早于起点")
+            until_norm = normalize_until(until)
+
+        workloads = await self._repo.list_workloads(cluster, namespace, kind)
+        target = next(
+            (w for w in workloads if w.name == name and w.namespace == namespace),
+            None,
+        )
+        if target is None:
+            raise LookupError(f"{kind} {namespace}/{name} not found")
+
+        if not target.selector_labels:
+            return AggregateStreamPlan(
+                cluster=cluster or "", namespace=namespace, kind=kind,
+                pods=(), pods_total=0, selector_readable=False,
+                container=container, since=since, until=until_norm,
+                log_filter=LogFilter(severities=severities), matcher=matcher,
+            )
+
+        pods = await self._repo.list_pods(
+            cluster, namespace, LabelSelector(pairs=dict(target.selector_labels)),
+            None, None,
+        )
+        mine = pods_for(target.selector_labels, pods)
+        if len(mine) > MAX_PODS:
+            skipped = tuple(p.name for p in mine[MAX_PODS:])
+            mine = mine[:MAX_PODS]
+        else:
+            skipped = ()
+        return AggregateStreamPlan(
+            cluster=cluster or "", namespace=namespace, kind=kind,
+            pods=tuple(mine), pods_total=len(pods_for(target.selector_labels, pods)),
+            selector_readable=True,
+            container=container, since=since, until=until_norm,
+            log_filter=LogFilter(severities=severities), matcher=matcher,
+            skipped_pods=skipped,
+        )
+
+    def stream_pod(
+        self, plan: "AggregateStreamPlan", pod, stop_event,
+        *, previous: bool = False,
+    ):
+        """跟读一个 Pod 的日志，逐条产出**已归属、已过滤、已遮蔽**的 dict。
+
+        阻塞生成器（调用方放进线程）。每条的形状与 `AggregatedLineOut` 一致。
+        """
+        ref = ResourceRef(
+            cluster=plan.cluster, namespace=pod.namespace,
+            kind="Pod", name=pod.name,
+        )
+        # 与快照同一条纪律：每 Pod 的遮蔽在一份连续文本上做（私钥块跨行）。
+        # 流是一次一行来的，所以用一个**滚动窗口**：多行待蔽，够一个私钥块
+        # 的量就一起过 `redact_lines`。窗口大小 32 行 —— 私钥块通常是几十行。
+        window: list[dict] = []
+        for entry in self._logs.stream(
+            ref, plan.container, DEFAULT_TAIL, stop_event=stop_event,
+            since=plan.since, until=plan.until,
+        ):
+            if entry is None:
+                # 这一轮 poll 结束：把手里剩下的行蔽掉推出去。
+                for out in self._redact_window(window):
+                    yield out
+                window = []
+                continue
+            if plan.log_filter.is_active():
+                # `LogFilter.severities` 是集合语义，而这里要的是同一条
+                # 阈值规则 —— 复用快照那份 `apply_filter`。
+                from app.application.use_cases.logs import apply_filter
+
+                if not apply_filter(entry, plan.log_filter):
+                    continue
+            if plan.matcher is not None:
+                if not plan.matcher.matches(MatchableLine(
+                    content=entry.content, container=entry.container,
+                    pod=pod.name, severity=entry.severity,
+                    timestamp=entry.timestamp,
+                )):
+                    continue
+            window.append({
+                "timestamp": entry.timestamp, "content": entry.content,
+                "pod": pod.name, "container": entry.container,
+                "severity": entry.severity,
+            })
+            if len(window) >= _REDACT_WINDOW:
+                for out in self._redact_window(window):
+                    yield out
+                window = []
+        for out in self._redact_window(window):
+            yield out
+
+    @staticmethod
+    def _redact_window(window: list[dict]):
+        """把一批行的 content 过一次遮蔽，按行还原。
+
+        行数不变（`redact_lines` 的契约），所以逐条对得回去。
+        """
+        if not window:
+            return
+        masked, _count = redact_lines([w["content"] for w in window])
+        for w, text in zip(window, masked):
+            yield {**w, "content": text}
+
+
+
+#: 跟读时一次过遮蔽的行数窗口。私钥块跨行，逐行蔽会漏掉 BEGIN 之后的那些；
+#: 窗口要够大，让「一个块」落在同一批里。32 行覆盖常见 PEM 块。
+_REDACT_WINDOW = 32
+
+
+@dataclass(frozen=True, slots=True)
+class AggregateStreamPlan:
+    """一次跟读的目标与条件（在开流之前就定下来）。"""
+
+    cluster: str
+    namespace: str
+    kind: str
+    #: 真要去跟的 Pod（≤ MAX_PODS）。
+    pods: tuple
+    #: selector 匹配到的**全部** Pod 数（含被跳过的）。
+    pods_total: int
+    selector_readable: bool
+    container: str | None
+    since: str | None
+    #: 归一化后的上界（`until` 的 ISO 形式；None = 读到最新）。
+    until: str | None
+    log_filter: LogFilter
+    matcher: LogQueryMatcher | None
+    #: 超过 MAX_PODS 被跳过的 Pod 名（**没读**，不是读不到）。
+    skipped_pods: tuple = ()
+    #: 开流时就已知读不到的（读 Pod 列表时失败的？目前为空 —— 读不到
+    #: 整个列表是 403，不是「这些 Pod 读不到」）。
+    unreadable_pods: tuple = ()

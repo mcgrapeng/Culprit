@@ -54,18 +54,14 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('AIPanel — 跨资源诊断目标', () => {
   it('展示服务端事实、如实披露数据流向，提交调 POST /ai/resources/... 且不伪造 context', async () => {
-    // mock analyzeResource 走 http.post —— 直接 spy 最干净，同时断言 body。
+    // 资源这条路现在是流式（与 Pod 事实 / 节点同一条协议）—— spy 流式接口并
+    // 推一帧 delta 进去，断言发出的是什么。
     const { aiApi } = await import('@/api/endpoints')
-    const spy = vi.spyOn(aiApi, 'analyzeResource').mockResolvedValue({
-      answer: 'selector 与 Pod 标签不匹配', model: 'qwen2.5', latency_ms: 12,
-      input_tokens: 100, output_tokens: 30, redacted_count: 0, denoised_count: 0,
-      budget_dropped: 0, line_truncated: false, truncated: false,
-      retrieval_scan_dropped: 0, retrieval_budget_dropped: 0,
-      retrieval_lines: [], retrieval_query: '', retrieval_namespace: '',
-      retrieval_since: '', retrieval_until: '',
-      retrieval_pods_read: 0, retrieval_pods_total: 0,
-      retrieval_unreadable_pods: [], retrieval_skipped_pods: [],
-    })
+    // 资源这条路现在是流式（与 Pod 事实 / 节点同一条协议）—— spy 流式接口并
+    // 推一帧 delta 进去，断言发出的是什么。
+    const spy = vi.spyOn(aiApi, 'analyzeResourceStream').mockImplementation(
+      async (_c, _k, _ns, _n, _id, _q, onDelta) => { onDelta('selector 与 Pod 标签不匹配') },
+    )
 
     const store = useAiStore()
     const w = mount(AIPanel, {
@@ -98,7 +94,7 @@ describe('AIPanel — 跨资源诊断目标', () => {
     expect(spy).toHaveBeenCalledTimes(1)
     const args = spy.mock.calls[0] as unknown[]
     expect(args.slice(0, 6)).toEqual(['demo-cluster', 'Service', 'prod', 'web', 1, '请分析这个资源当前的状态、可能根因、影响范围与下一步排查建议'])
-    // analyzeResource 的签名里没有 context 参数 —— 服务端重新实时读取。
+    // 签名里没有 context 参数 —— 服务端重新实时读取。
     expect(document.body.textContent).toContain('selector 与 Pod 标签不匹配')
     w.unmount()
   })

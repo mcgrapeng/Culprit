@@ -29,11 +29,6 @@ vi.mock('@/api/endpoints', async (orig) => {
       listProviders: vi.fn(async () => [
         { id: 1, name: 'Local Ollama', provider: 'ollama', model: 'qwen2.5', enabled: true },
       ]),
-      analyzeNode: vi.fn(async () => ({
-        answer: 'the node is out of memory', model: 'qwen2.5', latency_ms: 12,
-        input_tokens: 1234, output_tokens: 56,
-        redacted_count: 0, denoised_count: 0, budget_dropped: 0,
-      })),
     },
   }
 })
@@ -101,13 +96,23 @@ function frame(): Promise<void> {
 }
 
 describe('AIPanel — 用量', () => {
-  it('非流式（节点）：读 AIAnalyzeOut.input_tokens/output_tokens', async () => {
+  it('节点也是流式：usage 帧里的 token 数显示出来', async () => {
+    // 节点这条以前是非流式（读 AIAnalyzeOut.input_tokens）—— 节点分析同样
+    // 可能跑过后端硬超时，整包 JSON 意味着超时即全丢。现在与 Pod 事实那条
+    // 路同一个 SSE 协议，用量走 `usage` 帧。
+    fetchMock = vi.fn(async () => sseResponse([
+      'event: delta\ndata: {"text":"the node is out of memory"}\n\n',
+      'event: usage\ndata: {"input_tokens":1234,"output_tokens":56}\n\n',
+      DONE,
+    ]) as unknown as Response)
+    vi.stubGlobal('fetch', fetchMock)
     const store = useAiStore()
     mountPanel()
     store.openNode({ namespace: '', name: 'node-a', logContent: '', context: 'facts' })
     await flushPromises()
     analyzeButton().click()
     await flushPromises()
+    await frame()
 
     expect(document.body.textContent).toContain('the node is out of memory')
     expect(document.body.textContent).toContain('输入 1,234 / 输出 56 tokens')

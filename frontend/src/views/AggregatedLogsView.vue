@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { RefreshCw, ArrowLeft, ScrollText, Search, X, Bot, Download, Copy } from '@lucide/vue'
+import { RefreshCw, ArrowLeft, ScrollText, Search, X, Bot, Radio, Download, Copy } from '@lucide/vue'
 import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
@@ -11,6 +11,7 @@ import PermissionDenied from '@/components/common/PermissionDenied.vue'
 import { Button } from '@/components/ui/button'
 import AggregatedFilterBar from '@/components/log/AggregatedFilterBar.vue'
 import AggregatedLogStage from '@/components/log/AggregatedLogStage.vue'
+import LogHistogram from '@/components/log/LogHistogram.vue'
 import WorkloadTargetPicker from '@/components/log/WorkloadTargetPicker.vue'
 import { logsApi } from '@/api/endpoints'
 import { useClusterStore } from '@/stores/cluster'
@@ -19,14 +20,18 @@ import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { onOnline } from '@/composables/useOnline'
 import { useStaleNotice } from '@/composables/useStaleNotice'
 import { useAggregatedLogFilter } from '@/composables/useAggregatedLogFilter'
+import { useAggregatedLogStream } from '@/composables/useAggregatedLogStream'
 import { useLogCitationReveal } from '@/composables/useLogCitationReveal'
 import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { useAiStore } from '@/stores/ai'
 import { buildAggregatedScope } from '@/lib/aggregatedLogScope'
+import { parseLogQuery } from '@/lib/logQuery'
 import { attributedEvidenceLine } from '@/domain/services/aiCitations'
 import { timeRangeLabelKey } from '@/lib/timeRanges'
 import { STORAGE_KEYS } from '@/storage-keys'
 import { formatNumber } from '@/lib/utils'
+import { buildTimeHistogram } from '@/lib/logHistogram'
+import { patternQueryTokens } from '@/lib/logPatterns'
 import { downloadTextFile } from '@/lib/download'
 import { toast } from 'vue-sonner'
 import type { AggregatedLineOut, AggregatedLogsOut } from '@/api/types'
@@ -95,9 +100,11 @@ const fetchHandle = useCachedFetch<AggregatedLogsOut | null>({
     // **查询下推到服务端**：轴是每个 Pod 的 tail，筛选在服务端做，
     // 所以 `total` 是「符合条件且读到的行数」。
     //
-    // 正则 / 区分大小写开着时**不发** —— 后端这门语言没有这两个维度，
-    // 那种模式下由前端自己筛（见 `useAggregatedLogFilter` 的 `serverQuery`）。
+    // 正则 / 区分大小写两个开关一起下推 —— 后端认这两档（与前端同一个判定），
+    // 否则开着开关时只能筛已经读回来的窗口。
     query: serverQuery.value || undefined,
+    regex: regexMode.value || undefined,
+    caseSensitive: caseSensitive.value || undefined,
     previous: previousInstance.value || undefined,
   }),
   data,
@@ -157,6 +164,39 @@ const {
   serverQuery,
 } = filter
 
+/**
+ * 实时跟读（`GET /logs/aggregate/stream`）。
+ *
+ * 默认**关**：观众打开聚合页要的是「现在这条轴」，不是自动滚动的流。
+ * 读者按「实时」才开始跟；暂停是关掉这条流，屏幕上那份仍是最后一份真数。
+ *
+ * 参数与服务端快照**同一套**（含 `serverQuery`——正则/大小写开着时不推给
+ * 服务端，那种模式下由前端自己筛，与快照同一条纪律）；换目标/换窗口/换
+ * `previous` 都会重开流。
+ */
+const live = ref(false)
+const streamParams = computed(() => (
+  !cluster.activeCluster || !name.value
+    ? null
+    : {
+        cluster: cluster.activeCluster,
+        namespace: namespace.value,
+        name: name.value,
+        kind: kind.value,
+        since: since.value ?? undefined,
+        until: until.value ?? undefined,
+        query: serverQuery.value || undefined,
+        regex: regexMode.value || undefined,
+        caseSensitive: caseSensitive.value || undefined,
+        previous: previousInstance.value || undefined,
+      }
+))
+const liveStream = useAggregatedLogStream({
+  data,
+  enabled: live,
+  params: streamParams,
+})
+
 // ── 舞台交互状态 ─────────────────────────────────────────────────
 const selectedLines = ref<Set<AggregatedLineOut>>(new Set())
 
@@ -165,7 +205,26 @@ const stageRef = ref<{
   jumpError: (dir: 1 | -1) => void
   jumpToHit: (dir: 1 | -1) => void
   moveSelection: (dir: 1 | -1) => void
+  scrollToLine: (index: number) => void
 } | null>(null)
+
+/**
+ * 日志量随时间的直方图 —— 「尖峰在哪一分钟」。
+ *
+ * 喂的是**当前可见的行**（筛选与归属筛完之后），不是整条轴：读者把筛选收窄
+ * 到某个 Pod 之后，图上的尖峰就是他正在看的那部分。图上没有行就没有图 ——
+ * 空图与「这段时间没日志」长得一样，会撒谎。
+ */
+const histogram = computed(() => (
+  visibleLines.value.length ? buildTimeHistogram(visibleLines.value) : null
+))
+
+/** 点一个时间桶 → 跳到那一桶的第一行（那一桶可能是空的，那就没有可跳的）。 */
+function onHistogramPick(bucketIndex: number): void {
+  const bucket = histogram.value?.buckets[bucketIndex]
+  if (!bucket || bucket.firstIndex < 0) return
+  stageRef.value?.scrollToLine(bucket.firstIndex)
+}
 function focusSearch(): void { filterBarRef.value?.focusSearch() }
 function blurSearch(): void { filterBarRef.value?.blurSearch() }
 function nextHit(): void { stageRef.value?.jumpToHit(1) }
@@ -186,9 +245,80 @@ function onFilterTrace(traceId: string): void {
   filter.appliedSearch.value = `trace:${traceId}`
 }
 
+/**
+ * 当前生效的 trace 过滤的 id（`trace:<uuid>` 条件里的那个）——「分析这条
+ * trace」按钮要用它写问题。解析走共用解析器，与筛选引擎同一口径。
+ */
+const activeTraceId = computed(() => {
+  const parsed = parseLogQuery(filter.appliedSearch.value)
+  const term = parsed.terms.find((x) => x.field === 'trace' && !x.exclude)
+  return term && term.field === 'trace' ? term.value : null
+})
+
+/**
+ * 「分析这条 trace」—— 把当前 trace 过滤下的行交给 AI。
+ *
+ * 证据与范围声明跟 `openWorkloadAI` **同一份**：屏幕上剩哪几行就发哪几行
+ * （trace 过滤已经在 `visibleLines` 里生效），范围里照旧写着 filtered/缺读
+ * 那些事实。差别只有预填的问题 —— 读者点的是一枚专说「分析这条 trace」的
+ * 按钮，问题却停在一句泛泛的「分析这些日志」，等于把「该问什么」推回给他。
+ */
+function openTraceAI(): void {
+  if (!visibleLines.value.length) return
+  ai.openAnalyze({
+    kind: 'workload',
+    workloadKind: kind.value,
+    namespace: namespace.value,
+    name: name.value,
+    logContent: visibleLines.value.map(attributedLine).join('\n'),
+    scope: currentScope(),
+    question: activeTraceId.value
+      ? t('pod.traceAiQuestion', { traceId: activeTraceId.value })
+      : t('pod.traceAiQuestionAny'),
+  })
+}
+
 function onFilterAttribution(pod: string, container: string): void {
   filter.selectedPod.value = pod
   filter.selectedContainer.value = container
+}
+
+/**
+ * 行详情里对某个字段值加条件 / 排除条件 —— 写进查询串的同一门语法。
+ *
+ * 与 `LogViewer.applyFieldValueFilter` 同一个形状：`key=value` 加条件、
+ * `-key=value` 排除；再点一次（同一个 token 已经在串里）就把它摘掉 ——
+ * 「按这个值筛」与「撤销这一步」走同一枚按钮。
+ *
+ * 值的合法性（不能带空白/引号）由 `LogStageDetail` 把关 —— 它只给出能写成
+ * 一个 token 的字段；这里不再校验第二遍。
+ */
+/**
+ * 模式面板的「只看这一类 / 排除这一类」→ 写进查询串。
+ *
+ * 模板 → token 的翻译在 `lib/logPatterns.ts` 的 `patternQueryTokens`（纯函数，
+ * 单独可测）；这里只负责把 token 并进搜索框，已有条件原样保留。
+ */
+function onFilterPattern(template: string, exclude: boolean): void {
+  const tokens = patternQueryTokens(template, exclude)
+  if (!tokens.length) return
+  const q = filter.search.value.trim()
+  const existing = q ? q.split(/\s+/) : []
+  // 把已有条件保留，把这一类的片段追加进去；已经存在的词不重复加。
+  const add = tokens.filter((t) => !existing.includes(t))
+  if (!add.length) return
+  filter.search.value = q ? `${q} ${add.join(' ')}` : add.join(' ')
+}
+
+function onFilterField(key: string, value: string, exclude: boolean): void {
+  const token = `${exclude ? '-' : ''}${key}=${value}`
+  const q = filter.search.value.trim()
+  const tokens = q ? q.split(/\s+/) : []
+  const lower = token.toLowerCase()
+  const already = tokens.some((t) => t.toLowerCase() === lower)
+  filter.search.value = already
+    ? tokens.filter((t) => t.toLowerCase() !== lower).join(' ')
+    : (q ? `${q} ${token}` : token)
 }
 
 /**
@@ -293,12 +423,13 @@ watch(() => [name.value, namespace.value, kind.value], () => { void load() }, { 
  *
  * `axisKey` 一起清掉 —— 与换时间窗是同一条路。
  *
- * **`serverQuery` 而不是 `appliedSearch`**：正则 / 区分大小写开着时
- * 服务端不筛（那两种维度后端没有），那种模式下**不重新拉** ——
- * 前端自己筛就够了，重新拉只会白读一次集群。
+ * **服务端筛过的条件才是轴的口径**：所以触发器看的是 `serverQuery` 与两个
+ * 开关（正则 / 区分大小写）的组合 —— 开关一变，服务端的筛选就变了，必须
+ * 重新拉一次；否则屏幕上留着的是按旧开关找到的行，摆在按新开关筛过的
+ * 页面下，就是一句关于证据的假事实。
  */
-watch(serverQuery, (v, old) => {
-  if (v === old) return
+watch([serverQuery, regexMode, caseSensitive], (v, old) => {
+  if (v[0] === old?.[0] && v[1] === old?.[1] && v[2] === old?.[2]) return
   data.value = null
   axisKey.value = null
   stale.reset()
@@ -584,6 +715,24 @@ watch([namespace, name, kind], () => {
           {{ t('aggregatedLogs.aiAnalyze') }}
         </Button>
         <!--
+          实时跟读：与服务端快照是同一个轴，区别是持续把新行推过来。
+          默认关 —— 读者要的时候才开（自动滚动在值班读日志时是干扰）。
+        -->
+        <Button
+          v-if="!permissionDenied"
+          variant="outline" size="sm"
+          :aria-pressed="live"
+          :disabled="!streamParams"
+          :aria-label="live ? t('aggregatedLogs.pauseLive') : t('aggregatedLogs.resumeLive')"
+          :title="live ? t('aggregatedLogs.pauseLiveTitle') : t('aggregatedLogs.resumeLiveTitle')"
+          @click="live = !live"
+        >
+          <template #icon>
+            <Radio :size="14" :stroke-width="1.75" :class="live && liveStream.connected.value ? 'text-success' : undefined" />
+          </template>
+          {{ live ? t('aggregatedLogs.liveOn') : t('aggregatedLogs.live') }}
+        </Button>
+        <!--
           导出 / 复制当前筛选后的可见行。实时面板两样都有，这一页以前一样
           都没有 —— 同一个日志界面三个页签三种能力，切过来就掉档。
           没有可导出的行时按钮禁用，理由写在 title 上（不靠一个点不动的按钮）。
@@ -691,8 +840,17 @@ watch([namespace, name, kind], () => {
         @update:since="setSince"
         @update:until="setUntil"
         @update:previous-instance="setPrevious"
+        :trace-ai-available="hasVisibleLines"
         @next-hit="nextHit"
         @prev-hit="prevHit"
+        @analyze-trace="openTraceAI"
+      />
+
+      <!-- 时间直方图：只在有行时出现（空图与「这段时间没日志」长得一样）。 -->
+      <LogHistogram
+        v-if="histogram"
+        :histogram="histogram"
+        @pick="onHistogramPick"
       />
 
       <AggregatedLogStage
@@ -709,6 +867,8 @@ watch([namespace, name, kind], () => {
         @update:selected-lines="selectedLines = $event"
         @filter-trace="onFilterTrace"
         @filter-attribution="onFilterAttribution"
+        @filter-field="onFilterField"
+        @filter-pattern="onFilterPattern"
         @analyze-selection="openSelectionAI"
       />
 

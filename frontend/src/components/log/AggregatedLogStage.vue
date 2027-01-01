@@ -29,6 +29,9 @@ import {
 import { currentLocale, cn, formatNumber } from '@/lib/utils'
 import TraceList from './TraceList.vue'
 import LogStageDetail from './LogStageDetail.vue'
+import LogPatterns from '@/components/log/LogPatterns.vue'
+import { clusterPatterns, type LogPattern } from '@/lib/logPatterns'
+import { contextAround, DEFAULT_CONTEXT_RADIUS } from '@/lib/logContext'
 
 const props = defineProps<{
   lines: readonly AggregatedLineOut[]
@@ -50,6 +53,10 @@ const emit = defineEmits<{
   filterTrace: [traceId: string]
   filterAttribution: [pod: string, container: string]
   analyzeSelection: [lines: AggregatedLineOut[]]
+  /** 行详情里对某个字段值加 / 排除条件（查询 token 由上层拼）。 */
+  filterField: [key: string, value: string, exclude: boolean]
+  /** 模式面板：只看这一类 / 排除这一类（查询串由上层拼）。 */
+  filterPattern: [template: string, exclude: boolean]
 }>()
 
 const { t } = useI18n()
@@ -204,6 +211,28 @@ const traces = computed(() => {
 })
 const tracePanelOpen = ref(false)
 
+/**
+ * 模式聚类：把当前可见行压成模板（最多显示 12 条）。
+ *
+ * 与 trace 面板同一条理由 —— 它答的是另一个问题：trace 说「哪些请求链路有
+ * 问题」，模式说「这个工作负载在反复说什么」。
+ */
+const patternPanelOpen = ref(false)
+const patternResult = computed(() =>
+  clusterPatterns(props.lines.map((l) => ({
+    content: l.content, severity: l.severity, timestamp: l.timestamp,
+  })), 12))
+
+/** 跳到这一类的第一行。 */
+function pickPattern(p: LogPattern): void {
+  if (p.firstIndex >= 0) scrollToLine(p.firstIndex)
+}
+
+/** 把模板的固定片段变成一个「只看这一类 / 排除这一类」的查询条件。 */
+function filterPattern(p: LogPattern, exclude: boolean): void {
+  emit('filterPattern', p.template, exclude)
+}
+
 const errorIndices = computed(() => {
   const out: number[] = []
   for (let i = 0; i < props.lines.length; i++) {
@@ -261,16 +290,59 @@ function scrollToIndex(index: number): void {
   scrollTop.value = el.scrollTop
 }
 
+/**
+ * 直方图点一个时间桶 → 跳到那一桶的第一行。
+ *
+ * 把目标留在视口**上方留一行**（同 `scrollToIndex`）：贴顶的一行读起来像被
+ * 裁掉了上半行，而读者是从图表跳过来的，他需要一眼确认「就是这一段」。
+ */
+function scrollToLine(index: number): void {
+  const el = scroller.value
+  if (!el || index < 0) return
+  const top = index * rowHeight.value
+  el.scrollTop = Math.max(0, top - rowHeight.value)
+  scrollTop.value = el.scrollTop
+}
+
 const detailKey = ref<string | null>(null)
-const detailItem = computed<DecoratedStageLine | null>(() => {
+/** 详情那一行在 `props.lines` 里的下标（-1 = 没有 / 已被筛选挤掉）。 */
+const detailIndex = computed(() => {
   const key = detailKey.value
-  if (!key) return null
+  if (!key) return -1
   for (let i = 0; i < props.lines.length; i++) {
-    const l = props.lines[i]!
-    if (stageLineKey(l, i) === key) return decorateStageLine(l, i, resolveTraceId(l))
+    if (stageLineKey(props.lines[i]!, i) === key) return i
   }
-  return null
+  return -1
 })
+const detailItem = computed<DecoratedStageLine | null>(() => {
+  const i = detailIndex.value
+  if (i < 0) return null
+  return decorateStageLine(props.lines[i]!, i, resolveTraceId(props.lines[i]!))
+})
+
+/**
+ * 详情那一行前后的相邻行（同一条轴上，跨副本）。
+ *
+ * 上下文是「grep -C」那件事：报错行本身不说明谁在连谁，它前后那几行才说明。
+ */
+const detailContext = computed(() => {
+  const i = detailIndex.value
+  if (i < 0) return { before: [], after: [], index: -1 }
+  return contextAround(props.lines, i, DEFAULT_CONTEXT_RADIUS)
+})
+
+const detailBefore = computed(() => detailContext.value.before.map(toContextLine))
+const detailAfter = computed(() => detailContext.value.after.map(toContextLine))
+
+function toContextLine(l: AggregatedLineOut) {
+  return {
+    timestamp: l.timestamp,
+    pod: l.pod,
+    container: l.container,
+    severity: l.severity,
+    content: l.content,
+  }
+}
 const anchorLine = ref<AggregatedLineOut | null>(null)
 
 const orderedSelected = computed(() =>
@@ -396,7 +468,7 @@ watch(() => props.citedKey, (key) => {
   }
 })
 
-defineExpose({ jumpError, jumpToHit, moveSelection })
+defineExpose({ jumpError, jumpToHit, moveSelection, scrollToLine })
 </script>
 
 <template>
@@ -420,6 +492,19 @@ defineExpose({ jumpError, jumpToHit, moveSelection })
         <Layers :size="14" :stroke-width="1.75" aria-hidden="true" />
         <span>{{ t('aggregatedLogs.tracePanelTitle') }}</span>
         <span class="tabular-nums text-foreground">{{ traces.length }}</span>
+      </button>
+
+      <button
+        type="button"
+        class="inline-flex items-center gap-1.5 min-h-7 px-2 rounded-md border border-border text-muted-foreground hover:text-foreground hover:bg-state-hover transition-colors ease-app dur-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        :aria-pressed="patternPanelOpen"
+        :aria-expanded="patternPanelOpen"
+        aria-controls="agg-pattern-panel"
+        @click="patternPanelOpen = !patternPanelOpen"
+      >
+        <Layers :size="14" :stroke-width="1.75" aria-hidden="true" />
+        <span>{{ t('aggregatedLogs.patternPanelTitle') }}</span>
+        <span class="tabular-nums text-foreground">{{ patternResult.total }}</span>
       </button>
 
       <div class="inline-flex items-center rounded-md border border-border" role="group" :aria-label="t('aggregatedLogs.traceJumpGroup')">
@@ -511,6 +596,23 @@ defineExpose({ jumpError, jumpToHit, moveSelection })
     >
       <TraceList v-if="traces.length" :traces="traces" @select="(id) => emit('filterTrace', id)" />
       <p v-else class="py-2 text-xs text-muted-foreground">{{ t('aggregatedLogs.tracePanelEmpty') }}</p>
+    </div>
+
+    <!-- 模式抽屉板：把当前可见行压成模板（各出现多少次、哪一类在报错）。 -->
+    <div
+      v-if="patternPanelOpen"
+      id="agg-pattern-panel"
+      class="border-b border-border bg-background px-3 py-2 max-h-64 overflow-auto"
+    >
+      <LogPatterns
+        v-if="patternResult.patterns.length"
+        :patterns="patternResult.patterns"
+        :total="patternResult.total"
+        @pick="pickPattern"
+        @include="(p) => filterPattern(p, false)"
+        @exclude="(p) => filterPattern(p, true)"
+      />
+      <p v-else class="py-2 text-xs text-muted-foreground">{{ t('aggregatedLogs.patternPanelEmpty') }}</p>
     </div>
 
     <!-- 数据表面：实心 bg-background，固定表头 + 窗口化 tbody -->
@@ -627,8 +729,11 @@ defineExpose({ jumpError, jumpToHit, moveSelection })
       :container="detailItem.line.container"
       :severity="detailItem.line.severity"
       :content="detailItem.plain"
+      :before="detailBefore"
+      :after="detailAfter"
       @close="detailKey = null"
       @filter-attribution="(pod, container) => { emit('filterAttribution', pod, container); detailKey = null }"
+      @filter-field="(key, value, exclude) => emit('filterField', key, value, exclude)"
     />
   </div>
 </template>

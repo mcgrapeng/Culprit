@@ -77,19 +77,14 @@ export function useAggregatedLogFilter(
    *
    * 空 = 不筛（服务端返回整条轴）。
    *
-   * **正则 / 区分大小写开着时为空** —— 后端这门语言没有这两个维度
-   * （`domain/services/log_query.py` 的模块文档明说「后端这门语言没有
-   * 正则」）。那种模式下由前端自己筛，所以服务端**不筛**这一段：发了过去
-   * 反而会让服务端按「忽略大小写的子串」先筛一遍，把读者用「区分大小写」
-   * 特意留下的行先筛掉。
+   * 正则 / 区分大小写两个开关**一起下推**（后端 `LogQueryMatcher` 认这两档，
+   * 与前端同一个判定）。以前后端这门语言没有它们，开着开关时不能下推、只能
+   * 前端筛已经读回来的窗口 —— 那段窗口之外的行就再也进不来。
    *
    * 用 `appliedSearch`（防抖后的）而不是 `search`（逐字回显）：防抖才是
    * 「读者停下来了」的那一刻，发出去的才与屏幕上的口径一致。
    */
-  const serverQuery = computed(() => {
-    if (caseSensitive.value || regexMode.value) return ''
-    return appliedSearch.value.trim()
-  })
+  const serverQuery = computed(() => appliedSearch.value.trim())
 
   // 共享引擎：查询语法（level: / -排除 / "短语" / trace: / key=value）+ 级别档位。
   // **只喂整条轴** —— Pod / 容器在它之外套，否则这些维度会同时出现在输入框和

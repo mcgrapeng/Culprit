@@ -170,7 +170,7 @@ components:
 - **石墨次字** (`#A6ADB9` 暗色 / `#4E4E56` 亮色)：次要文字。两边都在自己的表面上过 4.5:1。
 - **石墨线** (`#2B323B` 暗色 / `#E4E4E7` 亮色)：所有边框。
 - **悬停灰** (`#29313D` 暗色 / `#F4F4F5` 亮色)：`--accent`，outline 按钮 / 芯片 / 导航项的 hover 底（10 处 `hover:bg-accent`）。
-- **交互态叠层** (`hsl(--foreground / 0.08)` 悬停 / `0.12` 按下)：`--state-hover-bg` / `--state-press-bg`，列表行与密集控件的 hover / focus-visible / active 底（40 + 10 + 5 处）。**不写死颜色** —— 见下面那条规则。
+- **交互态叠层** (`hsl(--foreground / 0.08)` 悬停 / `0.12` 按下)：`--state-hover-bg` / `--state-press-bg`，列表行与密集控件的 hover / focus-visible / active 底（47 + 10 + 5 处）。**不写死颜色** —— 见下面那条规则。
 - **次级灰** (`#252C37` 暗色 / `#F4F4F5` 亮色)：`--secondary`，Dialog / Sheet 关闭按钮的 hover 底。**`variant="secondary"` 零调用** —— Button 组件有这个变体，全项目没有一处用它。
 - **承诺色轨** (`#10151E` 暗色 / `#FFFFFF` 亮色)：侧边栏。**外壳必须有颜色，不能又一块灰** —— 导航在这里，产品的工作面在墨底上，两者一眼分得开。
 
@@ -400,6 +400,8 @@ components:
 
 **品牌层的循环（登记在案的例外）。** 两处常驻循环：`glass-ambient-drift`（40s，环境光斑缓缓漂）、`glass-panel-beam`（7s，面板顶边那道光扫过）。
 
+**外壳的指针环境光（2027-01-01 放宽）。** `ShellPointerAmbient`：一团低饱和冷光贴着指针走（40vmax 的径向渐变，`transform` 位移 400ms，由 rAF 合批写 `--ambient-x/y`）。它**不是**常驻循环 —— 有输入才动、没输入就停；整层 `z-0`，被所有不透明数据表面盖住；只在 `(hover: hover) and (pointer: fine)` 且未要求 reduced-motion 时挂载。放宽的边界只到这一层：**数据表面背后的循环禁令不变**（见「The Glass Boundary Rule」与禁令清单）。
+
 （`glass-ribbon-drift` 原来登记在这里，但它**没有任何 `animation` 引用** —— 彩带改成了静态的 1px 细线，keyframes 留着是纯死代码，已删。删掉的还有 `value-in` 与 `culpritGlassOptics`：前者零引用，后者是「仪表盘那张卡」的光学参数，而仪表盘早已改成显式实心底。）
 
 它们与「不要常驻循环动效」那条禁令不矛盾，因为**它们只出现在背后没有数据的地方** —— 登录页背景、外壳背景、浮层面板的顶边。禁令的理由是「一屏几百行的时候，背后透上来一层会动的东西，等于给每行字加一层底噪」；而这三处的背后要么是登录页的渐变，要么是外壳的空底，要么是浮层自己。数据表面（表格 / 日志）背后**没有**这三样东西。
@@ -580,7 +582,7 @@ components:
 - **Background:** 暗色下 `#151A23`，亮色下 `#FFFFFF`。
 - **Shadow Strategy:** 无阴影（见 Elevation）。深度来自与页面底的色差。
 - **Border:** 1px `--border`。
-- **Internal Padding:** 表格类卡片是 `p-0`（内容自己排版，52 处）；内容型卡片 16px（`p-4`）到 20px（`p-5`）。
+- **Internal Padding:** 表格类卡片是 `p-0`（内容自己排版，53 处）；内容型卡片 16px（`p-4`）到 20px（`p-5`）。
 
 ### Inputs / Fields
 
@@ -789,6 +791,7 @@ AI 面板那块滚动区跟随答案的尾部：答案流式长出来时，视�
 
 - **不要入场编排动画**（见 Motion 的 No-Entrance-Choreography Rule）。
 - **不要常驻循环动效**，除了三处真正表示「此刻有数据在流动」的 `animate-pulse`（见 Motion 的允许动效表），以及**登记在案的品牌层循环**（登录页与外壳的背景彩带与光斑，见 Motion 的「品牌层的循环」一节）—— 后者只在背后没有数据的地方出现。
+- **品牌层的指针环境光可以跟指针走，但不循环、不落在数据表面。** `ShellPointerAmbient` 是这条的唯一实现（2027-01-01 放宽）：`z-0`、`(hover: hover) and (pointer: fine)`、reduced-motion 下不挂载。新的品牌层动效要按同一张约束表登记，不能只凭「在登录页」就加。
 - **不要给权限类错误配「重试」。** 重试不会授予权限。
 - **不要把「读不到」渲染成「没有」。**
 - **不要让点不动的控件占位。** 计数为 0 的筛选项不渲染。

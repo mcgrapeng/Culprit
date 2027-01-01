@@ -142,3 +142,87 @@ describe('LogViewer — 搜索高亮不破坏 HTML 实体', () => {
     w.unmount()
   })
 })
+
+describe('时间直方图（「尖峰在哪一分钟」）', () => {
+  it('有行就有直方图，空行就不渲染', async () => {
+    const withLines = mount(LogViewer, {
+      props: { lines: [line('a'), line('b')] },
+      global: { plugins: [i18n] },
+    })
+    expect(withLines.find('[role="img"]').exists()).toBe(true)
+
+    const empty = mount(LogViewer, {
+      props: { lines: [] },
+      global: { plugins: [i18n] },
+    })
+    expect(empty.find('[role="img"]').exists()).toBe(false)
+  })
+
+  it('渲染的桶数跟着时间跨度，且每根柱带 data-histogram-bucket', async () => {
+    const rows = Array.from({ length: 6 }, (_, i) => ({
+      timestamp: `2026-01-01T00:0${i}:00Z`,
+      content: `line ${i}`,
+      container: 'web',
+      severity: i % 3 === 0 ? 'error' : 'info',
+    })) as LogLineOut[]
+    const w = mount(LogViewer, {
+      props: { lines: rows },
+      global: { plugins: [i18n] },
+    })
+    const bars = w.findAll('[data-histogram-bucket]')
+    expect(bars.length).toBeGreaterThan(1)
+    // 错误段用 fill-error 叠在柱底，且不是每根柱都有。
+    const errRects = w.findAll('rect.fill-error')
+    expect(errRects.length).toBeGreaterThan(0)
+    expect(errRects.length).toBeLessThanOrEqual(bars.length)
+  })
+})
+
+describe('查询框自动补全', () => {
+  function jsonLines() {
+    return [
+      { timestamp: '2026-01-01T00:00:01Z', content: JSON.stringify({ result: 'success', status: 200 }), container: 'app', severity: 'info' },
+      { timestamp: '2026-01-01T00:00:02Z', content: JSON.stringify({ result: 'failure', status: 500 }), container: 'app', severity: 'error' },
+    ] as never
+  }
+
+  async function type(w: ReturnType<typeof mount>, text: string) {
+    const input = w.find('input[aria-label]')
+    await input.setValue(text)
+    await input.trigger('input')
+    // 把光标放到末尾（happy-dom 的 setValue 不会设 selectionStart）。
+    const el = input.element as HTMLInputElement
+    el.setSelectionRange(text.length, text.length)
+    await input.trigger('input')
+    return input
+  }
+
+  it('敲 `res` 弹出字段候选，方向键走、Tab 接受、只改那一个 token', async () => {
+    const w = mount(LogViewer, { props: { lines: jsonLines() }, global: { plugins: [i18n] } })
+    const input = await type(w, 'res')
+    const opts = w.findAll('[role="option"]')
+    expect(opts.length).toBeGreaterThan(0)
+    expect(opts[0]!.text()).toContain('result')
+
+    await input.trigger('keydown', { key: 'Tab' })
+    await w.vm.$nextTick()
+    expect((input.element as HTMLInputElement).value).toContain('result=')
+  })
+
+  it('Esc 关掉候选面板，不清空输入', async () => {
+    const w = mount(LogViewer, { props: { lines: jsonLines() }, global: { plugins: [i18n] } })
+    const input = await type(w, 'res')
+    expect(w.findAll('[role="option"]').length).toBeGreaterThan(0)
+    await input.trigger('keydown', { key: 'Escape' })
+    await w.vm.$nextTick()
+    expect(w.findAll('[role="option"]').length).toBe(0)
+    expect((input.element as HTMLInputElement).value).toBe('res')
+  })
+
+  it('没有 JSON 字段的纯文本日志不出字段候选', async () => {
+    const w = mount(LogViewer, { props: { lines: [line('plain text')] }, global: { plugins: [i18n] } })
+    await type(w, 'result')
+    const opts = w.findAll('[role="option"]')
+    expect(opts.length).toBe(0)
+  })
+})

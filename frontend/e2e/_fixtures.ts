@@ -256,13 +256,14 @@ export async function installApiMocks(page: Page) {
     return u.pathname.startsWith('/api/v1/ai/nodes/')
       && u.pathname !== '/api/v1/ai/nodes/context'
   }, (route) =>
+    // 节点提问现在是流式（`/ai/nodes/{name}/stream`，与 Pod 事实同一条
+    // 协议）—— mock 必须说同一种语言：非流式 JSON 会让 `consumeAnalyzeStream`
+    // 读不到 done 帧，答案永远不落到界面上。
     route.fulfill({
-      status: 200, contentType: 'application/json',
-      body: JSON.stringify({
-        answer: 'node-b 的 kubelet 网络没就绪。',
-        model: 'qwen2.5-72b', latency_ms: 1200,
-        input_tokens: 200, output_tokens: 30,
-      }),
+      status: 200, contentType: 'text/event-stream',
+      body:
+        'event: delta\ndata: {"text":"node-b 的 kubelet 网络没就绪。"}\n\n' +
+        'event: done\ndata: [DONE]\n\n',
     }),
   )
 
