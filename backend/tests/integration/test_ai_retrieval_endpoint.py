@@ -496,9 +496,9 @@ class TestTheRetrievedEvidenceIsVisibleToTheReader:
 
 
 class TestTheWindowSetsTheRetrievalBudget:
-    """预算按**这个模型**的窗口算 —— 此前是写死的 32k 字符。
+    """预算按**这个模型**的窗口算（单位是 token）—— 此前是写死的 32k 字符。
 
-    8k 窗口的本地模型装不下 32k 字符：provider 回 `context_length` 400，读者
+    8k 窗口的本地模型装不下默认预算：provider 回 `context_length` 400，读者
     只看到一句「输入超出模型上下文上限」。窗口一小，取证段就必须跟着小。
     """
 
@@ -506,9 +506,9 @@ class TestTheWindowSetsTheRetrievalBudget:
         self, client, k8s, ai,
     ):
         # 工具的 fake provider 是 ollama/qwen2.5 —— 目录里没有，按兜底 8192
-        # token 算，预算 ≈ 13.3k 字符（而不是 32k）。
+        # token 算，预算 = 8192 - 1024 - 512 = 6656 token。
         k8s._pods = [_pod("web-1")]
-        k8s._logs = {"web-1": [_entry(f"{i:06d} " + "x" * 7990) for i in range(20)]}
+        k8s._logs = {"web-1": [_entry(f"{i:06d} " + "x" * 3990) for i in range(20)]}
 
         r = client.post(
             "/api/v1/ai/analyze/default/web-1",
@@ -516,8 +516,10 @@ class TestTheWindowSetsTheRetrievalBudget:
         )
         assert r.status_code == 200, r.text
         prompt = ai.requests[0].retrieval_prompt
-        assert len(prompt) < 32_000, f"取证段 {len(prompt)} 字符，仍是写死的 32k 预算"
-        assert len(prompt) <= 13_312 + 2_000, len(prompt)
+        from app.domain.services.log_budget import estimate_tokens
+
+        # 一个 8k 窗口的模型装不下 8000 token 的证据。
+        assert estimate_tokens(prompt) <= 6_656 + 500, estimate_tokens(prompt)
 
     async def test_a_large_window_leaves_the_default_budget_in_place(self, ai):
         """128k 的模型不因为窗口大就把单次请求放大到 4 倍 —— 默认预算仍是上限。"""
@@ -533,5 +535,5 @@ class TestTheWindowSetsTheRetrievalBudget:
                 )
 
         uc = AIUseCases(BigWindowAI(), detect_window=detect_context_window)
-        # 128000 窗口算出来远大于 32000 —— 但默认预算是上限，不往上走。
-        assert await uc.budget_for(1) == 32_000
+        # 128000 窗口算出来远大于默认 8000 token —— 但默认预算仍是上限。
+        assert await uc.budget_for(1) == 8_000

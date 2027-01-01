@@ -98,7 +98,7 @@ class AIRetrievalIn(BaseModel):
     #: 每个 Pod 取多少行。与 `/pods/{ns}/{name}/logs` 同一个区间。
     tail_lines: int = Field(default=200, ge=10, le=5000)
     #: 最多带回多少行。取证的行会与浏览器那份一起进 prompt，两份加起来
-    #: 要过字符预算（32,000），所以这里给一个独立的界。
+    #: 要过 token 预算（默认 8,000 tokens），所以这里给一个独立的界。
     limit: int = Field(default=200, ge=10, le=500)
     #: 读**上一轮**（`kubectl logs --previous` 那份）。
     #:
@@ -174,7 +174,7 @@ class AIAnalyzeIn(BaseModel):
     #: 会把根因行丢掉，只留一串连锁症状的尾巴。
     #:
     #: 所以选中模式下服务端**不按行数裁**（DTO 的 2000 行上限仍然守着传输），
-    #: 只受字符预算约束 —— 而预算裁剪会如实报出裁了多少行。
+    #: 只受 token 预算约束 —— 而预算裁剪会如实报出裁了多少行。
     explicit_selection: bool = False
     # 这些日志行属于一个 Pod 还是一个工作负载。
     #
@@ -326,9 +326,9 @@ class AIAnalyzeOut(BaseModel):
     #
     # 与 `redacted_count` 同一条纪律：读者可以核对的那个数。
     denoised_count: int = 0
-    # 本次因为字符预算从前面裁掉了几行。0 = 全量发出去了。
+    # 本次因为 token 预算从前面裁掉了几行。0 = 全量发出去了。
     budget_dropped: int = 0
-    # 发出的行里有被字符预算**单行截断**的（` …[truncated]`）。单行截断时
+    # 发出的行里有被 token 预算**单行截断**的（` …[truncated]`）。单行截断时
     # 行数不变、`budget_dropped` 为 0 —— 所以它需要自己的标志，否则读者看不到
     # 任何「有一行被截断了」的提示。
     line_truncated: bool = False
@@ -345,7 +345,7 @@ class AIAnalyzeOut(BaseModel):
     retrieval_skipped_pods: list[str] = Field(default_factory=list)
     #: 取证时到扫描上限而**根本没看过**的行数（与「看过而没命中」不同）。
     retrieval_scan_dropped: int = 0
-    #: 取证段被字符预算从前面裁掉的行数。
+    #: 取证段被 token 预算从前面裁掉的行数。
     retrieval_budget_dropped: int = 0
     #: 最终进了 prompt 的那段取证行（已遮蔽、降噪、按预算裁剪）—— 与给模型
     #: 的 `## Retrieved logs` 逐行对应。读者要能核对模型看到了哪几行，模型

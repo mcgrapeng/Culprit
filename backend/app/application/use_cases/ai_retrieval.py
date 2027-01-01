@@ -98,7 +98,7 @@ MIN_TAIL = 10
 MAX_TAIL = 5000
 
 #: 最多带回多少行。取证的行会与浏览器那份一起进 prompt，两份加起来要过
-#: 字符预算（`log_budget.py` 的 32,000）—— 所以这里给一个独立的界。
+#: token 预算（`log_budget.py` 的 8,000）—— 所以这里给一个独立的界。
 DEFAULT_LIMIT = 200
 MIN_LIMIT = 10
 MAX_LIMIT = 500
