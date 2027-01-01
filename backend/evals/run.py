@@ -295,6 +295,49 @@ def _print_report(runs: list[ModelRun]) -> None:
                     print(f"        - {f.name}: {f.detail}")
 
 
+def _print_matrix(runs: list[ModelRun]) -> None:
+    """多模型同题对照表 —— 「谁在哪一类上更强」的一句话就在这里。
+
+    只在跑了两个及以上模型时打印：一个模型的「对照表」没有对照者。
+    """
+    if len(runs) < 2:
+        return
+    case_ids: list[str] = []
+    for r in runs:
+        for c in r.cases:
+            if c.case_id not in case_ids:
+                case_ids.append(c.case_id)
+    # dataclass 不清算哈希（`eq=True` 默认把 `__hash__` 置 None）→ 用下标索引，
+    # 不用 ModelRun 当 dict key。
+    marks = [
+        {c.case_id: ("✓" if c.result.passed else ("!" if c.error else "✗"))
+         for c in r.cases}
+        for r in runs
+    ]
+
+    # 列宽：模型名固定，用例列等宽。
+    label_w = max(len(f"{r.provider}/{r.model}") for r in runs)
+    col_w = 4
+    # 列用**编号**，图例给完整用例名 —— 前两个字符会撞名
+    # （`connection_refused` 与 `crashloop_missing_env` 都是 `co`）。
+    print("\n== 跨模型对照（✓ 通过 / ✗ 失败 / ! 调用失败）")
+    print(" " * (label_w + 2) + " ".join(f"{i:^{col_w}}" for i in range(len(case_ids))))
+    for i, cid in enumerate(case_ids):
+        print(f"  {i:02d} = {cid}")
+    for i, r in enumerate(runs):
+        name = f"{r.provider}/{r.model}"
+        row = " ".join(f"{marks[i].get(cid, ' '):^{col_w}}" for cid in case_ids)
+        print(f"{name:<{label_w}}  {row}  {r.passed}/{r.total}")
+
+    # 逐用例：哪些题模型之间有分歧 —— 这是换模型时最该看的那几行。
+    for cid in case_ids:
+        results = [r for i, r in enumerate(runs) if marks[i].get(cid) == "✓"]
+        missed = [r for i, r in enumerate(runs) if marks[i].get(cid) != "✓"]
+        if results and missed:
+            print(f"  {cid}: 通过 {', '.join(f'{x.model}' for x in results)}"
+                  f" / 未过 {', '.join(f'{x.model}' for x in missed)}")
+
+
 def _matrix_payload(runs: list[ModelRun]) -> list[dict]:
     return [
         {
@@ -414,6 +457,7 @@ def main(argv: list[str] | None = None) -> int:
         )))
 
     _print_report(runs)
+    _print_matrix(runs)
     if args.json_out:
         Path(args.json_out).write_text(
             json.dumps(_matrix_payload(runs), ensure_ascii=False, indent=2),
