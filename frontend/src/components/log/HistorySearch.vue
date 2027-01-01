@@ -24,6 +24,7 @@ import type { HistorySearchOut, LogLineOut } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import AppSelect from '@/components/ui/AppSelect.vue'
+import FilterChip from '@/components/ui/FilterChip.vue'
 import { isFetchNetworkError, readApiError } from '@/lib/apiError'
 import { getAnsiSegmentsFor } from '@/utils/ansiToHtml'
 import { severityAcuityClass } from '@/lib/severityAcuity'
@@ -624,38 +625,24 @@ function downloadLogs(): void {
       而编一个数就是编一句关于集群的假事实。
     -->
     <div class="flex flex-wrap items-center gap-1" data-filter="severity">
-      <button
-        type="button"
-        :aria-pressed="minSeverity === 0"
-        :class="cn(
-          'inline-flex items-center gap-1.5 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
-          minSeverity === 0
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-        )"
+      <FilterChip
+        :pressed="minSeverity === 0"
         @click="setSeverity(0)"
       >
         {{ t('history.filterAll') }}
         <span class="tabular-nums">{{ levelCounts.all }}</span>
-      </button>
+      </FilterChip>
       <span class="text-muted-foreground/50 mx-0.5">·</span>
-      <button
+      <FilterChip
         v-for="chip in severityChips"
         v-show="levelCounts[chip.bucket] > 0"
         :key="chip.bucket"
-        type="button"
-        :aria-pressed="minSeverity === chip.rank"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target',
-          minSeverity === chip.rank
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-        )"
+        :pressed="minSeverity === chip.rank"
         @click="setSeverity(chip.rank)"
       >
         <span class="uppercase tracking-wider">{{ chip.bucket }}+</span>
         <span class="tabular-nums">{{ levelCounts[chip.bucket] }}</span>
-      </button>
+      </FilterChip>
     </div>
 
     <!--
@@ -669,24 +656,21 @@ function downloadLogs(): void {
       class="flex items-center gap-1 overflow-x-auto shrink-0 whitespace-nowrap"
     >
       <span class="text-xs text-muted-foreground shrink-0 mr-1">{{ t('history.field') }}</span>
-      <button
+      <!--
+        `data-field-chip` 挂在组件上：FilterChip 的根就是 `<button>`，
+        属性会落到那个元素上（测试与 AI 引用都按它定位）。
+      -->
+      <FilterChip
         v-for="key in fieldChips"
         :key="key"
-        type="button"
         :data-field-chip="key"
-        :aria-pressed="openField === key"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 min-h-6 rounded-md border text-xs transition-colors ease-app dur-fast',
-          openField === key
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20',
-        )"
+        :pressed="openField === key"
         :title="isHighCardinality(key) ? t('history.filterField', { field: key }) : t('history.pickFieldValue', { field: key })"
         @click="toggleFieldFilter(key)"
       >
         {{ key }}
         <span class="tabular-nums font-normal">{{ fieldStats.find((f) => f.key === key)?.distinct }}</span>
-      </button>
+      </FilterChip>
       <button
         v-if="hasFieldValueFilter"
         type="button"
@@ -711,23 +695,16 @@ function downloadLogs(): void {
       class="flex flex-wrap items-center gap-1"
     >
       <span class="text-xs text-muted-foreground shrink-0 mr-1">{{ openField }}</span>
-      <button
+      <FilterChip
         v-for="v in openFieldValues"
         :key="v.value"
-        type="button"
-        :aria-pressed="isFieldValueActive(queryInput, openField!, v.value)"
-        :class="cn(
-          'inline-flex items-center gap-1 px-2 min-h-6 rounded-md border text-xs transition-colors ease-app dur-fast',
-          isFieldValueActive(queryInput, openField!, v.value)
-            ? 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground hover:border-foreground/20',
-        )"
+        :pressed="isFieldValueActive(queryInput, openField!, v.value)"
         :title="t('history.filterByFieldValue', { field: openField!, value: v.value, count: v.count })"
         @click="applyFieldValueFilter(openField!, v.value)"
       >
         <span class="font-mono truncate max-w-[180px]">{{ v.value }}</span>
         <span class="tabular-nums font-normal">{{ v.count }}</span>
-      </button>
+      </FilterChip>
     </div>
 
     <!-- 失败：说清楚是「没查成」，不是「没有」。 -->

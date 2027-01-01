@@ -11,6 +11,7 @@ import { SEVERITY_FILTER_CHIPS } from '@/composables/useLogSeverityCounts'
 import type { AggregatedFilter } from '@/composables/useAggregatedLogFilter'
 import { TIME_RANGES, timeRangeLabelKey } from '@/lib/timeRanges'
 import { cn, formatNumber } from '@/lib/utils'
+import FilterChip from '@/components/ui/FilterChip.vue'
 
 /**
  * 聚合日志页的筛选栏 —— 搜索（同一套查询语法）/ 级别芯片 / Pod 与容器芯片。
@@ -141,10 +142,6 @@ function clearUntil(): void {
 function onUntilInteractOutside(e: Event): void {
   e.preventDefault()
 }
-
-const CHIP_ACTIVE = 'border-foreground dark:border-accent bg-foreground text-background dark:bg-accent dark:text-accent-foreground'
-const CHIP_IDLE = 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
-const CHIP_BASE = 'inline-flex items-center gap-1 px-2 py-0.5 min-h-6 rounded-md border transition-colors ease-app dur-fast active:bg-state-press text-xs touch-target'
 
 /**
  * 两个不进查询语法的维度，同一种芯片行渲染两次。
@@ -291,17 +288,17 @@ const showUnknownChip = computed(() => {
         role="status"
       >{{ t('log.invalidRegex') }}</span>
       <!-- 搜索框里那串 `trace:<uuid>` 对读者不是自解释的：它存在 = 这个筛选在生效，点它清除。 -->
-      <button
+      <FilterChip
         v-if="filter.traceFilterActive.value"
-        type="button"
-        :class="cn(CHIP_BASE, CHIP_ACTIVE, 'shrink-0')"
+        :pressed="true"
+        class="shrink-0"
         :title="t('log.traceFilterTitle')"
         :aria-label="`${t('log.traceFilterActive')} · ${t('log.traceFilterTitle')}`"
         @click="filter.clearSearch()"
       >
         <span>{{ t('log.traceFilterActive') }}</span>
         <X :size="12" :stroke-width="2" aria-hidden="true" />
-      </button>
+      </FilterChip>
       <!--
         时间窗口：决定服务端回填的是哪一段证据（不是把已经回来的行再筛一遍）。
 
@@ -398,42 +395,36 @@ const showUnknownChip = computed(() => {
 
     <!-- 级别芯片：数字是「点了之后会看到几行」（≥ 某档的累积数）。 -->
     <div class="flex flex-wrap items-center gap-1" data-filter="severity">
-      <button
-        type="button"
-        :aria-pressed="filter.minSeverity.value === 0 && !filter.unknownOnly.value"
-        :class="cn(CHIP_BASE, filter.minSeverity.value === 0 && !filter.unknownOnly.value ? CHIP_ACTIVE : CHIP_IDLE)"
+      <FilterChip
+        :pressed="filter.minSeverity.value === 0 && !filter.unknownOnly.value"
         @click="filter.setSeverity(0)"
       >
         {{ t('log.filterAll') }}
         <span class="tabular-nums font-normal">{{ formatNumber(filter.levelAllCount.value) }}</span>
-      </button>
-      <button
+      </FilterChip>
+      <FilterChip
         v-for="chip in severityChips"
         :key="chip.bucket"
-        type="button"
-        :aria-pressed="filter.minSeverity.value === chip.rank"
-        :class="cn(CHIP_BASE, filter.minSeverity.value === chip.rank ? CHIP_ACTIVE : CHIP_IDLE)"
+        :pressed="filter.minSeverity.value === chip.rank"
         :title="t('log.severityLines', { bucket: chip.bucket, count: formatNumber(chip.count) })"
         @click="filter.setSeverity(chip.rank)"
       >
         <span class="uppercase tracking-wider">{{ chip.bucket }}+</span>
         <span class="tabular-nums font-normal">{{ formatNumber(chip.count) }}</span>
-      </button>
+      </FilterChip>
       <!--
         未识别的行没有 severity 可比（rank 0），所以它是单独一个筛选而不是第四个
         档位。只在真有未识别行时出现 —— 一枚写着 0 的芯片只是噪声。
       -->
-      <button
+      <FilterChip
         v-if="showUnknownChip"
-        type="button"
-        :aria-pressed="filter.unknownOnly.value"
-        :class="cn(CHIP_BASE, filter.unknownOnly.value ? CHIP_ACTIVE : CHIP_IDLE)"
+        :pressed="filter.unknownOnly.value"
         :title="t('log.severityUnknownLines', { count: formatNumber(filter.counts.value.unknown) })"
         @click="filter.toggleUnknownOnly()"
       >
         <span>{{ t('log.severityUnknown') }}</span>
         <span class="tabular-nums font-normal">{{ formatNumber(filter.counts.value.unknown) }}</span>
-      </button>
+      </FilterChip>
     </div>
 
     <!-- Pod / 容器芯片行：都是单选切换，每枚的数字是「点了会看到几行」。 -->
@@ -445,27 +436,24 @@ const showUnknownChip = computed(() => {
       :aria-label="row.groupLabel"
     >
       <span class="text-xs text-muted-foreground label-caps shrink-0 mr-1">{{ row.label }}</span>
-      <button
-        type="button"
-        :aria-pressed="row.selected === null"
-        :class="cn(CHIP_BASE, row.selected === null ? CHIP_ACTIVE : CHIP_IDLE)"
+      <FilterChip
+        :pressed="row.selected === null"
         @click="selectAxis(row.key, null)"
       >
         {{ row.allLabel }}
         <span class="tabular-nums font-normal">{{ formatNumber(row.counts.all) }}</span>
-      </button>
-      <button
+      </FilterChip>
+      <FilterChip
         v-for="opt in row.options"
         :key="opt"
-        type="button"
-        :aria-pressed="row.selected === opt"
+        :pressed="row.selected === opt"
         :title="opt"
-        :class="cn(CHIP_BASE, 'max-w-[180px] truncate', row.selected === opt ? CHIP_ACTIVE : CHIP_IDLE)"
+        class="max-w-[180px] truncate"
         @click="selectAxis(row.key, row.selected === opt ? null : opt)"
       >
         {{ opt }}
         <span class="tabular-nums font-normal shrink-0">{{ formatNumber(row.counts.byValue[opt] ?? 0) }}</span>
-      </button>
+      </FilterChip>
     </div>
   </div>
 </template>
