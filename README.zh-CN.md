@@ -209,7 +209,7 @@ Culprit 从容器状态、状态原因和重启次数算出一个判定，并在
 | MCP | `POST /mcp` 提供 13 个只读工具，能读到什么由集群自己决定。 |
 | 权限 | 没有自己的权限系统：能读什么由集群的 kubeconfig / Teleport 角色决定。三种登录方式。 |
 | 语言 | 界面跟随浏览器，可选英文或中文，侧栏轨里就能切。41 个 K8s 术语在界面上带解释，两种语言都有。 |
-| 无障碍 | axe-core 扫描 7 个页面，明暗两种主题，桌面与移动两种视口；任何 `critical` 或 `serious` 违规让构建失败。另有一条规格用真实键盘实测焦点不会被吸顶表头盖住。 |
+| 无障碍 | axe-core 扫描 8 个页面，明暗两种主题，桌面与移动两种视口；任何 `critical` 或 `serious` 违规让构建失败。另有一条规格用真实键盘实测焦点不会被吸顶表头盖住。 |
 
 ### 两种语言，以及由此而来的一件事
 
@@ -278,7 +278,7 @@ Kubernetes Dashboard 已于 2026 年 1 月归档，Kubernetes 项目发布了迁
 
 两种部署形态不算登录方式：**开放模式**（`AUTH_PROVIDER` 与 `API_TOKEN` 都留空，不登录，读服务端 kubeconfig）与 **`API_TOKEN`**（脚本用的 `Authorization: Bearer` 访问闸，它决定谁能进来，不决定谁能看到什么）。开放模式和服务端 kubeconfig 是同一个 Kubernetes 身份；需要按用户区分 RBAC 时，用上面三种之一。
 
-要接自己的认证方式，写一个实现 `AuthPlugin` 的文件，或声明 `culprit.auth` 入口点的 pip 包：示例见 [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)。
+要接自己的认证方式，做一个声明 `culprit.auth` 入口点的 pip 包，入口点指向实现 `AuthPlugin` 的类（骨架示例见 [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)）；同名时内置插件优先于第三方。
 
 ### 登录前置检查
 

@@ -208,7 +208,7 @@ The third rule is that the console is read-only. It never writes to your cluster
 | MCP | 13 read-only tools at `POST /mcp`; what you can read is decided by the cluster. |
 | Access | No permission system of its own: what you can read comes from the cluster's kubeconfig or Teleport role. Three sign-in methods. |
 | Languages | English and Chinese interfaces, chosen by the browser and switchable from the sidebar. 41 Kubernetes terms explained inline, in both. |
-| Accessibility | axe-core scans 7 pages in light and dark, on desktop and mobile; any `critical` or `serious` violation fails the build. A separate spec drives a real keyboard to prove focus is never left under a sticky header. |
+| Accessibility | axe-core scans 8 pages in light and dark, on desktop and mobile; any `critical` or `serious` violation fails the build. A separate spec drives a real keyboard to prove focus is never left under a sticky header. |
 
 ### Two languages, and what follows from that
 
@@ -285,7 +285,7 @@ Three sign-in methods are supported:
 
 Two deployment forms are not sign-in methods: **open mode** (leave `AUTH_PROVIDER` and `API_TOKEN` empty — no login, reads the server's kubeconfig) and **`API_TOKEN`** (an `Authorization: Bearer` gate for scripts; it decides who may enter, not what they may see). Open mode and the server's kubeconfig share one Kubernetes identity; for per-user RBAC use one of the three methods above.
 
-To plug in your own method, write one file implementing `AuthPlugin`, or a pip package that declares a `culprit.auth` entry point: see [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py).
+To plug in your own method, ship a pip package that declares a `culprit.auth` entry point implementing `AuthPlugin` (the example skeleton is [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)); built-in ids win over third-party ones of the same name.
 
 ### Preflight
 
