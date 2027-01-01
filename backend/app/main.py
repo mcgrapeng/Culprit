@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 from app.infrastructure.auth import session as session_store
 from app.infrastructure.cache.ttl_cache import invalidate_scope
-from app.infrastructure.config.settings import REMOVED_HOST_IDENTITY, get_settings, is_open_mode
+from app.infrastructure.config.settings import REMOVED_HOST_IDENTITY, auth_configured, get_settings, is_open_mode
 from app.infrastructure.crypto.secret_box import SecretBoxError
 from app.infrastructure.k8s.client.pool import (
     CredentialUnavailableError,
@@ -69,7 +69,18 @@ def open_mode_warning_needed() -> bool:
 if is_open_mode():
     log.warning(
         "auth.open_mode",
-        hint="API is unauthenticated: set AUTH_PROVIDER or API_TOKEN to require login",
+        hint="API is unauthenticated (ALLOW_OPEN_MODE=true and no AUTH_PROVIDER / "
+             "API_TOKEN): every caller can read the cluster",
+    )
+elif not auth_configured():
+    # **没配认证不再是「开放」，而是「拒绝」。** 从前忘了配 AUTH_PROVIDER
+    # 就等于把 API 交给任何匿名调用方 —— 最容易犯的错。现在缺配置时每个
+    # 请求都会被 401，这行日志说清该设什么。
+    log.error(
+        "auth.not_configured",
+        hint="no AUTH_PROVIDER and no API_TOKEN configured: every request is "
+             "refused (401). Set one of them, or ALLOW_OPEN_MODE=true to run "
+             "unauthenticated (local development only)",
     )
 
 

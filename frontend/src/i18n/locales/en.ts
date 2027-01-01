@@ -7,6 +7,8 @@ export default {
     bearerOnlyCli: 'Send this header when calling the API:',
     openHint: 'This server has no sign-in. Step right in to see its clusters.',
     openEnter: 'Continue',
+    unconfigured: 'This server has no sign-in method configured.',
+    unconfiguredHint: 'Set AUTH_PROVIDER or API_TOKEN; for local development set ALLOW_OPEN_MODE=true to run without sign-in.',
     chooseMethod: 'Sign-in method',
     providerLabel: {
       teleport: 'Teleport',

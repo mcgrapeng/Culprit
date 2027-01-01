@@ -7,6 +7,8 @@ export default {
     bearerOnlyCli: '调接口时请带上这个请求头：',
     openHint: '这台机器没开登录，直接进来就能看到服务器上的集群。',
     openEnter: '直接进入',
+    unconfigured: '这台服务器还没有配置登录方式。',
+    unconfiguredHint: '请设置 AUTH_PROVIDER 或 API_TOKEN；本地开发可以设 ALLOW_OPEN_MODE=true 来免登录运行。',
     chooseMethod: '登录方式',
     providerLabel: {
       teleport: 'Teleport',

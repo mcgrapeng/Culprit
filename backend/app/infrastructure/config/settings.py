@@ -44,9 +44,16 @@ class Settings(BaseSettings):
 
     # API access. When set, every /api/v1 route (except /auth/status and
     # /auth/login) requires either this bearer token or a session cookie
-    # issued by /auth/login. When BOTH api_token and Teleport are unset the
-    # API is open (local-dev mode) and the app logs a startup warning.
+    # issued by /auth/login.
+    #
+    # **「没配认证」不再等于「开放」**：要开放必须显式 `ALLOW_OPEN_MODE=1`。
+    # 从前它是个隐式的兜底 —— 忘了配 `AUTH_PROVIDER` 就等于把 API 交给
+    # 任何匿名调用方，而那是最容易犯的错。现在缺配置时 API 拒绝所有请求
+    # （fail closed），启动日志说清该设什么。
     api_token: str = ""
+    #: 显式允许无鉴权运行（本地开发 / 可信内网）。设为 true 且没有配置任何
+    #: 认证方式时，API 回退到共享 dev 会话（`is_open_mode()`）。默认 false。
+    allow_open_mode: bool = False
     session_ttl_seconds: int = 43200  # 12h
 
     # Reverse proxies that are allowed to set X-Forwarded-For. Empty (the
@@ -211,15 +218,32 @@ def get_settings() -> Settings:
 
 
 def is_open_mode() -> bool:
-    """True when no auth provider plugin AND no static API token are configured.
+    """True only when the operator **explicitly** allowed unauthenticated use.
 
-    In open mode the API falls back to the dev session (no real auth proof),
-    matching the legacy single-tenant local-dev behavior. When EITHER is set the
-    caller must present a valid session cookie (or, if `api_token` is set,
-    a matching Bearer header — handled in `require_auth`).
+    Open mode needs BOTH: no auth provider configured AND
+    ``ALLOW_OPEN_MODE=true``. "I forgot to configure authentication" no longer
+    means "the API is open to anyone" — an unconfigured deployment now fails
+    closed (every request is refused) and the startup log says what to set.
+
+    In open mode the API falls back to the dev session (no real auth proof).
+    When a provider or `api_token` is set the caller must present a valid
+    session cookie (or, if `api_token` is set, a matching Bearer header —
+    handled in `require_auth`).
     """
     s = get_settings()
+    if not s.allow_open_mode:
+        return False
     return not (
+        (s.auth_provider or "").strip()
+        or (s.auth_providers or "").strip()
+        or (s.api_token or "").strip()
+    )
+
+
+def auth_configured() -> bool:
+    """Any auth method configured (provider plugin or static API token)."""
+    s = get_settings()
+    return bool(
         (s.auth_provider or "").strip()
         or (s.auth_providers or "").strip()
         or (s.api_token or "").strip()

@@ -105,7 +105,7 @@ docker compose up -d
 
 ## Quick start
 
-1. Start Culprit and open the URL it prints. With neither `AUTH_PROVIDER` nor `API_TOKEN` set, it runs in open mode: no login, and a startup warning says so.
+1. Start Culprit and open the URL it prints. `scripts/start.sh` turns on open mode for local development (`ALLOW_OPEN_MODE=true`): no login, and a startup warning says so. Without `AUTH_PROVIDER`, `API_TOKEN` and `ALLOW_OPEN_MODE` the server refuses every API request (401) and logs what to configure — an unconfigured deployment no longer runs open by accident.
 2. Pick a context in the cluster switcher. Every context in the kubeconfig is listed, and switching needs no restart.
 3. Open a pod and its **Logs** tab. The stream is live, and the filter box takes queries such as `level:err container:app -healthz "connection refused"`.
 4. Optional: add a model on the **AI Models** page, then press the bot button in the log toolbar. The panel shows the excerpt and where it is going before anything is sent.
@@ -284,7 +284,7 @@ Three sign-in methods are supported:
 | Teleport | `TELEPORT_PROXY`, `TELEPORT_AUTH`, `AUTH_PROVIDER=teleport` | Each browser session runs its own `tsh login` and gets its own kubeconfig. Real per-user RBAC. |
 | JumpServer | `AUTH_PROVIDER=jumpserver` | Plugin package [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver): sign in with your JumpServer account (plus a one-time code when MFA is on), then a **connection token** takes you into that k8s asset's KoKo session. The ServiceAccount token never leaves JumpServer. Read-only: the bridge only forwards GET. Selectable on the sign-in page alongside the other configured methods. |
 
-Two deployment forms are not sign-in methods: **open mode** (leave `AUTH_PROVIDER` and `API_TOKEN` empty — no login, reads the server's kubeconfig) and **`API_TOKEN`** (an `Authorization: Bearer` gate for scripts; it decides who may enter, not what they may see). Open mode and the server's kubeconfig share one Kubernetes identity; for per-user RBAC use one of the three methods above.
+Two deployment forms are not sign-in methods: **open mode** (leave `AUTH_PROVIDER` and `API_TOKEN` empty **and** set `ALLOW_OPEN_MODE=true` — no login, reads the server's kubeconfig; without that flag the server refuses every request) and **`API_TOKEN`** (an `Authorization: Bearer` gate for scripts; it decides who may enter, not what they may see). Open mode and the server's kubeconfig share one Kubernetes identity; for per-user RBAC use one of the three methods above.
 
 To plug in your own method, write one file implementing `AuthPlugin`, or a pip package that declares a `culprit.auth` entry point: see [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py).
 

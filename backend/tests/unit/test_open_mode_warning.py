@@ -22,10 +22,19 @@ import pytest
 from app.infrastructure.config.settings import get_settings, is_open_mode
 
 
-def _configure(monkeypatch, *, teleport: str = "", provider: str = "", token: str = "") -> None:
+def _configure(
+    monkeypatch,
+    *,
+    teleport: str = "",
+    provider: str = "",
+    token: str = "",
+    allow_open: bool = True,
+) -> None:
+    """配置部署形态。默认显式开开放模式（否则「没配认证」是拒绝而不是开放）。"""
     monkeypatch.setenv("TELEPORT_PROXY", teleport)
     monkeypatch.setenv("AUTH_PROVIDER", provider)
     monkeypatch.setenv("API_TOKEN", token)
+    monkeypatch.setenv("ALLOW_OPEN_MODE", "true" if allow_open else "false")
     get_settings.cache_clear()
 
 
@@ -152,3 +161,45 @@ def test_a_known_auth_provider_passes_the_startup_check(monkeypatch):
     _configure(monkeypatch, provider="credentials", token="")
     main_mod._check_auth_provider()
     assert logged == []
+
+
+# ── 没配认证不再是「开放」，而是「拒绝」（fail closed）─────────────────────
+#
+# 从前 `AUTH_PROVIDER` 和 `API_TOKEN` 都留空就等于开放模式：运维忘了配，
+# API 就交给任何匿名调用方。现在要开放必须显式 `ALLOW_OPEN_MODE=true`。
+
+def test_missing_auth_configuration_is_not_open_mode_by_default(monkeypatch):
+    """没配认证方式、也没显式开开放模式 → 不是开放模式，请求会被拒绝。"""
+    _configure(monkeypatch, provider="", token="", allow_open=False)
+    assert is_open_mode() is False
+
+
+def test_explicit_allow_open_mode_without_auth_is_open(monkeypatch):
+    """显式开了、且确实没配认证方式 → 才是开放模式。"""
+    _configure(monkeypatch, provider="", token="", allow_open=True)
+    assert is_open_mode() is True
+
+
+def test_explicit_allow_open_mode_does_not_override_a_configured_provider(monkeypatch):
+    """开了 ALLOW_OPEN_MODE 但配了认证方式 → 仍然要登录（显式开放不能削掉认证）。"""
+    _configure(monkeypatch, provider="credentials", token="", allow_open=True)
+    assert is_open_mode() is False
+
+
+def test_the_warning_matches_the_guard_in_the_fail_closed_state(monkeypatch):
+    """fail-closed 时告警与守卫仍然一致：都不说「开放」。"""
+    from app.main import open_mode_warning_needed
+
+    _configure(monkeypatch, provider="", token="", allow_open=False)
+    assert is_open_mode() is False
+    assert open_mode_warning_needed() is False
+
+
+def test_an_unconfigured_deployment_is_reported_as_unconfigured(monkeypatch):
+    """`auth_configured()` False = 没有任何认证方式（与是否开开放模式无关）。"""
+    from app.infrastructure.config.settings import auth_configured
+
+    _configure(monkeypatch, provider="", token="", allow_open=False)
+    assert auth_configured() is False
+    _configure(monkeypatch, provider="teleport", token="", allow_open=False)
+    assert auth_configured() is True

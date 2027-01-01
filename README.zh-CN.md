@@ -102,7 +102,7 @@ docker compose up -d
 
 ## 快速开始
 
-1. 启动 Culprit，打开它打印的地址。`AUTH_PROVIDER` 和 `API_TOKEN` 都没设时是开放模式：不需要登录，启动时会有一条警告。
+1. 启动 Culprit，打开它打印的地址。`scripts/start.sh` 会为本地开发打开开放模式（`ALLOW_OPEN_MODE=true`）：不需要登录，启动时会有一条警告。`AUTH_PROVIDER`、`API_TOKEN`、`ALLOW_OPEN_MODE` 都没设时，服务端会拒绝每个 API 请求（401），并在启动日志里说清该配什么 —— 忘了配不会再变成裸奔。
 2. 在集群切换器里选一个 context。kubeconfig 里的每个 context 都在列表里，切换不需要重启。
 3. 打开一个 Pod 的 **日志** 页签。日志流是实时的，过滤框支持 `level:err container:app -healthz "connection refused"` 这样的查询。
 4. 可选：在 **AI 模型** 页添加一个模型，然后点日志工具栏里的机器人按钮。发送之前，面板会显示将要发出的片段和它的去向。
@@ -277,7 +277,7 @@ Kubernetes Dashboard 已于 2026 年 1 月归档，Kubernetes 项目发布了迁
 | Teleport | `TELEPORT_PROXY`、`TELEPORT_AUTH`、`AUTH_PROVIDER=teleport` | 每个浏览器会话自己跑一次 `tsh login`，拿到自己的 kubeconfig。真正的按用户 RBAC。 |
 | JumpServer | `AUTH_PROVIDER=jumpserver` | 插件包 [`plugins/culprit-auth-jumpserver`](plugins/culprit-auth-jumpserver)：账号密码（+ 一次性码）登录 JumpServer，用**连接令牌**经 KoKo 进入该 k8s 资产的会话，ServiceAccount token 不出 JumpServer。只读，桥只放行 GET。登录页与其他登录方式并列可选。 |
 
-两种部署形态不算登录方式：**开放模式**（`AUTH_PROVIDER` 与 `API_TOKEN` 都留空，不登录，读服务端 kubeconfig）与 **`API_TOKEN`**（脚本用的 `Authorization: Bearer` 访问闸，它决定谁能进来，不决定谁能看到什么）。开放模式和服务端 kubeconfig 是同一个 Kubernetes 身份；需要按用户区分 RBAC 时，用上面三种之一。
+两种部署形态不算登录方式：**开放模式**（`AUTH_PROVIDER` 与 `API_TOKEN` 都留空**并且**设 `ALLOW_OPEN_MODE=true`，不登录，读服务端 kubeconfig；没这个开关时服务端拒绝每个请求）与 **`API_TOKEN`**（脚本用的 `Authorization: Bearer` 访问闸，它决定谁能进来，不决定谁能看到什么）。开放模式和服务端 kubeconfig 是同一个 Kubernetes 身份；需要按用户区分 RBAC 时，用上面三种之一。
 
 要接自己的认证方式，写一个实现 `AuthPlugin` 的文件，或声明 `culprit.auth` 入口点的 pip 包：示例见 [`backend/examples/auth_plugin_example.py`](backend/examples/auth_plugin_example.py)。
 

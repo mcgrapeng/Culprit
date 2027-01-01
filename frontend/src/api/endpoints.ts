@@ -39,6 +39,10 @@ export interface AuthStatus {
   /** 这台部署提供的全部登录方式：登录页先让读者选一种，再给表单。 */
   providers?: ProviderInfo[]
   auth_required: boolean
+  /** 显式允许无鉴权运行（ALLOW_OPEN_MODE=true 且没配任何认证方式）。 */
+  open_mode?: boolean
+  /** 没配认证方式也没显式开开放模式 —— 每个请求都会被 401。 */
+  auth_unconfigured?: boolean
   client_session: boolean
   session: AuthSessionInfo | null
 }

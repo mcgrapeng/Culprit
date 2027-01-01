@@ -160,6 +160,14 @@ class StatusOut(BaseModel):
     providers: list[ProviderInfoOut] = []
     # True when the server demands authentication. False in open mode.
     auth_required: bool
+    #: 这台部署**显式**允许无鉴权运行（`ALLOW_OPEN_MODE=true` 且没配任何
+    #: 认证方式）。前端据此显示「开放模式」的进入按钮 —— 不能再靠
+    #: `auth_required === false` 推：没有认证配置现在不等于开放，而是
+    #: 拒绝所有请求。
+    open_mode: bool = False
+    #: 既没配认证方式、也没显式开开放模式 —— **每个请求都会被 401**。
+    #: 运维忘了配 `AUTH_PROVIDER` 时就是这个状态，登录页得说清楚。
+    auth_unconfigured: bool = False
     # True when THIS HTTP caller has a valid session (cookie or bearer).
     client_session: bool
     # Session info (only populated when client_session=True).
