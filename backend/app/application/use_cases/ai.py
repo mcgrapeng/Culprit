@@ -67,6 +67,7 @@ class AIUseCases:
         allow_insecure_api_base: bool = False,
         address_checker: Callable[[str], None] | None = None,
         evidence_budget_chars: int = 32_000,
+        detect_window: Callable[[str, str], int | None] | None = None,
     ):
         self._repo = repo
         # An operator's explicit opt-in for a model with no TLS listener. The
@@ -81,6 +82,10 @@ class AIUseCases:
         # implementation that does the resolving.
         self._address_checker = address_checker
         self._evidence_budget_chars = max(1_000, int(evidence_budget_chars))
+        # 模型窗口的自动探测（`provider, model -> tokens | None`）。注入，
+        # 因为应用层不许 import 基础设施（litellm 的表在那儿）。没有注入
+        # 就按兜底窗口算 —— 不是「猜一个 128k」，是「不知道就是 8k」。
+        self._detect_window = detect_window
         #: `(input_tokens, output_tokens)` of the last finished stream, or
         #: None when the provider reported no usage. The streaming port
         #: yields text only, so the route reads the usage from here once the
@@ -225,7 +230,7 @@ class AIUseCases:
         # 这两个数是**服务端自己数的**，与 scope 里客户端声明的窗口无关 ——
         # prompt 只对它们做断言。
         server_omitted = len(log_lines) - len(bounded)
-        kept, budget_dropped = self.fit_budget(bounded, explicit_selection)
+        kept, budget_dropped = self.fit_budget(bounded, explicit_selection, cfg=cfg)
         scope = self.with_budget_scope(
             scope, len(kept), len(bounded), keep_head=explicit_selection,
         )
@@ -302,8 +307,42 @@ class AIUseCases:
             return list(log_lines)
         return log_lines[-500:]
 
+    def _budget_for_cfg(self, cfg: AIProviderConfig) -> int:
+        """这个 provider 的证据字符预算。
+
+        = min(全局默认预算, 这个模型窗口能装的量)。窗口来源见
+        `domain/services/model_window.py`：填的优先，其次探测，最后兜底 8k。
+        窗口小（8k）时它把预算压到一万多字符 —— 此前写死的 32k 对一个 8k
+        模型是直接撑爆（provider 回 `context_length` 400）。窗口大（128k）时
+        不再往上涨：默认预算仍然是上限，一次请求的体量不该随模型无限膨胀。
+        """
+        from app.domain.services.model_window import (
+            budget_chars_for,
+            resolve_window,
+        )
+
+        detected = (
+            self._detect_window(cfg.provider, cfg.model)
+            if self._detect_window is not None
+            else None
+        )
+        window, _source = resolve_window(cfg.context_window, detected)
+        return min(self._evidence_budget_chars, budget_chars_for(window, cfg.max_tokens))
+
+    async def budget_for(self, provider_id: int) -> int:
+        """按 provider id 取预算（路由要算坐标 / 取证额度时用）。
+
+        provider 取不到时按默认预算 —— 真正的「provider 不存在 / 已停用」由
+        用例层报 400，这里不抢它的错误。
+        """
+        cfg = await self._repo.get_provider(provider_id)
+        if cfg is None:
+            return self._evidence_budget_chars
+        return self._budget_for_cfg(cfg)
+
     def fit_budget(
         self, log_lines: list[str], explicit_selection: bool = False,
+        *, cfg: AIProviderConfig | None = None, budget: int | None = None,
     ) -> tuple[list[str], int]:
         """把（已经限过行数的）日志裁到字符预算内。
 
@@ -311,14 +350,22 @@ class AIUseCases:
 
         `explicit_selection=True` 时保**头部** —— 读者逐行选中的行根因在前面，
         保尾会把首次报错丢掉、只留一串连锁症状的尾巴（与 `_bounded` 同一理由）。
+
+        预算来源：`budget`（显式给的总字符数）> `cfg`（按那个模型的窗口算）>
+        全局默认。路由在拿到 cfg 前算坐标时可以直接传 `budget`。
         """
         from app.domain.services.log_budget import fit_lines_budget
 
+        if budget is None:
+            budget = self._budget_for_cfg(cfg) if cfg is not None else self._evidence_budget_chars
         return fit_lines_budget(
-            log_lines, self._evidence_budget_chars, keep_head=explicit_selection,
+            log_lines, budget, keep_head=explicit_selection,
         )
 
-    def retrieval_budget_for(self, log_lines: list[str], context: str = "") -> int:
+    def retrieval_budget_for(
+        self, log_lines: list[str], context: str = "",
+        *, cfg: AIProviderConfig | None = None, budget: int | None = None,
+    ) -> int:
         """**取证段**能用多少字符 —— 浏览器那份已经用掉的不算。
 
         两份证据进的是**同一个 prompt**，所以它们加起来要过同一个预算
@@ -329,10 +376,12 @@ class AIUseCases:
         留一个下限：浏览器那份把预算吃满时，取证段仍然要能带回一点东西 ——
         0 字符的取证段等于「没取证」，而读者明明开了它。
         """
+        if budget is None:
+            budget = self._budget_for_cfg(cfg) if cfg is not None else self._evidence_budget_chars
         bounded = self._bounded(log_lines)
-        kept, _dropped = self.fit_budget(bounded)
+        kept, _dropped = self.fit_budget(bounded, budget=budget)
         used = sum(len(line) + 1 for line in kept) + len(context)
-        return max(2_000, self._evidence_budget_chars - used)
+        return max(2_000, budget - used)
 
     def fit_retrieval_budget(
         self, log_lines: list[str], max_chars: int,
@@ -472,7 +521,7 @@ class AIUseCases:
         # 服务端自己数的两个截断量 —— prompt 只对它们做断言（与 `analyze_logs`
         # 同一条纪律；流式是前端实际走的那条路，漏了它等于没修）。
         server_omitted = len(log_lines) - len(bounded)
-        kept, budget_dropped = self.fit_budget(bounded, explicit_selection)
+        kept, budget_dropped = self.fit_budget(bounded, explicit_selection, cfg=cfg)
         scope = self.with_budget_scope(
             scope, len(kept), len(bounded), keep_head=explicit_selection,
         )

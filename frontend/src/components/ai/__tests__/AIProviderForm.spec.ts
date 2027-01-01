@@ -193,3 +193,64 @@ describe('AIProviderForm — 提交前的必填校验', () => {
     w.unmount()
   })
 })
+
+describe('AIProviderForm — 上下文窗口', () => {
+  it('留空表示自动探测，提交 0', async () => {
+    const i18n = getI18n()
+    i18n.global.locale.value = 'zh-CN'
+    const w = mount(AIProviderForm, {
+      props: { open: true, initial: { name: 'x', provider: 'ollama', model: 'llama3' } },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const formEl = document.querySelector('form') as HTMLFormElement
+    formEl.dispatchEvent(new Event('submit', { cancelable: true }))
+    await w.vm.$nextTick()
+    const saved = w.emitted('save')?.[0]?.[0] as Record<string, unknown>
+    expect(saved.context_window).toBe(0)
+    w.unmount()
+  })
+
+  it('填了窗口就原样提交', async () => {
+    const i18n = getI18n()
+    i18n.global.locale.value = 'zh-CN'
+    const w = mount(AIProviderForm, {
+      props: { open: true, initial: { name: 'x', provider: 'ollama', model: 'llama3' } },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const input = document.querySelector('#provider-context-window') as HTMLInputElement
+    expect(input, '表单应提供上下文窗口输入').toBeTruthy()
+    input.value = '32768'
+    input.dispatchEvent(new Event('input'))
+    await w.vm.$nextTick()
+    const formEl = document.querySelector('form') as HTMLFormElement
+    formEl.dispatchEvent(new Event('submit', { cancelable: true }))
+    await w.vm.$nextTick()
+    const saved = w.emitted('save')?.[0]?.[0] as Record<string, unknown>
+    expect(saved.context_window).toBe(32768)
+    w.unmount()
+  })
+
+  it('越界的窗口被拦住，弹窗不提交', async () => {
+    const i18n = getI18n()
+    i18n.global.locale.value = 'zh-CN'
+    const w = mount(AIProviderForm, {
+      props: { open: true, initial: { name: 'x', provider: 'ollama', model: 'llama3' } },
+      global: { plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const input = document.querySelector('#provider-context-window') as HTMLInputElement
+    input.value = '64'
+    input.dispatchEvent(new Event('input'))
+    await w.vm.$nextTick()
+    const formEl = document.querySelector('form') as HTMLFormElement
+    formEl.dispatchEvent(new Event('submit', { cancelable: true }))
+    await w.vm.$nextTick()
+    expect(w.emitted('save')).toBeFalsy()
+    w.unmount()
+  })
+})

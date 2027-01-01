@@ -10,6 +10,11 @@ from app.domain.value_objects.target_address import (
     UnsafeTargetError,
     check_literal,
 )
+from app.domain.services.model_window import (
+    MAX_CONTEXT_WINDOW,
+    MIN_CONTEXT_WINDOW,
+    valid_window,
+)
 
 ResourceType = Literal["pod", "node", "namespace"]
 
@@ -64,6 +69,10 @@ class AIProviderConfig:
     api_base: str | None = None
     temperature: float = 0.2
     max_tokens: int = 1024
+    #: 这个模型的上下文窗口（token）。**0 = 不填，交给自动探测**（见
+    #: `domain/services/model_window.py`）。填了就永远以填的为准 ——
+    #: 探测只是没填时的一个方便，不是权威。
+    context_window: int = 0
     is_default: bool = False
     enabled: bool = True
     extra: dict[str, str] = field(default_factory=dict)
@@ -88,6 +97,11 @@ class AIProviderConfig:
             raise ValueError("max_tokens must be positive")
         if self.max_tokens > MAX_TOKENS_CEILING:
             raise ValueError(f"max_tokens must be at most {MAX_TOKENS_CEILING}")
+        if self.context_window != 0 and not valid_window(self.context_window):
+            raise ValueError(
+                "context_window must be 0 (auto) or between "
+                f"{MIN_CONTEXT_WINDOW} and {MAX_CONTEXT_WINDOW}"
+            )
         if self.api_base:
             _validate_api_base(self.api_base, allow_insecure=allow_insecure_api_base)
         if self.extra:

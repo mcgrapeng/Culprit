@@ -1459,6 +1459,11 @@ export interface components {
              */
             max_tokens: number;
             /**
+             * Context Window
+             * @default 0
+             */
+            context_window: number;
+            /**
              * Is Default
              * @default false
              */
@@ -1489,6 +1494,12 @@ export interface components {
             temperature: number;
             /** Max Tokens */
             max_tokens: number;
+            /** Context Window */
+            context_window: number;
+            /** Context Window Effective */
+            context_window_effective: number;
+            /** Context Window Source */
+            context_window_source: string;
             /** Is Default */
             is_default: boolean;
             /** Enabled */

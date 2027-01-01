@@ -99,3 +99,18 @@ async def test_a_corrupt_extra_cell_reads_as_no_extra_not_a_crash():
         await session.commit()
         repo = SQLAIProviderRepository(session)
         assert (await repo.list())[0].extra == {}
+
+
+async def test_context_window_round_trips_through_the_row():
+    """窗口落盘并原样读回 —— 0 与具体值都要能存（0 = 自动探测）。"""
+    async with in_memory_session() as session:
+        repo = SQLAIProviderRepository(session)
+        auto = await repo.add(_cfg(name="auto", context_window=0))
+        manual = await repo.add(_cfg(name="manual", context_window=32_768))
+        assert (await repo.get(auto.id)).context_window == 0
+        assert (await repo.get(manual.id)).context_window == 32_768
+
+        changed = await repo.update(dataclasses.replace(
+            await repo.get(auto.id), context_window=65_536,
+        ))
+        assert changed.context_window == 65_536

@@ -43,6 +43,7 @@ function buildForm(v?: Partial<AIProviderIn>): AIProviderIn {
     api_key: v?.api_key ?? '',
     temperature: v?.temperature ?? 0.7,
     max_tokens: v?.max_tokens ?? 2048,
+    context_window: v?.context_window ?? 0,
     is_default: v?.is_default ?? false,
     // **新建时默认不启用。** 启用是单选，而读者配一个新模型常常只是想
     // 「先存着」—— 或者只是想把它配好，稍后再切过去。默认就抢走「启用」
@@ -119,7 +120,7 @@ watch(
  *
  * 校验在这里做，错误就地显示在字段下面，弹窗不关。
  */
-const errors = ref<{ name?: string; model?: string; api_key?: string }>({})
+const errors = ref<{ name?: string; model?: string; api_key?: string; context_window?: string }>({})
 
 watch(() => props.open, (open) => { if (open) errors.value = {} })
 
@@ -134,6 +135,12 @@ function validate(): boolean {
   const editing = !!props.initial?.id
   if (!editing && form.value.provider !== 'ollama' && !form.value.api_key.trim()) {
     next.api_key = t('ai.validation.apiKeyRequired')
+  }
+  // 窗口：0 = 留空（自动探测）合法；填了就必须在 2048–2,000,000 之间 ——
+  // 与后端 `domain/services/model_window.valid_window` 同一档。
+  const cw = form.value.context_window
+  if (cw !== 0 && (!Number.isFinite(cw) || cw < 2048 || cw > 2_000_000)) {
+    next.context_window = t('ai.validation.contextWindowRange')
   }
   errors.value = next
   return Object.keys(next).length === 0
@@ -274,6 +281,32 @@ function close() {
               @update:model-value="(v) => { form.max_tokens = Number(v) || 1 }"
             />
           </div>
+        </div>
+
+        <!--
+          上下文窗口。
+
+          **留空 = 让服务端按模型目录自动探测**；填了就永远以填的为准。
+          这个数决定「能发多少日志证据」—— 此前它是写死的字符预算，对一个
+          8k 窗口的本地模型是撑爆，对一个 128k 的模型是浪费。
+        -->
+        <div class="grid gap-1.5">
+          <label class="text-base font-medium" for="provider-context-window">
+            {{ t('ai.fieldContextWindow') }}
+          </label>
+          <Input
+            id="provider-context-window"
+            :model-value="form.context_window || ''"
+            type="number"
+            min="2048"
+            max="2000000"
+            step="1024"
+            :placeholder="t('ai.fieldContextWindowPlaceholder')"
+            :aria-invalid="!!errors.context_window"
+            @update:model-value="(v) => { form.context_window = v === '' ? 0 : Number(v) }"
+          />
+          <p v-if="errors.context_window" class="text-xs text-destructive">{{ errors.context_window }}</p>
+          <p v-else class="text-xs text-muted-foreground">{{ t('ai.fieldContextWindowHint') }}</p>
         </div>
 
         <label class="flex items-center gap-2 text-base">

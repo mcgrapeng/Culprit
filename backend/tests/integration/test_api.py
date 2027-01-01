@@ -695,3 +695,77 @@ def test_the_wire_reports_both_numbers_together(client):
     body = r.json()
     assert body["redacted_count"] == 4
     assert body["denoised_count"] == 3
+
+
+# ── 每个模型的上下文窗口 ────────────────────────────────────────────────────
+#
+# 窗口决定「一次能发多少证据」。此前它是写死的字符预算，既不知道模型能装
+# 128k 还是 8k，也不知道读者填的覆盖。这里是接口侧的契约：手动覆盖生效、
+# 探测有来源、非法值被拒。
+
+
+def test_an_unset_window_is_detected_and_labelled_auto(client):
+    r = client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc",
+    })
+    assert r.status_code == 201, r.text
+    body = r.json()
+    # 没有填 → 从模型目录探测到 128k，来源说清楚是「自动」。
+    assert body["context_window"] == 0
+    assert body["context_window_effective"] == 128_000
+    assert body["context_window_source"] == "auto"
+
+
+def test_a_manual_window_wins_and_says_so(client):
+    r = client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "context_window": 32_768,
+    })
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["context_window"] == 32_768
+    assert body["context_window_effective"] == 32_768
+    assert body["context_window_source"] == "manual"
+
+
+def test_a_model_missing_from_the_catalog_falls_back_and_says_so(client):
+    r = client.post("/api/v1/ai/providers", json={
+        "name": "Local", "provider": "ollama", "model": "my-local-7b",
+    })
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["context_window_source"] == "fallback"
+    assert body["context_window_effective"] == 8_192
+
+
+def test_an_absurd_window_is_rejected_as_a_400(client):
+    r = client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "context_window": 999_999_999,
+    })
+    assert r.status_code == 400, r.text
+    assert "context_window" in r.json()["detail"]
+
+
+def test_a_window_below_the_floor_is_rejected(client):
+    r = client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "context_window": 64,
+    })
+    assert r.status_code == 400, r.text
+
+
+def test_editing_keeps_the_window_when_the_form_round_trips_it(client):
+    created = client.post("/api/v1/ai/providers", json={
+        "name": "OpenAI", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "sk-abc", "context_window": 16_384,
+    }).json()
+    r = client.put(f"/api/v1/ai/providers/{created['id']}", json={
+        "name": "OpenAI renamed", "provider": "openai", "model": "gpt-4o-mini",
+        "api_key": "", "context_window": 16_384,
+    })
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["context_window"] == 16_384
+    assert body["context_window_source"] == "manual"

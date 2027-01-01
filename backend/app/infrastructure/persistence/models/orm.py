@@ -49,6 +49,8 @@ class AIProviderRow(Base):
     api_base: Mapped[Optional[str]] = mapped_column(String(255), default=None)
     temperature: Mapped[float] = mapped_column(default=0.2)
     max_tokens: Mapped[int] = mapped_column(default=1024)
+    # 0 = 不填（交给自动探测）。既有库由 db.py 的 v4 迁移补这一列。
+    context_window: Mapped[int] = mapped_column(default=0)
     is_default: Mapped[bool] = mapped_column(default=False, index=True)
     enabled: Mapped[bool] = mapped_column(default=True)
     extra_json: Mapped[Optional[str]] = mapped_column(String(1024), default=None)
