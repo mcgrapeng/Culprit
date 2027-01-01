@@ -400,20 +400,19 @@ const logViewer = ref<InstanceType<typeof LogViewer> | null>(null)
  * 一个递增的序号，**同一个 Pod 的两次引用可能指向同一行**，只靠值变化会丢
  * 第二次。
  */
-watch(() => ai.citeSeq, (n) => {
-  if (!n || !ai.citeLine) return
-  // 引用只对 analyze 模式有意义（ask 模式的上下文是集群快照，没有日志行），
-  // 而那一页的日志面板就在这里。跳之前先切回日志页签：角标指向的那一行在
-  // 另一个页签里的话，读者点下去什么都不会发生。
+const revealCite = (text: string) => {
   if (tab.value !== 'logs') tab.value = 'logs'
   // 面板发过来的是**发给模型的那一行**（带我们加的时间戳 / 级别 / 容器前缀），
   // 而日志面板里只有应用自己的输出 —— 不剥掉就一行都找不到。
-  const target = stripEvidencePrefix(ai.citeLine)
+  const target = stripEvidencePrefix(text)
   void nextTick(() => {
     logViewer.value?.revealLine(target)
     ai.clearCite()
   })
-})
+}
+
+/** 取证证据属于别的 Pod 时，路由到这一页之后才定位 —— 缓冲还没回来。 */
+const pendingCite = ref<string | null>(null)
 
 /**
  * 这个 Pod 的日志窗口是否拉宽过（loadEarlier → 5000 行）。**声明在
@@ -436,6 +435,55 @@ const { lines: logLines, unreadCount, error: logError, errorPermission: logError
   since: logSince,
   until: logUntil,
   previous: logPreviousInstance,
+})
+
+/**
+ * 引用跳转 —— 在 `logLines` 声明之后注册（TDZ）。
+ *
+ * 三种到达顺序都要接住：
+ * 1. 同一页，缓冲在 → 立刻定位；
+ * 2. 同一页，缓冲还在拉（刚刷新 / 刚切时间窗）→ 等第一份日志到位；
+ * 3. **跨 Pod**（取证证据属于另一个 Pod）→ 面板先 `requestCite` 再路由，
+ *    这里是新挂载的页面、历史日志还没回来 —— 等缓冲到位再定位。
+ *
+ * 不判断 `citeTarget` 的话，旧页面的 watcher 会在切换瞬间抢走它，并在不含
+ * 那一行的旧缓冲里 toast「那一行不在了」。
+ */
+const mineRef = computed(() => (namespace.value && name.value ? `${namespace.value}/${name.value}` : ''))
+
+function tryPendingCite(): void {
+  if (!ai.citeLine || pendingCite.value === null) return
+  if (ai.citeTarget && ai.citeTarget !== mineRef.value) return
+  if (!logLines.value.length) return
+  const text = pendingCite.value
+  pendingCite.value = null
+  // `revealLine` 自己在找不到时会 toast，不会假称跳到了。
+  revealCite(text)
+}
+
+watch(() => ai.citeSeq, (n) => {
+  if (!n || !ai.citeLine) return
+  // 不是给这一页的引用：不消费，等目标页的 watcher 接住。
+  if (ai.citeTarget && ai.citeTarget !== mineRef.value) return
+  // 引用只对 analyze 模式有意义（ask 模式的上下文是集群快照，没有日志行），
+  // 而那一页的日志面板就在这里。
+  if (!logLines.value.length) {
+    pendingCite.value = ai.citeLine
+    return
+  }
+  revealCite(ai.citeLine)
+})
+
+watch(() => logLines.value.length, (count) => {
+  if (count === 0) return
+  tryPendingCite()
+})
+
+// 页面对象换了（跨 Pod 路由复用同一组件实例）也要再试一次：缓冲可能已经
+// 到位（同一个 Pod 重复导航），而 `citeSeq` 的变化发生在路由之前。
+watch(mineRef, () => {
+  if (ai.citeLine && !pendingCite.value) pendingCite.value = ai.citeLine
+  tryPendingCite()
 })
 
 /**

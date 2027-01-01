@@ -339,3 +339,15 @@ class AIAnalyzeOut(BaseModel):
     retrieval_scan_dropped: int = 0
     #: 取证段被字符预算从前面裁掉的行数。
     retrieval_budget_dropped: int = 0
+    #: 最终进了 prompt 的那段取证行（已遮蔽、降噪、按预算裁剪）—— 与给模型
+    #: 的 `## Retrieved logs` 逐行对应。读者要能核对模型看到了哪几行，模型
+    #: 逐字引用的取证行也要能匹配到引用角标。
+    retrieval_lines: list[str] = Field(default_factory=list)
+    #: 这次取证**按什么条件、在哪个范围**读的 —— 证据列表上方的来源说明。
+    #: 空串/0 = 没有开取证（与 `retrieval_lines` 同一条事实）。
+    retrieval_query: str = ""
+    retrieval_namespace: str = ""
+    retrieval_since: str = ""
+    retrieval_until: str = ""
+    retrieval_pods_read: int = 0
+    retrieval_pods_total: int = 0

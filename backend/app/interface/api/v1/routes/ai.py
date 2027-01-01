@@ -338,6 +338,21 @@ class RetrievalOutcome:
     skipped_pods: tuple[str, ...] = ()
     scan_dropped: int = 0
     budget_dropped: int = 0
+    #: 最终进了 prompt 的那段取证行（已遮蔽、降噪、按预算裁剪），与
+    #: `build_retrieval_prompt` 的 `## Retrieved logs` 逐行对应。
+    #:
+    #: 此前取证行**只**存在于给模型的 prompt 里：读者看不到它们，模型
+    #: 逐字引用的那句话在界面上也匹配不到角标 —— 一个关于集群的结论，读者
+    #: 既不能核对「模型究竟看到了哪几行」，也不能点过去看。回传这份**模型
+    #: 看到的那一份**（不是原始日志），引用角标才认得出模型引用的行。
+    lines: tuple[str, ...] = ()
+    #: 这次取证按什么条件、在哪个范围读的（证据列表上方的来源说明）。
+    query: str = ""
+    namespace: str = ""
+    since: str = ""
+    until: str = ""
+    pods_read: int = 0
+    pods_total: int = 0
 
     def coverage(self) -> dict:
         """进 `AIAnalyzeOut` 与 evidence 帧的覆盖字段（键名与 DTO 相同）。"""
@@ -346,6 +361,13 @@ class RetrievalOutcome:
             "retrieval_skipped_pods": list(self.skipped_pods),
             "retrieval_scan_dropped": self.scan_dropped,
             "retrieval_budget_dropped": self.budget_dropped,
+            "retrieval_lines": list(self.lines),
+            "retrieval_query": self.query,
+            "retrieval_namespace": self.namespace,
+            "retrieval_since": self.since,
+            "retrieval_until": self.until,
+            "retrieval_pods_read": self.pods_read,
+            "retrieval_pods_total": self.pods_total,
         }
 
 
@@ -419,6 +441,14 @@ async def _retrieve_prompt(
         skipped_pods=tuple(result.skipped_pods),
         scan_dropped=result.scan_dropped,
         budget_dropped=budget_dropped,
+        # 读者也要能看见模型读到了哪几行（并可据此引用）。
+        lines=tuple(lines),
+        query=req.query,
+        namespace=req.namespace,
+        since=req.since or "",
+        until=req.until or "",
+        pods_read=result.pods_read,
+        pods_total=result.pods_total,
     )
 
 

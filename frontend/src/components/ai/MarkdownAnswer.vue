@@ -29,7 +29,7 @@ import { computed, defineComponent, h, type PropType, type VNode } from 'vue'
 import { RouterLink } from 'vue-router'
 import { parseMarkdown, type Block, type InlineNode, type ListItem } from '@/utils/markdown'
 import { useI18n } from 'vue-i18n'
-import { findCitation, indexExcerpt } from '@/domain/services/aiCitations'
+import { findCitation, indexExcerpt, indexLineArray } from '@/domain/services/aiCitations'
 import { ansiToHtml } from '@/utils/ansiToHtml'
 
 // 角标的 title / aria-label 走 i18n：英文界面的读者与读屏用户拿到的是中文句子
@@ -51,6 +51,14 @@ const props = withDefaults(defineProps<{
    */
   excerpt?: string
   /**
+   * 服务端取证取回、最终进了 prompt 的那段行（`retrieval_lines`）。
+   *
+   * 它与 `excerpt` **不是同一套坐标**：取证是另一次读取，行号与浏览器那份
+   * 无关 —— 所以角标是 `R{n}` 而不是 `L{n}`，也不能把两段拼成一个索引。
+   * 用**数组**而不是拼成字符串：一行可能含内嵌换行，按 `\n` 拆会串号。
+   */
+  retrievalLines?: readonly string[]
+  /**
    * 与 `excerpt` 同一坐标系、**遮蔽前**的原文（行数相同、同一折叠链）。
    *
    * 用来识别遮蔽碰撞：两行不同的原文被遮成同一行之后，模型引用的那句同时
@@ -60,6 +68,7 @@ const props = withDefaults(defineProps<{
 }>(), {
   pods: () => [],
   excerpt: '',
+  retrievalLines: () => [],
   excerptOrigin: '',
 })
 
@@ -72,6 +81,8 @@ const props = withDefaults(defineProps<{
  */
 const emit = defineEmits<{
   cite: [text: string]
+  /** 引用的是**服务端取证**里的行（坐标系不同，去向也不同）。 */
+  citeRetrieval: [text: string]
 }>()
 
 // Strip ANSI SGR escapes the model may echo back from Pod logs — otherwise the
@@ -83,6 +94,12 @@ const excerptIndex = computed(() => {
   if (!props.excerpt) return null
   const origin = props.excerptOrigin
   return indexExcerpt(props.excerpt, origin ? origin.split('\n') : undefined)
+})
+
+/** 取证行的索引 —— **另一套坐标**（`R{n}`），不能与 `excerptIndex` 混用。 */
+const retrievalIndex = computed(() => {
+  if (!props.retrievalLines.length) return null
+  return indexLineArray(props.retrievalLines)
 })
 
 /**
@@ -117,14 +134,25 @@ function stripListMark(line: string): string {
  */
 function citationBadge(value: string): VNode | null {
   const c = findCitation(value, excerptIndex.value)
-  if (!c) return null
+  if (c) {
+    return h('button', {
+      type: 'button',
+      class: 'ml-1.5 inline-flex items-center rounded-sm border border-border bg-muted px-1 text-xs font-mono text-muted-foreground align-middle select-none transition-colors ease-app dur-fast hover:border-foreground/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background touch-target',
+      title: t('ai.citeBadgeTitle', { line: c.line }),
+      'aria-label': t('ai.citeBadgeLabel', { line: c.line }),
+      onClick: () => emit('cite', c.text),
+    }, `L${c.line}`)
+  }
+  // 取证行是**另一套坐标**：它不在浏览器片段里，标 L{n} 会指错行。
+  const r = findCitation(value, retrievalIndex.value)
+  if (!r) return null
   return h('button', {
     type: 'button',
     class: 'ml-1.5 inline-flex items-center rounded-sm border border-border bg-muted px-1 text-xs font-mono text-muted-foreground align-middle select-none transition-colors ease-app dur-fast hover:border-foreground/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background touch-target',
-    title: t('ai.citeBadgeTitle', { line: c.line }),
-    'aria-label': t('ai.citeBadgeLabel', { line: c.line }),
-    onClick: () => emit('cite', c.text),
-  }, `L${c.line}`)
+    title: t('ai.citeRetrievalBadgeTitle', { line: r.line }),
+    'aria-label': t('ai.citeRetrievalBadgeLabel', { line: r.line }),
+    onClick: () => emit('citeRetrieval', r.text),
+  }, `R${r.line}`)
 }
 
 /**

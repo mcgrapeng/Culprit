@@ -1283,6 +1283,38 @@ export interface components {
              * @default 0
              */
             retrieval_budget_dropped: number;
+            /** Retrieval Lines */
+            retrieval_lines?: string[];
+            /**
+             * Retrieval Query
+             * @default
+             */
+            retrieval_query: string;
+            /**
+             * Retrieval Namespace
+             * @default
+             */
+            retrieval_namespace: string;
+            /**
+             * Retrieval Since
+             * @default
+             */
+            retrieval_since: string;
+            /**
+             * Retrieval Until
+             * @default
+             */
+            retrieval_until: string;
+            /**
+             * Retrieval Pods Read
+             * @default 0
+             */
+            retrieval_pods_read: number;
+            /**
+             * Retrieval Pods Total
+             * @default 0
+             */
+            retrieval_pods_total: number;
         };
         /**
          * AIContextOut

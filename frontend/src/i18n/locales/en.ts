@@ -1270,6 +1270,14 @@ export default {
     retrievalSkippedNotice: '{count} Pod(s) not read (over the limit)',
     retrievalScanDroppedNotice: '{count} lines were never scanned during retrieval (scan cap reached)',
     retrievalBudgetNotice: '{count} earlier retrieved lines trimmed by the evidence budget',
+    // The retrieved evidence itself — the reader must be able to check what
+    // the model actually read.
+    retrievalEvidenceLabel: 'Server-retrieved evidence',
+    retrievalEvidenceSummary: 'Lines the server retrieved ({count}, the same ones the model read)',
+    retrievalEvidenceJump: 'Jump to this line in the log',
+    retrievalEvidenceJumpLine: 'Jump to retrieved line R{line} in the log',
+    citeRetrievalBadgeTitle: 'Retrieved line R{line}',
+    citeRetrievalBadgeLabel: 'Jump to retrieved line R{line} (its own numbering, not the browser excerpt)',
     snippetTitle: 'AI pasted-snippet analysis',
     snippetDescription: 'Analyse a pasted log or text snippet — it belongs to no Pod and is not from this cluster',
     snippetQuestionHint: 'Leave empty to analyse root cause, anomalies and next steps. Or ask about this text — a time span, an error, a trace.',
