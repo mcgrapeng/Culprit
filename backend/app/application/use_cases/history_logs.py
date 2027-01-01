@@ -73,11 +73,43 @@ def _level_satisfied(term: LogTerm, severity) -> bool:
     return (not hit) if term.exclude else hit
 
 
+class NamespaceNotVisible(PermissionError):
+    """调用方看不到这个命名空间 —— 历史检索**不是**权限的旁路。
+
+    历史后端（VictoriaLogs / Loki）走的是普通 HTTP，不经过 apiserver，
+    所以集群的 RBAC 对它**不生效**：一个只能读 `team-a` 的 Teleport 角色，
+    能在这个端点上把 `team-b` 的日志全查出来。这是 Culprit 自己必须补的
+    一道闸 —— 判据只有一条：**这份会话的 kubeconfig 看不看得见这个
+    命名空间**。
+
+    「算不出」同样落到这里：列不出命名空间（403、连不上、凭证过期）时不能
+    当作「看得见」。拒绝读比漏读安全 —— 而且读者该被告知的是权限事实，
+    不是后端故障。
+    """
+
+    def __init__(self, namespace: str, reason: str = "") -> None:
+        self.namespace = namespace
+        self.reason = reason
+        detail = f"没有读取命名空间 {namespace} 的权限"
+        if reason:
+            detail += f"：{reason}"
+        super().__init__(detail)
+
+
 class HistoryUseCases:
     """历史日志检索。"""
 
-    def __init__(self, backend: HistoricalLogPort | None = None) -> None:
+    def __init__(
+        self,
+        backend: HistoricalLogPort | None = None,
+        *,
+        namespace_visible=None,
+    ) -> None:
         self._backend = backend
+        #: `async (namespace) -> bool` —— 这份会话的集群凭证看不看得见它。
+        #: 注入而不是直接调 k8s：用例层不 import 基础设施（六边形边界）。
+        #: 不注入 = 不设闸（纯单测与「没有历史后端的默认安装」走这条）。
+        self._namespace_visible = namespace_visible
         self._classifier = get_classifier()
 
     @property
@@ -129,6 +161,21 @@ class HistoryUseCases:
                 total=0,
                 items=[],
             )
+
+        # **权限闸在触碰后端之前。** 历史后端不经过 apiserver，集群 RBAC
+        # 对它不生效 —— 不在这里拦，一个只能读 team-a 的会话就能把 team-b
+        # 的日志全查出来。「算不出可见范围」= 拒绝（见 `NamespaceNotVisible`）。
+        if self._namespace_visible is not None:
+            try:
+                visible = await self._namespace_visible(namespace)
+            except NamespaceNotVisible:
+                raise
+            except Exception as e:  # noqa: BLE001 — 算不出就必须拒绝
+                raise NamespaceNotVisible(
+                    namespace, f"无法确认可见范围（{type(e).__name__}）",
+                ) from e
+            if not visible:
+                raise NamespaceNotVisible(namespace)
 
         # 非法时间窗（认不出的 since / until、或 until 早于 since）是**输入
         # 错误**，不是「后端不可用」。以前它会一路传到 VictoriaLogs 拿回
