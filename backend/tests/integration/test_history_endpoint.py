@@ -17,6 +17,7 @@ from app.application.ports.historical_logs import (
     HistoryBackendUnavailable,
     HistoryPage,
 )
+from app.application.use_cases.history_logs import NamespaceNotVisible
 from app.main import app
 from app.interface.api.v1.dependencies import history_uc
 
@@ -265,3 +266,99 @@ def test_the_regex_and_case_sensitive_flags_reach_the_backend(client, backend):
     assert resp.status_code == 200
     assert backend.queries[0].regex is True
     assert backend.queries[0].case_sensitive is True
+
+
+# ── 权限闸：历史后端不经过 apiserver，集群 RBAC 对它不生效 ───────────────
+#
+# 一个只能读 team-a 的 Teleport 角色，能在这个端点上把 team-b 的日志全查
+# 出来 —— 因为它走的是普通 HTTP，不经过 apiserver。这道闸是 Culprit 自己
+# 补的：判据是「这份会话的 kubeconfig 看不看得见那个命名空间」。
+
+async def _run_gate(namespace: str, gate, backend):
+    from app.application.use_cases.history_logs import HistoryUseCases
+
+    uc = HistoryUseCases(backend, namespace_visible=gate)
+    return await uc.search(namespace=namespace)
+
+
+async def test_an_invisible_namespace_is_refused_before_the_backend_is_touched(backend):
+    async def gate(ns):
+        return ns == "team-a"
+
+    with pytest.raises(NamespaceNotVisible):
+        await _run_gate("team-b", gate, backend)
+    assert backend.queries == [], "看不见的命名空间不该触碰历史后端"
+
+
+async def test_a_visible_namespace_is_allowed_through(backend):
+    async def gate(ns):
+        return ns == "team-a"
+
+    out = await _run_gate("team-a", gate, backend)
+    assert out.available is True
+    assert len(backend.queries) == 1
+
+
+async def test_a_gate_that_cannot_compute_refuses_rather_than_allows(backend):
+    """算不出可见范围（列命名空间失败）→ 拒绝，不是放行。"""
+    async def gate(ns):
+        raise RuntimeError("集群连不上")
+
+    with pytest.raises(NamespaceNotVisible):
+        await _run_gate("team-a", gate, backend)
+    assert backend.queries == []
+
+
+async def test_the_gate_asks_the_session_kubeconfig_whether_the_namespace_is_listed():
+    """`_namespace_visible` 的判据就是会话 kubeconfig 的 `list_namespace` 结果。"""
+    from app.domain.entities.resources import Namespace
+    from app.interface.api.v1.dependencies import _namespace_visible
+
+    class _K8s:
+        def __init__(self, names):
+            self._names = names
+
+        async def list_namespaces(self, cluster):
+            return [
+                Namespace(name=n, status="Active", labels={}, age_seconds=None)
+                for n in self._names
+            ]
+
+    gate = _namespace_visible(lambda: _K8s(["team-a"]))
+    assert await gate("team-a") is True
+    assert await gate("team-b") is False
+
+
+async def test_a_403_from_list_namespaces_is_a_denial_not_a_pass():
+    """列命名空间被拒 = 看不见（`NamespaceNotVisible`），不是「当作没权限但放行」。"""
+    from kubernetes.client.exceptions import ApiException
+
+    from app.interface.api.v1.dependencies import _namespace_visible
+
+    class _K8s:
+        async def list_namespaces(self, cluster):
+            raise ApiException(status=403, reason="Forbidden")
+
+    gate = _namespace_visible(lambda: _K8s())
+    with pytest.raises(NamespaceNotVisible, match="没有读取命名空间 team-b 的权限"):
+        await gate("team-b")
+
+
+def test_the_403_reaches_the_reader_as_403(client, monkeypatch):
+    """HTTP 层：看不见的命名空间是 403，而且不是 400/500/空结果。"""
+    from app.application.use_cases.history_logs import (
+        HistoryUseCases, NamespaceNotVisible,
+    )
+
+    async def gate(ns):
+        return False
+
+    class _GatedUC(HistoryUseCases):
+        def __init__(self, backend):
+            super().__init__(backend, namespace_visible=gate)
+
+    app.dependency_overrides[history_uc] = lambda: _GatedUC(backend)
+
+    r = client.get("/api/v1/logs/history?namespace=team-b")
+    assert r.status_code == 403, r.text
+    assert "team-b" in r.json()["detail"]

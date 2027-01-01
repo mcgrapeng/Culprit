@@ -270,7 +270,48 @@ def evidence_uc(
     return EvidencePackUseCases(s.token, k8s, LogUseCases(k8s))
 
 
-def history_uc() -> HistoryUseCases:
+def _namespace_visible(resolve_k8s):
+    """`async (namespace) -> bool` —— 这份会话的集群凭证看不看得见它。
+
+    历史后端走普通 HTTP，不经过 apiserver，所以集群 RBAC 对它不生效。
+    这道闸用的就是同一份会话 kubeconfig 的 `list_namespace` 结果。
+
+    `resolve_k8s` 是**延迟**取的：没配历史后端时根本不该去解析 kubeconfig
+    （一个还没选集群的会话会在依赖解析阶段撞 409，而它本来只该看到
+    「历史检索没有配置」这一句）。
+
+    **算不出就是看不见**（见 `NamespaceNotVisible`）：列命名空间被拒绝、
+    连不上、凭证过期，一律拒绝读 —— 拒绝读比漏读安全。
+    """
+    async def check(namespace: str) -> bool:
+        from kubernetes.client.exceptions import ApiException
+
+        from app.application.use_cases.history_logs import NamespaceNotVisible
+
+        try:
+            k8s = resolve_k8s()
+            # 走 `NamespaceUseCases` 的会话级缓存：读者打开历史面板时已经
+            # 列过命名空间，这里不必每次检索都再打一次 apiserver。
+            scope = getattr(k8s, "_session_token", "") or ""
+            names = await NamespaceUseCases(scope, k8s).list_namespaces(None)
+        except ApiException as e:
+            if e.status == 403:
+                raise NamespaceNotVisible(
+                    namespace, "集群拒绝了查询命名空间（当前凭证没有这个权限）",
+                ) from e
+            raise
+        except Exception as e:  # noqa: BLE001 — 取不到集群凭证也只能拒绝
+            raise NamespaceNotVisible(
+                namespace, "无法确认这份会话的可见范围",
+            ) from e
+        return any(n.name == namespace for n in names)
+
+    return check
+
+
+def history_uc(
+    s: Session = Depends(current_session),
+) -> HistoryUseCases:
     """历史检索用例 —— **可选**后端。
 
     没配置 `history_log_backend` 时返回的用例没有后端，于是接口会说
@@ -278,23 +319,31 @@ def history_uc() -> HistoryUseCases:
 
     适配器在这里**惰性**构造：默认安装不 import 任何历史后端的模块，
     所以「装了但没配」和「没装」的行为完全一样。
+
+    `namespace_visible` 是**权限闸**：历史后端不经过 apiserver，集群 RBAC
+    对它不生效 —— 不拦的话，一个只能读 `team-a` 的会话能把 `team-b` 的
+    日志全查出来（见 `NamespaceNotVisible`）。
     """
     settings = get_settings()
     if not settings.history_log_configured:
         return HistoryUseCases(None)
+    visible = _namespace_visible(lambda: k8s_repo(s))
     if settings.history_log_backend == "victorialogs":
         from app.infrastructure.logs.victorialogs import VictoriaLogsAdapter
 
         # 字段名可配：不同集群的摄取配置用的标签名不一定一样。
-        return HistoryUseCases(VictoriaLogsAdapter(
-            settings.history_log_url,
-            namespace_field=settings.history_log_namespace_field,
-            pod_field=settings.history_log_pod_field,
-            container_field=settings.history_log_container_field,
-            trace_field=settings.history_log_trace_field,
-        ))
+        return HistoryUseCases(
+            VictoriaLogsAdapter(
+                settings.history_log_url,
+                namespace_field=settings.history_log_namespace_field,
+                pod_field=settings.history_log_pod_field,
+                container_field=settings.history_log_container_field,
+                trace_field=settings.history_log_trace_field,
+            ),
+            namespace_visible=visible,
+        )
     # 认不出来的后端名 = 没配好。说清楚，不装作没有。
-    return HistoryUseCases(None)
+    return HistoryUseCases(None, namespace_visible=visible)
 
 
 def favorite_uc(session: AsyncSession = Depends(get_session)) -> FavoriteUseCases:

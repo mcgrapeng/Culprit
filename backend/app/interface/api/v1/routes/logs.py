@@ -11,7 +11,7 @@ from kubernetes.client.exceptions import ApiException
 from sse_starlette.sse import EventSourceResponse
 
 from app.application.dto import HistorySearchOut, LogHistoryOut
-from app.application.use_cases.history_logs import HistoryUseCases
+from app.application.use_cases.history_logs import HistoryUseCases, NamespaceNotVisible
 from app.application.use_cases.logs import LogUseCases
 from app.domain.services.no_previous_instance import NoPreviousInstanceError
 from app.domain.services.since import (
@@ -298,6 +298,11 @@ async def search_history(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except NamespaceNotVisible as e:
+        # 历史后端不经过 apiserver —— 这道闸是 Culprit 自己补的权限事实。
+        # 403（不是 404）：读者需要知道这是「你没有这个权限」，而不是
+        # 「这个命名空间没有日志」。
+        raise HTTPException(status_code=403, detail=str(e)) from e
 
 
 @router.get(
