@@ -242,6 +242,11 @@ async function testProvider(p: AIProviderOut) {
     </template>
   </PageHeader>
 
+  <!-- Q10′：模型配置是本实例共享的，不是一个读者私有的设置 -->
+  <p class="text-xs text-muted-foreground mb-3" data-testid="ai-shared-config-note">
+    {{ t('ai.sharedConfigNote') }}
+  </p>
+
   <LoadingState v-if="loading && providers.length === 0" />
   <!-- 权限不足：不给「重试」——重试不会授予权限。 -->
   <PermissionDenied
