@@ -242,3 +242,90 @@ describe('HistorySearch — 下载', () => {
     expect(w.findAll('button').find((b) => b.text().includes('下载'))).toBeUndefined()
   })
 })
+
+describe('HistorySearch — 直方图 / 模式 / 自动补全', () => {
+  it('有行时出现时间直方图，且注明它说的是「这一页」', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      ...rows(),
+      items: [
+        { timestamp: '2026-12-30T10:00:00Z', content: 'ERROR boom', container: 'app', severity: 'error', pod: 'web-0' },
+        { timestamp: '2026-12-30T10:05:00Z', content: 'ERROR boom2', container: 'app', severity: 'error', pod: 'web-0' },
+      ],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+
+    // 直方图是 role="img"（一整排柱子对读屏是噪音，只报一句话）。
+    expect(w.find('[role="img"]').exists(), '直方图应当出现').toBe(true)
+    // 口径必须说出口：后端只给一页，图说的不是整个范围。
+    expect(w.text()).toContain('这一页')
+  })
+
+  it('没有行时不画直方图 —— 空图会被读成「这段时间没日志」', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({ ...EMPTY, items: [] })
+    const w = mountSearch()
+    await doSearch(w)
+    expect(w.find('[role="img"]').exists()).toBe(false)
+  })
+
+  it('模式面板：默认关着，点开才列出模板与计数', async () => {
+    i18n.global.locale.value = 'zh-CN'
+    vi.mocked(logsApi.history).mockResolvedValue({
+      ...rows(),
+      items: [
+        { timestamp: '2026-12-30T10:00:00Z', content: 'GET /healthz 200', container: 'app', severity: 'info', pod: 'web-0' },
+        { timestamp: '2026-12-30T10:00:01Z', content: 'GET /healthz 500', container: 'app', severity: 'error', pod: 'web-0' },
+      ],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+
+    expect(w.find('#history-pattern-panel').exists(), '模式面板默认不该出现').toBe(false)
+    const toggle = w.findAll('button').find((b) => b.text().includes('日志模式'))
+    expect(toggle, '找不到模式开关').toBeDefined()
+    await toggle!.trigger('click')
+    await flushPromises()
+
+    const panel = w.find('#history-pattern-panel')
+    expect(panel.exists()).toBe(true)
+    // 两行归一化后是同一条模板（200 / 500 是 <N>）。
+    expect(panel.text()).toContain('<N>')
+  })
+
+  it('模式面板「只看这一类」把片段写进查询并重查（筛选是后端条件）', async () => {
+    i18n.global.locale.value = 'zh-CN'
+    vi.mocked(logsApi.history).mockResolvedValue({
+      ...rows(),
+      items: [
+        { timestamp: '2026-12-30T10:00:00Z', content: 'connection refused to db', container: 'app', severity: 'error', pod: 'web-0' },
+        { timestamp: '2026-12-30T10:00:01Z', content: 'connection refused to db', container: 'app', severity: 'error', pod: 'web-0' },
+      ],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+    const callsBefore = vi.mocked(logsApi.history).mock.calls.length
+
+    await w.findAll('button').find((b) => b.text().includes('日志模式'))!.trigger('click')
+    await flushPromises()
+    // 「只看这一类」是 title / aria-label，不是按钮文字（按钮里只有 ✓/+ 图标）。
+    const includeBtn = w.findAll('#history-pattern-panel button')
+      .find((b) => (b.attributes('title') ?? '').includes('只看这一类'))
+    expect(includeBtn, '找不到「只看这一类」').toBeDefined()
+    await includeBtn!.trigger('click')
+    await flushPromises()
+
+    // 片段进了查询框…
+    expect((w.find('#history-query').element as HTMLInputElement).value).toContain('connection refused')
+    // …而且触发了重新检索（这一页的筛选是后端条件）。
+    expect(vi.mocked(logsApi.history).mock.calls.length).toBeGreaterThan(callsBefore)
+  })
+
+  it('查询框带 combobox 语义与候选列表的 id', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+    const input = w.find('#history-query')
+    expect(input.attributes('role')).toBe('combobox')
+    expect(input.attributes('aria-controls')).toBe('history-query-suggestions')
+  })
+})

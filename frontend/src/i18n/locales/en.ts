@@ -1518,6 +1518,9 @@ export default {
     regexHint: 'Treat bare words and phrases as regular expressions (RE2)',
     caseSensitiveHint: 'Match case-sensitively',
     invalidRegex: 'The backend cannot compile this regex (backreferences and lookaround are not supported in RE2) — it will be matched literally',
+    patternPanelTitle: 'Log patterns',
+    patternPanelEmpty: 'Nothing on this page can be clustered.',
+    pageNote: 'The histogram and the patterns describe **this page** (the backend returns one page and no total), not the whole range.',
     download: 'Download',
     // **"Unavailable" and "zero rows" are different things.**
     //
