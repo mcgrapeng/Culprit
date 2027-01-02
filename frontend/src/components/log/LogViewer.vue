@@ -38,6 +38,16 @@ import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { useDebouncer } from '@/composables/useDebouncer'
 import { ansiToHtml, getAnsiFor } from '@/utils/ansiToHtml'
 import { stripAnsi } from '@/domain/services/logFormat'
+import {
+  fmtLocalTime as _fmtLocalTime,
+  fmtUtcDateTime as _fmtUtcDateTime,
+  makeLocalTimeFmt,
+  makeUtcDateTimeFmt,
+  tzOffset as _tzOffset,
+  tzShort as _tzShort,
+  toDate,
+} from '@/lib/logTime'
+import { formatJsonLines, type JsonLineHtml } from '@/lib/logJsonHighlight'
 import { downloadTextFile } from '@/lib/download'
 import { canRetry, logStreamState } from '@/domain/services/logStreamState'
 import { haptic } from '@/domain/services/haptics'
@@ -2698,65 +2708,16 @@ function acuityCellClass(s: string): string {
 }
 
 // === Local timezone HH:MM:SS (hover shows UTC + offset) ===
-// The language comes from `currentLocale()`, not from `undefined`.
 //
-// `undefined` means "whatever the host reports", which is not the language
-// the reader chose — and on a machine with no locale configured it degrades
-// to `und`, where `Intl` renders times in a shape nobody asked for. The
-// 24-hour clock is explicit here (`hour12: false`) so the shape does not
-// depend on the locale at all; only the digits and separators do.
-const localTimeFmt = computed(
-  () =>
-    new Intl.DateTimeFormat(currentLocale(), {
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-    }),
-)
-const utcDateTimeFmt = new Intl.DateTimeFormat('en-GB', {
-  year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'UTC',
-})
-/**
- * The apiserver stamps nanoseconds ("…42.005646139Z"). The ECMAScript
- * date-time format allows three fractional digits, so a nine-digit stamp is
- * not portable — a browser that rejects it renders the raw UTC string in
- * the time column instead of a local time. Trim to milliseconds.
- */
-function toDate(ts: string): Date | null {
-  const d = new Date(ts.replace(/(\.\d{3})\d+/, '$1'))
-  return Number.isNaN(d.getTime()) ? null : d
-}
-function fmtLocalTime(ts: string): string {
-  const d = toDate(ts)
-  return d ? localTimeFmt.value.format(d) : ts
-}
-/**
- * The full UTC stamp, date included.
- *
- * The time column shows HH:MM:SS, so a pod that has been up for days has
- * lines from two different days that look identical. The date used to be
- * visible only because the application printed its own timestamp into the
- * line — and that prefix is now stripped, so the tooltip is where the date
- * lives.
- */
-function fmtUtcDateTime(ts: string): string {
-  const d = toDate(ts)
-  return d ? utcDateTimeFmt.format(d) + 'Z' : ts
-}
-function tzOffset(): string {
-  const off = -new Date().getTimezoneOffset()
-  const sign = off >= 0 ? '+' : '-'
-  const h = String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')
-  const m = String(Math.abs(off) % 60).padStart(2, '0')
-  return `UTC${sign}${h}:${m}`
-}
-/** The same offset, short enough for a chip: "UTC+8", "UTC+5:30", "UTC". */
-function tzShort(): string {
-  const off = -new Date().getTimezoneOffset()
-  const sign = off >= 0 ? '+' : '-'
-  const h = Math.floor(Math.abs(off) / 60)
-  const m = Math.abs(off) % 60
-  return `UTC${sign}${h}${m ? ':' + String(m).padStart(2, '0') : ''}`
-}
+// 格式化本体住在 `lib/logTime.ts`（纯函数，单独可测）；这里只剩两件事：
+// locale 会变（读者切语言），所以本地的格式器要建在 computed 里。
+const localTimeFmt = computed(() => makeLocalTimeFmt(currentLocale()))
+const utcDateTimeFmt = makeUtcDateTimeFmt()
+
+function fmtLocalTime(ts: string): string { return _fmtLocalTime(ts, localTimeFmt.value) }
+function fmtUtcDateTime(ts: string): string { return _fmtUtcDateTime(ts, utcDateTimeFmt) }
+function tzOffset(): string { return _tzOffset() }
+function tzShort(): string { return _tzShort() }
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c =>
@@ -2853,7 +2814,6 @@ function clearRecent() {
 // (jsonCache/parseJson/isJson live above near decorated — they're needed at decorate
 // time and jsonCache must be initialized before the watch tracks displayedLines)
 
-interface JsonLineHtml { num: number; indent: number; html: string }
 // ponytail: WeakMap keyed by LogLineOut — entries GC'd when the line drops out of the
 // buffer. Map<string,> grew unboundedly across long sessions (audit T1).
 const jsonLinesCache = new WeakMap<LogLineOut, JsonLineHtml[]>()
@@ -2868,41 +2828,17 @@ const jsonLinesCache = new WeakMap<LogLineOut, JsonLineHtml[]>()
 //
 // Signal Rule：状态色只在表达状态时出现。JSON 的值是数据。
 // 唯一保留颜色的是 key —— 它是**结构**，读者靠它认出这是哪一层字段。
-function tokenizeJsonLine(line: string): string {
-  return line
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(
-      /("(?:\\.|[^"\\])*")(\s*:)?|(\b(?:true|false|null)\b)|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
-      (m, str, colon, bool, num) => {
-        if (str !== undefined) {
-          // 带冒号的是 key（结构）→ 信息蓝；不带的是值（数据）→ 前景色。
-          return colon !== undefined
-            ? `<span class="text-info">${str}</span>${colon}`
-            : `<span class="text-foreground">${str}</span>`
-        }
-        // 布尔与数字都是数据，不是信号。
-        if (bool !== undefined) return `<span class="text-foreground">${bool}</span>`
-        if (num !== undefined) return `<span class="text-foreground">${num}</span>`
-        return m
-      },
-    )
-}
-
-function formatJsonLines(line: LogLineOut): JsonLineHtml[] {
+/**
+ * JSON 展开块的行（按行对象缓存）。
+ *
+ * 着色本体在 `lib/logJsonHighlight.ts` —— 这里是 WeakMap 缓存那一层：
+ * 以 `LogLineOut` 为键，行掉出缓冲区就被 GC 掉（`Map<string,>` 会随着
+ * 长会话无界增长）。
+ */
+function jsonLinesFor(line: LogLineOut): JsonLineHtml[] {
   const cached = jsonLinesCache.get(line)
   if (cached) return cached
-  const parsed = parseJson(line)
-  if (parsed === null) return []
-  const text = JSON.stringify(parsed, null, 2)
-  const out: JsonLineHtml[] = []
-  for (const [i, srcLine] of text.split('\n').entries()) {
-    const m = srcLine.match(/^( *)/)
-    const indent = (m?.[1].length ?? 0) / 2
-    const stripped = srcLine.slice(m?.[1].length ?? 0)
-    out.push({ num: i + 1, indent, html: tokenizeJsonLine(stripped) })
-  }
+  const out = formatJsonLines(parseJson(line))
   jsonLinesCache.set(line, out)
   return out
 }
@@ -4553,7 +4489,7 @@ const helpRows = computed(() => [
               class="ml-3 sm:ml-[11.5rem] mr-3 mb-1 mt-1 px-3 py-2 rounded-md bg-muted/40 border border-border text-xs overflow-x-auto font-mono"
             >
               <div
-                v-for="jl in formatJsonLines(group.lines[0].raw)"
+                v-for="jl in jsonLinesFor(group.lines[0].raw)"
                 :key="jl.num"
                 class="flex items-start gap-2 leading-[1.7] hover:bg-background/40 -mx-1 px-1 rounded-sm"
               >
