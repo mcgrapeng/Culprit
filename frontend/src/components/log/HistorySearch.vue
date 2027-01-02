@@ -32,6 +32,7 @@ import { isUnknownSeverity } from '@/composables/useLogSeverityCounts'
 import {
   hasInvalidHistoryRegex,
   HISTORY_LEVEL_CHIPS,
+  HISTORY_UNKNOWN_LEVEL,
   useHistoryLogFilter,
 } from '@/composables/useHistoryLogFilter'
 import { downloadTextFile } from '@/lib/download'
@@ -102,8 +103,8 @@ const rows = computed<LogLineOut[]>(() => result.value?.items ?? [])
  */
 const filter = useHistoryLogFilter({ rows })
 const {
-  minSeverity, regexMode, caseSensitive, openField,
-  severityChips, levelCounts,
+  minSeverity, unknownOnly, regexMode, caseSensitive, openField,
+  counts, severityChips, showUnknownChip, levelCounts,
   fieldChips, fieldStats, openFieldValues,
   isHighCardinality, isFieldValueActive,
 } = filter
@@ -260,8 +261,11 @@ useLogKeyboardShortcuts({
  *
  * 与实时面板的芯片**同一个下限语义**（「≥ 档位」），只是一个送名字、
  * 一个送数字。
+ *
+ * 「未识别」不走这里：它不是档位，是单独一个筛选（后端认 `level=unknown`）。
  */
 const selectedLevel = computed<string | null>(() => {
+  if (filter.unknownOnly.value) return HISTORY_UNKNOWN_LEVEL
   const chip = HISTORY_LEVEL_CHIPS.find((c) => c.rank === minSeverity.value)
   return chip?.level ?? null
 })
@@ -515,9 +519,24 @@ function onPatternPick(p: LogPattern): void {
  *
  * 筛选在**后端**做，所以改了一个筛选条件就必须重新查一次 —— 不重查的话
  * 屏幕上的还是旧条件的结果，而读者会以为那枚芯片是坏的。
+ *
+ * 点档位会**取消「未识别」**：两者互斥 —— 「≥ INFO」与「只看没有级别的
+ * 行」不能同时成立，两枚芯片同时黑着就是在说两句互相打架的话。
  */
 function setSeverity(rank: number): void {
   minSeverity.value = minSeverity.value === rank ? 0 : rank
+  if (minSeverity.value !== 0) unknownOnly.value = false
+  void search()
+}
+
+/**
+ * 切「未识别」那一枚 —— 立刻重查。
+ *
+ * 与档位芯片互斥（同上）。选中时清掉档位下限，反之亦然。
+ */
+function toggleUnknownOnly(): void {
+  unknownOnly.value = !unknownOnly.value
+  if (unknownOnly.value) minSeverity.value = 0
   void search()
 }
 
@@ -837,7 +856,7 @@ function downloadLogs(): void {
     -->
     <div class="flex flex-wrap items-center gap-1" data-filter="severity">
       <FilterChip
-        :pressed="minSeverity === 0"
+        :pressed="minSeverity === 0 && !unknownOnly"
         @click="setSeverity(0)"
       >
         {{ t('history.filterAll') }}
@@ -846,13 +865,24 @@ function downloadLogs(): void {
       <span class="text-muted-foreground/50 mx-0.5">·</span>
       <FilterChip
         v-for="chip in severityChips"
-        v-show="levelCounts[chip.bucket] > 0"
         :key="chip.bucket"
         :pressed="minSeverity === chip.rank"
         @click="setSeverity(chip.rank)"
       >
         <span class="uppercase tracking-wider">{{ chip.bucket }}+</span>
         <span class="tabular-nums">{{ levelCounts[chip.bucket] }}</span>
+      </FilterChip>
+      <!--
+        「未识别」是单独一个筛选，不是第四个档位（未识别的行没有级别可比）。
+        与实时面板、聚合页是同一枚芯片、同一份规则。
+      -->
+      <FilterChip
+        v-if="showUnknownChip"
+        :pressed="unknownOnly"
+        @click="toggleUnknownOnly()"
+      >
+        <span>{{ t('log.severityUnknown') }}</span>
+        <span class="tabular-nums">{{ counts.unknown }}</span>
       </FilterChip>
     </div>
 

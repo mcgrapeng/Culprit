@@ -77,9 +77,11 @@ describe('HistorySearch — 级别筛选', () => {
     const w = mountSearch()
     await doSearch(w)
 
-    const chips = w.findAll('[data-filter="severity"] button')
-    // 「全部」是第一枚。
-    await chips[1]!.trigger('click')
+    // 按文字找那枚芯片，不按位置 —— 档位顺序是「从轻到重」（与另两页
+    // 一样），按索引点会点到别的档位，而这条断言要的是「点哪枚就送哪档」。
+    const chip = w.findAll('[data-filter="severity"] button')
+      .find((b) => /error/i.test(b.text()))!
+    await chip.trigger('click')
     await flushPromises()
 
     expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
@@ -105,6 +107,68 @@ describe('HistorySearch — 级别筛选', () => {
     expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
       level: null,
     }))
+  })
+})
+
+describe('HistorySearch — 未识别的行', () => {
+  /** 一页里有一行级别认不出来。 */
+  function rowsWithUnrecognised() {
+    return {
+      ...rows(),
+      items: [
+        ...rows().items,
+        { timestamp: '2026-12-30T10:00:03Z', content: 'plain line', container: 'app', severity: 'unknown', pod: 'web-1' },
+      ],
+    }
+  }
+
+  it('点「未识别」→ 把 level=unknown 交给后端', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rowsWithUnrecognised())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const chip = w.findAll('[data-filter="severity"] button')
+      .find((b) => b.text().includes(i18n.global.t('log.severityUnknown')))!
+    await chip.trigger('click')
+    await flushPromises()
+
+    // 后端认 `unknown` —— 它是**没有级别**的那些行，与另两页的「未识别」
+    // 是同一件事。后端把它当一等档位（`level=unknown`）。
+    expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
+      level: 'unknown',
+    }))
+  })
+
+  it('「未识别」与级别档位互斥 —— 两枚芯片不能同时黑着', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rowsWithUnrecognised())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const severityChips = () => w.findAll('[data-filter="severity"] button')
+    const unknownChip = () => severityChips()
+      .find((b) => b.text().includes(i18n.global.t('log.severityUnknown')))!
+    const errorChip = () => severityChips().find((b) => /error/i.test(b.text()))!
+
+    await unknownChip().trigger('click')
+    await flushPromises()
+    expect(unknownChip().attributes('aria-pressed')).toBe('true')
+
+    // 点档位 → 「未识别」让位。「≥ INFO」与「只看没有级别的行」不能同时
+    // 成立 —— 两枚芯片同时黑着就是在说两句互相打架的话。
+    await errorChip().trigger('click')
+    await flushPromises()
+    expect(unknownChip().attributes('aria-pressed')).toBe('false')
+    expect(errorChip().attributes('aria-pressed')).toBe('true')
+  })
+
+  it('没有未识别的行时不出现这枚芯片', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const chips = w.findAll('[data-filter="severity"] button')
+      .map((b) => b.text())
+    expect(chips.some((t) => t.includes(i18n.global.t('log.severityUnknown')))).toBe(false)
   })
 })
 

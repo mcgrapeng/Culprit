@@ -74,12 +74,15 @@ describe('LogViewer', () => {
       global: { plugins: [i18n] },
     })
     const chips = wrapper.findAll('div[data-filter="severity"] button[aria-pressed]')
-    // "全部" + 3 thresholds + 未识别 = 5. DEBUG is deliberately absent: its
+    // "全部" + 3 thresholds = 4. DEBUG is deliberately absent: its
     // rank is 0, the same as "全部", so it used to render as a second active
-    // black pill while meaning exactly the same thing. 未识别 is not a rank
-    // at all — unlabelled lines are a separate question, with their own
-    // count, so that "INFO+ 513" can't claim 513 lines nobody read.
-    expect(chips.length).toBe(5)
+    // black pill while meaning exactly the same thing.
+    //
+    // 「未识别」也不在：这些行每一行都有级别，没有「认不出来」的行 ——
+    // DESIGN.md：计数为 0 的筛选项不渲染。它曾经留在 DOM 里（`v-show`
+    // 藏起来），于是「不渲染」这条规则被拆成两处，一处管渲染、一处管
+    // 可见；两处各做一半，迟早有一处漏。现在只有一处。
+    expect(chips.length).toBe(4)
     const labels = chips.map((c) => c.text().toLowerCase()).join('|')
     expect(labels).toMatch(/error/)
     expect(labels).toMatch(/warn/)
@@ -152,9 +155,12 @@ describe('LogViewer', () => {
     })
     const labels = wrapper.findAll('button[aria-pressed]').map((c) => c.text().toLowerCase())
     expect(labels.filter((l) => l.includes('info'))).toEqual([])
-    // The levels with no lines stay put (disabled), so the row does not
-    // jump around as lines arrive.
-    expect(labels.some((l) => l.includes('warn'))).toBe(true)
+    // 「≥ WARN」与「≥ ERROR」同样没有行可筛 —— DESIGN.md：计数为 0 的
+    // 筛选项**不渲染**。它们曾经留在 DOM 里（`v-show` 藏起来），于是
+    // 「不渲染」这条规则被拆成两处：computed 决定渲不渲染，模板再决定
+    // 看不看得见。两处各做一半，迟早会有一处漏掉 —— 现在只有一处。
+    expect(labels.some((l) => l.includes('warn'))).toBe(false)
+    expect(labels.some((l) => l.includes('error'))).toBe(false)
   })
 
   it('keeps the severity badge out of the narrow-screen row', () => {

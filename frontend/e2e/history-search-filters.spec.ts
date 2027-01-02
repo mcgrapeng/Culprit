@@ -47,9 +47,10 @@ test.describe('历史检索 —— 筛选条件发给了后端', () => {
     await page.locator('#history-query').press('Enter')
     await expect(page.getByText('ERROR boom')).toBeVisible()
 
-    // 点第一枚级别芯片（ERROR+）。
-    const chips = page.locator('[data-filter="severity"] button')
-    await chips.nth(1).click()
+    // 点 ERROR+ 那枚芯片 —— 按文字找，不按位置：档位顺序是「从轻到重」
+    // （与另两页一样），按索引点会点到别的档位。
+    const errChip = page.locator('[data-filter="severity"] button').filter({ hasText: /error/i }).first()
+    await errChip.click()
 
     await expect.poll(() => {
       const last = requests[requests.length - 1] ?? ''
@@ -115,6 +116,46 @@ test.describe('历史检索 —— 筛选条件发给了后端', () => {
     await expect.poll(() => {
       const last = requests[requests.length - 1] ?? ''
       return decodeURIComponent(last).includes('query=result=fail')
+    }).toBe(true)
+  })
+
+  test('「未识别」芯片 → 请求带 level=unknown', async ({ page }) => {
+    await installApiMocks(page)
+    const requests: string[] = []
+    // 一行级别认不出来（真实日志里常见：分类器认不出的格式）。
+    const rows = [
+      ...ROWS,
+      {
+        timestamp: '2026-12-30T10:00:03Z', content: 'plain line, no level',
+        container: 'app', severity: 'unknown', pod: 'web-1',
+      },
+    ]
+    await page.route(/\/api\/v1\/logs\/history(\?.*)?$/, (route) => {
+      requests.push(route.request().url())
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          backend: 'victorialogs', available: true, unavailable_reason: '',
+          total: rows.length, offset: 0, narrowed_from: '',
+          has_more: false, trace_match: '', items: rows,
+        }),
+      })
+    })
+
+    await page.goto('/pods/default/webapp-001')
+    await page.getByRole('tab', { name: /历史/ }).click()
+    await page.locator('#history-query').press('Enter')
+    await expect(page.getByText('ERROR boom')).toBeVisible()
+
+    // 「未识别」是单独一个筛选（不是第四个档位）—— 后端认 `level=unknown`。
+    const unknownChip = page.locator('[data-filter="severity"] button')
+      .filter({ hasText: /未识别|Unclassified/i }).first()
+    await expect(unknownChip).toBeVisible()
+    await unknownChip.click()
+
+    await expect.poll(() => {
+      const last = requests[requests.length - 1] ?? ''
+      return last.includes('level=unknown')
     }).toBe(true)
   })
 })

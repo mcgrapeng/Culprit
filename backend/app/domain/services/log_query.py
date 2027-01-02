@@ -108,6 +108,17 @@ def _map_level(name: str) -> LogSeverity | None:
     return _LEVEL_BY_NAME.get(name.lower())
 
 
+#: `unknown` 不是 `LogSeverity` 的一个值 —— 它是**没有级别**（分类器认不
+#: 出来）。它不进 `_LEVEL_BY_NAME`，但它是一等档位：查询语法认它
+#: （`level:unknown` / `level>=unknown` / `severity:unknown` 三处入口都走
+#: `unknown_only`），后端的级别下限判定也认它（`is_at_least`）。
+#:
+#: 它曾经只差这一处：校验用的 `is_known_level` 不认它，于是 `level=unknown`
+#: 这个参数在读取之前就被判成「输入错误」扔回 400 —— 查询语法认得的一个
+#: 档位，参数路径不认，两条路对同一件事给出不同的答案。
+UNKNOWN_LEVEL_WORD = "unknown"
+
+
 def is_known_level(name: str) -> bool:
     """这个级别词认不认得。
 
@@ -117,8 +128,12 @@ def is_known_level(name: str) -> bool:
 
     词表与 `level:` 条件共用（`_LEVEL_BY_NAME`），所以芯片点出来的
     `err` 与手写的 `level:err` 永远是同一个意思。
+
+    `unknown` 也在词表里：它是**没有级别**的那些行，与前两页的「未识别」
+    芯片是同一件事，也是查询语法已经认的一档。
     """
-    return _map_level(name.strip()) is not None
+    word = name.strip().lower()
+    return word == UNKNOWN_LEVEL_WORD or _map_level(word) is not None
 
 
 #: 领域级别 → 前端 `SEVERITY_RANK` 同款档位（1=info 档及以上，2=warn，
