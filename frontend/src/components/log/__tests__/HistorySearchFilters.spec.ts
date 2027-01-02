@@ -109,6 +109,23 @@ describe('HistorySearch — 级别筛选', () => {
       level: null,
     }))
   })
+
+  it('芯片上的数字说清是**这一页**的计数', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    // 筛选是在**整个范围**上做的（后端条件），而芯片上的数字数的是**这一
+    // 页**的行。读者必须知道这两个数字的范围不同 —— 否则「全部 500」会
+    // 被读成「整个范围就 500 行」。
+    expect(w.text()).toContain('芯片上的数字是这一页的计数')
+    const chips = w.findAll('[data-filter="severity"] button')
+    expect(chips.length).toBeGreaterThan(0)
+    for (const chip of chips) {
+      expect(chip.attributes('title'), '每枚级别芯片都要说清计数范围')
+        .toContain('这一页')
+    }
+  })
 })
 
 describe('HistorySearch — 未识别的行', () => {

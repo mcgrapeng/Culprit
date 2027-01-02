@@ -193,4 +193,29 @@ test.describe('历史检索 —— 筛选条件发给了后端', () => {
     // 行数对账，对不上却不知道差在哪。
     await expect(page.getByText(/近似口径/)).toBeVisible()
   })
+
+  test('级别芯片说清它的数字数的是这一页', async ({ page }) => {
+    await installApiMocks(page)
+    await page.route(/\/api\/v1\/logs\/history(\?.*)?$/, (route) =>
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          backend: 'victorialogs', available: true, unavailable_reason: '',
+          total: ROWS.length, offset: 0, narrowed_from: '',
+          has_more: false, trace_match: '', items: ROWS,
+        }),
+      }),
+    )
+
+    await page.goto('/pods/default/webapp-001')
+    await page.getByRole('tab', { name: /历史/ }).click()
+    await page.locator('#history-query').press('Enter')
+    await expect(page.getByText('ERROR boom')).toBeVisible()
+
+    // 筛选是在整个范围上做的（后端条件），芯片上的数字数的是这一页 ——
+    // 「全部 500」被读成「整个范围就 500 行」是最容易发生的误解。
+    await expect(page.getByText('芯片上的数字是这一页的计数')).toBeVisible()
+    const chips = page.locator('[data-filter="severity"] button')
+    await expect(chips.first()).toHaveAttribute('title', /这一页/)
+  })
 })

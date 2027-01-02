@@ -1548,6 +1548,24 @@ export default {
     analyzeWithAi: 'Analyze with AI',
     // Level chips / field chips / export — the same set as the live panel.
     filterAll: 'All',
+    // The numbers on the level chips count **this page**, not the whole
+    // range — the backend does not give a total, and inventing one is
+    // inventing a false fact about the cluster. The filtering itself runs
+    // over the whole range, so the reader has to know the two numbers cover
+    // different spans.
+    //
+    // This holds for the **level** chips only: the number on a field chip is
+    // the count of distinct values (the reader opens it to pick a value).
+    //
+    // Both spans have to be named: the numbers count **this page**, while the
+    // filtering runs over **the whole range**. The live panel's chip numbers
+    // can promise "clicking this shows you N lines" (its filtering is in the
+    // frontend, so the promise is keepable); history search filters on the
+    // server over the whole time range and the backend gives no total — so
+    // the two spans are laid out side by side instead of a promise that cannot
+    // be kept.
+    levelChipCountScope: 'the numbers on these chips count this page; the filtering runs over the whole range',
+    levelChipTitle: '{count} lines on this page',
     field: 'Field',
     filterField: 'Filter the lines that carry the {field} field',
     pickFieldValue: 'Pick a value of {field}',
@@ -1573,7 +1591,7 @@ export default {
     // reading as "the data is wrong" rather than "the two use different
     // rules".
     hitsLevelApproximate:
-      'This chart counts levels by the backend\'s approximate rules (a whole-range bucketed count cannot be refined line by line), so it may differ from the exact decisions in the list below.',
+      'This chart and its total are counted by the backend\'s approximate rules (a whole-range bucketed count cannot be refined line by line), so they may differ from the exact decisions in the list below.',
     hitsTotal: '{total} lines (whole range)',
     download: 'Download',
     // **"Unavailable" and "zero rows" are different things.**
