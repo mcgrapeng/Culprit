@@ -184,15 +184,21 @@ function buildOptions(): uPlot.Options {
 /**
  * 这个环境能不能画 canvas。
  *
- * **查全局而不是查元素**：jsdom 里 `HTMLCanvasElement` 根本没有
- * `getContext` 方法（元素上调用是 "not a function"，而不是返回 null），
- * 而 uPlot 的失败是**异步**的（它在内部才去拿 context），所以包在
- * `new uPlot(...)` 外面 try/catch 抓不住 —— 错误会在 mount 之后变成
- * unhandled rejection。
+ * **试画一次，而不是查方法存不存在。** jsdom 里 `HTMLCanvasElement` 有
+ * `getContext` 这个方法，但它**返回 null**（没装 canvas 实现）—— 所以
+ * 「方法在不在」这个检查放行了 jsdom，uPlot 随后在微任务里
+ * `clearRect(null)` 崩掉（vitest 报 uncaught exception，整个 run 失败）。
+ *
+ * 真浏览器里 `getContext('2d')` 返回一个 context 对象。
  */
 function canDrawCanvas(): boolean {
-  return typeof HTMLCanvasElement !== 'undefined'
-    && typeof HTMLCanvasElement.prototype.getContext === 'function'
+  if (typeof document === 'undefined') return false
+  try {
+    const probe = document.createElement('canvas')
+    return probe.getContext('2d') !== null
+  } catch {
+    return false
+  }
 }
 
 function createChart() {
@@ -202,7 +208,16 @@ function createChart() {
     // 看到的是一片空白，但那也比整页崩掉好。
     return
   }
-  chart.value = new uPlot(buildOptions(), data.value, host.value)
+  const chart = new uPlot(buildOptions(), data.value, host.value)
+  // **第二道防线。** uPlot 拿 context 的方式与上面那次探测一样
+  // （`can.getContext("2d")`），所以理论上探测通过了它就拿得到；但它
+  // 在构造之后才去画第一笔，那笔在微任务里 —— 真出了意外，错误会变成
+  // uncaught exception，把整个 vitest run 判失败。ctx 为空就立刻拆掉。
+  if (!chart.ctx) {
+    chart.destroy()
+    return
+  }
+  chart.value = chart
   // uPlot 用自己的 px 换算 —— 容器宽度变了要告诉它。
   const ro = new ResizeObserver(() => {
     if (chart.value && host.value) {
