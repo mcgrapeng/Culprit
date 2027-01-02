@@ -43,7 +43,7 @@ import 'uplot/dist/uPlot.min.css'
 const { t } = useI18n()
 
 export interface UsageSeries {
-  /** 系列的键（CPU / memory）。同名 series 画成一组。 */
+  /** 系列的键 —— **同时是 scale key 与图例文案**。 */
   key: string
   /** 类目名（节点名 / 容器名）。 */
   label: string
@@ -130,6 +130,23 @@ function withAlpha(color: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
+/**
+ * 轴与刻度的配置。
+ *
+ * **值轴显式从 0 起**（DESIGN.md 的 The Usage Is Not A Signal Rule）：
+ * 从「最小值」起会把 0.5 核画得跟 5 核一样长，而读者要回答的问题是
+ * 「它占了自己额度的多少」。显式写出来而不靠 uPlot 的默认值 ——
+ * auto range 的行为会随版本变，而这条规则是界面契约的一部分。
+ *
+ * scale 的 key 按**系列序号**命名（不跟 label 走）：label 是给人看的文案
+ * （会随语言变），scale key 是给代码用的。
+ */
+export const USAGE_SCALES: uPlot.Scales = {
+  x: { time: false },
+  s0: { range: [0, null] },
+  s1: { range: [0, null] },
+}
+
 function buildOptions(): uPlot.Options {
   const muted = cssVar('--muted-foreground')
   const grid = cssVar('--border')
@@ -139,8 +156,9 @@ function buildOptions(): uPlot.Options {
   const options: uPlot.Options = {
     width: 320,
     height: props.height,
-    // 类目轴：类目是节点名 / 容器名，不是时间。
-    scales: { x: { time: false } },
+    // 类目轴：类目是节点名 / 容器名，不是时间。值轴从 0 起 —— 见
+    // `USAGE_SCALES`。
+    scales: USAGE_SCALES,
     // 只有一个系列时不画 legend —— legend 会占掉一整行高度，
     // 而系列名在标题里已经说了。
     legend: { show: keys.length > 1 },
@@ -161,15 +179,15 @@ function buildOptions(): uPlot.Options {
         grid: { stroke: grid, width: 1 },
         ticks: { show: false },
         size: 48,
-        // 值轴从 0 起 —— 用量条从 0 起是事实，从「最小值」起会把 0.5 核
-        // 画得跟 5 核一样长。uPlot 的线性轴默认就是从 0 起，不用额外配。
         values: (_u, splits) => splits.map((v) => props.formatValue(v)),
       },
     ],
     series: [
       {},
-      ...keys.map((key) => ({
+      ...keys.map((key, i) => ({
         label: key,
+        // scale key 按序号命名 —— 见上面 scales 那段的说明。
+        scale: `s${i}`,
         stroke: info,
         fill: withAlpha(info, 0.18),
         width: 2,

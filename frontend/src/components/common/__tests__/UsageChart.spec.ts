@@ -11,7 +11,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 
-import UsageChart from '@/components/common/UsageChart.vue'
+import UsageChart, { USAGE_SCALES } from '@/components/common/UsageChart.vue'
 import { getI18n } from '@/i18n'
 
 const i18n = getI18n()
@@ -78,5 +78,12 @@ describe('UsageChart', () => {
       global: { plugins: [i18n] },
     })
     expect(wrapper.find('.usage-chart__canvas').attributes('aria-hidden')).toBe('true')
+  })
+
+  it('值轴从 0 起 —— 用量条从 0 起是事实', () => {
+    // 从「最小值」起会把 0.5 核画得跟 5 核一样长，而读者要回答的问题是
+    // 「它占了自己额度的多少」（DESIGN.md 的 The Usage Is Not A Signal Rule）。
+    expect(USAGE_SCALES.s0?.range).toEqual([0, null])
+    expect(USAGE_SCALES.s1?.range).toEqual([0, null])
   })
 })
