@@ -225,4 +225,19 @@ describe('查询框自动补全', () => {
     const opts = w.findAll('[role="option"]')
     expect(opts.length).toBe(0)
   })
+
+  it('补全的候选不跟着搜索走 —— 否则它会自我削弱', async () => {
+    // 读者输入 `res` 时，搜索条件已经变成 `res` —— 而带 `result` 字段的
+    // 那两行不含 `res`。若候选按**当前上下文**算，打得越对候选越少：
+    // `result` 会在读者打出 `res` 的那一刻消失。
+    //
+    // 所以补全看的是**全部行**，而芯片看的是当前上下文。
+    const w = mount(LogViewer, { props: { lines: jsonLines() }, global: { plugins: [i18n] } })
+    const input = await type(w, 'res')
+    expect(w.findAll('[role="option"]').length).toBeGreaterThan(0)
+    expect(w.findAll('[role="option"]')[0]!.text()).toContain('result')
+    // 芯片那边跟着当前上下文走：这批行的 `result` 字段还在（两行都有），
+    // 但芯片的「种类数」已经是当前上下文的取值种数（2 —— success/failure）。
+    expect(w.find('[data-field-chip="result"]').exists()).toBe(true)
+  })
 })

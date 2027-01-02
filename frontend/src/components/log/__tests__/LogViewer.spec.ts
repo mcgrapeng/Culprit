@@ -274,10 +274,14 @@ describe('LogViewer', () => {
   it('字段芯片追加条件而不是覆盖搜索框', async () => {
     // 原来点击芯片直接 search.value = '"key":' —— 读者写好的其他条件被
     // 整个抹掉。一个字段条件不该吃掉别的条件。
+    //
+    // 那行 JSON **也含 boom** —— 字段芯片统计的是**当前上下文**的行（搜索
+    // 条件已应用），所以搜过之后，只在被筛掉的行里出现的字段就不再列出来
+    // 了（见下面那条）。这里要验的是「追加」这个语义，所以字段得还在。
     const wrapper = mount(LogViewer, {
       props: {
         lines: [
-          line('info', '{"id":1,"event":"ERROR"}'),
+          line('info', '{"id":1,"event":"ERROR","msg":"boom"}'),
           line('info', 'plain boom line'),
           line('info', 'plain quiet line'),
         ],
@@ -294,17 +298,40 @@ describe('LogViewer', () => {
     await valueBtn!.trigger('click')
     await flushSearch(wrapper)
     expect((input.element as HTMLInputElement).value).toBe('boom event=ERROR')
-    // 两个条件都生效：JSON 行不含 boom（被筛掉），plain quiet 行不含
-    // boom（被筛掉），只有 plain boom 行留下。
-    expect(wrapper.text()).not.toContain('id=1')
+    // 两个条件都生效：plain quiet 行不含 boom（被筛掉），那行 JSON 与
+    // plain boom 行都留着。
     expect(wrapper.text()).not.toContain('plain quiet line')
     expect(wrapper.text()).toContain('plain boom line')
+    expect(wrapper.text()).toContain('id=1')
     // 清除字段过滤只摘字段 token，其余条件保留。
     const clear = wrapper.findAll('button').find((b) => b.text().includes('清除字段过滤'))
     await clear!.trigger('click')
     await flushSearch(wrapper)
     expect((input.element as HTMLInputElement).value).toBe('boom')
     expect(wrapper.text()).toContain('plain boom line')
+    wrapper.unmount()
+  })
+
+  it('搜过之后，只在被筛掉的行里出现的字段不再列出来', async () => {
+    // 字段芯片统计的是**当前上下文**的行 —— 与级别芯片、容器芯片同一
+    // 条纪律：每行的计数要回答「点这枚会看到几行」。
+    //
+    // 这行 JSON 不含 boom，搜过之后它就不在结果里了 —— 那个字段也就没有
+    // 行可筛了。列着它就是一枚死控件（点开是空的）。
+    const wrapper = mount(LogViewer, {
+      props: {
+        lines: [
+          line('info', '{"id":1,"event":"ERROR"}'),
+          line('info', 'plain boom line'),
+        ],
+        unreadCount: 0,
+      },
+      global: { plugins: [i18n] },
+    })
+    const input = wrapper.find('input[aria-label="过滤日志"]')
+    await input.setValue('boom')
+    await flushSearch(wrapper)
+    expect(wrapper.find('[data-field-chip="event"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
