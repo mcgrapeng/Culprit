@@ -39,6 +39,18 @@ export interface TimeHistogram {
   max: number
   /** 时间戳解析不了、没有进任何桶的行数。 */
   unparsed: number
+  /**
+   * 桶里的 `errors` 是真数吗？
+   *
+   * 页面级直方图（实时面板、聚合页）是**自己数**当前可见的行 —— 错误数
+   * 是真的。后端分桶统计（历史检索的整个范围分布）**数不出错误数**：
+   * 要按级别分组就得知道每个集群把级别写在哪个字段里，而级别字段名没有
+   * 统一约定（很多集群只把它写在正文里）。所以那种图**不报错误数** ——
+   * 报 0 是说谎（不是「没有错误」，是「没算」）。
+   *
+   * 缺这个字段时按「不知道」处理（不说错误数）—— 宁可少说，不可说错。
+   */
+  errorsKnown: boolean
 }
 
 export interface HistogramRow {
@@ -93,7 +105,7 @@ export function buildTimeHistogram(
     if (t > max) max = t
   }
   if (!Number.isFinite(min) || !Number.isFinite(max)) {
-    return { buckets: [], min: 0, max: 0, unparsed }
+    return { buckets: [], min: 0, max: 0, unparsed, errorsKnown: true }
   }
 
   const span = max - min
@@ -118,7 +130,7 @@ export function buildTimeHistogram(
     if (bucket.firstIndex < 0) bucket.firstIndex = i
   }
 
-  return { buckets, min, max, unparsed }
+  return { buckets, min, max, unparsed, errorsKnown: true }
 }
 
 /**

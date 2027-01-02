@@ -51,6 +51,16 @@ describe('buildTimeHistogram', () => {
     expect(h.buckets.map((b) => b.count)).toEqual([3, 6])
   })
 
+  it('自己数的直方图知道错误数（页面级的那两张图）', () => {
+    const h = buildTimeHistogram([
+      row('2026-01-01T00:00:00Z', 'error'),
+      row('2026-01-01T00:00:10Z', 'info'),
+    ], 2)
+    // 自己数当前可见的行 → 错误数是真的。
+    expect(h.errorsKnown).toBe(true)
+    expect(h.buckets.reduce((s, b) => s + b.errors, 0)).toBe(1)
+  })
+
   it('空桶保留 —— 两次尖峰之间那一段没有日志，图上必须能看到空', () => {
     const h = buildTimeHistogram([
       row('2026-01-01T00:00:00Z'),

@@ -339,6 +339,7 @@ async function fetchHits(): Promise<void> {
     hits.value = {
       backend: '', available: false, unavailable_reason: t('state.networkError'),
       narrowed_from: '', step_ms: 0, window_floor: '', total: 0, buckets: [],
+      level_exact: false, level_approximate: false,
     }
   }
 }
@@ -468,6 +469,10 @@ const histogram = computed<TimeHistogram | null>(() => {
     min: h.buckets[0]?.start ?? 0,
     max: h.buckets[h.buckets.length - 1]?.end ?? 0,
     unparsed: 0,
+    // 后端分桶统计**数不出错误数** —— 要按级别分组就得知道级别写在哪个
+    // 字段里，而级别字段名没有统一约定。所以这张图不报错误数（报 0 是
+    // 说谎：那不是「没有错误」，是「没算」）。
+    errorsKnown: false,
   }
 })
 
@@ -1066,6 +1071,25 @@ function downloadLogs(): void {
             <LogHistogram :histogram="histogram" @pick="onHistogramPick" />
           </div>
         </div>
+        <!--
+          级别口径：这张图是**近似**的。
+
+          分布是后端在对齐到等宽时间桶时数出来的 —— 要用 Culprit 的分类器
+          精确判定，就得把整个范围读回来逐行分类，那正是「廉价统计整个
+          范围」要避免的。所以带级别条件时图按**后端近似**口径统计，与下面
+          列表的精确判定可能不一致。
+
+          不说出来的话，读者会拿图上的峰与列表里的行数对账，对不上却不知
+          道差在哪 —— 那是「数据有问题」的样子，不是「口径有差别」的
+          样子。
+        -->
+        <p
+          v-if="histogram && hits?.level_approximate"
+          class="text-xs text-muted-foreground"
+          role="status"
+        >
+          {{ t('history.hitsLevelApproximate') }}
+        </p>
         <!--
           模式开关**不挂在直方图下面**：模式聚类看的是这一页的行（`rows`），
           与「整个范围的分布能不能拿到」是两件独立的事 —— 分布读不到时

@@ -158,4 +158,39 @@ test.describe('历史检索 —— 筛选条件发给了后端', () => {
       return last.includes('level=unknown')
     }).toBe(true)
   })
+
+  test('带级别条件时，直方图旁边说清这张图是近似口径', async ({ page }) => {
+    await installApiMocks(page)
+    await page.route(/\/api\/v1\/logs\/history(\?.*)?$/, (route) =>
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          backend: 'victorialogs', available: true, unavailable_reason: '',
+          total: ROWS.length, offset: 0, narrowed_from: '',
+          has_more: false, trace_match: '', items: ROWS,
+        }),
+      }),
+    )
+    // 直方图：带级别条件时后端说自己是近似口径。
+    await page.route(/\/api\/v1\/logs\/history\/hits(\?.*)?$/, (route) =>
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          backend: 'victorialogs', available: true, unavailable_reason: '',
+          narrowed_from: '', step_ms: 60_000, window_floor: '', total: 9999,
+          buckets: [{ start: 1000, end: 61000, count: 9999, errors: 1 }],
+          level_exact: false, level_approximate: true,
+        }),
+      }),
+    )
+
+    await page.goto('/pods/default/webapp-001')
+    await page.getByRole('tab', { name: /历史/ }).click()
+    await page.locator('#history-query').press('Enter')
+    await expect(page.getByText('ERROR boom')).toBeVisible()
+
+    // 图与列表的口径可能不同 —— 不说出来的话，读者拿图上的峰与列表里的
+    // 行数对账，对不上却不知道差在哪。
+    await expect(page.getByText(/近似口径/)).toBeVisible()
+  })
 })

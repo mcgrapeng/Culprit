@@ -68,6 +68,7 @@ beforeEach(() => {
   vi.mocked(logsApi.historyHits).mockResolvedValue({
     backend: 'victorialogs', available: true, unavailable_reason: '',
     narrowed_from: '', step_ms: 0, window_floor: '', total: 0, buckets: [],
+    level_exact: false, level_approximate: false,
   })
 })
 
@@ -328,6 +329,7 @@ describe('HistorySearch — 直方图 / 模式 / 自动补全', () => {
         { start: 1000, end: 61000, count: 3, errors: 1 },
         { start: 61000, end: 121000, count: 9996, errors: 0 },
       ],
+      level_exact: false, level_approximate: false,
     })
     const w = mountSearch()
     await doSearch(w)
@@ -340,12 +342,65 @@ describe('HistorySearch — 直方图 / 模式 / 自动补全', () => {
     expect(w.text()).toContain('整个范围')
   })
 
+  it('带级别条件时说清这张图是近似口径 —— 与列表的精确判定可能不一致', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      narrowed_from: '', step_ms: 60_000, window_floor: '', total: 9999,
+      buckets: [{ start: 1000, end: 61000, count: 9999, errors: 1 }],
+      level_exact: false, level_approximate: true,
+    })
+    const w = mountSearch()
+    await doSearch(w)
+
+    // 分布是后端分桶数出来的 —— 要精确判定就得把整个范围读回来逐行分类，
+    // 那正是「廉价统计整个范围」要避免的。所以这张图是近似口径，而下面
+    // 的列表是精确判定。读者拿图上的峰与列表里的行数对账时，差在哪必须
+    // 说清楚。
+    expect(w.text()).toContain('近似口径')
+    expect(w.text()).toContain('精确判定')
+  })
+
+  it('不带级别条件时不提近似 —— 没有级别口径问题', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      narrowed_from: '', step_ms: 60_000, window_floor: '', total: 9999,
+      buckets: [{ start: 1000, end: 61000, count: 9999, errors: 1 }],
+      level_exact: false, level_approximate: false,
+    })
+    const w = mountSearch()
+    await doSearch(w)
+
+    expect(w.text()).not.toContain('近似口径')
+  })
+
+  it('后端分桶统计的图不报错误数 —— 报 0 是说谎', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      narrowed_from: '', step_ms: 60_000, window_floor: '', total: 9999,
+      buckets: [{ start: 1000, end: 61000, count: 9999, errors: 0 }],
+      level_exact: false, level_approximate: false,
+    })
+    const w = mountSearch()
+    await doSearch(w)
+
+    // 后端分桶统计数不出错误数 —— 级别字段名没有统一约定，按级别分组就得
+    // 先知道写在哪个字段里。所以摘要一个字都不提错误数：「错误 0 行」不是
+    // 「没有错误」，是「没算」。
+    const summary = w.find('[role="img"]').attributes('aria-label') ?? ''
+    expect(summary).not.toContain('错误')
+    expect(summary).not.toContain('errors')
+  })
+
   it('分布读不到时说清楚，不画一张空图', async () => {
     vi.mocked(logsApi.history).mockResolvedValue(rows())
     vi.mocked(logsApi.historyHits).mockResolvedValue({
       backend: 'victorialogs', available: false,
       unavailable_reason: '连不上 VictoriaLogs',
       narrowed_from: '', step_ms: 0, window_floor: '', total: 0, buckets: [],
+      level_exact: false, level_approximate: false,
     })
     const w = mountSearch()
     await doSearch(w)
@@ -361,6 +416,7 @@ describe('HistorySearch — 直方图 / 模式 / 自动补全', () => {
       backend: 'victorialogs', available: true, unavailable_reason: '',
       narrowed_from: '', step_ms: 60_000, window_floor: '', total: 10,
       buckets: [{ start: 1000, end: 61000, count: 10, errors: 0 }],
+      level_exact: false, level_approximate: false,
     })
     const w = mountSearch()
     await doSearch(w)
@@ -381,6 +437,7 @@ describe('HistorySearch — 直方图 / 模式 / 自动补全', () => {
       narrowed_from: '', step_ms: 60_000,
       window_floor: '2026-12-03T00:00:00Z', total: 5,
       buckets: [{ start: 1000, end: 61000, count: 5, errors: 0 }],
+      level_exact: false, level_approximate: false,
     })
     const w = mountSearch()
     await doSearch(w)

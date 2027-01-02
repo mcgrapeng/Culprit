@@ -60,6 +60,22 @@ class HistoryHitsOut(BaseModel):
     #: 整个范围的命中总数（后端给的真数，不是把桶加起来的估计）。
     total: int = 0
     buckets: list[HistoryBucketOut] = []
+    #: 这次统计带了级别条件吗？带了就是**近似**口径。
+    #:
+    #: 分布是后端在对齐到等宽时间桶时数出来的 —— 要用 Culprit 的分类器
+    #: 精确判定就得把整个范围读回来逐行分类，那正是「廉价统计整个范围」
+    #: 要避免的。所以带级别条件时这张图按**后端近似**口径统计（多候选级别
+    #: 字段 OR + 正文级别词 + OTel 数值区间），与列表的精确判定**可能不
+    #: 一致**。这件事必须说出来 —— 否则读者会拿图上的峰与列表里的行数对
+    #: 账，对不上却不知道差在哪。
+    #:
+    #: 与 `HistorySearchOut.level_exact` 同名同义：这里永远是 False
+    #: （分布不做后置精筛），但「有没有带级别条件」这件事由
+    #: `level_approximate` 单独说。
+    level_exact: bool = False
+    #: 这次统计带了级别条件（芯片点出来的 `level` 参数，或 `query` 里手写
+    #: 的 `level:` / `severity:`）。带了就说明这张图是近似口径。
+    level_approximate: bool = False
 
 
 class HistorySearchOut(BaseModel):

@@ -254,6 +254,11 @@ class HistoryUseCases:
             step_ms=hits.step_ms,
             total=hits.total,
             window_floor=hits.window_floor,
+            # 带级别条件 = 这张图是近似口径。判定用**同一个**函数
+            # （`_level_terms_of`），所以「图上是近似」与「列表里是精确」
+            # 说的必然是同一批条件 —— 两处口径不可能各说各话。
+            level_exact=False,
+            level_approximate=bool(_level_terms_of(query, level)),
             buckets=[
                 HistoryBucketOut(
                     start=b.start, end=b.end, count=b.count, errors=b.errors,
