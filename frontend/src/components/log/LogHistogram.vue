@@ -85,7 +85,16 @@ const bars = computed<Bar[]>(() => {
 const summary = computed(() => {
   const bs = props.histogram.buckets
   if (!bs.length) return t('log.histogramEmpty')
-  const peak = bs.reduce((best, b) => (b.count > best.count ? b : best), bs[0]!)
+  const peak = bs.reduce((best, b) => (b.count > best.count ? best : b), bs[0]!)
+  // 错误数**不是**每次都有：后端分桶统计数不出它（级别字段名没有统一
+  // 约定，按级别分组就得知道写在哪个字段里）。那种情况下一个字都不提 ——
+  // 报「错误 0 行」是说谎（那不是「没有错误」，是「没算」）。
+  if (!props.histogram.errorsKnown) {
+    return t('log.histogramSummaryNoErrors', {
+      total: maxCount.value,
+      peak: peak.count,
+    })
+  }
   if (props.histogram.unparsed > 0) {
     return t('log.histogramSummaryUnparsed', {
       total: maxCount.value,

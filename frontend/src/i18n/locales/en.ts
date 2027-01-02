@@ -1561,6 +1561,19 @@ export default {
     pageNote: 'The histogram covers **the whole range** (the backend buckets it by time); the patterns describe **this page** (the backend returns one page).',
     hitsWindowFloor: 'No start given: the histogram counts the last 30 days (from {from})',
     hitsUnavailable: 'Log volume unavailable',
+    // The histogram's level semantics are **approximate**.
+    //
+    // The distribution is counted by the backend while it aligns the range
+    // into equal-width time buckets — deciding levels exactly with
+    // Culprit's classifier would mean reading the whole range back and
+    // classifying it line by line, which is exactly what "count the whole
+    // range cheaply" is meant to avoid. So with a level condition the chart
+    // uses the backend's approximate semantics and may disagree with the
+    // exact decisions in the list below. Saying so keeps a mismatch from
+    // reading as "the data is wrong" rather than "the two use different
+    // rules".
+    hitsLevelApproximate:
+      'This chart counts levels by the backend\'s approximate rules (a whole-range bucketed count cannot be refined line by line), so it may differ from the exact decisions in the list below.',
     hitsTotal: '{total} lines (whole range)',
     download: 'Download',
     // **"Unavailable" and "zero rows" are different things.**
@@ -1752,6 +1765,12 @@ export default {
     histogramLabel: 'Volume',
     histogramEmpty: 'No log lines with a parseable timestamp to bucket',
     histogramSummary: 'Log volume over time: busiest bucket {peak} lines, {total} lines total ({errors} errors)',
+    // A backend bucket count **cannot** count the errors — level fields have
+    // no shared name across clusters (many only carry the level in the
+    // message body), so grouping by level would need to know the field name
+    // first. Such a chart says nothing about errors: reporting "0 errors"
+    // would be a lie (that is not "no errors", it is "not counted").
+    histogramSummaryNoErrors: 'Log volume over time: busiest bucket {peak} lines, {total} lines total',
     histogramSummaryUnparsed: 'Log volume over time: busiest bucket {peak} lines, {total} lines total ({errors} errors); {unparsed} lines have no parseable timestamp',
     histogramJump: 'Jump to time bucket {n}',
     // Query box autocomplete.

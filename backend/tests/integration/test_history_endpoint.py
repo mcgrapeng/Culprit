@@ -416,6 +416,42 @@ def test_hits_returns_the_buckets_the_backend_gave(client, backend):
     assert backend.hits_calls[0][1] == 12
 
 
+def test_hits_says_its_level_counting_is_approximate(client, backend):
+    """带级别条件时，接口必须说这张图是**近似**口径。
+
+    分布是后端分桶数出来的 —— 精确判定要读回整个范围逐行分类，那正是
+    「廉价统计整个范围」要避免的。所以图与列表的口径可能不同，而这件事
+    必须由接口说出来（界面据此显示说明）。
+    """
+    r = client.get("/api/v1/logs/history/hits?namespace=prod&level=err")
+    assert r.status_code == 200
+    out = r.json()
+    assert out["level_approximate"] is True
+    # 分布永远不做后置精筛。
+    assert out["level_exact"] is False
+
+
+def test_hits_without_a_level_condition_is_not_approximate(client, backend):
+    r = client.get("/api/v1/logs/history/hits?namespace=prod")
+    assert r.status_code == 200
+    out = r.json()
+    assert out["level_approximate"] is False
+    assert out["level_exact"] is False
+
+
+def test_hits_takes_the_unrecognised_level_like_search_does(client, backend):
+    """`level=unknown` 在分布端点上也要被认（芯片点出来的那个词）。
+
+    校验与解析必须用同一份认知 —— 否则「列表认它、图不认它」，点一枚
+    芯片在两个界面得到两个结果。
+    """
+    r = client.get("/api/v1/logs/history/hits?namespace=prod&level=unknown")
+    assert r.status_code == 200
+    out = r.json()
+    assert out["level_approximate"] is True
+    assert backend.hits_calls[0][0].level == "unknown"
+
+
 def test_hits_forwards_the_same_conditions_as_the_list(client, backend):
     r = client.get(
         "/api/v1/logs/history/hits?namespace=prod&pod=web-0&container=app"

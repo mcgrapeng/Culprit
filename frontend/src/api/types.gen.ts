@@ -2316,6 +2316,16 @@ export interface components {
              * @default []
              */
             buckets: components["schemas"]["HistoryBucketOut"][];
+            /**
+             * Level Exact
+             * @default false
+             */
+            level_exact: boolean;
+            /**
+             * Level Approximate
+             * @default false
+             */
+            level_approximate: boolean;
         };
         /**
          * HistorySearchOut

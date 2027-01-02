@@ -696,3 +696,56 @@ async def test_hits_rejects_an_unparseable_window_like_search_does():
     uc = HistoryUseCases(_FakeBackend())
     with pytest.raises(ValueError):
         await uc.hits(namespace="prod", since="not-a-time")
+
+
+async def test_hits_without_a_level_condition_is_not_approximate():
+    """不带级别条件时没有口径问题 —— 近似口径只在带级别条件时存在。"""
+    out = await HistoryUseCases(_FakeBackend()).hits(namespace="prod")
+    assert out.level_approximate is False
+    assert out.level_exact is False
+
+
+async def test_hits_with_a_level_condition_says_it_is_approximate():
+    """分布是后端在对齐到等宽时间桶时数出来的 —— 没法用分类器精筛。
+
+    所以带级别条件时这张图是**近似**口径，与列表的精确判定可能不一致。
+    不说出来的话，读者会拿图上的峰与列表里的行数对账，对不上却不知道
+    差在哪。
+    """
+    out = await HistoryUseCases(_FakeBackend()).hits(namespace="prod", level="err")
+    assert out.level_approximate is True
+    # 分布**永远**不做后置精筛 —— 读回整个范围逐行分类正是「廉价统计
+    # 整个范围」要避免的。
+    assert out.level_exact is False
+
+
+async def test_hits_with_a_level_condition_in_the_query_says_it_is_approximate():
+    """手写的 `level:` / `severity:` 也是级别条件 —— 芯片与手写同一条路。"""
+    out = await HistoryUseCases(_FakeBackend()).hits(
+        namespace="prod", query="level:err",
+    )
+    assert out.level_approximate is True
+
+
+async def test_hits_and_search_agree_on_which_conditions_are_level_conditions():
+    """「图上是近似」与「列表里是精确」必须说的是同一批条件。
+
+    两处各判一次的话，迟早会漂 —— 而漂掉的正是读者最常用的那个条件。
+    """
+    from app.application.use_cases.history_logs import _level_terms_of
+
+    for query, level in [
+        (None, None),
+        (None, "err"),
+        ("level:err", None),
+        ("level:err", "err"),
+        ("severity:warn foo", None),
+        ("foo bar", None),
+    ]:
+        backend = _FakeBackend()
+        out = await HistoryUseCases(backend).hits(
+            namespace="prod", query=query, level=level,
+        )
+        assert out.level_approximate is bool(
+            _level_terms_of(query, level)
+        ), f"query={query!r} level={level!r}"
