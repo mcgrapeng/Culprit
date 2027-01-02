@@ -70,6 +70,10 @@ const memorySeries = computed<UsageSeries[]>(() =>
 </script>
 
 <template>
+  <!--
+    **加载中什么都不渲染。** 加载中说「资源用量」而下面是空的，看起来像
+    坏了 —— 而「还没读到」不是「坏了」。等结果出来再整块出现。
+  -->
   <MetricsStateBoard
     v-if="!hasData && !loading"
     :unreadable-reason="unreadableReason"
@@ -79,7 +83,7 @@ const memorySeries = computed<UsageSeries[]>(() =>
     :title="title"
     :compact="compact"
   />
-  <div v-else class="metrics-panel" :class="compact ? 'space-y-2' : 'space-y-4'">
+  <div v-else-if="hasData" class="metrics-panel" :class="compact ? 'space-y-2' : 'space-y-4'">
     <div class="flex items-baseline justify-between gap-3">
       <h3 class="text-base font-semibold text-foreground">
         {{ title || t('metrics.title') }}
