@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 vi.mock('@/api/endpoints', () => ({
-  logsApi: { history: vi.fn() },
+  logsApi: { history: vi.fn(), historyHits: vi.fn() },
 }))
 
 vi.mock('@/lib/download', () => ({
@@ -63,6 +63,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   document.body.innerHTML = ''
   i18n.global.locale.value = 'zh-CN'
+  // 直方图现在来自后端的分桶统计（`/logs/history/hits`）—— 默认回一个
+  // 空分布，单个用例要图就自己给。
+  vi.mocked(logsApi.historyHits).mockResolvedValue({
+    backend: 'victorialogs', available: true, unavailable_reason: '',
+    narrowed_from: '', step_ms: 0, window_floor: '', total: 0, buckets: [],
+  })
 })
 
 describe('HistorySearch — 级别筛选', () => {
@@ -240,5 +246,150 @@ describe('HistorySearch — 下载', () => {
     await doSearch(w)
     // 没有结果就没有下载按钮。
     expect(w.findAll('button').find((b) => b.text().includes('下载'))).toBeUndefined()
+  })
+})
+
+describe('HistorySearch — 直方图 / 模式 / 自动补全', () => {
+  it('直方图来自后端的分桶统计（整个范围），不是拿这一页自己数', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({
+      ...rows(),
+      items: [
+        { timestamp: '2026-12-30T10:00:00Z', content: 'ERROR boom', container: 'app', severity: 'error', pod: 'web-0' },
+      ],
+    })
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      narrowed_from: '', step_ms: 60_000, window_floor: '', total: 9999,
+      buckets: [
+        { start: 1000, end: 61000, count: 3, errors: 1 },
+        { start: 61000, end: 121000, count: 9996, errors: 0 },
+      ],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+
+    // 直方图是 role="img"（一整排柱子对读屏是噪音，只报一句话）。
+    expect(w.find('[role="img"]').exists(), '直方图应当出现').toBe(true)
+    // **整个范围**的总数写在旁边 —— 这一页只有 1 行，但总数是 9999：
+    // 这是「分布不是这一页自己数的」最直接的证据。
+    expect(w.text()).toContain('9999')
+    expect(w.text()).toContain('整个范围')
+  })
+
+  it('分布读不到时说清楚，不画一张空图', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: false,
+      unavailable_reason: '连不上 VictoriaLogs',
+      narrowed_from: '', step_ms: 0, window_floor: '', total: 0, buckets: [],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+
+    expect(w.find('[role="img"]').exists(), '读不到就不画图').toBe(false)
+    expect(w.text()).toContain('读不到日志量分布')
+    expect(w.text()).toContain('连不上 VictoriaLogs')
+  })
+
+  it('翻页不重拉分布 —— 条件没变，重算一次是整个范围的重扫描', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({ ...rows(), has_more: true })
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      narrowed_from: '', step_ms: 60_000, window_floor: '', total: 10,
+      buckets: [{ start: 1000, end: 61000, count: 10, errors: 0 }],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+    const first = vi.mocked(logsApi.historyHits).mock.calls.length
+
+    await w.findAll('button').find((b) => b.text().includes('下一页'))!.trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(logsApi.history).mock.calls.length).toBeGreaterThan(1)
+    expect(vi.mocked(logsApi.historyHits).mock.calls.length, '翻页不该再拉分布')
+      .toBe(first)
+  })
+
+  it('没给起点时把 30 天的兜底下限说出来', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      narrowed_from: '', step_ms: 60_000,
+      window_floor: '2026-12-03T00:00:00Z', total: 5,
+      buckets: [{ start: 1000, end: 61000, count: 5, errors: 0 }],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+    // 图上只有 30 天，得让读者知道 —— 否则以为这是全部历史。
+    expect(w.text()).toContain('30 天')
+    expect(w.text()).toContain('2026-12-03T00:00:00Z')
+  })
+
+  it('没有行时不画直方图 —— 空图会被读成「这段时间没日志」', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({ ...EMPTY, items: [] })
+    const w = mountSearch()
+    await doSearch(w)
+    expect(w.find('[role="img"]').exists()).toBe(false)
+  })
+
+  it('模式面板：默认关着，点开才列出模板与计数', async () => {
+    i18n.global.locale.value = 'zh-CN'
+    vi.mocked(logsApi.history).mockResolvedValue({
+      ...rows(),
+      items: [
+        { timestamp: '2026-12-30T10:00:00Z', content: 'GET /healthz 200', container: 'app', severity: 'info', pod: 'web-0' },
+        { timestamp: '2026-12-30T10:00:01Z', content: 'GET /healthz 500', container: 'app', severity: 'error', pod: 'web-0' },
+      ],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+
+    expect(w.find('#history-pattern-panel').exists(), '模式面板默认不该出现').toBe(false)
+    const toggle = w.findAll('button').find((b) => b.text().includes('日志模式'))
+    expect(toggle, '找不到模式开关').toBeDefined()
+    await toggle!.trigger('click')
+    await flushPromises()
+
+    const panel = w.find('#history-pattern-panel')
+    expect(panel.exists()).toBe(true)
+    // 两行归一化后是同一条模板（200 / 500 是 <N>）。
+    expect(panel.text()).toContain('<N>')
+  })
+
+  it('模式面板「只看这一类」把片段写进查询并重查（筛选是后端条件）', async () => {
+    i18n.global.locale.value = 'zh-CN'
+    vi.mocked(logsApi.history).mockResolvedValue({
+      ...rows(),
+      items: [
+        { timestamp: '2026-12-30T10:00:00Z', content: 'connection refused to db', container: 'app', severity: 'error', pod: 'web-0' },
+        { timestamp: '2026-12-30T10:00:01Z', content: 'connection refused to db', container: 'app', severity: 'error', pod: 'web-0' },
+      ],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+    const callsBefore = vi.mocked(logsApi.history).mock.calls.length
+
+    await w.findAll('button').find((b) => b.text().includes('日志模式'))!.trigger('click')
+    await flushPromises()
+    // 「只看这一类」是 title / aria-label，不是按钮文字（按钮里只有 ✓/+ 图标）。
+    const includeBtn = w.findAll('#history-pattern-panel button')
+      .find((b) => (b.attributes('title') ?? '').includes('只看这一类'))
+    expect(includeBtn, '找不到「只看这一类」').toBeDefined()
+    await includeBtn!.trigger('click')
+    await flushPromises()
+
+    // 片段进了查询框…
+    expect((w.find('#history-query').element as HTMLInputElement).value).toContain('connection refused')
+    // …而且触发了重新检索（这一页的筛选是后端条件）。
+    expect(vi.mocked(logsApi.history).mock.calls.length).toBeGreaterThan(callsBefore)
+  })
+
+  it('查询框带 combobox 语义与候选列表的 id', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+    const input = w.find('#history-query')
+    expect(input.attributes('role')).toBe('combobox')
+    expect(input.attributes('aria-controls')).toBe('history-query-suggestions')
   })
 })

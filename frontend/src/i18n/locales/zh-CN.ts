@@ -1557,6 +1557,12 @@ export default {
     regexHint: '把裸词与短语当正则（RE2 方言）',
     caseSensitiveHint: '区分大小写',
     invalidRegex: '这个正则后端编不过（反向引用与环视在 RE2 下不支持），会按字面量匹配',
+    patternPanelTitle: '日志模式',
+    patternPanelEmpty: '这一页没有可聚类的日志行。',
+    pageNote: '直方图说的是**整个范围**（后端按时间分桶统计）；模式说的是**这一页**的行（后端只给一页）。',
+    hitsWindowFloor: '没给起始时间：分布统计最近 30 天（{from} 起）',
+    hitsUnavailable: '读不到日志量分布',
+    hitsTotal: '{total} 行（整个范围）',
     download: '下载',
     // **「不可用」与「零条」是两件事。**
     //

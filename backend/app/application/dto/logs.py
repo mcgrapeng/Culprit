@@ -22,6 +22,46 @@ class LogHistoryOut(BaseModel):
     items: list[LogStreamParams]
 
 
+class HistoryBucketOut(BaseModel):
+    """一个时间桶的计数（毫秒 epoch 的 `[start, end)`）。
+
+    `errors` 只由后端认得的级别字段算出 —— 读不到就是 0，不编。
+    """
+
+    start: int
+    end: int
+    count: int
+    errors: int = 0
+
+
+class HistoryHitsOut(BaseModel):
+    """整个范围的日志量分布 —— 不是一页的。
+
+    `available=False` 的含义与 `HistorySearchOut` **逐字相同**：它说的是
+    「这条链路此刻通不通」，与「查到了多少行」是两件事。界面拿到它就画
+    一张空图，会被读成「这段时间没有日志」—— 所以它必须带原因。
+
+    `buckets` 按时间升序、等宽（`step_ms`）。空桶保留：空桶说的是「这段
+    时间没有日志」这个事实，丢掉它会让两次尖峰看起来挨在一起。
+    """
+
+    backend: str = ""
+    available: bool = True
+    unavailable_reason: str = ""
+    #: 时间窗被收窄时带上的原始起点（与 `HistorySearchOut` 同一口径）。
+    narrowed_from: str = ""
+    #: 桶宽（毫秒）。0 = 没有桶（没有数据，或后端没给）。
+    step_ms: int = 0
+    #: 读者没给起点时统计用到的窗口下限（ISO）。空串 = 读者给了起点。
+    #:
+    #: 后端不给起点会从「库里最早一条日志」开始分桶 —— 一个跑了很久的后端
+    #: 就是无界统计。我们按 30 天取，并把这件事说出去。
+    window_floor: str = ""
+    #: 整个范围的命中总数（后端给的真数，不是把桶加起来的估计）。
+    total: int = 0
+    buckets: list[HistoryBucketOut] = []
+
+
 class HistorySearchOut(BaseModel):
     """历史检索的结果。
 

@@ -15,6 +15,8 @@ import pytest
 
 from app.application.ports.historical_logs import (
     HistoryBackendUnavailable,
+    HistoryHitBucket,
+    HistoryHits,
     HistoryPage,
     HistoryQuery,
 )
@@ -29,13 +31,16 @@ class _FakeBackend:
     def __init__(
         self, entries=None, error: Exception | None = None, available=True,
         has_more: bool = False, trace_match: str = "",
+        hits: HistoryHits | None = None,
     ):
         self._entries = entries or []
         self._error = error
         self._available = available
         self._has_more = has_more
         self._trace_match = trace_match
+        self._hits = hits or HistoryHits()
         self.queries: list[HistoryQuery] = []
+        self.hits_calls: list[tuple[HistoryQuery, int]] = []
 
     async def available(self) -> bool:
         return self._available
@@ -49,6 +54,12 @@ class _FakeBackend:
             has_more=self._has_more,
             trace_match=self._trace_match,
         )
+
+    async def hits(self, query: HistoryQuery, *, buckets: int = 40) -> HistoryHits:
+        self.hits_calls.append((query, buckets))
+        if self._error is not None:
+            raise self._error
+        return self._hits
 
 
 def _entry(
@@ -550,3 +561,87 @@ async def test_the_unavailable_path_does_not_invent_level_counts():
     assert out.available is False
     assert out.level_read == 0
     assert out.level_dropped == 0
+
+
+# ── hits（整个范围的分布） ─────────────────────────────────────────────
+
+
+async def test_hits_without_a_backend_says_why_instead_of_an_empty_chart():
+    """没配后端 ≠ 这段时间没有日志。空分布会被读成后者。"""
+    out = await HistoryUseCases(None).hits(namespace="prod")
+    assert out.available is False
+    assert out.buckets == []
+    assert "没有配置" in out.unavailable_reason
+
+
+async def test_hits_passes_the_same_conditions_as_search():
+    """图与列表必须说同一批行 —— 条件不同的话那是另一回事。"""
+    backend = _FakeBackend()
+    uc = HistoryUseCases(backend)
+    await uc.hits(
+        namespace="prod", pod="web-0", container="app",
+        since="2h", until="1h", keyword="refused",
+        query="level:err", level="err", regex=True, case_sensitive=True,
+        buckets=12,
+    )
+    q, buckets = backend.hits_calls[0]
+    assert q.namespace == "prod"
+    assert q.pod == "web-0"
+    assert q.container == "app"
+    assert q.since == "2h"
+    assert q.until == "1h"
+    assert q.keyword == "refused"
+    assert q.query == "level:err"
+    assert q.level == "err"
+    assert q.regex is True and q.case_sensitive is True
+    assert buckets == 12
+
+
+async def test_hits_maps_buckets_and_total_into_the_dto():
+    backend = _FakeBackend(hits=HistoryHits(
+        buckets=(
+            HistoryHitBucket(start=1000, end=2000, count=3, errors=1),
+            HistoryHitBucket(start=2000, end=3000, count=0, errors=0),
+        ),
+        step_ms=1000,
+        total=42,
+        window_floor="2026-12-03T00:00:00Z",
+    ))
+    out = await HistoryUseCases(backend).hits(namespace="prod")
+    assert out.available is True
+    assert out.step_ms == 1000
+    # `total` 是后端的真数 —— 不是把桶加起来（这里桶加起来只有 3）。
+    assert out.total == 42
+    assert [b.count for b in out.buckets] == [3, 0]
+    assert out.buckets[0].errors == 1
+    # 补的窗口下限要如实报出去。
+    assert out.window_floor == "2026-12-03T00:00:00Z"
+
+
+async def test_hits_backend_failure_is_unavailable_not_an_empty_histogram():
+    backend = _FakeBackend(error=HistoryBackendUnavailable("连不上"))
+    out = await HistoryUseCases(backend).hits(namespace="prod")
+    assert out.available is False
+    assert "连不上" in out.unavailable_reason
+    assert out.buckets == []
+
+
+async def test_hits_checks_the_namespace_gate_before_touching_the_backend():
+    """与 `search` 同一条权限闸 —— 分布也是日志的读法。"""
+    from app.application.use_cases.history_logs import NamespaceNotVisible
+
+    async def not_visible(namespace: str) -> bool:
+        return False
+
+    backend = _FakeBackend()
+    uc = HistoryUseCases(backend, namespace_visible=not_visible)
+    with pytest.raises(NamespaceNotVisible):
+        await uc.hits(namespace="team-b")
+    assert backend.hits_calls == [], '被拒的调用不该碰后端'
+
+
+async def test_hits_rejects_an_unparseable_window_like_search_does():
+    """非法时间窗是**输入错误**（400），不是「后端不可用」。"""
+    uc = HistoryUseCases(_FakeBackend())
+    with pytest.raises(ValueError):
+        await uc.hits(namespace="prod", since="not-a-time")

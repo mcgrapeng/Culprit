@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from kubernetes.client.exceptions import ApiException
 from sse_starlette.sse import EventSourceResponse
 
-from app.application.dto import HistorySearchOut, LogHistoryOut
+from app.application.dto import HistoryHitsOut, HistorySearchOut, LogHistoryOut
 from app.application.use_cases.history_logs import HistoryUseCases, NamespaceNotVisible
 from app.application.use_cases.logs import LogUseCases
 from app.domain.services.no_previous_instance import NoPreviousInstanceError
@@ -302,6 +302,74 @@ async def search_history(
         # 历史后端不经过 apiserver —— 这道闸是 Culprit 自己补的权限事实。
         # 403（不是 404）：读者需要知道这是「你没有这个权限」，而不是
         # 「这个命名空间没有日志」。
+        raise HTTPException(status_code=403, detail=str(e)) from e
+
+
+@router.get(
+    "/logs/history/hits",
+    response_model=HistoryHitsOut,
+)
+async def history_hits(
+    namespace: str = Query(..., min_length=1, max_length=253),
+    pod: Optional[str] = Query(default=None, max_length=253),
+    container: Optional[str] = Query(default=None, max_length=253),
+    since: Annotated[Optional[str], Query(
+        description="ISO timestamp or short form like 5m / 1h / 7d",
+    )] = None,
+    until: Annotated[Optional[str], Query(
+        description="ISO timestamp",
+    )] = None,
+    keyword: Optional[str] = Query(default=None, max_length=200),
+    query: Optional[str] = Query(
+        default=None, max_length=500,
+        description='log query syntax: level:err container:app -healthz "phrase"',
+    ),
+    level: Optional[str] = Query(
+        default=None, max_length=32,
+        description="severity floor: err / warn / info / debug (same words as level: in the query)",
+    ),
+    regex: bool = Query(default=False),
+    case_sensitive: bool = Query(default=False),
+    buckets: int = Query(default=40, ge=1, le=80),
+    uc: HistoryUseCases = Depends(history_uc),
+) -> HistoryHitsOut:
+    """整个范围的日志量分布 —— 「尖峰在哪一段」。
+
+    ## 为什么它不能在一页上算
+
+    历史检索一页最多 500 行，而范围可能是几百万行。在那一页上算直方图
+    得到的是「这一页怎么分布」，读者问的却是「这个范围怎么分布」——
+    真正的尖峰可能正好落在翻不到的那一页上。这个端点让后端把整个范围
+    对齐到等宽时间桶里数（VictoriaLogs 的 `/select/logsql/hits`）。
+
+    **条件与 `/logs/history` 完全同一套**（同一个 `namespace` / `pod` /
+    `container` / 时间窗 / 查询语法 / 级别 / 正则 / 大小写开关，同一条
+    权限闸）—— 否则图和列表说的就不是同一批行。
+
+    `available=false` 与 `HistorySearchOut` 同一个意思：链路不通，不是
+    「这段时间没有日志」。界面据此说「读不到」，不画一张空图。
+
+    权限不变（`pods.logs`）：分布是日志的另一种读法。
+    """
+    try:
+        return await uc.hits(
+            namespace=namespace,
+            pod=pod,
+            container=container,
+            since=since,
+            until=until,
+            keyword=keyword,
+            query=query,
+            level=level,
+            regex=regex,
+            case_sensitive=case_sensitive,
+            buckets=buckets,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except NamespaceNotVisible as e:
+        # 403（不是 404）：与 `/logs/history` 同一条 —— 读者要看到的是
+        # 「你没有这个权限」，不是「这个命名空间没有日志」。
         raise HTTPException(status_code=403, detail=str(e)) from e
 
 

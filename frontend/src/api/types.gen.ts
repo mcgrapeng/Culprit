@@ -557,6 +557,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/logs/history/hits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History Hits
+         * @description 整个范围的日志量分布 —— 「尖峰在哪一段」。
+         *
+         *     ## 为什么它不能在一页上算
+         *
+         *     历史检索一页最多 500 行，而范围可能是几百万行。在那一页上算直方图
+         *     得到的是「这一页怎么分布」，读者问的却是「这个范围怎么分布」——
+         *     真正的尖峰可能正好落在翻不到的那一页上。这个端点让后端把整个范围
+         *     对齐到等宽时间桶里数（VictoriaLogs 的 `/select/logsql/hits`）。
+         *
+         *     **条件与 `/logs/history` 完全同一套**（同一个 `namespace` / `pod` /
+         *     `container` / 时间窗 / 查询语法 / 级别 / 正则 / 大小写开关，同一条
+         *     权限闸）—— 否则图和列表说的就不是同一批行。
+         *
+         *     `available=false` 与 `HistorySearchOut` 同一个意思：链路不通，不是
+         *     「这段时间没有日志」。界面据此说「读不到」，不画一张空图。
+         *
+         *     权限不变（`pods.logs`）：分布是日志的另一种读法。
+         */
+        get: operations["history_hits_api_v1_logs_history_hits_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pods/{namespace}/{name}/logs/stream": {
         parameters: {
             query?: never;
@@ -2208,6 +2244,78 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HistoryBucketOut
+         * @description 一个时间桶的计数（毫秒 epoch 的 `[start, end)`）。
+         *
+         *     `errors` 只由后端认得的级别字段算出 —— 读不到就是 0，不编。
+         */
+        HistoryBucketOut: {
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
+            /** Count */
+            count: number;
+            /**
+             * Errors
+             * @default 0
+             */
+            errors: number;
+        };
+        /**
+         * HistoryHitsOut
+         * @description 整个范围的日志量分布 —— 不是一页的。
+         *
+         *     `available=False` 的含义与 `HistorySearchOut` **逐字相同**：它说的是
+         *     「这条链路此刻通不通」，与「查到了多少行」是两件事。界面拿到它就画
+         *     一张空图，会被读成「这段时间没有日志」—— 所以它必须带原因。
+         *
+         *     `buckets` 按时间升序、等宽（`step_ms`）。空桶保留：空桶说的是「这段
+         *     时间没有日志」这个事实，丢掉它会让两次尖峰看起来挨在一起。
+         */
+        HistoryHitsOut: {
+            /**
+             * Backend
+             * @default
+             */
+            backend: string;
+            /**
+             * Available
+             * @default true
+             */
+            available: boolean;
+            /**
+             * Unavailable Reason
+             * @default
+             */
+            unavailable_reason: string;
+            /**
+             * Narrowed From
+             * @default
+             */
+            narrowed_from: string;
+            /**
+             * Step Ms
+             * @default 0
+             */
+            step_ms: number;
+            /**
+             * Window Floor
+             * @default
+             */
+            window_floor: string;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+            /**
+             * Buckets
+             * @default []
+             */
+            buckets: components["schemas"]["HistoryBucketOut"][];
         };
         /**
          * HistorySearchOut
@@ -3865,6 +3973,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistorySearchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_hits_api_v1_logs_history_hits_get: {
+        parameters: {
+            query: {
+                namespace: string;
+                pod?: string | null;
+                container?: string | null;
+                /** @description ISO timestamp or short form like 5m / 1h / 7d */
+                since?: string | null;
+                /** @description ISO timestamp */
+                until?: string | null;
+                keyword?: string | null;
+                /** @description log query syntax: level:err container:app -healthz "phrase" */
+                query?: string | null;
+                /** @description severity floor: err / warn / info / debug (same words as level: in the query) */
+                level?: string | null;
+                regex?: boolean;
+                case_sensitive?: boolean;
+                buckets?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryHitsOut"];
                 };
             };
             /** @description Validation Error */
