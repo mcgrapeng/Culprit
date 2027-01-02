@@ -208,16 +208,16 @@ function createChart() {
     // 看到的是一片空白，但那也比整页崩掉好。
     return
   }
-  const chart = new uPlot(buildOptions(), data.value, host.value)
+  const instance = new uPlot(buildOptions(), data.value, host.value)
   // **第二道防线。** uPlot 拿 context 的方式与上面那次探测一样
   // （`can.getContext("2d")`），所以理论上探测通过了它就拿得到；但它
   // 在构造之后才去画第一笔，那笔在微任务里 —— 真出了意外，错误会变成
   // uncaught exception，把整个 vitest run 判失败。ctx 为空就立刻拆掉。
-  if (!chart.ctx) {
-    chart.destroy()
+  if (!instance.ctx) {
+    instance.destroy()
     return
   }
-  chart.value = chart
+  chart.value = instance
   // uPlot 用自己的 px 换算 —— 容器宽度变了要告诉它。
   const ro = new ResizeObserver(() => {
     if (chart.value && host.value) {
