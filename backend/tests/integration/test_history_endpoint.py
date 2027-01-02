@@ -31,6 +31,8 @@ class _FakeBackend:
         self.has_more = False
         self.trace_match = ""
         self.queries = []
+        self.hits_result = None
+        self.hits_calls: list = []
 
     async def available(self) -> bool:
         return self._error is None
@@ -44,6 +46,13 @@ class _FakeBackend:
             has_more=self.has_more,
             trace_match=self.trace_match,
         )
+
+    async def hits(self, query, *, buckets: int = 40):
+        self.hits_calls.append((query, buckets))
+        if self._error is not None:
+            raise self._error
+        from app.application.ports.historical_logs import HistoryHits
+        return self.hits_result or HistoryHits()
 
 
 @pytest.fixture
@@ -76,6 +85,11 @@ class _HistoryUseCase:
         from app.application.use_cases.history_logs import HistoryUseCases
 
         return await HistoryUseCases(self._backend).search(**kwargs)
+
+    async def hits(self, **kwargs):
+        from app.application.use_cases.history_logs import HistoryUseCases
+
+        return await HistoryUseCases(self._backend).hits(**kwargs)
 
 
 def test_without_configuration_the_endpoint_says_it_is_unavailable(unconfigured_client):
@@ -362,3 +376,95 @@ def test_the_403_reaches_the_reader_as_403(client, monkeypatch):
     r = client.get("/api/v1/logs/history?namespace=team-b")
     assert r.status_code == 403, r.text
     assert "team-b" in r.json()["detail"]
+
+
+# ── /logs/history/hits ───────────────────────────────────────────────────
+
+
+def test_hits_without_backend_is_unavailable_not_an_empty_histogram(unconfigured_client):
+    """没配后端时不能说「这段时间没有日志」。
+
+    空分布会让读者以为这段时间是安静的 —— 而真相是那条链路根本不通。
+    """
+    r = unconfigured_client.get("/api/v1/logs/history/hits?namespace=prod")
+    assert r.status_code == 200
+    out = r.json()
+    assert out["available"] is False
+    assert out["buckets"] == []
+    assert "没有配置" in out["unavailable_reason"]
+
+
+def test_hits_returns_the_buckets_the_backend_gave(client, backend):
+    from app.application.ports.historical_logs import HistoryHitBucket, HistoryHits
+
+    backend.hits_result = HistoryHits(
+        buckets=(
+            HistoryHitBucket(start=1000, end=2000, count=3, errors=1),
+            HistoryHitBucket(start=2000, end=3000, count=0, errors=0),
+        ),
+        step_ms=1000,
+        total=42,
+    )
+    r = client.get("/api/v1/logs/history/hits?namespace=prod&buckets=12")
+    assert r.status_code == 200
+    out = r.json()
+    assert out["available"] is True
+    assert out["step_ms"] == 1000
+    assert out["total"] == 42
+    # 空桶留着 —— 丢掉它会让两次尖峰看起来挨在一起。
+    assert [b["count"] for b in out["buckets"]] == [3, 0]
+    assert backend.hits_calls[0][1] == 12
+
+
+def test_hits_forwards_the_same_conditions_as_the_list(client, backend):
+    r = client.get(
+        "/api/v1/logs/history/hits?namespace=prod&pod=web-0&container=app"
+        "&query=level:err&level=err&regex=true&case_sensitive=true"
+        "&since=2h&until=1h&keyword=refused",
+    )
+    assert r.status_code == 200
+    q, _ = backend.hits_calls[0]
+    assert q.namespace == "prod"
+    assert q.pod == "web-0"
+    assert q.container == "app"
+    assert q.query == "level:err"
+    assert q.level == "err"
+    assert q.regex is True and q.case_sensitive is True
+    assert q.keyword == "refused"
+
+
+def test_hits_rejects_an_unparseable_window_with_400(client):
+    r = client.get("/api/v1/logs/history/hits?namespace=prod&since=not-a-time")
+    assert r.status_code == 400
+
+
+def test_hits_rejects_an_unknown_level_with_400(client):
+    r = client.get("/api/v1/logs/history/hits?namespace=prod&level=wat")
+    assert r.status_code == 400
+
+
+def test_hits_returns_403_when_the_namespace_is_not_visible(backend):
+    """分布也是日志的读法 —— 同一条权限闸，403 不是 404。"""
+    from app.application.use_cases.history_logs import HistoryUseCases
+
+    async def not_visible(namespace: str) -> bool:
+        return False
+
+    uc = HistoryUseCases(backend, namespace_visible=not_visible)
+
+    class _UC:
+        async def hits(self, **kwargs):
+            return await uc.hits(**kwargs)
+
+    app.dependency_overrides[history_uc] = lambda: _UC()
+    try:
+        r = TestClient(app).get("/api/v1/logs/history/hits?namespace=team-b")
+        assert r.status_code == 403
+        assert backend.hits_calls == [], '被拒的调用不该碰后端'
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_hits_rejects_too_many_buckets(client):
+    r = client.get("/api/v1/logs/history/hits?namespace=prod&buckets=999")
+    assert r.status_code == 422

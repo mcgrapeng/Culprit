@@ -158,6 +158,43 @@ class HistoryBackendUnavailable(Exception):
     """
 
 
+@dataclass(frozen=True, slots=True)
+class HistoryHitBucket:
+    """一个时间桶的计数。
+
+    `start` / `end` 是毫秒 epoch（与前端 `TimeBucket` 同形）。
+    `errors` 是这一桶里**级别为错误及以上**的行数 —— 只统计后端认得的
+    级别字段，读不到就是 0（不编）。
+    """
+
+    start: int
+    end: int
+    count: int
+    errors: int
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryHits:
+    """整个范围的日志量分布（不是一页的）。
+
+    `buckets` 按时间升序；`step_ms` 是桶宽（毫秒）；`total` 是这次查询在
+    整个范围内的命中总数（后端给的真数，不是把桶加起来的估计）。
+
+    空桶**必须保留**（与前端 `lib/logHistogram` 同一条口径）：空桶说的是
+    「这段时间没有日志」，丢掉空桶会让两次尖峰看起来挨在一起。
+    """
+
+    buckets: tuple[HistoryHitBucket, ...] = ()
+    step_ms: int = 0
+    total: int = 0
+    #: 读者没给起点时我们用的窗口下限（ISO）。空串 = 读者给了起点。
+    #:
+    #: 为什么必须报：VL 的 `start` 缺省是「库里最早一条日志」，一个跑了
+    #: 一年的后端会从一年前开始分桶；我们按 30 天上限取，界面上要说清楚
+    #: —— 否则读者以为图上是全部历史。
+    window_floor: str = ""
+
+
 @runtime_checkable
 class HistoricalLogPort(Protocol):
     """历史日志后端。
@@ -177,6 +214,25 @@ class HistoricalLogPort(Protocol):
 
         返回 False 时，接口要说「历史检索不可用」，**不是**「没有匹配
         的日志」。
+        """
+        ...
+
+    async def hits(self, query: HistoryQuery, *, buckets: int = 40) -> HistoryHits:
+        """整个范围的日志量分布 —— 「尖峰在哪一段」。
+
+        与 `search` 同一条查询条件（同一门语法、同一条权限闸），但**不
+        分页**：它给的是「这段时间一共有多少行、怎么分布」。
+
+        ## 为什么这一步必须由后端做
+
+        历史检索一页 500 行，前端只有一页 —— 在那一页上算直方图得到的是
+        「这一页怎么分布」，而读者问的是「这个范围怎么分布」。两个问题
+        长得像，答案差得远：真正的尖峰可能正好落在你翻不到的第 7 页上。
+
+        ## 读不到怎么说
+
+        抛 `HistoryBackendUnavailable` 表示「没查到」；返回空 buckets 表示
+        「查到了，这段时间确实没有行」。前者绝不能变成后者。
         """
         ...
 

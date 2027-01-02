@@ -858,3 +858,109 @@ async def test_without_the_regex_flag_a_word_is_still_a_literal_substring():
     logsql = _form(transport.requests[0])["query"]
     # `|` 被转义 → 它是一个字面字符，不是交替。
     assert r"timeout\\|deadline" in logsql
+
+
+# ── hits（整个范围的分布） ───────────────────────────────────────────────
+
+
+def _hits_json(timestamps: list[str], values: list[int], total: int) -> httpx.Response:
+    """`/select/logsql/hits` 的真实响应形状。"""
+    return httpx.Response(200, json={
+        "hits": [{
+            "fields": {}, "timestamps": timestamps, "values": values, "total": total,
+        }],
+    })
+
+
+@pytest.mark.asyncio
+async def test_hits_posts_to_the_hits_endpoint():
+    adapter, transport = _adapter(_hits_json(["2024-01-01T00:00:00Z"], [7], 7))
+    await adapter.hits(HistoryQuery(namespace="prod"), buckets=40)
+    req = transport.requests[0]
+    assert req.url.path == "/select/logsql/hits"
+    form = _form(req)
+    assert "query" in form and "end" in form and "step" in form
+    # **没给起点也要有界**：VL 的 `start` 缺省 = 取库里最早一条日志的时间 ——
+    # 一个跑了一年的后端会从一年前开始分桶。所以我们按 30 天上限补一个起点。
+    assert "start" in form
+    out = await adapter.hits(HistoryQuery(namespace="prod"), buckets=40)
+    assert out.window_floor, '补的起点要如实报出去' 
+
+
+@pytest.mark.asyncio
+async def test_hits_rebuilds_an_even_grid_and_fills_empty_buckets():
+    """空隙补 0 —— 丢掉空桶会让两次尖峰看起来挨在一起。"""
+    adapter, transport = _adapter(_hits_json(
+        ["2024-01-01T00:00:00Z", "2024-01-01T02:00:00Z"],
+        [5, 9],
+        14,
+    ))
+    # 显式给一个 3 小时的窗（不给起点会被补一个 30 天的下限）。
+    out = await adapter.hits(HistoryQuery(
+        namespace="prod",
+        since="2024-01-01T00:00:00Z", until="2024-01-01T03:00:00Z",
+    ), buckets=3)
+    assert out.step_ms == 3_600_000  # 3 小时 / 3 桶 → 1 小时一格
+    # 中间那一格必须存在、count 为 0。
+    assert [b.count for b in out.buckets] == [5, 0, 9]
+    assert out.total == 14
+    assert out.window_floor == '', '读者给了起点就不该有兜底下限' 
+
+
+@pytest.mark.asyncio
+async def test_hits_total_comes_from_the_response_not_the_sum():
+    """`total` 是后端的真数 —— 桶被截断时它比把桶加起来大。"""
+    adapter, _ = _adapter(_hits_json(["2024-01-01T00:00:00Z"], [3], 999))
+    out = await adapter.hits(HistoryQuery(namespace="prod"), buckets=40)
+    assert out.total == 999
+    assert sum(b.count for b in out.buckets) == 3
+
+
+@pytest.mark.asyncio
+async def test_hits_empty_response_is_an_empty_histogram_not_an_error():
+    adapter, _ = _adapter(httpx.Response(200, json={"hits": []}))
+    out = await adapter.hits(HistoryQuery(namespace="prod"), buckets=40)
+    assert out.buckets == ()
+    assert out.total == 0
+
+
+@pytest.mark.asyncio
+async def test_hits_5xx_raises_unavailable():
+    adapter, _ = _adapter(httpx.Response(503, text="boom"))
+    with pytest.raises(HistoryBackendUnavailable):
+        await adapter.hits(HistoryQuery(namespace="prod"), buckets=40)
+
+
+@pytest.mark.asyncio
+async def test_hits_partial_response_raises_unavailable():
+    """部分响应不是完整分布 —— 不能当成「这段时间就是这个量」。"""
+    adapter, _ = _adapter(httpx.Response(
+        200, json={"hits": []},
+        headers={"VL-Partial-Response": "true"},
+    ))
+    with pytest.raises(HistoryBackendUnavailable):
+        await adapter.hits(HistoryQuery(namespace="prod"), buckets=40)
+
+
+@pytest.mark.asyncio
+async def test_hits_not_json_raises_unavailable():
+    adapter, _ = _adapter(httpx.Response(200, text="<html>oops</html>"))
+    with pytest.raises(HistoryBackendUnavailable):
+        await adapter.hits(HistoryQuery(namespace="prod"), buckets=40)
+
+
+@pytest.mark.asyncio
+async def test_hits_uses_the_same_query_conditions_as_search():
+    """图与列表必须是同一批行 —— 否则 fig 说的是另一回事。"""
+    adapter, transport = _adapter(_hits_json(["2024-01-01T00:00:00Z"], [1], 1))
+    q = HistoryQuery(
+        namespace="prod", pod="web-0", container="app",
+        keyword="refused", query="level:err", level="err",
+    )
+    await adapter.hits(q, buckets=40)
+    form = _form(transport.requests[0])
+    logsql = form["query"]
+    # namespace / pod / container 都在（精确等值过滤）。
+    assert '"kubernetes.namespace":="prod"' in logsql
+    assert '"kubernetes.pod.name":="web-0"' in logsql
+    assert '"kubernetes.container.name":="app"' in logsql

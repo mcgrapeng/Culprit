@@ -20,7 +20,7 @@ import { useI18n } from 'vue-i18n'
 import { Search, Loader2, History, AlertTriangle, Bot, ChevronLeft, ChevronRight, Download, X } from '@lucide/vue'
 
 import { logsApi } from '@/api/endpoints'
-import type { HistorySearchOut, LogLineOut } from '@/api/types'
+import type { HistoryHitsOut, HistorySearchOut, LogLineOut } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import AppSelect from '@/components/ui/AppSelect.vue'
@@ -45,8 +45,8 @@ import { useLogQueryAutocomplete } from '@/composables/useLogQueryAutocomplete'
 import LogQuerySuggestions from '@/components/log/LogQuerySuggestions.vue'
 import LogHistogram from '@/components/log/LogHistogram.vue'
 import LogPatterns from '@/components/log/LogPatterns.vue'
-import { buildTimeHistogram } from '@/lib/logHistogram'
 import { clusterPatterns, patternQueryTokens, type LogPattern } from '@/lib/logPatterns'
+import type { TimeHistogram } from '@/lib/logHistogram'
 import { collectJsonFieldValues, parseJsonLine } from '@/lib/logJson'
 import { buildTraceIdMap } from '@/lib/logTrace'
 import { cn } from '@/lib/utils'
@@ -298,8 +298,48 @@ watch(() => [props.pod, props.container], ([pod, container]) => {
   offset.value = 0
   error.value = ''
   loading.value = false
+  hits.value = null
   ++searchSeq
 })
+
+/**
+ * 拉整个范围的日志量分布。
+ *
+ * 条件与 `fetchPage` **逐字相同** —— 不同的条件会让图与列表说的不是同一
+ * 批行，那比没有图更糟。所以两处都从同一批输入变量取值（不是各抄一份
+ * 常量）。
+ *
+ * 失败**不写进 `error`**：列表已经拿到了，把整页变成错误页是在用一张图
+ * 的失败否掉一次成功的检索。图自己说「读不到」（`hits.available=false`
+ * 的说明区）。
+ */
+async function fetchHits(): Promise<void> {
+  const mine = ++hitsSeq
+  try {
+    const out = await logsApi.historyHits(props.namespace, {
+      pod: podInput.value.trim() || null,
+      container: containerInput.value.trim() || null,
+      keyword: keywordInput.value.trim() || null,
+      query: queryInput.value.trim() || null,
+      level: selectedLevel.value,
+      regex: regexMode.value,
+      case_sensitive: caseSensitive.value,
+      since: sinceInput.value.trim() || null,
+      until: untilInput.value.trim() || null,
+    })
+    if (mine !== hitsSeq) return
+    hits.value = out
+  } catch {
+    if (mine !== hitsSeq) return
+    // 连不上就是「读不到」，不是一个空分布 —— 界面据此说清楚。
+    hits.value = {
+      backend: '', available: false, unavailable_reason: t('state.networkError'),
+      narrowed_from: '', step_ms: 0, window_floor: '', total: 0, buckets: [],
+    }
+  }
+}
+
+let hitsSeq = 0
 
 async function fetchPage(nextOffset: number): Promise<void> {
   const mine = ++searchSeq
@@ -324,6 +364,10 @@ async function fetchPage(nextOffset: number): Promise<void> {
     if (mine !== searchSeq) return
     result.value = out
     offset.value = nextOffset
+    // 直方图只在**条件变了**的时候重拉（`nextOffset === 0` 意味着一次新
+    // 检索）。翻页时条件没变，而整个范围的分布是一次重扫描 —— 每翻一页
+    // 重算一遍就是在替读者的后端做无用功。
+    if (nextOffset === 0) void fetchHits()
   } catch (e) {
     if (mine !== searchSeq) return
     // 网络层失败给一句人话 —— 「Failed to fetch」在中文界面里既不像
@@ -386,26 +430,53 @@ function analyzeWithAi(): void {
   })
 }
 
-// ── 直方图 / 模式（这一页的行） ───────────────────────────────────────
+// ── 直方图 / 模式 ─────────────────────────────────────────────────────
 
 /**
- * 时间直方图 —— 与聚合页同一份算法（`lib/logHistogram`）。
+ * 时间直方图 —— 现在是**整个范围**的分布，不是这一页的。
  *
- * ## 口径要写清楚：这是**这一页**的分布，不是整个范围的
+ * 上一版是拿 `rows`（一页 ≤500 行）自己数的：那是「这一页怎么分布」，
+ * 而读者问的是「这个范围怎么分布」—— 真正的尖峰可能正好落在翻不到的第
+ * 7 页上。现在走 `/logs/history/hits`（后端 `/select/logsql/hits`），
+ * 条件与列表**同一套**，所以图与列表说的是同一批行。
  *
- * 后端只给一页（500 行），不给总数。所以这张图说的是「这一页 500 行在
- * 时间上怎么分布」，不是「这个命名空间这段时间的日志量」。这个区别必须
- * 说出口 —— 否则读者会把「图上看不出尖峰」读成「这段时间没有尖峰」，
- * 而那只是因为他翻到了第 3 页。
- *
- * 图表照样有用：历史检索是**跨 Pod、跨时间**的，一页 500 行里错落在哪些
- * 分钟、有没有一段全空，看列表是看不出来的。
+ * 不可用时**不画图**：`available=false` 的直方图会被读成「这段时间没
+ * 有日志」，而真相是链路不通。
  */
-const histogram = computed(() => (
-  rows.value.length ? buildTimeHistogram(rows.value) : null
-))
+const hits = ref<HistoryHitsOut | null>(null)
 
-/** 点一个时间桶 → 跳到那一桶的第一行。 */
+const histogram = computed<TimeHistogram | null>(() => {
+  const h = hits.value
+  if (!h || !h.available || !h.buckets.length) return null
+  return {
+    // 后端给的是毫秒 epoch 的等宽桶；这里翻成前端那一份 `TimeHistogram`
+    // 的形状，好让 `LogHistogram` 组件不用改。
+    buckets: h.buckets.map((b) => ({
+      start: b.start,
+      end: b.end,
+      count: b.count,
+      errors: b.errors,
+      // 后端分布没有「第一行在输入数组里的下标」—— 那是页面级直方图才有
+      // 的东西（要跳到那一行）。跨页分布点一下只能跳到**这一页**里落在
+      // 那一刻的行；没有就跳不了（-1）。
+      firstIndex: firstRowIndexIn(b.start, b.end),
+    })),
+    min: h.buckets[0]?.start ?? 0,
+    max: h.buckets[h.buckets.length - 1]?.end ?? 0,
+    unparsed: 0,
+  }
+})
+
+/** 这一页里有没有一行落在 `[start, end)` 内 —— 点柱子要跳到它。 */
+function firstRowIndexIn(start: number, end: number): number {
+  for (let i = 0; i < rows.value.length; i++) {
+    const t = Date.parse(rows.value[i]!.timestamp)
+    if (!Number.isNaN(t) && t >= start && t < end) return i
+  }
+  return -1
+}
+
+/** 点一个时间桶 → 跳到这一页里落在那一刻的第一行（没有就什么也不做）。 */
 function onHistogramPick(bucketIndex: number): void {
   const bucket = histogram.value?.buckets[bucketIndex]
   if (!bucket || bucket.firstIndex < 0) return
@@ -940,27 +1011,58 @@ function downloadLogs(): void {
       <!--
         时间直方图 + 模式面板 —— 与聚合页那两件同一套组件。
 
-        **口径**：喂的是这一页（后端只给一页、不给总数），所以图说的是
-        「这一页怎么分布」，不是「整个范围怎么分布」。`pageNote` 把这件事
-        说出口 —— 空图与「这段时间没日志」长得一样。
+        **口径**：直方图来自后端的分桶统计 —— 覆盖**整个范围**（不再是这一
+        页自己数的）；模式聚类只看得见这一页的行（后端给的就是一页）。两者
+        覆盖范围不同，所以 `pageNote` 把这件事说清楚。
       -->
       <div class="mb-2 space-y-2">
+        <!--
+          读不到分布时说清楚，**不是**让图悄悄消失 —— 一张空图会被读成
+          「这段时间没有日志」，而真相是那条链路不通。
+        -->
+        <p
+          v-if="hits && !hits.available"
+          class="flex items-start gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground"
+          role="status"
+        >
+          <AlertTriangle :size="14" :stroke-width="1.75" class="mt-px shrink-0" aria-hidden="true" />
+          <span>
+            {{ t('history.hitsUnavailable') }}
+            <span v-if="hits.unavailable_reason"> — {{ hits.unavailable_reason }}</span>
+          </span>
+        </p>
         <div v-if="histogram" class="flex items-start gap-2">
           <div class="min-w-0 flex-1">
             <LogHistogram :histogram="histogram" @pick="onHistogramPick" />
           </div>
+        </div>
+        <!--
+          模式开关**不挂在直方图下面**：模式聚类看的是这一页的行（`rows`），
+          与「整个范围的分布能不能拿到」是两件独立的事 —— 分布读不到时
+          模式照样可用。
+        -->
+        <div class="flex items-center gap-2">
           <Button
             variant="outline"
             size="xs"
             :aria-pressed="patternPanelOpen"
             :aria-expanded="patternPanelOpen"
             aria-controls="history-pattern-panel"
+            :disabled="!rows.length"
+            :title="rows.length ? undefined : t('history.patternPanelEmpty')"
             @click="patternPanelOpen = !patternPanelOpen"
           >
             {{ t('history.patternPanelTitle') }}
             <span class="tabular-nums">{{ patternResult.total }}</span>
           </Button>
+          <span v-if="hits?.available && hits.total > 0" class="text-xs text-muted-foreground">
+            {{ t('history.hitsTotal', { total: hits.total }) }}
+          </span>
         </div>
+        <!-- 没给起点时按 30 天统计 —— 说出去，否则读者以为图上是全部历史。 -->
+        <p v-if="hits?.available && hits.window_floor" class="text-xs text-warning">
+          {{ t('history.hitsWindowFloor', { from: hits.window_floor }) }}
+        </p>
         <p class="text-xs text-muted-foreground">{{ t('history.pageNote') }}</p>
         <div
           v-if="patternPanelOpen"

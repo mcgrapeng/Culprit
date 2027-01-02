@@ -25,6 +25,8 @@ from app.application.dto.clusters import (
 from app.application.dto.events import EventOut
 from app.application.dto.favorites import FavoriteCreate, FavoriteOut
 from app.application.dto.logs import (
+    HistoryBucketOut,
+    HistoryHitsOut,
     HistorySearchOut,
     LogHistoryOut,
     LogStreamParams,
@@ -75,6 +77,8 @@ __all__ = [
     "EventOut",
     "LogStreamParams",
     "LogHistoryOut",
+    "HistoryBucketOut",
+    "HistoryHitsOut",
     "HistorySearchOut",
     "FavoriteCreate",
     "FavoriteOut",
