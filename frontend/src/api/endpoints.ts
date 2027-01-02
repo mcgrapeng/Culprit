@@ -6,6 +6,7 @@ import type {
   NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
   IngressListOut, PVCListOut, HPAListOut,
   ChecksOut, TimelineOut, AggregatedLogsOut,
+  ClusterMetricsOut, NodeMetricsOut, PodMetricsOut,
 } from '@/api/types'
 
 const ctx = (c?: string | null) => ({ params: { context: c || undefined } })
@@ -378,6 +379,33 @@ export const eventsApi = {
 export const nodesApi = {
   list: (cluster?: string | null) =>
     http.get<NodeOut[]>('/nodes', { params: { context: cluster || undefined } }).then((r) => r.data),
+}
+
+/**
+ * 资源用量（metrics.k8s.io）。
+ *
+ * **这些端点几乎不返回错误。** metrics-server 没装 / 被裁 / 权限不足是
+ * 常态 —— 那时响应体里 `readable=false` 且 `reason` 说明为什么，HTTP 状态
+ * 码仍然是 200。把 404 变成 500 会让调用方以为「整个页面坏了」，而真相
+ * 是「这份集群没有用量数据」。
+ */
+export const metricsApi = {
+  /** 集群级用量快照（Overview 用）。 */
+  cluster: (params: { cluster?: string | null; namespace?: string | null }) =>
+    http.get<ClusterMetricsOut>('/metrics/cluster', {
+      params: { context: params.cluster || undefined, namespace: params.namespace || undefined },
+    }).then((r) => r.data),
+  /** 一个节点的用量（节点页的卡片用）。 */
+  node: (params: { cluster?: string | null; name: string }) =>
+    http.get<NodeMetricsOut>(`/metrics/nodes/${encodeURIComponent(params.name)}`, {
+      params: { context: params.cluster || undefined },
+    }).then((r) => r.data),
+  /** 一个 Pod 的容器用量（Pod 详情页用）。 */
+  pod: (params: { cluster?: string | null; namespace: string; name: string }) =>
+    http.get<PodMetricsOut>(
+      `/metrics/pods/${encodeURIComponent(params.namespace)}/${encodeURIComponent(params.name)}`,
+      { params: { context: params.cluster || undefined } },
+    ).then((r) => r.data),
 }
 
 export const servicesApi = {

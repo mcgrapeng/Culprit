@@ -54,6 +54,9 @@ importers:
       tailwind-merge:
         specifier: 3.7.0
         version: 3.7.0
+      uplot:
+        specifier: 1.6.32
+        version: 1.6.32
       vue:
         specifier: ^3.5.42
         version: 3.5.42(typescript@5.7.3)
@@ -1518,6 +1521,9 @@ packages:
     hasBin: true
     peerDependencies:
       browserslist: '>= 4.21.0'
+
+  uplot@1.6.32:
+    resolution: {integrity: sha512-KIMVnG68zvu5XXUbC4LQEPnhwOxBuLyW1AHtpm6IKTXImkbLgkMy+jabjLgSLMasNuGGzQm/ep3tOkyTxpiQIw==}
 
   uri-js-replace@1.0.1:
     resolution: {integrity: sha512-W+C9NWNLFOoBI2QWDp4UT9pv65r2w5Cx+3sTYFvtMdDBxkKt1syCqsUdSFAChbEe1uK5TfS04wt/nGwmaeIQ0g==}
@@ -2988,6 +2994,8 @@ snapshots:
       browserslist: 4.29.0
       escalade: 3.2.0
       picocolors: 1.1.1
+
+  uplot@1.6.32: {}
 
   uri-js-replace@1.0.1: {}
 

@@ -18,6 +18,8 @@ import NumberFlow from '@number-flow/vue'
 import { motion } from 'motion-v'
 import { useLiftMotion } from '@/composables/useLiftMotion'
 import { useChangePulse } from '@/composables/useChangePulse'
+import { useClusterMetrics } from '@/composables/useMetrics'
+import MetricsPanel from '@/components/common/MetricsPanel.vue'
 import { cn, formatNumber } from '@/lib/utils'
 import { isNoisyRestarts } from '@/lib/restart'
 import { restartCountOf, verdictBuckets, podAcuityClass, podNeedsStatusChip, podVerdictRank, podVerdictTone, podCulpritOf } from '@/lib/podVerdict'
@@ -107,6 +109,50 @@ const statsFetch = useCachedFetch<DashboardOut>({
   // axios 的原始英文（"Network Error"）不该出现在中文界面上。
   errorFallback: t('state.error'),
   ttlMs: 30_000,
+})
+
+// ── 资源用量（metrics.k8s.io）────────────────────────────────────
+//
+// **这是三处里唯一用图表的地方**：读者在这里要比的是**多个节点之间**
+// 的用量（哪个节点最忙），一个数字加一个比例答不了「谁最忙」——
+// 那要并排看。节点卡片与 Pod 详情各只显示自己的用量，摘要就够。
+//
+// 读不到是常态（metrics-server 常常没装），所以这一块不参与整页的
+// 加载态：读不到时它自己显示「读不到」，不影响上面那些数字。
+const clusterMetrics = useClusterMetrics(
+  computed(() => cluster.activeCluster),
+  computed(() => cluster.activeNamespace),
+)
+
+/**
+ * 各节点的用量行（给对比图用）。读不到的节点是 null，**不是** 0。
+ *
+ * **读不到的节点也要在图上占一格**（值是 null，类目名后面带「读不到」的
+ * 标记）—— 把它过滤掉的话，图会显得「这个集群就这几个节点」，而读者
+ * 不知道还有一个节点的数据没进来。
+ */
+const nodeUsageRows = computed(() => {
+  const snap = clusterMetrics.data.value
+  if (!snap || !snap.readable) return []
+  return snap.nodes.map((n) => ({
+    label: n.node_name,
+    cpu: n.readable ? n.usage.cpu_cores ?? null : null,
+    cpuLimit: n.readable ? n.usage.cpu_limit_cores ?? null : null,
+    memory: n.readable ? n.usage.memory_bytes ?? null : null,
+    memoryLimit: n.readable ? n.usage.memory_limit_bytes ?? null : null,
+  }))
+})
+
+/** 「几个节点上报」—— 图能回答而装饰柱形答不了的问题。 */
+const usageAriaLabel = computed(() => {
+  const s = clusterMetrics.data.value?.summary
+  if (!s || s.nodes_reporting === null || s.nodes_total === null) {
+    return t('metrics.chartLabelUnknown')
+  }
+  return t('metrics.nodesReporting', {
+    reporting: s.nodes_reporting,
+    total: s.nodes_total,
+  })
 })
 
 /**
@@ -823,6 +869,31 @@ const recentActivity = computed(() => {
         <Inbox :size="16" :stroke-width="1.75" aria-hidden="true" />
         {{ t('dashboard.nowRunningEmpty') }}
       </div>
+    </section>
+
+    <!--
+      集群资源用量（metrics.k8s.io）。
+
+      放在「现在在跑」之后：那一块说「哪些 Pod 在跑」，这一块说「集群现在
+      被占了多少」—— 两件都是「现在」的事，挨着读顺。而 Recent Activity
+      说的是「最近发生了什么」，那是另一条时间线，所以用量在它前面。
+
+      **不占用下面那个被刻意留空的槽位**：那个槽位的理由是「首屏该回答
+      『现在最该管的是什么』」—— 而用量不是「该管的事」，它是一张背景
+      事实。抢那个位置会让分诊板的答案变弱。
+
+      读不到时这块自己显示「读不到」（metrics-server 常常没装），
+      **不影响上面那些数字** —— 用量读不到不是「集群有问题」。
+    -->
+    <section class="mb-4">
+      <MetricsPanel
+        :rows="nodeUsageRows"
+        :unreadable-reason="clusterMetrics.unreadableReason.value"
+        :error-status="clusterMetrics.errorStatus.value"
+        :loading="clusterMetrics.loading.value"
+        :title="t('metrics.clusterUsage')"
+        :aria-label="usageAriaLabel"
+      />
     </section>
 
     <!--

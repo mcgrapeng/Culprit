@@ -62,6 +62,14 @@ from app.application.dto.ai import (
 )
 from app.application.dto.timeline import TimelineFactOut, TimelineOut
 from app.application.dto.aggregate_logs import AggregatedLineOut, AggregatedLogsOut
+from app.application.dto.metrics import (
+    ClusterMetricsOut,
+    ClusterMetricsSummaryOut,
+    ContainerMetricsOut,
+    NodeMetricsOut,
+    PodMetricsOut,
+    ResourceUsageOut,
+)
 
 __all__ = [
     "ClusterOut",
@@ -73,6 +81,12 @@ __all__ = [
     "PodListOut",
     "PodFacetsOut",
     "EventOut",
+    "ClusterMetricsOut",
+    "ClusterMetricsSummaryOut",
+    "ContainerMetricsOut",
+    "NodeMetricsOut",
+    "PodMetricsOut",
+    "ResourceUsageOut",
     "LogStreamParams",
     "LogHistoryOut",
     "HistorySearchOut",

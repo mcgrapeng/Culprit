@@ -205,6 +205,102 @@ export async function installApiMocks(page: Page) {
     }),
   )
 
+  // ── 资源用量（metrics.k8s.io）──────────────────────────────────────────
+  // 三个端点各给一份答案。**读不到时也要 200** —— metrics-server 没装是
+  // 常态，那是一个关于集群的事实，不是请求失败。
+  //
+  // 节点用量与上面那份节点列表对应（node-a / node-b），这样节点卡片上的
+  // 「用量」与它的规格表说的是同一台机器。
+  await page.route((url) => {
+    const u = new URL(url)
+    return u.pathname === '/api/v1/metrics/cluster'
+  }, (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        readable: true,
+        reason: null,
+        nodes: [
+          {
+            node_name: 'node-a', readable: true, reason: null,
+            usage: {
+              cpu_cores: 1.2, memory_bytes: 2684354560,
+              cpu_limit_cores: 3.8, memory_limit_bytes: 7516192768,
+              cpu_usage_pct: 31.6, memory_usage_pct: 35.7,
+            },
+          },
+          {
+            node_name: 'node-b', readable: true, reason: null,
+            usage: {
+              cpu_cores: 0.4, memory_bytes: 536870912,
+              cpu_limit_cores: 3.8, memory_limit_bytes: 7516192768,
+              cpu_usage_pct: 10.5, memory_usage_pct: 7.1,
+            },
+          },
+          {
+            // node-c **没上报** —— 它的用量读不到。
+            //
+            // 这是 A4 的核心契约：读不到不能被画成「用了 0」。图上它的类目名
+            // 后面带着「读不到」的标记，而���是一根 0 高度的条。
+            node_name: 'node-c', readable: false, reason: '该节点没有上报资源用量',
+            usage: {
+              cpu_cores: null, memory_bytes: null,
+              cpu_limit_cores: 3.8, memory_limit_bytes: 7516192768,
+              cpu_usage_pct: null, memory_usage_pct: null,
+            },
+          },
+        ],
+        summary: {
+          nodes_reporting: 2, nodes_total: 3,
+          cpu_usage_cores: 1.6, memory_usage_bytes: 3221225472,
+          cpu_allocatable_cores: 7.6, memory_allocatable_bytes: 15032385536,
+          cpu_usage_pct: 21.1, memory_usage_pct: 21.4,
+          readable: true, reason: null,
+        },
+      }),
+    }),
+  )
+
+  await page.route((url) => {
+    const u = new URL(url)
+    return u.pathname.startsWith('/api/v1/metrics/nodes/')
+  }, (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        node_name: 'node-a', readable: true, reason: null,
+        usage: {
+          cpu_cores: 1.2, memory_bytes: 2684354560,
+          cpu_limit_cores: 3.8, memory_limit_bytes: 7516192768,
+          cpu_usage_pct: 31.6, memory_usage_pct: 35.7,
+        },
+      }),
+    }),
+  )
+
+  await page.route((url) => {
+    const u = new URL(url)
+    return u.pathname.startsWith('/api/v1/metrics/pods/')
+  }, (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        name: 'webapp-001', namespace: 'default', node_name: 'node-a',
+        readable: true, reason: null,
+        containers: [
+          {
+            name: 'app',
+            usage: {
+              cpu_cores: 0.25, memory_bytes: 268435456,
+              cpu_limit_cores: 1.0, memory_limit_bytes: 1073741824,
+              cpu_usage_pct: 25.0, memory_usage_pct: 25.0,
+            },
+          },
+        ],
+      }),
+    }),
+  )
+
   // ── Node facts for AI ────────────────────────────────────────────────────
   // The backend assembles it (slice 3) — the browser does not. The prompt is
   // exactly what goes to the model.

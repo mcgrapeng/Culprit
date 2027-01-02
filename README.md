@@ -41,6 +41,7 @@ It runs on your own machine and reads the kubeconfig `kubectl` already uses, so 
 
 ## News
 
+- **[Unreleased]** The pages that answer "who is busy" now say it in numbers: the Overview draws a per-node usage chart from the Kubernetes `metrics.k8s.io` API, and the node cards and the pod detail page show what each one is using right now — CPU and memory, against their own limits. When the metrics API is not there (no metrics-server, no permission), the page says **it could not be read** instead of drawing an empty chart: zero usage and unreadable usage are two different facts.
 - **[Unreleased]** The change timeline draws its **time density** now: a hand-drawn strip shows which stretch of time was busy, with events, rollouts and container starts in separate colours — the list tells you *what* happened, the strip tells you *when* it piled up.
 - **[Unreleased]** The AI answer renders Markdown **tables** as real tables — header, column alignment and inline formatting — still built from a node tree with no `v-html` on the path.
 - **[Unreleased]** The three log surfaces now share their chips and their keyboard: the level / container / pod / field filters are one `FilterChip` component instead of fifteen copies of the same class string, and history search highlights the query and answers `/`, `n`/`N`, `j`/`k` like the live panel and the aggregated page do. The aggregated log page can export and copy what is on screen.

@@ -615,6 +615,54 @@ class KubernetesAdapter(K8sRepositoryPort):
             self._timeout,
         ).read_check_snapshot(cluster, namespace)
 
+    # ── metrics（metrics.k8s.io）────────────────────────────────────
+    async def read_cluster_metrics(
+        self, cluster: Optional[str], namespace: Optional[str],
+    ) -> "ClusterMetricsSnapshot":
+        """读一份集群/节点/Pod 的资源用量快照。
+
+        数据源是 **metrics.k8s.io**（metrics-server 提供）—— 不引 Prometheus
+        与 TSDB：那是另一个量级的依赖，而这里的诉求是「现在这个 Pod 占了
+        多少」，不是「三个月前的峰值是多少」。
+
+        ## 读不到时不是错误
+
+        metrics-server 没装 / 被裁 / 权限不足时，这个 API 组**整个不存在**
+        （404）或被拒（403）。那不是一次失败的请求 —— 它是「这份集群没有
+        可用量数据」这个**事实**，页面据此显示「读不到」而不是一个空白
+        图表，也不该把整个页面的其余部分拖成 500。
+
+        所以这里的返回值永远有值：`readable=False` + `reason` 说明为什么。
+        """
+        from app.infrastructure.k8s.metrics_reader import MetricsReader
+
+        return await MetricsReader(
+            self, self._pool, self._session_token, self._kubeconfig_path,
+            self._timeout,
+        ).read(cluster, namespace)
+
+    async def read_pod_metrics(
+        self, cluster: Optional[str], namespace: Optional[str], name: str,
+    ) -> "PodMetrics":
+        """读一个 Pod 的容器用量。读不到时 `readable=False`。"""
+        from app.infrastructure.k8s.metrics_reader import MetricsReader
+
+        return await MetricsReader(
+            self, self._pool, self._session_token, self._kubeconfig_path,
+            self._timeout,
+        ).read_pod(cluster, namespace, name)
+
+    async def read_node_metrics(
+        self, cluster: Optional[str], name: str,
+    ) -> "NodeMetrics":
+        """读一个节点的用量。读不到时 `readable=False`。"""
+        from app.infrastructure.k8s.metrics_reader import MetricsReader
+
+        return await MetricsReader(
+            self, self._pool, self._session_token, self._kubeconfig_path,
+            self._timeout,
+        ).read_node(cluster, name)
+
     # ── logs ─────────────────────────────────────────────────
     async def read_logs(
         self, ref: ResourceRef, container: Optional[str],

@@ -31,6 +31,20 @@ vi.mock('@/stores/ai', () => ({
 
 vi.mock('@/api/endpoints', () => ({
   podsApi: { stats: vi.fn(async () => structuredClone(stats)) },
+  // 资源用量（metrics.k8s.io）。默认回「读不到」—— 集群多半没装
+  // metrics-server，那才是常见情况。
+  metricsApi: {
+    cluster: vi.fn(async () => ({
+      readable: false, reason: '集群未安装 metrics-server', nodes: [], summary: null,
+    })),
+    node: vi.fn(async () => ({
+      node_name: 'node-a', readable: false, reason: '集群未安装 metrics-server', usage: {},
+    })),
+    pod: vi.fn(async () => ({
+      name: 'web-1', namespace: 'default', readable: false,
+      reason: '集群未安装 metrics-server', containers: [],
+    })),
+  },
 }))
 
 const i18n = getI18n()

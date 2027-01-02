@@ -20,7 +20,9 @@ import { useCachedFetch } from '@/composables/useCachedFetch'
 import { useRefreshOnVisible } from '@/composables/useRefreshOnVisible'
 import { onOnline } from '@/composables/useOnline'
 import { useStaleNotice } from '@/composables/useStaleNotice'
-import type { NodeOut } from '@/api/types'
+import { useClusterMetrics } from '@/composables/useMetrics'
+import UsageSummary from '@/components/common/UsageSummary.vue'
+import type { NodeMetricsOut, NodeOut } from '@/api/types'
 
 const cluster = useClusterStore()
 const ai = useAiStore()
@@ -191,12 +193,30 @@ function allocRatio(alloc: string, cap: string, parser: (s: string) => number): 
 // Pre-parse all the strings once per nodes change — was 2 regex parses per
 // node per render before; with 50+ nodes and 4 re-renders per refresh
 // that's 400+ useless parse calls. Now O(N) per refresh.
+// ── 资源用量（metrics.k8s.io）────────────────────────────────────
+//
+// **一次请求，不是一节点一个。** 集群快照里带着所有节点的用量，卡片按
+// 名字取自己那一份 —— 50 个节点的集群因此是 1 个请求而不是 50 个。
+const clusterMetrics = useClusterMetrics(
+  computed(() => cluster.activeCluster),
+  computed(() => null),
+)
+
+/** 节点名 → 它自己的用量。读不到的节点不在表里。 */
+const usageByNode = computed(() => {
+  const map = new Map<string, NodeMetricsOut>()
+  for (const n of clusterMetrics.data.value?.nodes ?? []) map.set(n.node_name, n)
+  return map
+})
+
 const nodeDisplays = computed(() =>
   visibleNodes.value.map((n) => {
     const cpuAllocMc = cpuMc(n.cpu_allocatable)
     const cpuCapMc = cpuMc(n.cpu_capacity)
     const memAllocMib = memMib(n.memory_allocatable)
     const memCapMib = memMib(n.memory_capacity)
+    // 当前用量（metrics.k8s.io）。读不到就是 null —— 不是 0。
+    const usage = usageByNode.value.get(n.name)
     return {
       node: n,
       cpu: {
@@ -209,6 +229,14 @@ const nodeDisplays = computed(() =>
         cap: formatMiB(memCapMib),
         allocRatio: memCapMib ? Math.round((memAllocMib / memCapMib) * 100) : 0,
       },
+      usage: usage && usage.readable
+        ? {
+            cpu: usage.usage.cpu_cores ?? null,
+            cpuLimit: usage.usage.cpu_limit_cores ?? null,
+            memory: usage.usage.memory_bytes ?? null,
+            memoryLimit: usage.usage.memory_limit_bytes ?? null,
+          }
+        : null,
     }
   }),
 )
@@ -647,6 +675,28 @@ async function askAiAboutNode(n: NodeOut): Promise<void> {
               <span class="text-muted-foreground w-14 shrink-0">{{ t('nodes.memory') }}</span>
               <span class="ml-auto font-mono tabular-nums">{{ d.mem.cap }}</span>
             </div>
+          </div>
+
+          <!--
+            当前用量（metrics.k8s.io）。与上面那张规格表是**两件事**：
+            上面是「这个节点有多大」，这里是「它现在占了多少」。
+            混在一张表里，读者会把「16 核」读成「用了 16 核」。
+
+            用摘要不用图表：节点页是卡片网格，50 个节点就是 50 个 canvas，
+            而一个节点的用量是一个数加一个比例 —— 摘要直接写出来更省。
+            要比多个节点时看 Overview 的对比图。
+          -->
+          <div
+            v-if="d.usage"
+            class="pt-3 border-t border-border"
+          >
+            <p class="text-xs text-muted-foreground mb-1.5">{{ t('metrics.nodeUsage') }}</p>
+            <UsageSummary
+              :cpu="d.usage.cpu"
+              :cpu-limit="d.usage.cpuLimit"
+              :memory="d.usage.memory"
+              :memory-limit="d.usage.memoryLimit"
+            />
           </div>
         </CardContent>
       </Card>

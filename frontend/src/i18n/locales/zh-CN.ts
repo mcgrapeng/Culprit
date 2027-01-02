@@ -367,6 +367,41 @@ export default {
       '集群拒绝了这次读取。这不是「集群没有节点」—— 集群里的 Pod 正在某些节点上运行，但节点资源被访问控制裁掉了。能不能读由集群的 kubeconfig 凭证或 Teleport 角色决定，Culprit 这边不设门禁。',
     permissionHint: '节点信息仍可从 Pod 详情页查看',
   },
+  // 资源用量（metrics.k8s.io）。三处页面共用同一套词 —— 同一个数在两个
+  // 页面上印成两种说法，读者会以为那是两份不同的数据。
+  metrics: {
+    title: '资源用量',
+    // 「读不到」是一句事实，不是空态。metrics-server 没装 / 被裁 / 权限
+    // 不足时就是这个状态，页面必须说出来，不能画一根空的图。
+    unreadableTitle: '读不到资源用量',
+    // 图表的类目名后面的标记（短形式 —— 类目轴的位置不宽）。
+    unreadableShort: '读不到',
+    unreadableHint: '{reason}。这不是「没有用量」—— 是没读到。',
+    // 请求本身失败（网络、后端 500）与「读不到」是两件事：前者能重试，
+    // 后者重试也没用。
+    failedTitle: '用量读取失败',
+    failedHint: '请求没能完成（HTTP {status}）。可以重试。',
+    // 图表的 aria 描述。
+    chartLabel: '资源用量：{reporting}/{total} 个节点上报',
+    chartLabelUnknown: '资源用量',
+    // 两个维度。
+    cpu: 'CPU',
+    memory: '内存',
+    // 节点页的卡片。
+    nodeUsage: '用量',
+    nodeUsageUnreadable: '用量读不到',
+    // Pod 详情页。
+    containerUsage: '容器资源用量',
+    containerUsageUnreadable: '容器用量读不到',
+    // Overview 的区块。
+    clusterUsage: '集群资源用量',
+    // 上报的节点数 —— 「3/4 个节点上报」比一句「有些节点没数据」有用。
+    nodesReporting: '{reporting}/{total} 个节点上报',
+    nodesReportingUnknown: '节点数读不到',
+    // 没有节点上报（API 活着但没有数据）—— 与「读不到」不同。
+    noReporting: '没有节点上报用量',
+    noReportingHint: 'metrics API 可以访问，但这个集群里没有节点在上报用量。',
+  },
   // 事件正文的句式解释。lib/eventExplain.ts 只列收录了哪些句式，文案在
   // 这里 —— 界面语言跟着浏览器走，英文界面弹出来的解释也必须是英文。
   eventExplain: {

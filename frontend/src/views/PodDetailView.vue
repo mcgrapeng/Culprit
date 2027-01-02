@@ -9,6 +9,7 @@ import { useClusterStore } from '@/stores/cluster'
 import { useRelativeTime } from '@/composables/useRelativeTime'
 import { useChangePulse } from '@/composables/useChangePulse'
 import { usePodLogs } from '@/composables/usePodLogs'
+import { usePodMetrics } from '@/composables/useMetrics'
 import { attributedEvidenceLine, stripEvidencePrefix } from '@/domain/services/aiCitations'
 import { useResource } from '@/composables/useResource'
 import { readJson, readItem, writeItem } from '@/lib/safeStorage'
@@ -27,6 +28,8 @@ import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ReasonChip from '@/components/common/ReasonChip.vue'
+import UsageSummary from '@/components/common/UsageSummary.vue'
+import MetricsStateBoard from '@/components/common/MetricsStateBoard.vue'
 import { readApiError } from '@/lib/apiError'
 import { downloadTextFile, evidenceFilename } from '@/lib/download'
 import { shortenMiddle, workloadPrefix } from '@/lib/podName'
@@ -251,6 +254,27 @@ const podHasRestarts = computed<boolean | null>(() => {
 
 const name = computed(() => String(route.params.name ?? ''))
 const namespace = computed(() => String(route.params.namespace ?? cluster.activeNamespace))
+
+// 容器资源用量（metrics.k8s.io）。读不到是常态（metrics-server 常常没
+// 装），所以这里不抛错 —— 状态板负责说清楚是哪一种「没有」。
+const podMetrics = usePodMetrics(
+  computed(() => cluster.activeCluster),
+  namespace,
+  name,
+)
+
+/** 用量面板要的数据：每个容器一行。读不到的容器是 null，不是 0。 */
+const containerUsageRows = computed(() => {
+  const m = podMetrics.data.value
+  if (!m) return []
+  return m.containers.map((c) => ({
+    label: c.name,
+    cpu: c.usage.cpu_cores ?? null,
+    cpuLimit: c.usage.cpu_limit_cores ?? null,
+    memory: c.usage.memory_bytes ?? null,
+    memoryLimit: c.usage.memory_limit_bytes ?? null,
+  }))
+})
 
 const logStreaming = ref(true)
 const logUnread = ref(0)
@@ -1299,6 +1323,39 @@ function searchByName() {
                       <PodStatusPill :phase="containerPhase(c)" />
                     </div>
                   </div>
+                </div>
+
+                <!--
+                  容器资源用量（metrics.k8s.io）。放在容器列表**下面**：
+                  读者先认容器（哪个坏了、什么镜像），再看它占了多少 ——
+                  顺序反了就成了「先看数字再找是谁」。
+
+                  用摘要而不是图表：一个容器的用量是一个数加一个比例，
+                  摘要直接写出来；画成图反而要读者去比刻度。
+                -->
+                <div class="mt-4 pt-4 border-t border-border">
+                  <h3 class="text-base font-semibold mb-2">{{ t('metrics.containerUsage') }}</h3>
+                  <div
+                    v-for="row in containerUsageRows"
+                    :key="row.label"
+                    class="py-2"
+                  >
+                    <p class="text-xs font-mono text-muted-foreground mb-1">{{ row.label }}</p>
+                    <UsageSummary
+                      :cpu="row.cpu"
+                      :cpu-limit="row.cpuLimit"
+                      :memory="row.memory"
+                      :memory-limit="row.memoryLimit"
+                    />
+                  </div>
+                  <MetricsStateBoard
+                    v-if="!containerUsageRows.length && !podMetrics.loading.value"
+                    :unreadable-reason="podMetrics.unreadableReason.value"
+                    :error-status="podMetrics.errorStatus.value"
+                    :has-data="false"
+                    :title="t('metrics.containerUsage')"
+                    compact
+                  />
                 </div>
 
                 <div class="mt-4 pt-4 border-t border-border grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
