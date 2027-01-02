@@ -5,7 +5,7 @@ import { toast } from 'vue-sonner'
 import {
   Search, Pause, Play, ChevronUp, ChevronDown, ChevronRight, ChevronsRight,
   Copy, X, Terminal, WrapText, Download, AlertCircle, HelpCircle,
-  MoreHorizontal, Trash2, CircleX, Clock, Activity, History, Info, Bot,
+  MoreHorizontal, Trash2, CircleX, Clock, Activity, History, Info, Bot, Layers,
 } from '@lucide/vue'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
@@ -36,6 +36,8 @@ import { summarizeTraces, traceIdColor } from '@/lib/traceList'
 import { severityAcuityClass } from '@/lib/severityAcuity'
 import { TIME_RANGES, timeRangeLabelKey } from '@/lib/timeRanges'
 import TraceList from '@/components/log/TraceList.vue'
+import LogPatterns from '@/components/log/LogPatterns.vue'
+import { clusterPatterns, patternQueryTokens, type LogPattern } from '@/lib/logPatterns'
 import { useLogSeverityCounts, SEVERITY_FILTER_CHIPS, cumulativeSeverityCounts, visibleSeverityChips, showUnknownSeverityChip } from '@/composables/useLogSeverityCounts'
 import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { useDebouncer } from '@/composables/useDebouncer'
@@ -1390,7 +1392,19 @@ const histogram = computed(() => {
 function onHistogramPick(bucketIndex: number): void {
   const bucket = histogram.value?.buckets[bucketIndex]
   if (!bucket || bucket.firstIndex < 0) return
-  const target = displayedLines.value[bucket.firstIndex]
+  jumpToDisplayedIndex(bucket.firstIndex)
+}
+
+/**
+ * 跳到「当前可见行」里的第 `index` 行。
+ *
+ * 直方图的时间桶与模式聚类的样例都只知道**行下标**（它们看的是
+ * `displayedLines`），而能不能落在屏幕上取决于它属于哪个折叠组、那一组
+ * 展没展开 —— 这一段就是 `revealGroup` 的活。两个入口共用这一条，免得
+ * 两处各写一遍「找组 → 找组内位置」。
+ */
+function jumpToDisplayedIndex(index: number): void {
+  const target = displayedLines.value[index]
   if (!target) return
   const key = lineId(target.raw)
   const gi = groups.value.findIndex((g) => g.lines.some((l) => lineId(l.raw) === key))
@@ -1398,6 +1412,47 @@ function onHistogramPick(bucketIndex: number): void {
   const g = groups.value[gi]!
   const at = g.lines.findIndex((l) => lineId(l.raw) === key)
   revealGroup(g, gi, at)
+}
+
+// === 日志模式聚类（把这一屏的行压成十几条模板） ===
+//
+// 聚合页与历史检索各自有这一块，实时面板此前没有 —— 三界面能力差最后一块。
+// 它读的是**当前可见的行**（`displayedLines`：筛选与容器筛完之后），与直方图
+// 同一个口径：读者把筛选收窄到 ERROR 之后，模板说的是他正在看的那部分。
+const patternListOpen = ref(false)
+const patternResult = computed(() =>
+  clusterPatterns(
+    displayedLines.value.map((l) => ({
+      content: l.raw.content,
+      severity: l.raw.severity,
+      timestamp: l.raw.timestamp,
+    })),
+    12,
+  ),
+)
+
+/** 跳到这一类的第一行。 */
+function onPatternPick(p: LogPattern): void {
+  if (p.firstIndex < 0) return
+  jumpToDisplayedIndex(p.firstIndex)
+}
+
+/**
+ * 「只看这一类 / 排除这一类」。
+ *
+ * 与另两页同一条路（`patternQueryTokens`）：把模板的固定片段写成查询条件。
+ * 实时面板的筛选是**客户端**的，所以写进 `search` 就够了 —— 不需要像历史
+ * 检索那样再去后端重查一次。追加而不是覆盖：一个模式条件不该吃掉读者已经
+ * 写下的其他条件；已经存在的词不重复加。
+ */
+function onPatternFilter(p: LogPattern, exclude: boolean): void {
+  const tokens = patternQueryTokens(p.template, exclude)
+  if (!tokens.length) return
+  const q = search.value.trim()
+  const existing = q ? q.split(/\s+/) : []
+  const add = tokens.filter((tok) => !existing.includes(tok))
+  if (!add.length) return
+  search.value = q ? `${q} ${add.join(' ')}` : add.join(' ')
 }
 
 // === Auto-scroll (NEWEST AT BOTTOM → the tail is the bottom) ===
@@ -1996,6 +2051,7 @@ const traceSummaries = computed(() => {
 
 function onTraceSelect(tid: string): void {
   traceListOpen.value = false
+  patternListOpen.value = false
   toggleTraceFilter(tid)
 }
 
@@ -3729,6 +3785,17 @@ const helpRows = computed(() => [
               <span class="flex-1">{{ t('log.traceListLabel') }}</span>
               <span class="text-xs text-muted-foreground tabular-nums">{{ traceSummaries.length }}</span>
             </button>
+            <button
+              type="button"
+              class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-state-hover focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
+              :disabled="!displayedLines.length"
+              :aria-label="t('log.patternListLabel')"
+              @click="moreOpen = false; patternListOpen = true"
+            >
+              <Layers :size="14" :stroke-width="1.75" class="text-muted-foreground shrink-0" />
+              <span class="flex-1">{{ t('log.patternListLabel') }}</span>
+              <span class="text-xs text-muted-foreground tabular-nums">{{ patternResult.total }}</span>
+            </button>
           </div>
           <div class="border-t border-border p-1">
             <button
@@ -4682,6 +4749,28 @@ const helpRows = computed(() => [
           @select="onTraceSelect"
         />
         <p v-else class="py-6 text-center text-base text-muted-foreground">{{ t('log.traceListEmpty') }}</p>
+      </DialogContent>
+    </Dialog>
+
+    <!--
+      模式面板：把这一屏的行压成模板。和聚合页 / 历史检索同一句口径 —— 它
+      只看当前可见的行（筛选之后），不是整个缓冲。
+    -->
+    <Dialog :open="patternListOpen" @update:open="(v) => (patternListOpen = v)">
+      <DialogContent class="sm:max-w-lg font-sans">
+        <DialogTitle>{{ t('log.patternListTitle') }}</DialogTitle>
+        <p class="text-xs text-muted-foreground mb-2">{{ t('log.patternListHint') }}</p>
+        <div class="max-h-80 overflow-auto">
+          <LogPatterns
+            v-if="patternResult.patterns.length"
+            :patterns="patternResult.patterns"
+            :total="patternResult.total"
+            @pick="(p) => { patternListOpen = false; onPatternPick(p) }"
+            @include="(p) => onPatternFilter(p, false)"
+            @exclude="(p) => onPatternFilter(p, true)"
+          />
+          <p v-else class="py-6 text-center text-base text-muted-foreground">{{ t('log.patternListEmpty') }}</p>
+        </div>
       </DialogContent>
     </Dialog>
 

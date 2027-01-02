@@ -1806,6 +1806,11 @@ export default {
     traceListTitle: '当前窗口的 Trace',
     traceListHint: '每行一个请求；点一条 trace 只看它的行。',
     traceListEmpty: '当前缓冲里没有带 trace 的行。',
+    // 模式聚类（与聚合页 / 历史检索同一套 `LogPatterns` 组件与 `aggregatedLogs.pattern*` 文案）
+    patternListLabel: '日志模式',
+    patternListTitle: '这一屏的日志模式',
+    patternListHint: '把当前可见的行压成十几条模板，每条带次数、错误数与样例。',
+    patternListEmpty: '当前筛选范围里没有可聚类的行。',
     traceLines: '{count} 行',
     traceErrors: '{count} 个错误',
     searchLabel: '过滤日志',
