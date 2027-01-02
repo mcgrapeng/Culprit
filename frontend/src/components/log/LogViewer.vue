@@ -2719,10 +2719,18 @@ const MAX_FIELD_VALUES = 24
 // 永远是 500：一个不动的数字说了等于没说，还白占位置。
 //
 // 排序同一条理由：**能筛的（种类数少）在前**，种类数少的更具体。
-const jsonFieldStats = computed<Array<{ key: string; rows: number; distinct: number }>>(() => {
+//
+// **统计的是「当前上下文」的行**（搜索条件已应用），不是整个缓冲 ——
+// 与级别芯片、容器芯片同一条纪律：每行的计数要回答「点这枚会看到几行」。
+// 芯片上的「种类数」若按整个缓冲算，而点开后的取值清单按当前上下文列，
+// 两个数字就对不上了；更糟的是清单里那枚取值点下去可能是 0 行（那一行
+// 已经被搜索条件筛掉了）。
+function computeJsonFieldStats(
+  lines: readonly LogLineOut[],
+): Array<{ key: string; rows: number; distinct: number }> {
   const rows = new Map<string, number>()
   const values = new Map<string, Set<string>>()
-  for (const l of props.lines) {
+  for (const l of lines) {
     const parsed = parseJson(l)
     if (parsed === null || Array.isArray(parsed)) continue
     const obj = parsed as Record<string, unknown>
@@ -2746,7 +2754,38 @@ const jsonFieldStats = computed<Array<{ key: string; rows: number; distinct: num
       // 组内：种类数少的更具体（result 2 种 → event 5 种 → durationMs 9 种）。
       return aFacet - bFacet || a.distinct - b.distinct || a.key.localeCompare(b.key)
     })
+}
+
+/**
+ * 字段芯片与取值清单数的那个集合。
+ *
+ * **当前上下文**：搜索条件 + 级别筛选 + 当前容器。与级别芯片、容器芯片同一
+ * 条纪律 —— 每枚芯片的数字回答「点这枚会看到几行」。
+ *
+ * 搜索里的**字段条件也算进去**（那是读者自己写的条件），所以读者点了
+ * `result=fail` 之后，`event` 芯片说的就是「在 fail 的那些行里，event 有
+ * 几种值」—— 点的取值只会在那些行里命中。而 `result` 芯片自己也会跟着变成
+ * 1 种：那是自洽的（当前上下文里确实只剩 fail 一种），级别芯片也是同样
+ * 的做法（搜索框里的 `level:` 条件会改级别芯片的数字）。
+ *
+ * 容器筛选要单独加上：它在 LogViewer 这一层，不在 `filtered` 里。
+ */
+const fieldContext = computed(() => {
+  const sc = selectedContainer.value
+  if (!sc) return filtered.value
+  return filtered.value.filter((l) => l.container === sc)
 })
+
+const jsonFieldStats = computed(() => computeJsonFieldStats(fieldContext.value))
+
+/**
+ * 整个缓冲里的字段统计 —— **只给自动补全用**。
+ *
+ * 补全的候选不能跟着搜索走：读者输入 `res` 时，搜索条件已经变成 `res`，
+ * 而带 `result` 字段的那些行不含 `res` —— 候选会**自我削弱**（打得越对，
+ * 候选越少）。所以补全看的是全部行，芯片看的是当前上下文。
+ */
+const allJsonFieldStats = computed(() => computeJsonFieldStats(props.lines))
 
 /** 只有一条 JSON 行才有字段可筛。 */
 const jsonFieldChips = computed<string[]>(() => jsonFieldStats.value.map((f) => f.key))
@@ -2766,7 +2805,16 @@ const openFieldValues = computed<Array<{ value: string; count: number }>>(() => 
   if (!key) return []
   const stat = jsonFieldStats.value.find((f) => f.key === key)
   if (!stat || stat.distinct > MAX_FIELD_VALUES) return []
-  return collectJsonFieldValues(props.lines.map((l) => l.content), key)
+  // 取值清单数的是**字段芯片那个集合**（当前上下文：搜索的非字段部分 +
+  // 级别 + 容器，不含字段自己的条件）—— 与芯片上的「种类数」同一个
+  // 集合。
+  //
+  // 之前它数的是整个缓冲：读者搜过别的条件之后，清单里那枚取值点下去
+  // 可能一行都没有（它已经被搜索条件筛掉了），而清单上写着「N 行」。
+  return collectJsonFieldValues(
+    fieldContext.value.map((l) => l.content),
+    key,
+  )
 })
 
 /** 这个字段是不是「高基数」—— 也就是值清单没有意义的那种。 */
@@ -2784,9 +2832,9 @@ function isHighCardinality(key: string): boolean {
 const autocomplete = useLogQueryAutocomplete({
   query: search,
   sources: computed(() => ({
-    fields: jsonFieldStats.value.map((f) => f.key),
+    fields: allJsonFieldStats.value.map((f) => f.key),
     valuesOfField: (key: string) => {
-      const stat = jsonFieldStats.value.find((f) => f.key === key)
+      const stat = allJsonFieldStats.value.find((f) => f.key === key)
       if (!stat || stat.distinct > MAX_FIELD_VALUES) return []
       return collectJsonFieldValues(props.lines.map((l) => l.content), key)
     },
