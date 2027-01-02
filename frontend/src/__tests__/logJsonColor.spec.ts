@@ -20,7 +20,11 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { buildJsonSummary, SUMMARY_SKIP_KEYS, SUMMARY_MAX_FIELDS } from '@/lib/logJson'
 
-const logViewer = readFileSync(resolve('src/components/log/LogViewer.vue'), 'utf8')
+/**
+ * 着色实现住在 `lib/logJsonHighlight.ts`（从 `LogViewer.vue` 里抽出来的，
+ * 为了能单独测）。这道闸门跟着它走 —— 它守的是**实现**，不是某个文件。
+ */
+const jsonHighlight = readFileSync(resolve('src/lib/logJsonHighlight.ts'), 'utf8')
 
 /** 信号色 —— 状态色只用于表达状态。 */
 const SIGNAL_CLASSES = ['text-success', 'text-warning', 'text-error', 'text-fault', 'text-ok', 'text-lamp']
@@ -28,9 +32,9 @@ const SIGNAL_CLASSES = ['text-success', 'text-warning', 'text-error', 'text-faul
 describe('JSON 值的着色 —— 数据不是信号', () => {
   it('源码里 JSON 着色不再用信号色', () => {
     // 找到 JSON 着色函数（tokenizeJsonLine）的那一段。
-    const start = logViewer.indexOf('function tokenizeJsonLine')
+    const start = jsonHighlight.indexOf('export function tokenizeJsonLine')
     expect(start, '找不到 tokenizeJsonLine').toBeGreaterThan(-1)
-    const body = logViewer.slice(start, start + 2000)
+    const body = jsonHighlight.slice(start, start + 2000)
     for (const cls of SIGNAL_CLASSES) {
       expect(
         body.includes(`"${cls}"`),
@@ -40,8 +44,8 @@ describe('JSON 值的着色 —— 数据不是信号', () => {
   })
 
   it('key 仍然是信息蓝 —— key 是结构，读者靠它认出字段层级', () => {
-    const start = logViewer.indexOf('function tokenizeJsonLine')
-    const body = logViewer.slice(start, start + 2000)
+    const start = jsonHighlight.indexOf('export function tokenizeJsonLine')
+    const body = jsonHighlight.slice(start, start + 2000)
     expect(body).toContain('"text-info"')
   })
 })

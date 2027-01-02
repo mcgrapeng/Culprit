@@ -17,6 +17,9 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn, currentLocale, formatNumber } from '@/lib/utils'
 import { foldRuns, normalize, insertDateSeparators } from '@/lib/logFold'
 import { virtualWindow } from '@/lib/logVirtual'
+import { createHeightModel } from '@/lib/logVirtualModel'
+import { computeSeverityStrip, severityRankOf } from '@/lib/logSeverityStrip'
+import { createSeverityStripInteraction } from '@/lib/logSeverityStripInteraction'
 import { chipClasses } from '@/lib/chip'
 import { useLogFilters } from '@/composables/useLogFilters'
 import { buildLogScope } from '@/lib/logScope'
@@ -38,6 +41,16 @@ import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { useDebouncer } from '@/composables/useDebouncer'
 import { ansiToHtml, getAnsiFor } from '@/utils/ansiToHtml'
 import { stripAnsi } from '@/domain/services/logFormat'
+import {
+  fmtLocalTime as _fmtLocalTime,
+  fmtUtcDateTime as _fmtUtcDateTime,
+  makeLocalTimeFmt,
+  makeUtcDateTimeFmt,
+  tzOffset as _tzOffset,
+  tzShort as _tzShort,
+  toDate,
+} from '@/lib/logTime'
+import { formatJsonLines, type JsonLineHtml } from '@/lib/logJsonHighlight'
 import { downloadTextFile } from '@/lib/download'
 import { canRetry, logStreamState } from '@/domain/services/logStreamState'
 import { haptic } from '@/domain/services/haptics'
@@ -276,13 +289,7 @@ watch(wrapMode, (m) => {
   writeItem('local', STORAGE_KEYS.appLogWrap, m)
   // Wrapped rows are a different height than unwrapped ones; every cached
   // measurement is now wrong, so drop it and let the averages re-seed.
-  groupHeights.clear()
-  estSingleSum = 0
-  estSingleCount = 0
-  estRunSum = 0
-  estRunCount = 0
-  estSingle = lineHeight()
-  estRun = lineHeight()
+  heightModel.reset(lineHeight())
   nextTick(() => {
     rebuildOffsets()
     recomputeVirtualRange()
@@ -708,66 +715,30 @@ const FOLLOW_BREAK = 50
 const virtualRange = ref({ start: 0, end: 100 })
 const wrapEl = ref<HTMLElement | null>(null)
 
-// Measured height per group key.
-const groupHeights = new Map<string, number>()
-// Per-kind estimate for groups that have never been rendered. A running
-// average over the groups measured so far: a frozen average carries a
-// systematic bias into every unrendered group, and the bias accumulates
-// over thousands of groups until the scrollbar no longer describes the
-// content. A running average converges instead, and once it has converged
-// its per-update step is small enough to be invisible in the thumb.
-//
-// The sample is kept per group, so a group that is measured on every frame
-// contributes once rather than once per frame.
-let estSingleSum = 0
-let estSingleCount = 0
-let estRunSum = 0
-let estRunCount = 0
-let estSingle = 22
-let estRun = 22
-const estSamples = new Map<string, { h: number; run: boolean }>()
+// 高度模型（组高 / 按种类估算 / 前缀和偏移表）在 `lib/logVirtualModel.ts`：
+// 纯逻辑、没有 Vue 与 DOM，单独可测。这里只留 DOM 与响应式的那一层。
+const heightModel = createHeightModel()
 
-// Prefix sum of group heights. offsets[i] is the distance from the top of
-// the content to the top of group i; offsets[n] is the total height.
-//
-// A Float64Array OUTSIDE Vue's reactivity. Routing a ten-thousand entry
-// table through a computed made every scroll event allocate a reactive
-// array and re-render both spacers; the arithmetic itself is microseconds.
+// offsetsBuf 是 heightModel.offsets() 返回的那一个 Float64Array（同一份底层
+// 缓冲，rebuildOffsets 会把它换成新的一个 —— 所以这里也留一个引用）。
 let offsetsBuf = new Float64Array(1)
+
+// 前缀和在 Vue 的响应性**之外**（它是个 Float64Array）：把一张上万条的表
+// 塞进 ref 会让每个 scroll 事件都分配一个新数组并重渲染两块占位 —— 而算术
+// 本身是微秒级。所以用一个版本计数器，只让真正读它的人知道它动过。
 const offsetsVersion = ref(0)
 
 // The two spacers. Plain refs, written imperatively by syncSpacers().
 const padTop = ref(0)
 const padBottom = ref(0)
 
-/**
- * 日期分隔条的高度估算（px）。
- *
- * 分隔条是固定的一行（py-1 + 一行 12px 文字 + 1px 下边框 = 25px），而它
- * 的数量极少（一屏最多一条）—— 所以估算值差几个像素无关紧要，而实测值
- * 会把偏移表修正过来。
- */
-const DATE_GROUP_HEIGHT = 25
-
-function heightOf(g: Group): number {
-  if (g.kind === 'date') return groupHeights.get(g.key) ?? DATE_GROUP_HEIGHT
-  const h = groupHeights.get(g.key)
-  if (h !== undefined) return h
-  return g.kind === 'run' ? estRun : estSingle
+/** 单行组的估算高度 —— 跳转上边距与 `j`/`k` 的步长用它。 */
+function estSingle(): number {
+  return heightModel.estimates().single
 }
 
 function rebuildOffsets(): void {
-  const gs = groups.value
-  const n = gs.length
-  if (offsetsBuf.length < n + 1) {
-    offsetsBuf = new Float64Array(Math.max(n + 1, 64))
-  }
-  let acc = 0
-  offsetsBuf[0] = 0
-  for (let i = 0; i < n; i++) {
-    acc += heightOf(gs[i])
-    offsetsBuf[i + 1] = acc
-  }
+  offsetsBuf = heightModel.offsets(groups.value)
   // offsetsBuf is deliberately outside Vue's reactivity, so anything that
   // reads it (the severity strip) needs this to know it moved.
   offsetsVersion.value++
@@ -775,15 +746,7 @@ function rebuildOffsets(): void {
 
 /** Largest group index whose top edge is at or above `px`. */
 function indexAt(px: number): number {
-  const n = groups.value.length
-  let lo = 0
-  let hi = n
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (offsetsBuf[mid + 1] <= px) lo = mid + 1
-    else hi = mid
-  }
-  return lo
+  return heightModel.indexAt(groups.value, px)
 }
 
 function recomputeVirtualRange(): void {
@@ -819,7 +782,6 @@ function syncSpacers(): void {
 // 估算），所以这条能做到像素级准确：刻度位置就是那一组在内容里的偏移，点击
 // 跳转用同一个数字，不存在「图上在这、跳过去不在这」的错位。分桶只做视觉
 // 降噪，不改变定位精度。
-const STRIP_BUCKETS = 120
 const viewTop = ref(0)
 const viewHeight = ref(0)
 
@@ -830,47 +792,27 @@ function syncViewMetrics(): void {
   viewHeight.value = el.clientHeight
 }
 
-function sevRank(s: string): number {
-  const k = s.toLowerCase()
-  if (SEV_FATAL_KEYS.has(k)) return 4
-  if (SEV_ERROR_KEYS.has(k)) return 3
-  if (k === 'warn' || k === 'warning') return 2
-  return 0
-}
-
+/**
+ * 分布条的刻度 —— 计算在 `lib/logSeverityStrip.ts`：纯函数、单独可测。
+ *
+ * 这里只负责把「组 → 严重度等级」这一层接上去（它要知道 `Group` 的形状）。
+ */
 const severityStrip = computed(() => {
   offsetsVersion.value // 依赖：offsets 变了要重算
   focusKey.value       // 依赖：光标换了位置要重算
   const gs = groups.value
-  const n = gs.length
-  const total = offsetsBuf[n] ?? 0
-  if (n === 0 || total <= 0) return { total: 0, marks: [] as { top: number; kind: 'error' | 'warn' }[] }
-
-  const bucketPx = total / STRIP_BUCKETS
-  const ranks = new Int8Array(STRIP_BUCKETS)
-  for (let i = 0; i < n; i++) {
+  const focusIndex = focusKey.value ? gs.findIndex((g) => g.key === focusKey.value) : -1
+  return computeSeverityStrip({
+    groupCount: gs.length,
+    offsets: offsetsBuf,
     // 日期分隔条没有行 —— 它也不编码严重度。
-    const g = gs[i]!
-    if (g.kind === 'date') continue
-    const r = sevRank(g.lines[0].raw.severity)
-    if (r === 0) continue
-    const top = offsetsBuf[i]
-    const bottom = offsetsBuf[i + 1]
-    const b0 = Math.min(STRIP_BUCKETS - 1, Math.floor(top / bucketPx))
-    const b1 = Math.min(STRIP_BUCKETS - 1, Math.max(b0, Math.floor((bottom - 0.01) / bucketPx)))
-    for (let b = b0; b <= b1; b++) if (ranks[b] < r) ranks[b] = r
-  }
-
-  const marks: { top: number; kind: 'error' | 'warn' }[] = []
-  for (let b = 0; b < STRIP_BUCKETS; b++) {
-    if (ranks[b] === 0) continue
-    marks.push({ top: (b / STRIP_BUCKETS) * 100, kind: ranks[b] >= 3 ? 'error' : 'warn' })
-  }
-  // 「下一个」光标在条上的位置：那一行可能在屏幕外（跟随尾部时第一个 ERROR
-  // 在很上面），但条永远整条可见 —— 光标在哪一眼看得见。
-  const focusIdx = focusKey.value ? gs.findIndex((g) => g.key === focusKey.value) : -1
-  const cursorTop = focusIdx >= 0 && total > 0 ? (offsetsBuf[focusIdx] / total) * 100 : null
-  return { total, marks, cursorTop }
+    rankAt: (i) => {
+      const g = gs[i]!
+      if (g.kind === 'date') return 0
+      return severityRankOf(g.lines[0]?.raw.severity, SEV_FATAL_KEYS)
+    },
+    focusIndex,
+  })
 })
 
 /** Only worth showing when the content actually scrolls. */
@@ -895,153 +837,24 @@ const stripLine = computed(() => {
 })
 const stripTotalLines = computed(() => groups.value.length)
 
-function stripFraction(e: { clientY: number }, strip: HTMLElement): number {
-  const r = strip.getBoundingClientRect()
-  if (r.height <= 0) return 0
-  return Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))
-}
-
 /**
- * 把滚动位置放到「手指所在的位置」—— 点击时用。
- *
- * Always instant. A smooth scroll across thousands of pixels is both slow and
- * self-defeating here: onScroll captures an anchor every frame and the settle
- * snaps the reader back to it, so the animation never arrives. A minimap jump
- * is a teleport — the same reason dragging a scrollbar is.
- */
-function jumpFromStrip(e: PointerEvent): void {
-  const el = scrollEl.value
-  if (!el) return
-  const total = offsetsBuf[groups.value.length] ?? 0
-  if (total <= 0) return
-  const target = stripFraction(e, e.currentTarget as HTMLElement) * total - el.clientHeight / 2
-  scrollToPosition(
-    Math.max(0, Math.min(total - el.clientHeight, target)),
-    'correction',
-  )
-}
-
-/**
- * 拖拽的滞回阈值（像素）。
- *
- * 分布条 24px 宽，而它在 390px 的手机上紧贴屏幕右缘。`pointerdown` 之前不
- * 判位移的话，手指落在条上（或者只是滑过它时手指停了一帧）就把 10000 行的
- * 滚动位置瞬移到落点 —— 而读者的意图可能只是把拇指停在那里。
- *
- * 6px：手指的静止抖动远小于它，而有意拖拽的第一步就超过它。这不是延迟：
- * 越过阈值之后每一步仍然 1:1 跟手。
- */
-const STRIP_DRAG_THRESHOLD = 6
-
-/** 指针按下时的位置，以及是否已经越过阈值。 */
-let stripDownY: number | null = null
-let stripMoved = false
-/** 越过阈值那一刻的 scrollTop —— 增量拖拽的基准。 */
-let dragStartTop = 0
-/**
- * 当前拖拽的指针。整条链路（move / up）只认它 —— 第二根手指的 down 拦住了
- * 还不够，它的 move 照样会驱动拖拽（实测；P2-12 的测试抓到的正是这一处）。
- */
-let stripPointerId: number | null = null
-
-/**
- * 拖拽中。
- *
- * 以前是模块级 `let`，于是两件事会把它卡在 true：元素消失（`showStrip`
- * 翻转成 false —— 内容变短到不需要滚动）而标志位留着；系统手势抢走指针
- * 而没有 `pointerup`（iOS 三指滑动、下拉通知中心）。
- *
- * 现在是 ref（模板能看到），`lostpointercapture` 收尾，元素消失时清掉。
+ * 分布条的指针 / 键盘交互在 `lib/logSeverityStripInteraction.ts`：三条保护
+ * （滞回阈值、多指按 pointerId 认主、只认真正的 pointerup）在那里有文档、
+ * 也能单独测。这里只把几何接上去（读滚动容器）。
  */
 const stripDragging = ref(false)
 
-/**
- * 把滚动位置放到「手指相对按下点的位移」对应的位置。
- *
- * **增量，不是绝对位置。** 绝对位置（`stripFraction(clientY)`）在手指拖出条
- * 之外时就卡住了 —— 条只有 24px 宽，手指往上滑 100px 之后它不再有任何
- * 反应，而读者想的是「我还在往上推」。增量让拖出条外仍能继续推。
- */
-function dragFromStrip(e: PointerEvent): void {
-  const el = scrollEl.value
-  if (!el || stripDownY === null) return
-  const total = offsetsBuf[groups.value.length] ?? 0
-  if (total <= 0) return
-  const strip = e.currentTarget as HTMLElement
-  const r = strip.getBoundingClientRect()
-  if (r.height <= 0) return
-  // 条上 1px 对应内容里多少像素 —— 用拖拽起点的 scrollTop 推算，不读当前
-  // scrollTop（否则每一帧都在累加自己的位移）。
-  const pxPerStripPx = total / r.height
-  const target = dragStartTop + (e.clientY - stripDownY) * pxPerStripPx
-  scrollToPosition(
-    Math.max(0, Math.min(total - el.clientHeight, target)),
-    'correction',
-  )
-}
+const stripInteraction = createSeverityStripInteraction({
+  scrollTop: () => scrollEl.value?.scrollTop ?? 0,
+  viewportHeight: () => scrollEl.value?.clientHeight ?? 0,
+  totalHeight: () => offsetsBuf[groups.value.length] ?? 0,
+  scrollTo: (top) => scrollToPosition(top, 'correction'),
+}, (dragging) => { stripDragging.value = dragging })
 
-function onStripPointerDown(e: PointerEvent): void {
-  // 多指保护：拖拽中（或非主指针）再落指不重置基线 —— 分布条紧贴屏幕右缘，
-  // 390px 上另一根手指擦过它就会把滚动位置跳走（emil-design-eng 的
-  // multi-touch protection；01-P2-12）。
-  if (stripDragging.value || !e.isPrimary) return
-  stripDragging.value = true
-  stripPointerId = e.pointerId
-  stripDownY = e.clientY
-  stripMoved = false
-  dragStartTop = scrollEl.value?.scrollTop ?? 0
-  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-  // 不在这里跳：先看读者是要点一下还是拖（见 STRIP_DRAG_THRESHOLD）。
-}
-function onStripPointerMove(e: PointerEvent): void {
-  if (!stripDragging.value || stripDownY === null) return
-  // 第二根手指的移动不驱动拖拽（按 pointerId 认主，不是按 isPrimary ——
-  // 后者只出现在 down 事件上）。
-  if (stripPointerId !== null && e.pointerId !== stripPointerId) return
-  if (!stripMoved) {
-    if (Math.abs(e.clientY - stripDownY) < STRIP_DRAG_THRESHOLD) return
-    stripMoved = true
-    // 越过阈值的那一刻对齐到手指下 —— 之后才是增量拖拽。
-    jumpFromStrip(e)
-    stripDownY = e.clientY
-    dragStartTop = scrollEl.value?.scrollTop ?? 0
-    return
-  }
-  dragFromStrip(e)
-}
-function onStripPointerUp(e: PointerEvent): void {
-  // 只有真正的 `pointerup` 才算点击。`pointercancel` / `lostpointercapture`
-  // 是系统把指针抢走了（iOS 三指滑动、下拉通知中心）—— 那时读者没有「点一下」
-  // 这个意图，跳过去等于替他做了一次他没要的长距离瞬移。
-  const isRealUp = e.type === 'pointerup'
-  const wasDragging = stripDragging.value
-  const moved = stripMoved
-  // 第二根手指抬起不结束拖拽（主指针还按着）。
-  if (wasDragging && stripPointerId !== null && e.pointerId !== stripPointerId) return
-  stripDragging.value = false
-  stripPointerId = null
-  stripDownY = null
-  stripMoved = false
-  // 没越过阈值就松手 = 点击：跳到手指落点（点一下仍然立即到位）。
-  if (isRealUp && wasDragging && !moved) jumpFromStrip(e)
-}
-
-function onStripKey(e: KeyboardEvent): void {
-  const el = scrollEl.value
-  if (!el) return
-  const total = offsetsBuf[groups.value.length] ?? 0
-  const page = el.clientHeight
-  let next: number | null = null
-  if (e.key === 'ArrowDown') next = el.scrollTop + page * 0.25
-  else if (e.key === 'ArrowUp') next = el.scrollTop - page * 0.25
-  else if (e.key === 'PageDown') next = el.scrollTop + page
-  else if (e.key === 'PageUp') next = el.scrollTop - page
-  else if (e.key === 'Home') next = 0
-  else if (e.key === 'End') next = total
-  if (next === null) return
-  e.preventDefault()
-  scrollToPosition(Math.max(0, Math.min(total - page, next)), 'correction')
-}
+function onStripPointerDown(e: PointerEvent): void { stripInteraction.onPointerDown(e) }
+function onStripPointerMove(e: PointerEvent): void { stripInteraction.onPointerMove(e) }
+function onStripPointerUp(e: PointerEvent): void { stripInteraction.onPointerUp(e) }
+function onStripKey(e: KeyboardEvent): void { stripInteraction.onKey(e) }
 
 const renderedGroups = computed(() => {
   const { start, end } = virtualRange.value
@@ -1053,12 +866,17 @@ const renderedGroups = computed(() => {
  *
  * Returns true when the model and the DOM had drifted apart, which means
  * the spacers and the window have to be recomputed.
+ *
+ * 折进估算与裁剪陈旧测量都在 `lib/logVirtualModel.ts` 的 `setHeights` /
+ * `prune` 里 —— 这一层只管读 DOM。
  */
 function measureRendered(): boolean {
   const wrap = wrapEl.value
   if (!wrap) return false
   const rendered = renderedGroups.value
-  let changed = false
+  const entries: Array<{
+    key: string; h: number; kind: Group['kind']; expanded: boolean
+  }> = []
   let i = 0
   for (const node of wrap.children) {
     const key = (node as HTMLElement).dataset.gkey
@@ -1067,75 +885,11 @@ function measureRendered(): boolean {
     if (!g) continue
     const h = (node as HTMLElement).getBoundingClientRect().height
     if (h <= 0) continue
-    const prev = groupHeights.get(key)
-    if (prev === undefined || Math.abs(prev - h) > 0.25) {
-      groupHeights.set(key, h)
-      changed = true
-    }
-    // Only a collapsed group is a fair sample of its kind: an expanded one
-    // carries a row per folded line and would poison the estimate.
-    //
-    // **日期分隔条不采样** —— 它的高度与日志行无关（那是一行标签 + 一条
-    // 分隔线），混进单行平均会把所有未测量行的估算带偏几个像素。
-    if (g.kind !== 'date' && !g.expanded) sampleForEstimate(key, h, g.kind === 'run')
+    entries.push({ key, h, kind: g.kind, expanded: g.expanded })
   }
-  const prevSingle = estSingle
-  const prevRun = estRun
-  if (estSingleCount > 0) estSingle = estSingleSum / estSingleCount
-  if (estRunCount > 0) estRun = estRunSum / estRunCount
-  if (Math.abs(estSingle - prevSingle) > 0.005 || Math.abs(estRun - prevRun) > 0.005) {
-    changed = true
-  }
-  pruneMeasurements()
+  const changed = heightModel.setHeights(entries)
+  heightModel.prune(groups.value)
   return changed
-}
-
-/** Fold a group's height into the per-kind estimate, once per distinct height. */
-function sampleForEstimate(key: string, h: number, isRun: boolean): void {
-  const prev = estSamples.get(key)
-  if (prev === undefined) {
-    estSamples.set(key, { h, run: isRun })
-    if (isRun) {
-      estRunSum += h
-      estRunCount++
-    } else {
-      estSingleSum += h
-      estSingleCount++
-    }
-    return
-  }
-  if (Math.abs(prev.h - h) <= 0.25) return
-  estSamples.set(key, { h, run: isRun })
-  if (isRun) estRunSum += h - prev.h
-  else estSingleSum += h - prev.h
-}
-
-/**
- * Drop the measurements of groups that are no longer in the buffer.
- *
- * The keys are per line object, and the buffer turns over, so without this
- * the map would grow for the life of the tab. A group that leaves the
- * buffer also leaves the estimate: its height would otherwise keep pulling
- * the average towards whatever it used to be.
- */
-function pruneMeasurements(): void {
-  if (groupHeights.size <= groups.value.length * 2 + 512) return
-  const live = new Set<string>()
-  for (const g of groups.value) live.add(g.key)
-  for (const key of [...groupHeights.keys()]) {
-    if (live.has(key)) continue
-    groupHeights.delete(key)
-    const sample = estSamples.get(key)
-    if (sample === undefined) continue
-    estSamples.delete(key)
-    if (sample.run) {
-      estRunSum -= sample.h
-      estRunCount--
-    } else {
-      estSingleSum -= sample.h
-      estSingleCount--
-    }
-  }
 }
 
 interface Anchor {
@@ -2031,7 +1785,7 @@ function groupHasError(g: Group): boolean {
  * has to open it. Otherwise the command moves the reader to a row that
  * displays a count instead of the error they asked for.
  *
- * 跳转是 teleport，不是 smooth —— 和 `jumpFromStrip` 同一个理由。
+ * 跳转是 teleport，不是 smooth —— 和分布条的 `jumpTo` 同一个理由。
  *
  * `scroll-behavior: auto`（面板自己那条 CSS）意味着程序化滚动不是动画，但
  * `behavior: 'smooth'` 会被显式调用。问题在于 settle：`onScroll` 每帧捕获
@@ -2051,7 +1805,7 @@ function revealGroup(g: Group, idx: number, at?: number): void {
   // g / G / 点分布条 / 点「下一个」都走这里，所以这一处就够。
   haptic('jump')
   const lineIdx = at ?? g.lines.findIndex(isErrorLine)
-  const within = g.kind === 'run' && lineIdx > 0 ? lineIdx * estSingle : 0
+  const within = g.kind === 'run' && lineIdx > 0 ? lineIdx * estSingle() : 0
   /**
    * 跳转目标留在视口顶**下面一行**，不贴顶。
    *
@@ -2068,7 +1822,7 @@ function revealGroup(g: Group, idx: number, at?: number): void {
    * 所以展开那条路径上这个值只能在 nextTick 之后算 —— 提前算好的常量会落在
    * 一个已经不存在的偏移上。
    */
-  const targetFor = () => Math.max(0, (offsetsBuf[idx] ?? 0) + within - estSingle)
+  const targetFor = () => Math.max(0, (offsetsBuf[idx] ?? 0) + within - estSingle())
   if (g.kind === 'run' && !g.expanded) {
     const s = new Set(expanded.value)
     s.add(g.key)
@@ -2090,7 +1844,7 @@ function jumpLine(dir: 1 | -1) {
   if (!el) return
   // `scrollBy` 不走 scrollToPosition，所以自己标记（见 markReaderScroll）。
   markReaderScroll()
-  el.scrollBy({ top: dir * estSingle * 5, behavior: commandBehavior() })
+  el.scrollBy({ top: dir * estSingle() * 5, behavior: commandBehavior() })
 }
 function clearAll() {
   emit('clear')
@@ -2447,10 +2201,8 @@ function igniteLamp(): void {
 // TDZ（实测：`ReferenceError: Cannot access 'focusKey' before initialization`，
 // 35 个用例全红）。和本文件里 `jsonCache` / `SEV_*` 那两处是同一个坑。
 watch(showStrip, (v) => {
-  if (!v) {
-    stripDragging.value = false
-    stripPointerId = null
-  }
+  // 元素消失时清掉拖拽状态（否则标志位会永远卡在 true）。
+  if (!v) stripInteraction.clear()
 })
 
 watch(groups, (gs) => {
@@ -2698,65 +2450,16 @@ function acuityCellClass(s: string): string {
 }
 
 // === Local timezone HH:MM:SS (hover shows UTC + offset) ===
-// The language comes from `currentLocale()`, not from `undefined`.
 //
-// `undefined` means "whatever the host reports", which is not the language
-// the reader chose — and on a machine with no locale configured it degrades
-// to `und`, where `Intl` renders times in a shape nobody asked for. The
-// 24-hour clock is explicit here (`hour12: false`) so the shape does not
-// depend on the locale at all; only the digits and separators do.
-const localTimeFmt = computed(
-  () =>
-    new Intl.DateTimeFormat(currentLocale(), {
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-    }),
-)
-const utcDateTimeFmt = new Intl.DateTimeFormat('en-GB', {
-  year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'UTC',
-})
-/**
- * The apiserver stamps nanoseconds ("…42.005646139Z"). The ECMAScript
- * date-time format allows three fractional digits, so a nine-digit stamp is
- * not portable — a browser that rejects it renders the raw UTC string in
- * the time column instead of a local time. Trim to milliseconds.
- */
-function toDate(ts: string): Date | null {
-  const d = new Date(ts.replace(/(\.\d{3})\d+/, '$1'))
-  return Number.isNaN(d.getTime()) ? null : d
-}
-function fmtLocalTime(ts: string): string {
-  const d = toDate(ts)
-  return d ? localTimeFmt.value.format(d) : ts
-}
-/**
- * The full UTC stamp, date included.
- *
- * The time column shows HH:MM:SS, so a pod that has been up for days has
- * lines from two different days that look identical. The date used to be
- * visible only because the application printed its own timestamp into the
- * line — and that prefix is now stripped, so the tooltip is where the date
- * lives.
- */
-function fmtUtcDateTime(ts: string): string {
-  const d = toDate(ts)
-  return d ? utcDateTimeFmt.format(d) + 'Z' : ts
-}
-function tzOffset(): string {
-  const off = -new Date().getTimezoneOffset()
-  const sign = off >= 0 ? '+' : '-'
-  const h = String(Math.floor(Math.abs(off) / 60)).padStart(2, '0')
-  const m = String(Math.abs(off) % 60).padStart(2, '0')
-  return `UTC${sign}${h}:${m}`
-}
-/** The same offset, short enough for a chip: "UTC+8", "UTC+5:30", "UTC". */
-function tzShort(): string {
-  const off = -new Date().getTimezoneOffset()
-  const sign = off >= 0 ? '+' : '-'
-  const h = Math.floor(Math.abs(off) / 60)
-  const m = Math.abs(off) % 60
-  return `UTC${sign}${h}${m ? ':' + String(m).padStart(2, '0') : ''}`
-}
+// 格式化本体住在 `lib/logTime.ts`（纯函数，单独可测）；这里只剩两件事：
+// locale 会变（读者切语言），所以本地的格式器要建在 computed 里。
+const localTimeFmt = computed(() => makeLocalTimeFmt(currentLocale()))
+const utcDateTimeFmt = makeUtcDateTimeFmt()
+
+function fmtLocalTime(ts: string): string { return _fmtLocalTime(ts, localTimeFmt.value) }
+function fmtUtcDateTime(ts: string): string { return _fmtUtcDateTime(ts, utcDateTimeFmt) }
+function tzOffset(): string { return _tzOffset() }
+function tzShort(): string { return _tzShort() }
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, c =>
@@ -2853,7 +2556,6 @@ function clearRecent() {
 // (jsonCache/parseJson/isJson live above near decorated — they're needed at decorate
 // time and jsonCache must be initialized before the watch tracks displayedLines)
 
-interface JsonLineHtml { num: number; indent: number; html: string }
 // ponytail: WeakMap keyed by LogLineOut — entries GC'd when the line drops out of the
 // buffer. Map<string,> grew unboundedly across long sessions (audit T1).
 const jsonLinesCache = new WeakMap<LogLineOut, JsonLineHtml[]>()
@@ -2868,41 +2570,17 @@ const jsonLinesCache = new WeakMap<LogLineOut, JsonLineHtml[]>()
 //
 // Signal Rule：状态色只在表达状态时出现。JSON 的值是数据。
 // 唯一保留颜色的是 key —— 它是**结构**，读者靠它认出这是哪一层字段。
-function tokenizeJsonLine(line: string): string {
-  return line
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(
-      /("(?:\\.|[^"\\])*")(\s*:)?|(\b(?:true|false|null)\b)|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
-      (m, str, colon, bool, num) => {
-        if (str !== undefined) {
-          // 带冒号的是 key（结构）→ 信息蓝；不带的是值（数据）→ 前景色。
-          return colon !== undefined
-            ? `<span class="text-info">${str}</span>${colon}`
-            : `<span class="text-foreground">${str}</span>`
-        }
-        // 布尔与数字都是数据，不是信号。
-        if (bool !== undefined) return `<span class="text-foreground">${bool}</span>`
-        if (num !== undefined) return `<span class="text-foreground">${num}</span>`
-        return m
-      },
-    )
-}
-
-function formatJsonLines(line: LogLineOut): JsonLineHtml[] {
+/**
+ * JSON 展开块的行（按行对象缓存）。
+ *
+ * 着色本体在 `lib/logJsonHighlight.ts` —— 这里是 WeakMap 缓存那一层：
+ * 以 `LogLineOut` 为键，行掉出缓冲区就被 GC 掉（`Map<string,>` 会随着
+ * 长会话无界增长）。
+ */
+function jsonLinesFor(line: LogLineOut): JsonLineHtml[] {
   const cached = jsonLinesCache.get(line)
   if (cached) return cached
-  const parsed = parseJson(line)
-  if (parsed === null) return []
-  const text = JSON.stringify(parsed, null, 2)
-  const out: JsonLineHtml[] = []
-  for (const [i, srcLine] of text.split('\n').entries()) {
-    const m = srcLine.match(/^( *)/)
-    const indent = (m?.[1].length ?? 0) / 2
-    const stripped = srcLine.slice(m?.[1].length ?? 0)
-    out.push({ num: i + 1, indent, html: tokenizeJsonLine(stripped) })
-  }
+  const out = formatJsonLines(parseJson(line))
   jsonLinesCache.set(line, out)
   return out
 }
@@ -4553,7 +4231,7 @@ const helpRows = computed(() => [
               class="ml-3 sm:ml-[11.5rem] mr-3 mb-1 mt-1 px-3 py-2 rounded-md bg-muted/40 border border-border text-xs overflow-x-auto font-mono"
             >
               <div
-                v-for="jl in formatJsonLines(group.lines[0].raw)"
+                v-for="jl in jsonLinesFor(group.lines[0].raw)"
                 :key="jl.num"
                 class="flex items-start gap-2 leading-[1.7] hover:bg-background/40 -mx-1 px-1 rounded-sm"
               >
