@@ -725,6 +725,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/metrics/cluster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Cluster Metrics
+         * @description 集群级资源用量。读不到时 `readable=false` + `reason`。
+         */
+        get: operations["read_cluster_metrics_api_v1_metrics_cluster_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metrics/nodes/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Node Metrics
+         * @description 一个节点的资源用量。读不到时 `readable=false` + `reason`。
+         */
+        get: operations["read_node_metrics_api_v1_metrics_nodes__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metrics/pods/{namespace}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Pod Metrics
+         * @description 一个 Pod 的容器资源用量。读不到时 `readable=false` + `reason`。
+         */
+        get: operations["read_pod_metrics_api_v1_metrics_pods__namespace___name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pods/{namespace}/{name}/evidence": {
         parameters: {
             query?: never;
@@ -1865,6 +1925,55 @@ export interface components {
             /** Items */
             items?: components["schemas"]["FindingOut"][];
         };
+        /**
+         * ClusterMetricsOut
+         * @description 集群级用量快照 —— Overview 与节点页共用。
+         *
+         *     `readable=False` = metrics API 读不到。
+         *     `readable=True` 但 `summary.readable=False` = API 读到了，但没有节点
+         *     上报用量。这两件事页面要说不同的那句。
+         */
+        ClusterMetricsOut: {
+            /**
+             * Nodes
+             * @default []
+             */
+            nodes: components["schemas"]["NodeMetricsOut"][];
+            summary?: components["schemas"]["ClusterMetricsSummaryOut"] | null;
+            /**
+             * Readable
+             * @default true
+             */
+            readable: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
+        /** ClusterMetricsSummaryOut */
+        ClusterMetricsSummaryOut: {
+            /** Nodes Reporting */
+            nodes_reporting?: number | null;
+            /** Nodes Total */
+            nodes_total?: number | null;
+            /** Cpu Usage Cores */
+            cpu_usage_cores?: number | null;
+            /** Memory Usage Bytes */
+            memory_usage_bytes?: number | null;
+            /** Cpu Allocatable Cores */
+            cpu_allocatable_cores?: number | null;
+            /** Memory Allocatable Bytes */
+            memory_allocatable_bytes?: number | null;
+            /** Cpu Usage Pct */
+            cpu_usage_pct?: number | null;
+            /** Memory Usage Pct */
+            memory_usage_pct?: number | null;
+            /**
+             * Readable
+             * @default true
+             */
+            readable: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /** ClusterOut */
         ClusterOut: {
             /** Name */
@@ -1900,6 +2009,12 @@ export interface components {
         ClusterSelectIn: {
             /** Cluster */
             cluster: string;
+        };
+        /** ContainerMetricsOut */
+        ContainerMetricsOut: {
+            /** Name */
+            name: string;
+            usage: components["schemas"]["ResourceUsageOut"];
         };
         /** ContainerOut */
         ContainerOut: {
@@ -2406,6 +2521,19 @@ export interface components {
             /** Age */
             age?: string | null;
         };
+        /** NodeMetricsOut */
+        NodeMetricsOut: {
+            /** Node Name */
+            node_name: string;
+            usage: components["schemas"]["ResourceUsageOut"];
+            /**
+             * Readable
+             * @default true
+             */
+            readable: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /** NodeOut */
         NodeOut: {
             /** Name */
@@ -2548,6 +2676,27 @@ export interface components {
             /** Scope Total */
             scope_total: number;
         };
+        /** PodMetricsOut */
+        PodMetricsOut: {
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Node Name */
+            node_name?: string | null;
+            /**
+             * Containers
+             * @default []
+             */
+            containers: components["schemas"]["ContainerMetricsOut"][];
+            /**
+             * Readable
+             * @default true
+             */
+            readable: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /** PodOut */
         PodOut: {
             /** Name */
@@ -2688,6 +2837,30 @@ export interface components {
             uses_username: boolean;
             /** Fields */
             fields: components["schemas"]["ProviderFieldOut"][];
+        };
+        /**
+         * ResourceUsageOut
+         * @description 一份用量。
+         *
+         *     单位：CPU 是**核**（float），内存是**字节**（int）。metrics.k8s.io 原生
+         *     就是这两个单位，不做换算。
+         *
+         *     百分比在这里**算**，不从实体搬 —— 实体的百分比是 `@property`，而
+         *     `model_validate` 只读字段不读 property（所以直接搬会永远是 None）。
+         */
+        ResourceUsageOut: {
+            /** Cpu Cores */
+            cpu_cores?: number | null;
+            /** Memory Bytes */
+            memory_bytes?: number | null;
+            /** Cpu Limit Cores */
+            cpu_limit_cores?: number | null;
+            /** Memory Limit Bytes */
+            memory_limit_bytes?: number | null;
+            /** Cpu Usage Pct */
+            cpu_usage_pct?: number | null;
+            /** Memory Usage Pct */
+            memory_usage_pct?: number | null;
         };
         /** RestartTopItem */
         RestartTopItem: {
@@ -4014,6 +4187,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_cluster_metrics_api_v1_metrics_cluster_get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+                namespace?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterMetricsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_node_metrics_api_v1_metrics_nodes__name__get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeMetricsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_pod_metrics_api_v1_metrics_pods__namespace___name__get: {
+        parameters: {
+            query?: {
+                context?: string | null;
+            };
+            header?: never;
+            path: {
+                namespace: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PodMetricsOut"];
                 };
             };
             /** @description Validation Error */

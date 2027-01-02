@@ -12,6 +12,7 @@ from typing import AsyncIterator, Iterator, Protocol, runtime_checkable
 
 from app.domain.entities.ai import AIProviderConfig
 from app.domain.entities.ai import AIAnalysisRequest, AIAnalysisResult, Favorite
+from app.domain.entities.metrics import ClusterMetricsSummary, NodeMetrics, PodMetrics
 from app.domain.entities.resources import (
     Cluster, K8sEvent, LogEntry, Namespace, Node, Pod, Service, Workload,
 )
@@ -49,6 +50,23 @@ class K8sRepositoryPort(Protocol):
     async def list_hpas(
         self, cluster: str | None, namespace: str | None,
     ) -> list: ...
+
+    # ── metrics.k8s.io（资源用量）─────────────────────────────
+    #
+    # **读不到不是错误。** metrics-server 没装 / 被裁 / 权限不足时，这个
+    # API 组不存在（404）或被拒（403）—— 那是「这份集群没有可用用量数据」
+    # 这个事实。所以这三个方法**永远返回一个值**，用实体上的
+    # `readable` / `reason` 表达读不到，而不是抛异常。
+
+    async def read_cluster_metrics(
+        self, cluster: str | None, namespace: str | None,
+    ) -> "ClusterMetricsSnapshot": ...
+    async def read_node_metrics(
+        self, cluster: str | None, name: str,
+    ) -> NodeMetrics: ...
+    async def read_pod_metrics(
+        self, cluster: str | None, namespace: str | None, name: str,
+    ) -> PodMetrics: ...
 
     async def read_logs(
         self, ref: ResourceRef, container: str | None,

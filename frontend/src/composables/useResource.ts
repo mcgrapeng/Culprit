@@ -2,7 +2,7 @@ import { onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { getI18n } from '@/i18n'
 import { readApiError } from '@/lib/apiError'
 import { readJson, writeJson } from '@/lib/safeStorage'
-import { useStaleNotice } from '@/composables/useStaleNotice'
+import { useStaleNotice, type StaleNotice } from '@/composables/useStaleNotice'
 
 /** 本地快照的 TTL——和 usePodList 同一个取舍（比轮询周期短，过期就读不到）。 */
 const CACHE_TTL_MS = 30_000
@@ -67,7 +67,7 @@ interface Options<T> {
  * 记在这里是因为两套加载器并存时，下一个人会不知道该用哪个：答案不是「哪个
  * 更好」，而是「这个调用点会不会在上一条响应落地前又发一条」。
  */
-export function useResource<T>(fetcher: () => Promise<T>, opts: Options<T> = {}) {
+export function useResource<T>(fetcher: () => Promise<T>, opts: Options<T> = {}): ResourceHandle<T> {
   // Only ever called from `<script setup>`, so `useI18n()` is available here.
   // The global composer works in both places — this composable is also
   // called from outside a component setup in tests.
@@ -197,4 +197,20 @@ export function useResource<T>(fetcher: () => Promise<T>, opts: Options<T> = {})
   onBeforeUnmount(() => { alive = false })
 
   return { data, loading, error, errorStatus, errorPermission, stale, reload: load }
+}
+
+/**
+ * `useResource` 的返回形状。
+ *
+ * 导出它而不是让调用方写 `ReturnType<typeof useResource<T>>` —— 后者把
+ * 契约藏在实现里，读者看不到这个组合式到底给了什么。
+ */
+export interface ResourceHandle<T> {
+  data: Ref<T | null>
+  loading: Ref<boolean>
+  error: Ref<string | null>
+  errorStatus: Ref<number | null>
+  errorPermission: Ref<string | null>
+  stale: StaleNotice
+  reload: () => Promise<void>
 }

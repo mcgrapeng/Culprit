@@ -357,6 +357,44 @@ export default {
       'The cluster refused this read. This does not mean the cluster has no nodes — pods are running on nodes that the access control has filtered out. What you may read comes from the kubeconfig credentials or Teleport role; Culprit adds no gate of its own.',
     permissionHint: 'Node details are still available from the pod detail page',
   },
+  // Resource usage (metrics.k8s.io). Three pages share one vocabulary — the
+  // same number printed two ways on two pages reads as two different facts.
+  metrics: {
+    title: 'Resource usage',
+    // "Cannot read" is a fact, not an empty state. metrics-server missing,
+    // filtered, or forbidden all land here, and the page has to say so
+    // rather than draw an empty chart.
+    unreadableTitle: 'Cannot read resource usage',
+    // Short marker after a category name on the chart axis (the axis is narrow).
+    unreadableShort: 'unreadable',
+    unreadableHint: '{reason}. This is not "no usage" — it could not be read.',
+    // A failed request (network, backend 500) is a different thing from
+    // "cannot read": the first can be retried, the second cannot.
+    failedTitle: 'Failed to read usage',
+    failedHint: 'The request did not complete (HTTP {status}). It can be retried.',
+    // Chart description for screen readers.
+    chartLabel: 'Resource usage: {reporting}/{total} nodes reporting',
+    chartLabelUnknown: 'Resource usage',
+    // The two dimensions.
+    cpu: 'CPU',
+    memory: 'Memory',
+    // Node page card.
+    nodeUsage: 'Usage',
+    nodeUsageUnreadable: 'Usage could not be read',
+    // Pod detail page.
+    containerUsage: 'Container resource usage',
+    containerUsageUnreadable: 'Container usage could not be read',
+    // Overview block.
+    clusterUsage: 'Cluster resource usage',
+    // How many nodes reported — "3/4 nodes reporting" says more than
+    // "some nodes have no data".
+    nodesReporting: '{reporting}/{total} nodes reporting',
+    nodesReportingUnknown: 'Node count could not be read',
+    // No node reported (the API works but has no data) — different from
+    // "cannot read".
+    noReporting: 'No node is reporting usage',
+    noReportingHint: 'The metrics API is reachable, but no node in this cluster is reporting usage.',
+  },
   // Message-sentence explanations for events. lib/eventExplain.ts lists which
   // patterns are covered; the copy lives here — the UI follows the browser
   // language, so an English UI must pop English explanations.

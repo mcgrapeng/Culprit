@@ -253,6 +253,60 @@ function logBody() {
 
 const ROUTES = [
   {
+    // 资源用量（metrics.k8s.io）—— **必须排在最前面**。
+    //
+    // metrics.k8s.io 是 CustomObjects：路径是
+    // `/apis/metrics.k8s.io/v1beta1/nodes`（与 core 的 `/api/v1/nodes`
+    // 同样以 `/nodes` 结尾）。路由表用 `find` 取**第一个**匹配的，而
+    // core 的节点路由是 `p.endsWith('/nodes')` —— 放在后面，metrics 的
+    // 节点用量会被 core 的节点列表吃掉，返回一个没有 `usage` 的 NodeList，
+    // 后端于是说「这个节点没有上报用量」而不是「读到了 1.2 核」。
+    //
+    // 所以这里用精确前缀匹配 `/apis/metrics.k8s.io/`，并排在表首。
+    match: (p) => p.startsWith('/apis/metrics.k8s.io/'),
+    send: (res, p) => {
+      if (p.endsWith('/nodes')) {
+        return send(res, 200, {
+          apiVersion: 'metrics.k8s.io/v1beta1',
+          kind: 'NodeMetricsList',
+          metadata: { resourceVersion: '1' },
+          items: [{
+            metadata: { name: NODE_NAME },
+            timestamp: '2026-01-01T00:00:00Z',
+            window: '30s',
+            // 1.2 核 / 2.5 GiB —— 与节点的 allocatable（3800m / 7Gi）比出
+            // 一个能看出百分比的量。
+            usage: { cpu: '1200000000n', memory: '2684354560' },
+          }],
+        })
+      }
+      // Pod 用量：namespaced（`/namespaces/<ns>/pods`）与集群级（`/pods`）
+      // 两条路径，后端按有没有命名空间选。
+      if (p.endsWith('/pods')) {
+        const items = PODS.map((pod, i) => ({
+          metadata: { name: pod.metadata.name, namespace: pod.metadata.namespace },
+          spec: { nodeName: pod.spec.nodeName },
+          timestamp: '2026-01-01T00:00:00Z',
+          window: '30s',
+          containers: [{
+            name: 'app',
+            usage: { cpu: `${(i + 1) * 100000000}n`, memory: `${(i + 1) * 128 * 1024 * 1024}` },
+          }],
+        }))
+        return send(res, 200, {
+          apiVersion: 'metrics.k8s.io/v1beta1',
+          kind: 'PodMetricsList',
+          metadata: { resourceVersion: '1' },
+          items,
+        })
+      }
+      return send(res, 404, {
+        kind: 'Status', apiVersion: 'v1', status: 'Failure',
+        message: `no such path ${p}`, reason: 'NotFound', code: 404,
+      })
+    },
+  },
+  {
     // 带 ANSI 的多行日志：严重度词在 ANSI 之后（后端的 level 正则允许
     // ANSI 前缀），于是「着色」「只看错误」「去重」「下载」这些功能点
     // 在 CI 里也有真东西可测。

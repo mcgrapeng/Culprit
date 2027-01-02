@@ -20,6 +20,7 @@ from app.application.use_cases.evidence_pack import EvidencePackUseCases
 from app.application.use_cases.favorites import FavoriteUseCases
 from app.application.use_cases.history_logs import HistoryUseCases
 from app.application.use_cases.logs import LogUseCases
+from app.application.use_cases.metrics import MetricsUseCases
 from app.application.use_cases.namespaces import NamespaceUseCases
 from app.application.use_cases.nodes import NodeUseCases
 from app.application.use_cases.pods import PodUseCases
@@ -248,6 +249,11 @@ def dashboard_uc(s: Session = Depends(current_session),
 
 def log_uc(k8s: KubernetesAdapter = Depends(k8s_repo)) -> LogUseCases:
     return LogUseCases(k8s)
+
+
+def metrics_uc(s: Session = Depends(current_session),
+               k8s: KubernetesAdapter = Depends(k8s_repo)) -> MetricsUseCases:
+    return MetricsUseCases(s.token, k8s)
 
 
 def aggregate_log_uc(

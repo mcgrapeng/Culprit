@@ -41,6 +41,7 @@ It runs on your own machine and reads the kubeconfig `kubectl` already uses, so 
 
 ## News
 
+- **[Unreleased]** The pages that answer "who is busy" now say it in numbers: the Overview draws a per-node usage chart from the Kubernetes `metrics.k8s.io` API, and the node cards and the pod detail page show what each one is using right now — CPU and memory, against their own limits. When the metrics API is not there (no metrics-server, no permission), the page says **it could not be read** instead of drawing an empty chart: zero usage and unreadable usage are two different facts.
 - **[Unreleased]** The change timeline draws its **time density** now: a hand-drawn strip shows which stretch of time was busy, with events, rollouts and container starts in separate colours — the list tells you *what* happened, the strip tells you *when* it piled up.
 - **[Unreleased]** The AI answer renders Markdown **tables** as real tables — header, column alignment and inline formatting — still built from a node tree with no `v-html` on the path.
 - **[Unreleased]** History search now has the same three reading aids as the other two log surfaces: a time histogram, pattern clustering (jump / include / exclude) and query autocomplete. The histogram comes from a **server-side bucket count over the whole range** (`/logs/history/hits`), so a spike on a page you have not paged to still shows up; pattern clustering still describes the page the backend returned, and the page says which is which.
