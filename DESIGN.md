@@ -437,6 +437,8 @@ components:
 
 - **`vue >= 3.5.22`。** `reka-ui` 2.13+ 的 peer 要求。低于这个版本升级 `reka-ui` 会装不上（peer 冲突），而 `reka-ui` 是对话框 / 弹层 / 命令面板的地基 —— 卡住它等于卡住所有浮层。已升到 `^3.5.42`。
 - **玻璃的降级口径。** `@thegw/liquidglass-vue` 是依赖栈里唯一的单人维护包（128★ / 周下载 ~2.3k / WebGL2）。**不把它当不可替换的地基**：`LoginView.vue` 的液态玻璃是唯一使用处，`lib/glassOptics.ts` 是它的光学参数。若哪天它停止维护或被移出依赖，那一处**退回 Tailwind 的 `backdrop-blur`**（`glass-toolbar` / `glass-overlay` 类已经是纯 CSS，不需要它），登录页的观感变化是「少一层折射」，不是「没有玻璃」。这条写在 `DESIGN.md` 里，不是靠记性。
+- **虚拟滚动不引库（`@tanstack/vue-virtual` 试过，退回）。** 日志面板的虚拟滚动是自己那 52 行（`lib/logVirtual.ts`）+ 一张偏移表（`lib/logVirtualModel.ts`）。评估过换成 `@tanstack/vue-virtual`（3.14.7，`virtual-core` 3.22.5），它的 API 覆盖得住（`shouldAdjustScrollPositionOnItemSizeChange` / `scrollToIndex` / `measureElement` / `getTotalSize`），**退回来的理由是测试与成本**：项目里 6 个日志测试文件（`LogViewerModel` / `AnchorYield` / `Restore` / `Cite` 等）都在**模拟布局**（happy-dom 没有 layout，它们用 `Object.defineProperty(el, 'clientHeight', …)` 与 `getBoundingClientRect` 的 spy 造出可预测的几何），而 tanstack 的窗口由「它自己观察到的 rect / offset + 每项实测」驱动 —— 换过去等于把那批有意的布局桩改写成「喂给 tanstack 的 rect」，而这些桩守的正是「窗口外的像素由占位条代表」那句承诺。同时它也有 4 项自己的行为要覆盖我们现成的三条保护（跟随尾巴含最后一组、读者在跟随时锚点要钉住、换折行模式时全表作废）。**判定：不换。** 那条偏移表的算术是真复杂，而它已经在 `lib/logVirtualModel.ts` 里单独可测（9 条）。
+
 - **`uplot >= 1.6.32`（仅监控面板）。** 资源用量那张图用它。**它不是地基**：`UsageChart.vue` 是唯一使用处，而那处画的是「多个类目 × 两个维度」的条形图 —— 读者要读**刻度**（0.5 核与 1.2 核的差别是一个比例，不是两个高度）。手绘给不出刻度，所以图表库在这里是真需要的，与 `TimelineDensityStrip` / `PhaseBar` / `RestartList` 拒绝图表库的理由不同：那三处画的是「一堆矩形 + 语义色」，读者要比较的是**形状**，而它们要比较的恰好是「哪个矩形更高」。若哪天 uplot 停止维护，那一处退回 SVG 条形图，代价是**轴上的刻度数字要自己算** —— 而用量面板**不能因此退化成没有刻度的矩形**：读者要的是「它占了自己额度的多少」。
 
 **Tailwind 4 升级的条件（现在是 3，不迁）。** 三个条件全部满足才评估，缺一条都不迁：
