@@ -181,7 +181,7 @@ class HistoryUseCases:
             if not is_known_level(level.strip()):
                 raise ValueError(
                     f"level 无法识别：{level!r} —— "
-                    "可用 err / error / warn / warning / info / debug / trace"
+                    "可用 err / error / warn / warning / info / debug / trace / unknown"
                 )
 
     async def hits(

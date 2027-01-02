@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
 import { Tooltip } from '@/components/ui/tooltip'
-import { SEVERITY_FILTER_CHIPS } from '@/composables/useLogSeverityCounts'
+import { SEVERITY_FILTER_CHIPS, visibleSeverityChips, showUnknownSeverityChip } from '@/composables/useLogSeverityCounts'
 import type { AggregatedFilter } from '@/composables/useAggregatedLogFilter'
 import { TIME_RANGES, timeRangeLabelKey } from '@/lib/timeRanges'
 import { cn, formatNumber } from '@/lib/utils'
@@ -244,9 +244,8 @@ const severityChips = computed(() => {
   const counts = props.filter.severityChipCounts.value
   const all = props.filter.levelAllCount.value
   const active = props.filter.minSeverity.value
-  return SEVERITY_FILTER_CHIPS
+  return visibleSeverityChips(SEVERITY_FILTER_CHIPS, counts, all, active)
     .map((chip) => ({ ...chip, count: counts[chip.bucket] }))
-    .filter((chip) => active === chip.rank || (chip.count > 0 && chip.count !== all))
 })
 
 /**
@@ -254,11 +253,13 @@ const severityChips = computed(() => {
  * 「全部」时才出现（全轴都未识别时两枚芯片同数，点了列表不动）。
  * 选中时保留，哪怕刷新后轴上没有未识别行了。
  */
-const showUnknownChip = computed(() => {
-  const unknown = props.filter.counts.value.unknown
-  return props.filter.unknownOnly.value
-    || (unknown > 0 && unknown !== props.filter.levelAllCount.value)
-})
+const showUnknownChip = computed(() =>
+  showUnknownSeverityChip(
+    props.filter.counts.value.unknown,
+    props.filter.levelAllCount.value,
+    props.filter.unknownOnly.value,
+  ),
+)
 </script>
 
 <template>

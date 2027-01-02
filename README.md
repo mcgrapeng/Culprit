@@ -41,6 +41,7 @@ It runs on your own machine and reads the kubeconfig `kubectl` already uses, so 
 
 ## News
 
+- **[Unreleased]** The three log surfaces now agree on what their level chips mean: the same order (light to heavy), the same counts ("how many lines you will see"), and the same rule about which chips appear — a chip with no lines behind it is not rendered, and neither is one that would say the same number as "all". History search also gets the **unclassified** chip the other two surfaces had: lines whose level nobody could name are a filter of their own, not a fourth severity, and the backend now takes `level=unknown` for it.
 - **[Unreleased]** The pages that answer "who is busy" now say it in numbers: the Overview draws a per-node usage chart from the Kubernetes `metrics.k8s.io` API, and the node cards and the pod detail page show what each one is using right now — CPU and memory, against their own limits. When the metrics API is not there (no metrics-server, no permission), the page says **it could not be read** instead of drawing an empty chart: zero usage and unreadable usage are two different facts.
 - **[Unreleased]** The change timeline draws its **time density** now: a hand-drawn strip shows which stretch of time was busy, with events, rollouts and container starts in separate colours — the list tells you *what* happened, the strip tells you *when* it piled up.
 - **[Unreleased]** The AI answer renders Markdown **tables** as real tables — header, column alignment and inline formatting — still built from a node tree with no `v-html` on the path.

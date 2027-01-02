@@ -436,6 +436,57 @@ async def test_no_level_means_no_level_condition():
     assert backend.queries[0].level is None
 
 
+async def test_the_unknown_level_word_is_accepted_as_a_level():
+    """`unknown` 是**一等档位**，不是拼错的词。
+
+    查询语法早就认它（`level:unknown` / `level>=unknown` / `severity:unknown`
+    三处入口），级别下限判定也认它（`is_at_least` 的 `unknown_only`）。
+    校验用的 `is_known_level` 不认它，于是 `level=unknown` 这个参数在读取
+    之前就被当成「输入错误」扔回 400 —— 同一件事，两条路给出不同的答案。
+
+    读者点的是「未识别」那一枚芯片；芯片点出来的东西必须是能用的。
+    """
+    backend = _FakeBackend([])
+    uc = HistoryUseCases(backend)
+    await uc.search(namespace="prod", level="unknown")
+    assert backend.queries[0].level == "unknown"
+
+
+async def test_the_unknown_level_filter_keeps_only_the_unclassified_lines():
+    """`level=unknown` 只留**级别认不出来**的行。
+
+    它不是「错误」也不是「信息」—— 是**没有级别**的那些行。实时的「未识别」
+    芯片是同一件事，同一个意思。
+    """
+    backend = _FakeBackend([
+        _entry("plain line with no level at all"),
+        _entry('level=error msg="boom"'),
+        _entry("level=info msg=hello"),
+    ])
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod", level="unknown")
+    assert out.level_exact is True
+    assert out.total == 1
+    assert "no level at all" in out.items[0].content
+
+
+async def test_a_level_floor_never_keeps_an_unclassified_line():
+    """「≥ 某档」不包含**没有级别**的行 —— 它连档位都没有。
+
+    未识别的行有自己的芯片（与另两页的「未识别」一致）。若它同时被
+    「≥ INFO」收走，那枚芯片说的就不是读者以为的那件事。
+    """
+    backend = _FakeBackend([
+        _entry("plain line with no level at all"),
+        _entry('level=info msg=hello'),
+    ])
+    uc = HistoryUseCases(backend)
+    out = await uc.search(namespace="prod", level="info")
+    assert out.level_exact is True
+    assert out.total == 1
+    assert "hello" in out.items[0].content
+
+
 async def test_the_regex_and_case_sensitive_flags_reach_the_backend():
     """两枚开关是**后端条件** —— 前端显示成开关，筛的是后端。"""
     backend = _FakeBackend([])

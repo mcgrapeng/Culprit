@@ -33,7 +33,7 @@ import { summarizeTraces, traceIdColor } from '@/lib/traceList'
 import { severityAcuityClass } from '@/lib/severityAcuity'
 import { TIME_RANGES, timeRangeLabelKey } from '@/lib/timeRanges'
 import TraceList from '@/components/log/TraceList.vue'
-import { useLogSeverityCounts, SEVERITY_FILTER_CHIPS, cumulativeSeverityCounts } from '@/composables/useLogSeverityCounts'
+import { useLogSeverityCounts, SEVERITY_FILTER_CHIPS, cumulativeSeverityCounts, visibleSeverityChips, showUnknownSeverityChip } from '@/composables/useLogSeverityCounts'
 import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
 import { useDebouncer } from '@/composables/useDebouncer'
 import { ansiToHtml, getAnsiFor } from '@/utils/ansiToHtml'
@@ -1459,10 +1459,22 @@ const levelAllCount = computed(() => {
 })
 
 const severityChips = computed(() =>
-  SEVERITY_FILTER_CHIPS.filter((chip) => {
-    if (minSeverity.value === chip.rank) return true
-    return chipCounts.value[chip.bucket] !== levelAllCount.value
-  }),
+  visibleSeverityChips(
+    SEVERITY_FILTER_CHIPS,
+    chipCounts.value,
+    levelAllCount.value,
+    minSeverity.value,
+  ),
+)
+
+/**
+ * 「未识别」那一枚该不该出现。
+ *
+ * 与另两页同一份规则（`showUnknownSeverityChip`）—— 它在这里原来长在
+ * 模板的 `v-show` 里，与同一枚芯片的另一个条件分在两处。
+ */
+const showUnknownChip = computed(() =>
+  showUnknownSeverityChip(counts.value.unknown, levelAllCount.value, unknownOnly.value),
 )
 
 // The name of the severity filter, in the reader's words. The panel used to
@@ -3580,7 +3592,6 @@ const helpRows = computed(() => [
       <span class="text-muted-foreground/50 mx-0.5">·</span>
       <FilterChip
         v-for="chip in severityChips"
-        v-show="chipCounts[chip.bucket] > 0"
         :key="chip.bucket"
         :pressed="minSeverity === chip.rank"
         :class="minSeverity === chip.rank ? undefined : (SEV_CLASS[chip.bucket] ?? 'text-muted-foreground')"
@@ -3607,7 +3618,7 @@ const helpRows = computed(() => [
         坏控件。选中时照旧保留（选中态不能从面板上消失）。
       -->
       <FilterChip
-        v-show="counts.unknown > 0 && (unknownOnly || counts.unknown !== levelAllCount)"
+        v-if="showUnknownChip"
         :pressed="unknownOnly"
         @click="toggleUnknownOnly()"
         :title="t('log.severityUnknownLines', { count: formatNumber(counts.unknown) })"

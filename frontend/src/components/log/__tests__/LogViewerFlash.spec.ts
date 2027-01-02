@@ -34,12 +34,15 @@ describe('LogViewer severity filter chips', () => {
   it('级别芯片不戴图标 —— 文字与颜色已经说明级别，一排小图标只是噪声', () => {
     const wrapper = mountViewer([line('error', 'boom'), line('warn', 'meh'), line('info', 'ok')])
     const chips = wrapper.findAll('div[data-filter="severity"] button[aria-pressed]')
-    // "全部" + WARN + ERROR + 未识别 — and NOT "≥ INFO": those three lines
+    // "全部" + WARN + ERROR — and NOT "≥ INFO": those three lines
     // are exactly the lines "≥ INFO" would show, so the chip would say the
     // same 3 as 全部 and the row would carry two controls for one thing.
-    expect(chips.length).toBe(4)
+    //
+    // 「未识别」也不在：这三行每一行都有级别。DESIGN.md：计数为 0 的
+    // 筛选项不渲染。
+    expect(chips.length).toBe(3)
     // 徽标已经用文字（INFO+/WARN+/ERROR+）和颜色说明级别，图标是同一条事实的
-    // 第二通道 —— 凌晨三点扫这一排时，四枚小图标是纯噪声。
+    // 第二通道 —— 凌晨三点扫这一排时，小图标是纯噪声。
     for (const chip of chips) {
       expect(chip.find('svg').exists(), '芯片里还留着图标').toBe(false)
     }

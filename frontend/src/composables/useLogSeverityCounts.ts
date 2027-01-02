@@ -90,3 +90,58 @@ export function cumulativeSeverityCounts(counts: SeverityCounts): Record<Severit
     error: counts.error,
   }
 }
+
+/**
+ * Which severity chips to actually render.
+ *
+ * Two rules, and they used to live in three places with three different
+ * answers:
+ *
+ * 1. **A chip with nothing behind it is not rendered.** DESIGN.md: "a filter
+ *    option with a count of 0 is not rendered — it has no rows to filter, and
+ *    sitting there makes people think it can filter but hasn't." The
+ *    aggregated bar checked `count > 0`; the live panel and the history page
+ *    only checked "is this the same number as all", so a zero-count chip
+ *    survived whenever its bucket happened to differ from the total.
+ * 2. **A chip that says the same number as "all" is not rendered.** Two
+ *    chips with the same number read as two states, and clicking one leaves
+ *    the list still. (It is the same batch of rows.)
+ *
+ * The active chip is always kept — a selected chip that vanishes leaves the
+ * panel with no chip saying what is filtering the rows.
+ *
+ * `activeRank` is the rank of the selected chip (0 = "all"), `unknownActive`
+ * says the "unclassified" chip is selected.
+ */
+export function visibleSeverityChips(
+  chips: readonly { bucket: SeverityFilterBucket; rank: number }[],
+  cumulative: Record<SeverityFilterBucket, number>,
+  all: number,
+  activeRank: number,
+): Array<{ bucket: SeverityFilterBucket; rank: number }> {
+  return chips.filter((chip) => {
+    if (chip.rank === activeRank) return true
+    const count = cumulative[chip.bucket]
+    return count > 0 && count !== all
+  })
+}
+
+/**
+ * Should the "unclassified" chip be rendered?
+ *
+ * It is not a fourth rank — unclassified lines have no severity to compare,
+ * so it is a filter of its own (same as the live panel's "unclassified"
+ * chip). It appears only when there really are unclassified lines, and not
+ * when its count equals "all" (then it is the same batch of rows as the
+ * "all" chip, and two chips with the same number read as two states).
+ *
+ * The selected state is kept even when the rows no longer contain any
+ * unclassified line — otherwise the panel stops saying what is filtering.
+ */
+export function showUnknownSeverityChip(
+  unknown: number,
+  all: number,
+  unknownActive: boolean,
+): boolean {
+  return unknownActive || (unknown > 0 && unknown !== all)
+}

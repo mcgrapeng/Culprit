@@ -28,7 +28,12 @@ import {
   SUMMARY_SKIP_KEYS,
 } from '@/lib/logJson'
 import { parseLogQuery } from '@/lib/logQuery'
-import { cumulativeSeverityCounts, useLogSeverityCounts } from '@/composables/useLogSeverityCounts'
+import {
+  cumulativeSeverityCounts,
+  showUnknownSeverityChip,
+  useLogSeverityCounts,
+  visibleSeverityChips,
+} from '@/composables/useLogSeverityCounts'
 import type { LogLineOut } from '@/api/types'
 
 /**
@@ -57,6 +62,14 @@ const MAX_FIELD_VALUES = 24
  *
  * 与实时面板的 `SEVERITY_FILTER_CHIPS` **同一个顺序、同一个下限语义**
  * （「≥ 档位」），只是送出去的名字不同 —— 后端认 `err` / `warn` / `info`。
+ *
+ * 顺序曾是 `error → warn → info`：另两页从轻到重（读者从上往下扫，
+ * 越往下越严重），历史页反过来。一页之内读者已经建立的心智模型被推翻，
+ * 而两页摆在一起时更明显。
+ *
+ * `unknown` 不在这份表里：它**不是档位** —— 未识别的行没有级别可比。
+ * 它是单独一个筛选（与另两页的「未识别」芯片同一件事），所以它不进
+ * `rank` 那套下限语义，走的是后端 `level=unknown`。
  */
 export const HISTORY_LEVEL_CHIPS: Array<{
   bucket: 'info' | 'warn' | 'error'
@@ -64,10 +77,13 @@ export const HISTORY_LEVEL_CHIPS: Array<{
   /** 送给后端 `level` 参数的词。空 = 不限级别。 */
   level: string
 }> = [
-  { bucket: 'error', rank: 3, level: 'err' },
-  { bucket: 'warn', rank: 2, level: 'warn' },
   { bucket: 'info', rank: 1, level: 'info' },
+  { bucket: 'warn', rank: 2, level: 'warn' },
+  { bucket: 'error', rank: 3, level: 'err' },
 ]
+
+/** 送给后端的「只看未识别的行」。后端把它当一等档位（`level=unknown`）。 */
+export const HISTORY_UNKNOWN_LEVEL = 'unknown'
 
 export interface UseHistoryLogFilterOptions {
   /** 当前页的行 —— 芯片的计数与字段清单从这里来。 */
@@ -79,6 +95,13 @@ export function useHistoryLogFilter(opts: UseHistoryLogFilterOptions) {
   //
   // `0` = 不限级别（不是「info 档」—— 那是 rank 1）。
   const minSeverity = ref(0)
+
+  // ── 只看未识别的行 ─────────────────────────────────────────────────
+  //
+  // **不是第四个档位**：未识别的行没有级别可比，所以它不进 `rank` 那套
+  // 下限语义。它是单独一个筛选（与另两页的「未识别」芯片同一件事），
+  // 送出去的是后端的 `level=unknown`。
+  const unknownOnly = ref(false)
 
   // ── 文本开关 ────────────────────────────────────────────────────────
   //
@@ -100,26 +123,35 @@ export function useHistoryLogFilter(opts: UseHistoryLogFilterOptions) {
   const counts = useLogSeverityCounts(opts.rows)
   const cumulative = computed(() => cumulativeSeverityCounts(counts.value))
 
+  /** 「全部」是几行 —— 三处算的是同一个数，写三遍就会写歪。 */
+  const allCount = computed(() => counts.value.info + counts.value.warn
+    + counts.value.error + counts.value.debug + counts.value.unknown)
+
   /**
    * 级别芯片。
    *
-   * 与实时面板同一条规则：某一档的计数与「全部」相同时**不渲染** ——
-   * 两枚芯片写着同一个数字却像两个状态，点了列表一动不动，那是坏控件。
-   * 选中态照旧保留（选中态不能从面板上消失）。
+   * 与另两页**同一份规则**（`visibleSeverityChips`）：计数为 0 的不渲染
+   * （DESIGN.md：它没有行可筛，摆在那里只会让人以为「可筛但没筛」）；
+   * 与「全部」同数的不渲染（两枚芯片写着同一个数字却像两个状态，点了
+   * 列表一动不动）。选中态照旧保留（选中态不能从面板上消失）。
    */
-  const severityChips = computed(() => {
-    const all = counts.value.info + counts.value.warn + counts.value.error
-      + counts.value.debug + counts.value.unknown
-    return HISTORY_LEVEL_CHIPS.filter((chip) => {
-      if (minSeverity.value === chip.rank) return true
-      return cumulative.value[chip.bucket] !== all
-    })
-  })
+  const severityChips = computed(() =>
+    visibleSeverityChips(
+      HISTORY_LEVEL_CHIPS,
+      cumulative.value,
+      allCount.value,
+      minSeverity.value,
+    ),
+  )
+
+  /** 「未识别」那一枚该不该出现 —— 与另两页同一份规则。 */
+  const showUnknownChip = computed(() =>
+    showUnknownSeverityChip(counts.value.unknown, allCount.value, unknownOnly.value),
+  )
 
   /** 级别芯片上的计数。 */
   const levelCounts = computed(() => ({
-    all: counts.value.info + counts.value.warn + counts.value.error
-      + counts.value.debug + counts.value.unknown,
+    all: allCount.value,
     ...cumulative.value,
   }))
 
@@ -191,11 +223,13 @@ export function useHistoryLogFilter(opts: UseHistoryLogFilterOptions) {
 
   return {
     minSeverity,
+    unknownOnly,
     regexMode,
     caseSensitive,
     openField,
     counts,
     severityChips,
+    showUnknownChip,
     levelCounts,
     fieldStats,
     fieldChips,
