@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 vi.mock('@/api/endpoints', () => ({
-  logsApi: { history: vi.fn() },
+  logsApi: { history: vi.fn(), historyHits: vi.fn() },
 }))
 
 vi.mock('@/lib/download', () => ({
@@ -63,6 +63,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   document.body.innerHTML = ''
   i18n.global.locale.value = 'zh-CN'
+  // 直方图现在来自后端的分桶统计（`/logs/history/hits`）—— 默认回一个
+  // 空分布，单个用例要图就自己给。
+  vi.mocked(logsApi.historyHits).mockResolvedValue({
+    backend: 'victorialogs', available: true, unavailable_reason: '',
+    narrowed_from: '', step_ms: 0, window_floor: '', total: 0, buckets: [],
+  })
 })
 
 describe('HistorySearch — 级别筛选', () => {
@@ -244,12 +250,19 @@ describe('HistorySearch — 下载', () => {
 })
 
 describe('HistorySearch — 直方图 / 模式 / 自动补全', () => {
-  it('有行时出现时间直方图，且注明它说的是「这一页」', async () => {
+  it('直方图来自后端的分桶统计（整个范围），不是拿这一页自己数', async () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       ...rows(),
       items: [
         { timestamp: '2026-12-30T10:00:00Z', content: 'ERROR boom', container: 'app', severity: 'error', pod: 'web-0' },
-        { timestamp: '2026-12-30T10:05:00Z', content: 'ERROR boom2', container: 'app', severity: 'error', pod: 'web-0' },
+      ],
+    })
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      narrowed_from: '', step_ms: 60_000, window_floor: '', total: 9999,
+      buckets: [
+        { start: 1000, end: 61000, count: 3, errors: 1 },
+        { start: 61000, end: 121000, count: 9996, errors: 0 },
       ],
     })
     const w = mountSearch()
@@ -257,8 +270,59 @@ describe('HistorySearch — 直方图 / 模式 / 自动补全', () => {
 
     // 直方图是 role="img"（一整排柱子对读屏是噪音，只报一句话）。
     expect(w.find('[role="img"]').exists(), '直方图应当出现').toBe(true)
-    // 口径必须说出口：后端只给一页，图说的不是整个范围。
-    expect(w.text()).toContain('这一页')
+    // **整个范围**的总数写在旁边 —— 这一页只有 1 行，但总数是 9999：
+    // 这是「分布不是这一页自己数的」最直接的证据。
+    expect(w.text()).toContain('9999')
+    expect(w.text()).toContain('整个范围')
+  })
+
+  it('分布读不到时说清楚，不画一张空图', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: false,
+      unavailable_reason: '连不上 VictoriaLogs',
+      narrowed_from: '', step_ms: 0, window_floor: '', total: 0, buckets: [],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+
+    expect(w.find('[role="img"]').exists(), '读不到就不画图').toBe(false)
+    expect(w.text()).toContain('读不到日志量分布')
+    expect(w.text()).toContain('连不上 VictoriaLogs')
+  })
+
+  it('翻页不重拉分布 —— 条件没变，重算一次是整个范围的重扫描', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue({ ...rows(), has_more: true })
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      narrowed_from: '', step_ms: 60_000, window_floor: '', total: 10,
+      buckets: [{ start: 1000, end: 61000, count: 10, errors: 0 }],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+    const first = vi.mocked(logsApi.historyHits).mock.calls.length
+
+    await w.findAll('button').find((b) => b.text().includes('下一页'))!.trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(logsApi.history).mock.calls.length).toBeGreaterThan(1)
+    expect(vi.mocked(logsApi.historyHits).mock.calls.length, '翻页不该再拉分布')
+      .toBe(first)
+  })
+
+  it('没给起点时把 30 天的兜底下限说出来', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    vi.mocked(logsApi.historyHits).mockResolvedValue({
+      backend: 'victorialogs', available: true, unavailable_reason: '',
+      narrowed_from: '', step_ms: 60_000,
+      window_floor: '2026-12-03T00:00:00Z', total: 5,
+      buckets: [{ start: 1000, end: 61000, count: 5, errors: 0 }],
+    })
+    const w = mountSearch()
+    await doSearch(w)
+    // 图上只有 30 天，得让读者知道 —— 否则以为这是全部历史。
+    expect(w.text()).toContain('30 天')
+    expect(w.text()).toContain('2026-12-03T00:00:00Z')
   })
 
   it('没有行时不画直方图 —— 空图会被读成「这段时间没日志」', async () => {

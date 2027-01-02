@@ -2,7 +2,7 @@ import { http } from './client'
 import { readSSE, TruncatedStreamError } from './sse'
 import type {
   AIAnalyzeOut, AIHistoryTurn, AIRetrievalIn, AIContextOut, AINodeContextOut, AIResourceContextOut, AIProviderOut, AIProviderIn, ClusterOut, DashboardOut,
-  EventOut, FavoriteOut, HistorySearchOut, LogHistoryOut, LogLineOut,
+  EventOut, FavoriteOut, HistoryHitsOut, HistorySearchOut, LogHistoryOut, LogLineOut,
   NamespaceOut, NodeOut, PodOut, PodListOut, ServiceListOut, WorkloadListOut,
   IngressListOut, PVCListOut, HPAListOut,
   ChecksOut, TimelineOut, AggregatedLogsOut,
@@ -242,6 +242,47 @@ export const logsApi = {
         sort: params?.sort || undefined,
         limit: params?.limit ?? 500,
         offset: params?.offset ? params.offset : undefined,
+      },
+    }).then((r) => r.data),
+
+  /**
+   * 整个范围的日志量分布 —— 「尖峰在哪一段」。
+   *
+   * 与 `history` 是**同一套条件**（同一个 namespace / pod / 时间窗 / 查询
+   * 语法 / 级别 / 正则 / 大小写），但它是整个范围而不是一页 —— 后端用
+   * VictoriaLogs 的 `/select/logsql/hits` 直接对齐到等宽时间桶里数。
+   *
+   * `available=false` 与 `history` 同一个意思：链路不通，不是「这段时间
+   * 没有日志」。界面据此说「读不到」，不画一张空图。
+   */
+  historyHits: (
+    namespace: string,
+    params?: {
+      pod?: string | null
+      container?: string | null
+      since?: string | null
+      until?: string | null
+      keyword?: string | null
+      query?: string | null
+      level?: string | null
+      regex?: boolean
+      case_sensitive?: boolean
+      buckets?: number
+    },
+  ) =>
+    http.get<HistoryHitsOut>('/logs/history/hits', {
+      params: {
+        namespace,
+        pod: params?.pod || undefined,
+        container: params?.container || undefined,
+        since: params?.since || undefined,
+        until: params?.until || undefined,
+        keyword: params?.keyword || undefined,
+        query: params?.query || undefined,
+        level: params?.level || undefined,
+        regex: params?.regex || undefined,
+        case_sensitive: params?.case_sensitive || undefined,
+        buckets: params?.buckets ?? 40,
       },
     }).then((r) => r.data),
 

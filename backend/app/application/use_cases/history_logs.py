@@ -21,11 +21,17 @@
 """
 from __future__ import annotations
 
-from app.application.dto.logs import HistorySearchOut, LogStreamParams
+from app.application.dto.logs import (
+    HistoryBucketOut,
+    HistoryHitsOut,
+    HistorySearchOut,
+    LogStreamParams,
+)
 from app.application.ports.historical_logs import (
     MAX_HISTORY_LINES,
     HistoricalLogPort,
     HistoryBackendUnavailable,
+    HistoryHits,
     HistoryQuery,
 )
 from app.domain.services.log_classifier import get_classifier
@@ -116,52 +122,21 @@ class HistoryUseCases:
     def backend_name(self) -> str:
         return self._backend.name if self._backend is not None else ""
 
-    async def search(
-        self,
-        namespace: str,
-        pod: str | None = None,
-        container: str | None = None,
-        since: str | None = None,
-        until: str | None = None,
-        keyword: str | None = None,
-        query: str | None = None,
-        level: str | None = None,
-        regex: bool = False,
-        case_sensitive: bool = False,
-        limit: int = 500,
-        offset: int = 0,
-        sort: str = "asc",
-    ) -> HistorySearchOut:
-        """检索历史日志。
+    async def _guard(
+        self, namespace: str, since: str | None, until: str | None,
+        level: str | None,
+    ) -> None:
+        """权限闸 + 输入校验 —— `search` 与 `hits` **共用这两道**。
 
-        没有配置后端时，返回一个**说清楚为什么空**的结果，而不是一个
-        看起来像「查过了，没有」的结果。
+        只收它真的会用的三个输入（时间窗与级别）：`pod` / `container` /
+        `query` / `regex` 之类不在校验范围内 —— 认不出的值由适配器按
+        LogsQL 自己的规矩处理（与 `search` 一直以来的行为一致）。挂一堆
+        用不上的参数进来，下一个人会以为它校验了那些。
 
-        关键词/容器/trace 条件是适配器翻成后端查询的一部分；**级别条件
-        不完全是** —— 级别是 Culprit 的分类器算出来的，VictoriaLogs 侧
-        只能做近似（多字段 OR + 正文级别词 + OTel 数值区间）。所以带
-        级别条件时走「粗筛 → 超取 → 后端后置精筛 → 裁页」，并把「读了
-        多少行、筛掉多少行」如实报回去（`level_read` / `level_dropped`）。
-
-        不带级别条件时行为与以前**逐字相同**：`offset` 原样交给后端，
-        不超取（见下面的分支）。
-
-        `total` 是**本页**行数。总数我们不知道（LogsQL 不给），所以不编：
-        「后面还有没有」看 `has_more`，那是适配器多要一行换来的事实。
+        为什么必须是共用而不是各写一份：这两条是「读之前必须先过」的东西
+        （见各段的注释）。各写一份的结果是其中一条漏掉 —— 而漏掉的会是
+        后来新增的那条路，也就是分页之外的分布统计那条。
         """
-        if self._backend is None:
-            return HistorySearchOut(
-                backend="",
-                available=False,
-                unavailable_reason=(
-                    "没有配置历史日志后端 —— 只能读当前实例的日志和上一个实例"
-                    "（--previous）。配置 history_log_backend 与 history_log_url "
-                    "后可以跨 Pod 检索历史。"
-                ),
-                total=0,
-                items=[],
-            )
-
         # **权限闸在触碰后端之前。** 历史后端不经过 apiserver，集群 RBAC
         # 对它不生效 —— 不在这里拦，一个只能读 team-a 的会话就能把 team-b
         # 的日志全查出来。「算不出可见范围」= 拒绝（见 `NamespaceNotVisible`）。
@@ -208,6 +183,132 @@ class HistoryUseCases:
                     f"level 无法识别：{level!r} —— "
                     "可用 err / error / warn / warning / info / debug / trace"
                 )
+
+    async def hits(
+        self,
+        namespace: str,
+        pod: str | None = None,
+        container: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        keyword: str | None = None,
+        query: str | None = None,
+        level: str | None = None,
+        regex: bool = False,
+        case_sensitive: bool = False,
+        buckets: int = 40,
+    ) -> HistoryHitsOut:
+        """整个范围的日志量分布 —— 不是一页的。
+
+        ## 为什么它与 `search` 分成两个方法
+
+        `search` 回答「有哪些行」，`hits` 回答「这段时间有多密」。两者的
+        时间窗、查询条件、权限闸是**同一套**（都走 `_guard`），但分页对
+        `hits` 没有意义：分布是整个范围的，翻页翻不出整张图。
+
+        ## 不可用时怎么报
+
+        与 `search` 逐字相同：`available=False` + 一句人话原因。界面据此
+        显示「读不到」而不是一张空的直方图 —— 空图会被读成「这段时间没有
+        日志」。
+        """
+        if self._backend is None:
+            return HistoryHitsOut(
+                backend="",
+                available=False,
+                unavailable_reason=(
+                    "没有配置历史日志后端 —— 分布统计也走历史后端。"
+                    "配置 history_log_backend 与 history_log_url 后可查。"
+                ),
+            )
+
+        await self._guard(namespace, since, until, level)
+
+        query_obj = HistoryQuery(
+            namespace=namespace,
+            pod=pod or None,
+            container=container or None,
+            since=since or None,
+            until=until or None,
+            keyword=keyword or None,
+            query=query or None,
+            level=(level or "").strip() or None,
+            regex=bool(regex),
+            case_sensitive=bool(case_sensitive),
+        )
+        try:
+            hits: HistoryHits = await self._backend.hits(query_obj, buckets=buckets)
+        except HistoryBackendUnavailable as exc:
+            return HistoryHitsOut(
+                backend=self._backend.name,
+                available=False,
+                unavailable_reason=str(exc),
+            )
+
+        narrowed_from = narrow_window(query_obj.since, query_obj.until)["narrowed_from"]
+        return HistoryHitsOut(
+            backend=self._backend.name,
+            available=True,
+            unavailable_reason="",
+            narrowed_from=narrowed_from,
+            step_ms=hits.step_ms,
+            total=hits.total,
+            window_floor=hits.window_floor,
+            buckets=[
+                HistoryBucketOut(
+                    start=b.start, end=b.end, count=b.count, errors=b.errors,
+                )
+                for b in hits.buckets
+            ],
+        )
+
+    async def search(
+        self,
+        namespace: str,
+        pod: str | None = None,
+        container: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        keyword: str | None = None,
+        query: str | None = None,
+        level: str | None = None,
+        regex: bool = False,
+        case_sensitive: bool = False,
+        limit: int = 500,
+        offset: int = 0,
+        sort: str = "asc",
+    ) -> HistorySearchOut:
+        """检索历史日志。
+
+        没有配置后端时，返回一个**说清楚为什么空**的结果，而不是一个
+        看起来像「查过了，没有」的结果。
+
+        关键词/容器/trace 条件是适配器翻成后端查询的一部分；**级别条件
+        不完全是** —— 级别是 Culprit 的分类器算出来的，VictoriaLogs 侧
+        只能做近似（多字段 OR + 正文级别词 + OTel 数值区间）。所以带
+        级别条件时走「粗筛 → 超取 → 后端后置精筛 → 裁页」，并把「读了
+        多少行、筛掉多少行」如实报回去（`level_read` / `level_dropped`）。
+
+        不带级别条件时行为与以前**逐字相同**：`offset` 原样交给后端，
+        不超取（见下面的分支）。
+
+        `total` 是**本页**行数。总数我们不知道（LogsQL 不给），所以不编：
+        「后面还有没有」看 `has_more`，那是适配器多要一行换来的事实。
+        """
+        if self._backend is None:
+            return HistorySearchOut(
+                backend="",
+                available=False,
+                unavailable_reason=(
+                    "没有配置历史日志后端 —— 只能读当前实例的日志和上一个实例"
+                    "（--previous）。配置 history_log_backend 与 history_log_url "
+                    "后可以跨 Pod 检索历史。"
+                ),
+                total=0,
+                items=[],
+            )
+
+        await self._guard(namespace, since, until, level)
 
         query_obj = HistoryQuery(
             namespace=namespace,

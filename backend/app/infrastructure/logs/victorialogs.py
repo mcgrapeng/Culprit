@@ -29,13 +29,15 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
 from app.application.ports.historical_logs import (
     HistoricalLogPort,
     HistoryBackendUnavailable,
+    HistoryHitBucket,
+    HistoryHits,
     HistoryPage,
     HistoryQuery,
     MAX_HISTORY_LINES,
@@ -188,6 +190,74 @@ class VictoriaLogsAdapter(HistoricalLogPort):
             entries = entries[:limit]
         return HistoryPage(
             entries=tuple(entries), has_more=has_more, trace_match=trace_match,
+        )
+
+    async def hits(self, query: HistoryQuery, *, buckets: int = 40) -> HistoryHits:
+        """整个范围的日志量分布 —— 走 `/select/logsql/hits`。
+
+        ## 为什么不是「拿 search 的行自己数」
+
+        `search` 一页最多 `MAX_HISTORY_LINES` 行，而历史后端的范围可能是
+        几百万行。在那一页上数出来的分布是「这一页的」—— 真正的尖峰可能
+        正好落在翻不到的那一页上。`/select/logsql/hits` 让后端把整个范围
+        对齐到等宽时间桶里数，这才是读者问的那个问题。
+
+        ## 桶边界是后端对齐的
+
+        VictoriaLogs 把桶的起点对齐到 `step`（README 原文：「the returned
+        timestamps are aligned to the `<step>` at the given timezone offset,
+        so the first returned bucket can contain timestamp smaller than the
+        `<start>`」）。所以我们**不能用返回的 timestamps 直接当桶边界** ——
+        必须用 `step` 和回答里的实际桶数重建一条等宽栅格。否则第一个桶会
+        比后面的宽，图上一个尖峰看起来落在「错误的位置」。
+
+        ## 读不到就说读不到
+
+        与 `search` 同一条纪律：500 或部分响应都是
+        `HistoryBackendUnavailable`，不是一个空分布。
+        """
+        window = self._check_window(query)
+        logsql, _ = self._build_query(
+            query, regex=query.regex, case_sensitive=query.case_sensitive,
+        )
+        # **无起点时必须有界。** VL 的 `start` 缺省 = 取库里**最早一条日志**
+        # 的时间 —— 一个跑了一年的后端于是会从一年前开始分桶，而我们的
+        # `step` 只能按有界窗口算。所以没给起点就统计最近
+        # `MAX_QUERY_WINDOW_SECONDS`（30 天），与「读者给了更宽的窗口」同一
+        # 条上限。这件事由用例层如实报出去（`window_defaulted`），不静默。
+        floor = "" if window["start"] else _window_floor(window["end"])
+        start = window["start"] or floor
+        step = _step_for_window(start, window["end"], buckets)
+        params = {
+            "query": logsql,
+            "start": start,
+            "end": window["end"],
+            "step": step,
+        }
+        try:
+            resp = await self._post("/select/logsql/hits", params)
+        except httpx.HTTPError as exc:
+            raise HistoryBackendUnavailable(
+                f"查询 VictoriaLogs 失败：{exc}"
+            ) from exc
+
+        if resp.status_code >= 500:
+            raise HistoryBackendUnavailable(
+                f"VictoriaLogs 返回 {resp.status_code}"
+            )
+        if resp.status_code >= 400:
+            raise HistoryBackendUnavailable(
+                f"VictoriaLogs 拒绝了查询（{resp.status_code}）：{resp.text[:200]}"
+            )
+        if (resp.headers.get(PARTIAL_RESPONSE_HEADER) or "").strip().lower() == "true":
+            raise HistoryBackendUnavailable(
+                "VictoriaLogs 只返回了部分结果（有存储节点不可用）—— "
+                "这份分布不完整，不能当成「这段时间就是这个量」"
+            )
+        hits = _parse_hits(resp.text, step)
+        return HistoryHits(
+            buckets=hits.buckets, step_ms=hits.step_ms, total=hits.total,
+            window_floor=floor,
         )
 
     # ── time window ───────────────────────────────────────────────────
@@ -697,6 +767,163 @@ def _parse_records(text: str) -> list[dict]:
             )
         records.append(record)
     return records
+
+
+def _step_for_window(start: str, end: str, buckets: int) -> str:
+    """把「时间窗 + 想要的桶数」算成 VictoriaLogs 认的 `step` 字符串。
+
+    VL 的 `step` 是**时长**（`30s` / `1h` / `1d`），不是一个数。所以桶数
+    只能通过 step 间接表达 —— 我们算 `(end - start) / buckets` 再夹到至少
+    1 秒（低于 1 秒的桶只会在图上变成一条没有意义的锯齿）。
+
+    `start` 可能是空串（读者没给下界，VL 自己取最早一条日志的时间）。
+    那时我们不能算 —— 回落到一个固定桶宽，由 `_parse_hits` 用响应里的
+    时间戳重建栅格（VL 会把时间戳对齐到 step，所以重建是准的）。
+    """
+    start_dt = _parse_ts(start)
+    end_dt = _parse_ts(end)
+    n = max(1, buckets)
+    if start_dt is None or end_dt is None:
+        # 没有可算的窗口：给一个 1 小时的步长。这是**步长**不是结论 ——
+        # 桶边界由 `_parse_hits` 按响应里的时间戳重建。
+        return "1h"
+    span = (end_dt - start_dt).total_seconds()
+    if span <= 0:
+        return "1s"
+    seconds = max(1, int(round(span / n)))
+    return f"{seconds}s"
+
+
+def _window_floor(end: str) -> str:
+    """没给起点时的窗口下限（`end - 30 天`）。
+
+    与 `domain/services/log_window.MAX_QUERY_WINDOW_SECONDS` 同一条上限
+    —— 不另定一个数。`end` 认不出时退成「现在」。
+    """
+    end_dt = _parse_ts(end) or datetime.now(timezone.utc)
+    floor = end_dt - timedelta(seconds=MAX_QUERY_WINDOW_SECONDS)
+    return floor.isoformat().replace("+00:00", "Z")
+
+
+def _parse_ts(raw: str) -> datetime | None:
+    """解析 ISO 时间戳；认不出返回 None。"""
+    if not raw:
+        return None
+    try:
+        moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
+
+
+def _parse_hits(text: str, step: str) -> HistoryHits:
+    """解析 `/select/logsql/hits` 的响应，重建一条**等宽栅格**。
+
+    ## 为什么要重建
+
+    VictoriaLogs 把桶起点对齐到 `step`，**并且可能不返回空桶**。直接把
+    响应里的 `(timestamps, values)` 两两配对当成柱状图，会得到一张
+    「两个尖峰挨在一起」的图 —— 而中间那段时间其实一行都没有。
+
+    所以：解析出 `step_ms`，把每个返回的桶放到它自己的格子里，格子之间
+    的空隙补 0。格子的起点由**响应里第一个时间戳**决定（它已经被 VL 对齐
+    过），所以栅格与后端是同一套对齐，不会差半格。
+
+    `total` 用响应给的 `total`（后端的真数），不是把 `values` 加起来的
+    估计 —— 后者在后端截断桶数时会小。
+    """
+    try:
+        whole = json.loads(text) if text.strip() else {}
+    except json.JSONDecodeError as exc:
+        raise HistoryBackendUnavailable(
+            f"VictoriaLogs 的响应不是 JSON：{text[:120]}"
+        ) from exc
+
+    hits = whole.get("hits") if isinstance(whole, dict) else None
+    if not isinstance(hits, list):
+        raise HistoryBackendUnavailable("VictoriaLogs 的 hits 响应缺少 hits 数组")
+    if not hits:
+        return HistoryHits()
+
+    step_ms = _step_to_ms(step)
+    if step_ms is None:
+        raise HistoryBackendUnavailable(f"无法解析 step：{step!r}")
+
+    # 不分组时是唯一一条；分组了就不是我们要的形状（我们从不传 field=）。
+    series = hits[0]
+    if not isinstance(series, dict):
+        raise HistoryBackendUnavailable("VictoriaLogs 的 hits 条目不是对象")
+    stamps = series.get("timestamps")
+    values = series.get("values")
+    if not isinstance(stamps, list) or not isinstance(values, list):
+        raise HistoryBackendUnavailable("VictoriaLogs 的 hits 缺少 timestamps / values")
+    if len(stamps) != len(values):
+        raise HistoryBackendUnavailable(
+            "VictoriaLogs 的 hits 里 timestamps 与 values 长度不一致"
+        )
+
+    points: list[tuple[int, int]] = []
+    for raw_ts, raw_val in zip(stamps, values):
+        moment = _parse_ts(str(raw_ts))
+        if moment is None:
+            continue
+        try:
+            count = int(raw_val)
+        except (TypeError, ValueError):
+            continue
+        points.append((int(moment.timestamp() * 1000), max(0, count)))
+    if not points:
+        return HistoryHits()
+    points.sort()
+
+    origin = points[0][0]
+    by_index: dict[int, int] = {}
+    for ts_ms, count in points:
+        idx = (ts_ms - origin) // step_ms
+        by_index[idx] = by_index.get(idx, 0) + count
+
+    last_index = max(by_index)
+    buckets = tuple(
+        HistoryHitBucket(
+            start=origin + i * step_ms,
+            end=origin + (i + 1) * step_ms,
+            count=by_index.get(i, 0),
+            errors=0,
+        )
+        for i in range(last_index + 1)
+    )
+    total_raw = series.get("total")
+    try:
+        total = int(total_raw) if total_raw is not None else sum(b.count for b in buckets)
+    except (TypeError, ValueError):
+        total = sum(b.count for b in buckets)
+    return HistoryHits(buckets=buckets, step_ms=step_ms, total=max(0, total))
+
+
+def _step_to_ms(step: str) -> int | None:
+    """VictoriaLogs 的时长写法 → 毫秒。认不出返回 None。
+
+    支持文档里的后缀：`ns` / `ms` / `s` / `m` / `h` / `d` / `w` / `y`。
+    """
+    text = (step or "").strip()
+    if not text:
+        return None
+    units = {
+        "ns": 1e-6, "us": 1e-3, "ms": 1, "s": 1000, "m": 60_000,
+        "h": 3_600_000, "d": 86_400_000, "w": 604_800_000, "y": 31_536_000_000,
+    }
+    for suffix in ("ns", "us", "ms", "s", "m", "h", "d", "w", "y"):
+        if text.endswith(suffix):
+            head = text[: -len(suffix)]
+            try:
+                value = float(head)
+            except ValueError:
+                return None
+            ms = value * units[suffix]
+            return max(1, int(round(ms)))
+    return None
 
 
 def _normalize_time(raw: str) -> str:
