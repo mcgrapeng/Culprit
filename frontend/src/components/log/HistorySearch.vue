@@ -41,6 +41,14 @@ import {
   textMatchesHighlight,
 } from '@/lib/aggregatedStage'
 import { useLogKeyboardShortcuts } from '@/composables/useLogKeyboardShortcuts'
+import { useLogQueryAutocomplete } from '@/composables/useLogQueryAutocomplete'
+import LogQuerySuggestions from '@/components/log/LogQuerySuggestions.vue'
+import LogHistogram from '@/components/log/LogHistogram.vue'
+import LogPatterns from '@/components/log/LogPatterns.vue'
+import { buildTimeHistogram } from '@/lib/logHistogram'
+import { clusterPatterns, patternQueryTokens, type LogPattern } from '@/lib/logPatterns'
+import { collectJsonFieldValues, parseJsonLine } from '@/lib/logJson'
+import { buildTraceIdMap } from '@/lib/logTrace'
 import { cn } from '@/lib/utils'
 import { stripAnsi } from '@/domain/services/logFormat'
 import { useAiStore } from '@/stores/ai'
@@ -101,6 +109,67 @@ const {
 } = filter
 
 /**
+ * 这一页的 trace id 表 —— 与另两页同一个口径（`lib/logTrace`：跨行共享的
+ * 那个 UUID，不是行里第一个）。
+ */
+const traceMap = computed(() => buildTraceIdMap(rows.value.map((l) => l.content)))
+
+/**
+ * 查询框自动补全 —— 与实时面板、聚合页同一个 composable、同一份候选算法
+ * （`lib/logAutocomplete.ts`）。
+ *
+ * 候选来源是**这一页**：字段名、字段值、容器、Pod、trace id。这一页只有
+ * 一页的行（后端不给总数），所以候选也只覆盖这一页 —— 但读者打的还是同一门
+ * 查询语法，这门语言在哪里学都一样。
+ */
+const ac = useLogQueryAutocomplete({
+  query: queryInput,
+  sources: computed(() => {
+    const traces = new Set<string>()
+    const fields = new Set<string>()
+    const containers = new Set<string>()
+    const pods = new Set<string>()
+    for (const l of rows.value) {
+      if (l.container) containers.add(l.container)
+      if (l.pod) pods.add(l.pod)
+      const parsed = parseJsonLine(l.content)
+      if (parsed) for (const k of Object.keys(parsed)) fields.add(k)
+      const id = traceMap.value.get(l.content)
+      if (id) traces.add(id)
+    }
+    return {
+      fields: [...fields],
+      valuesOfField: (key: string) => collectJsonFieldValues(rows.value.map((l) => l.content), key),
+      containers: [...containers],
+      pods: [...pods],
+      traces: [...traces],
+    }
+  }),
+})
+
+
+function onQueryInput(): void {
+  const el = queryInputEl.value?.getElement?.() ?? null
+  ac.inputEl.value = el
+  const caret = el && typeof el.selectionStart === 'number'
+    ? el.selectionStart
+    : queryInput.value.length
+  ac.refresh(caret)
+}
+
+/**
+ * 查询框键盘。候选面板开着时方向键 / Tab / Enter / Esc 归它管（与聚合页
+ * 同一个契约）；关着就照旧 Enter 检索。
+ */
+function onQueryKeydown(e: KeyboardEvent): void {
+  if (ac.onKeydown(e)) return
+  // 不区分大小写：真实浏览器给 `Enter`，测试驱动的合成事件给 `enter`。
+  if (e.key.toLowerCase() !== 'enter' || e.isComposing) return
+  e.preventDefault()
+  void search()
+}
+
+/**
  * 命中高亮 —— 与聚合日志页共用同一份实现（`compileStageHighlight` /
  * `splitHighlightParts`）。
  *
@@ -145,7 +214,12 @@ const activeHitRow = computed(() => (
 ))
 
 const listEl = ref<HTMLElement | null>(null)
-const queryInputEl = ref<{ focus: () => void; blur?: () => void } | null>(null)
+const queryInputEl = ref<{
+  focus: () => void
+  blur?: () => void
+  /** 底层 `<input>` —— 自动补全要读光标位置（见 `Input.vue` 的注释）。 */
+  getElement?: () => HTMLInputElement | null
+} | null>(null)
 
 function scrollToRow(i: number): void {
   const el = listEl.value?.querySelector<HTMLElement>(`[data-row="${i}"]`)
@@ -310,6 +384,57 @@ function analyzeWithAi(): void {
       `sort=${sortInput.value}`,
     ].filter(Boolean).join(' '),
   })
+}
+
+// ── 直方图 / 模式（这一页的行） ───────────────────────────────────────
+
+/**
+ * 时间直方图 —— 与聚合页同一份算法（`lib/logHistogram`）。
+ *
+ * ## 口径要写清楚：这是**这一页**的分布，不是整个范围的
+ *
+ * 后端只给一页（500 行），不给总数。所以这张图说的是「这一页 500 行在
+ * 时间上怎么分布」，不是「这个命名空间这段时间的日志量」。这个区别必须
+ * 说出口 —— 否则读者会把「图上看不出尖峰」读成「这段时间没有尖峰」，
+ * 而那只是因为他翻到了第 3 页。
+ *
+ * 图表照样有用：历史检索是**跨 Pod、跨时间**的，一页 500 行里错落在哪些
+ * 分钟、有没有一段全空，看列表是看不出来的。
+ */
+const histogram = computed(() => (
+  rows.value.length ? buildTimeHistogram(rows.value) : null
+))
+
+/** 点一个时间桶 → 跳到那一桶的第一行。 */
+function onHistogramPick(bucketIndex: number): void {
+  const bucket = histogram.value?.buckets[bucketIndex]
+  if (!bucket || bucket.firstIndex < 0) return
+  void nextTick(() => scrollToRow(bucket.firstIndex))
+}
+
+const patternPanelOpen = ref(false)
+const patternResult = computed(() => clusterPatterns(rows.value))
+
+/**
+ * 「只看这一类 / 排除这一类」。
+ *
+ * 与聚合页同一条路（`patternQueryTokens`）：把模板的固定片段写成查询条件，
+ * 交给**后端**重新查 —— 这一页的筛选是后端条件，所以拼完查询要重查。
+ */
+function onPatternFilter(template: string, exclude: boolean): void {
+  const tokens = patternQueryTokens(template, exclude)
+  if (!tokens.length) return
+  const q = queryInput.value.trim()
+  const existing = q ? q.split(/\s+/) : []
+  const add = tokens.filter((tok) => !existing.includes(tok))
+  if (!add.length) return
+  queryInput.value = q ? `${q} ${add.join(' ')}` : add.join(' ')
+  void search()
+}
+
+function onPatternPick(p: LogPattern): void {
+  if (p.firstIndex < 0) return
+  void nextTick(() => scrollToRow(p.firstIndex))
 }
 
 // ── 级别芯片 ──────────────────────────────────────────────────────────
@@ -572,14 +697,29 @@ function downloadLogs(): void {
         {{ t('history.query') }}
       </label>
       <div class="flex items-center gap-1">
-        <Input
-          ref="queryInputEl"
-          id="history-query"
-          v-model="queryInput"
-          :placeholder="t('history.queryPlaceholder')"
-          class="font-mono"
-          @keydown.enter="search"
-        />
+        <div class="relative min-w-0 flex-1">
+          <Input
+            ref="queryInputEl"
+            id="history-query"
+            v-model="queryInput"
+            :placeholder="t('history.queryPlaceholder')"
+            class="font-mono"
+            role="combobox"
+            aria-autocomplete="list"
+            :aria-expanded="ac.hasItems.value"
+            aria-controls="history-query-suggestions"
+            @input="onQueryInput"
+            @keydown="onQueryKeydown"
+            @blur="ac.close()"
+          />
+          <LogQuerySuggestions
+            :items="ac.hasItems.value ? ac.items.value : []"
+            :active-index="ac.activeIndex.value"
+            list-id="history-query-suggestions"
+            @pick="(s) => ac.accept(ac.items.value.indexOf(s))"
+            @hover="(i) => { ac.activeIndex.value = i }"
+          />
+        </div>
         <!--
           正则与大小写两枚开关 —— 与实时面板**同名同义**。
 
@@ -797,6 +937,50 @@ function downloadLogs(): void {
           </Button>
         </div>
       </div>
+      <!--
+        时间直方图 + 模式面板 —— 与聚合页那两件同一套组件。
+
+        **口径**：喂的是这一页（后端只给一页、不给总数），所以图说的是
+        「这一页怎么分布」，不是「整个范围怎么分布」。`pageNote` 把这件事
+        说出口 —— 空图与「这段时间没日志」长得一样。
+      -->
+      <div class="mb-2 space-y-2">
+        <div v-if="histogram" class="flex items-start gap-2">
+          <div class="min-w-0 flex-1">
+            <LogHistogram :histogram="histogram" @pick="onHistogramPick" />
+          </div>
+          <Button
+            variant="outline"
+            size="xs"
+            :aria-pressed="patternPanelOpen"
+            :aria-expanded="patternPanelOpen"
+            aria-controls="history-pattern-panel"
+            @click="patternPanelOpen = !patternPanelOpen"
+          >
+            {{ t('history.patternPanelTitle') }}
+            <span class="tabular-nums">{{ patternResult.total }}</span>
+          </Button>
+        </div>
+        <p class="text-xs text-muted-foreground">{{ t('history.pageNote') }}</p>
+        <div
+          v-if="patternPanelOpen"
+          id="history-pattern-panel"
+          class="max-h-64 overflow-auto rounded-md border border-border bg-background px-3 py-2"
+        >
+          <LogPatterns
+            v-if="patternResult.patterns.length"
+            :patterns="patternResult.patterns"
+            :total="patternResult.total"
+            @pick="onPatternPick"
+            @include="(p) => onPatternFilter(p.template, false)"
+            @exclude="(p) => onPatternFilter(p.template, true)"
+          />
+          <p v-else class="py-2 text-xs text-muted-foreground">
+            {{ t('history.patternPanelEmpty') }}
+          </p>
+        </div>
+      </div>
+
       <!--
         `role="log"`：这是一个日志区域 —— 读屏要知道。实时面板与聚合页都有，
         这一页此前没有（三个日志界面唯一的无障碍缺口）。
