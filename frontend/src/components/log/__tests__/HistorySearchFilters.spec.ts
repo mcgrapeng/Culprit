@@ -284,6 +284,21 @@ describe('HistorySearch — JSON 字段芯片', () => {
     }))
   })
 
+  it('字段值芯片上的行数说清是**这一页**的计数', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const chip = w.findAll('[data-field-chip]').find((b) => b.attributes('data-field-chip') === 'result')
+    await chip!.trigger('click')
+    await flushPromises()
+
+    // 「result=fail（3 行）」最容易被读成「筛出来有 3 行」—— 而那是**整
+    // 个范围**上的后端条件。所以这一行说清它数的是这一页。
+    const valueBtn = w.findAll('button').find((b) => b.text().startsWith('fail'))
+    expect(valueBtn!.attributes('title')).toContain('这一页')
+  })
+
   it('时间戳与级别不进芯片 —— 它们已经在别的列里说过了', async () => {
     vi.mocked(logsApi.history).mockResolvedValue({
       ...EMPTY,

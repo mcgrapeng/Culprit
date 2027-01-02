@@ -1565,7 +1565,10 @@ export default {
     field: '字段',
     filterField: '筛选含 {field} 字段的行',
     pickFieldValue: '选择 {field} 的一个取值',
-    filterByFieldValue: '{field} = {value}（{count} 行）',
+    // 字段值芯片上的行数是**这一页**的计数 —— 点下去是**整个范围**上的
+    // 后端条件，后端不给总数。所以这一行说清范围（「实时」那一份不用说：
+    // 它的筛选在前端，「3 行」就是点下去会看到的行数）。
+    filterByFieldValue: '{field} = {value}（这一页 {count} 行）',
     clearFieldFilter: '清除字段条件',
     regexHint: '把裸词与短语当正则（RE2 方言）',
     caseSensitiveHint: '区分大小写',

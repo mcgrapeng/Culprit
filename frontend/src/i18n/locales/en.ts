@@ -1569,7 +1569,12 @@ export default {
     field: 'Field',
     filterField: 'Filter the lines that carry the {field} field',
     pickFieldValue: 'Pick a value of {field}',
-    filterByFieldValue: '{field} = {value} ({count} lines)',
+    // The row count on a field-value chip counts **this page** — clicking it
+    // is a **server-side** condition over the whole range, and the backend
+    // gives no total. So this one names the span (the live panel's copy does
+    // not have to: its filtering is in the frontend, so "3 lines" is exactly
+    // what clicking shows).
+    filterByFieldValue: '{field} = {value} ({count} lines on this page)',
     clearFieldFilter: 'Clear the field conditions',
     regexHint: 'Treat bare words and phrases as regular expressions (RE2)',
     caseSensitiveHint: 'Match case-sensitively',
