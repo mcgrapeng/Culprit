@@ -2756,7 +2756,27 @@ function computeJsonFieldStats(
     })
 }
 
-const jsonFieldStats = computed(() => computeJsonFieldStats(searchMatched.value))
+/**
+ * 字段芯片与取值清单数的那个集合。
+ *
+ * **当前上下文**：搜索条件 + 级别筛选 + 当前容器。与级别芯片、容器芯片同一
+ * 条纪律 —— 每枚芯片的数字回答「点这枚会看到几行」。
+ *
+ * 搜索里的**字段条件也算进去**（那是读者自己写的条件），所以读者点了
+ * `result=fail` 之后，`event` 芯片说的就是「在 fail 的那些行里，event 有
+ * 几种值」—— 点的取值只会在那些行里命中。而 `result` 芯片自己也会跟着变成
+ * 1 种：那是自洽的（当前上下文里确实只剩 fail 一种），级别芯片也是同样
+ * 的做法（搜索框里的 `level:` 条件会改级别芯片的数字）。
+ *
+ * 容器筛选要单独加上：它在 LogViewer 这一层，不在 `filtered` 里。
+ */
+const fieldContext = computed(() => {
+  const sc = selectedContainer.value
+  if (!sc) return filtered.value
+  return filtered.value.filter((l) => l.container === sc)
+})
+
+const jsonFieldStats = computed(() => computeJsonFieldStats(fieldContext.value))
 
 /**
  * 整个缓冲里的字段统计 —— **只给自动补全用**。
@@ -2785,13 +2805,14 @@ const openFieldValues = computed<Array<{ value: string; count: number }>>(() => 
   if (!key) return []
   const stat = jsonFieldStats.value.find((f) => f.key === key)
   if (!stat || stat.distinct > MAX_FIELD_VALUES) return []
-  // 取值清单数的是**当前上下文**的行（搜索条件已应用）—— 与芯片上的
-  // 「种类数」同一个集合，也与级别 / 容器芯片同一条纪律。
+  // 取值清单数的是**字段芯片那个集合**（当前上下文：搜索的非字段部分 +
+  // 级别 + 容器，不含字段自己的条件）—— 与芯片上的「种类数」同一个
+  // 集合。
   //
   // 之前它数的是整个缓冲：读者搜过别的条件之后，清单里那枚取值点下去
   // 可能一行都没有（它已经被搜索条件筛掉了），而清单上写着「N 行」。
   return collectJsonFieldValues(
-    searchMatched.value.map((l) => l.content),
+    fieldContext.value.map((l) => l.content),
     key,
   )
 })

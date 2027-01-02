@@ -335,6 +335,64 @@ describe('LogViewer', () => {
     wrapper.unmount()
   })
 
+  it('字段芯片的数字跟着**当前上下文**走', async () => {
+    // 读者点了 `result=fail` 之后：
+    // - `event` 芯片说的是「在 fail 的那些行里，event 有几种值」= 2
+    //   （b、c —— ok 那行已经被筛掉了）；
+    // - `result` 芯片自己变成 1 种 —— 那是自洽的（当前上下文里确实只剩
+    //   fail 一种），级别芯片也是同样的做法（搜索框里的 `level:` 条件会
+    //   改级别芯片的数字）。
+    //
+    // 要紧的是**点取值不会得到 0 行**：芯片说 2，点下去就有 2 种可取。
+    const wrapper = mount(LogViewer, {
+      props: {
+        lines: [
+          line('info', '{"result":"ok","event":"a"}'),
+          line('info', '{"result":"fail","event":"b"}'),
+          line('info', '{"result":"fail","event":"c"}'),
+        ],
+        unreadCount: 0,
+      },
+      global: { plugins: [i18n] },
+    })
+    expect(wrapper.find('[data-field-chip="result"]').text()).toContain('2')
+    expect(wrapper.find('[data-field-chip="event"]').text()).toContain('3')
+
+    const input = wrapper.find('input[aria-label="过滤日志"]')
+    await input.setValue('result=fail')
+    await flushSearch(wrapper)
+    expect(wrapper.find('[data-field-chip="event"]').text()).toContain('2')
+    expect(wrapper.find('[data-field-chip="result"]').text()).toContain('1')
+    wrapper.unmount()
+  })
+
+  it('字段芯片跟着容器筛选走 —— 选了容器 B 就只说 B 里的字段', async () => {
+    // 三个维度各管各的：级别与容器的筛选要算进字段芯片的数字，字段自己
+    // 的条件不算。多容器 Pod 里 sidecar 常不是 JSON —— 选它之后字段芯片
+    // 就不该还在（那样点开是空的）。
+    const wrapper = mount(LogViewer, {
+      props: {
+        lines: [
+          { ...line('info', '{"event":"a"}'), container: 'app' },
+          { ...line('info', 'plain sidecar line'), container: 'sidecar' },
+        ],
+        containers: ['app', 'sidecar'],
+        unreadCount: 0,
+      },
+      global: { plugins: [i18n] },
+    })
+    expect(wrapper.find('[data-field-chip="event"]').exists()).toBe(true)
+
+    // 选 sidecar 容器 —— 那一行不是 JSON，字段芯片就该消失。
+    const containerChip = wrapper.findAll('button')
+      .find((b) => b.text().trim().startsWith('sidecar'))
+    expect(containerChip, '应当有 sidecar 那枚容器芯片').toBeTruthy()
+    await containerChip!.trigger('click')
+    await flushSearch(wrapper)
+    expect(wrapper.find('[data-field-chip="event"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('高基数字段没有值清单，退回「存在」语义', async () => {
     // 每个值都不同的字段（uuid）列不出清单 —— 40 个值就是 40 行噪声。
     // 那种字段用「存在」语义，但芯片上写着它覆盖多少行。
