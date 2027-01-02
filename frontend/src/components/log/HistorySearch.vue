@@ -780,6 +780,19 @@ function downloadLogs(): void {
         {{ t('history.levelExactNoteWhy') }}
       </p>
     </details>
+    <!--
+      撞上带级别条件的**扫描上限**：我们没有把整个范围走完。
+      必须说出来 —— 「结果停在这里」与「没有更多了」是两件事。后端此时
+      已经把 `has_more` 报成 false（否则读者会点进一个永远空的下一页），
+      所以这一条是唯一说明「为什么下面没有更多」的地方。
+    -->
+    <p
+      v-if="available === true && result?.level_scan_capped"
+      class="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning"
+      role="status"
+    >
+      {{ t('history.levelScanCapped') }}
+    </p>
 
     <!-- 查询语法：与实时日志面板同一门语言 -->
     <div class="flex flex-col gap-1">
