@@ -49,8 +49,15 @@ from app.domain.services.log_window import narrow_window, parse_history_timestam
 #: 级别在 VictoriaLogs 侧是近似（多字段 OR + 正文级别词 + OTel 数值区间），
 #: 不是 Culprit 分类器给的级别；精确判定只能在读回来之后做。超取是为了
 #: 「筛完之后一页还能凑满 limit 行」，否则读者会看到一页只有三五行。
-#: 上限仍然是 `MAX_HISTORY_LINES`（适配器那边也会收一刀）。
+#: 单次请求的上限仍然是 `MAX_HISTORY_LINES`（适配器那边也会收一刀）。
 _LEVEL_OVERFETCH = 4
+
+#: 带级别条件时最多向后端往返几次（每次一块）。
+#:
+#: 精筛要的是「从 0 往后数」—— 没有这个上限，一个翻了很深（或筛掉的比留下的
+#: 多得多）的请求会把后端扫到天荒地老。撞上限时**如实报**
+#: `level_scan_capped` 并停止翻页，而不是留一个走不出去的「下一页」。
+_LEVEL_SCAN_MAX_CHUNKS = 10
 
 
 def _level_terms_of(query: str | None, level: str | None) -> tuple[LogTerm, ...]:
@@ -343,31 +350,8 @@ class HistoryUseCases:
         # 后置精筛 → 裁页」，并把读了多少、筛掉多少如实报回去。
         level_terms = _level_terms_of(query, level)
         level_exact = bool(level_terms)
-        if level_exact:
-            # 精筛会改变每一行的位置，所以 `offset` 指的是「精筛后的第几行」
-            # —— 不能把它直接交给后端（那样第二页会重复/漏行）。从 0 读到
-            # 足够判页为止，超取 `_LEVEL_OVERFETCH` 倍。
-            want = page_offset + limit
-            fetch_limit = min(want * _LEVEL_OVERFETCH, MAX_HISTORY_LINES)
-            query_obj = HistoryQuery(
-                namespace=query_obj.namespace,
-                pod=query_obj.pod,
-                container=query_obj.container,
-                since=query_obj.since,
-                until=query_obj.until,
-                keyword=query_obj.keyword,
-                query=query_obj.query,
-                level=query_obj.level,
-                regex=query_obj.regex,
-                case_sensitive=query_obj.case_sensitive,
-                limit=fetch_limit,
-                offset=0,
-                sort=query_obj.sort,
-            )
 
-        try:
-            page = await self._backend.search(query_obj)
-        except HistoryBackendUnavailable as exc:
+        def _unavailable(exc: Exception) -> HistorySearchOut:
             # 读不到就说读不到。**不是**零条。部分响应也走这里 —— 一部分
             # 结果不是「查过了，只有这些」。
             return HistorySearchOut(
@@ -379,28 +363,95 @@ class HistoryUseCases:
                 items=[],
             )
 
-        entries = list(page.entries)
-        # `level_read` 是「交给这次精筛多少行」—— 没有精筛就是 0，不是「这
-        # 一页有多少行」（那两个数在 DTO 里各自说自己，不能共用一个）。
-        level_read = len(entries) if level_exact else 0
+        level_read = 0
         level_dropped = 0
-        if level_exact:
-            kept = []
-            for entry in entries:
-                severity = self._classifier.classify(entry.content)
-                if all(_level_satisfied(t, severity) for t in level_terms):
-                    kept.append(entry)
-                else:
-                    level_dropped += 1
-            start = page_offset
-            sliced = kept[start:start + limit]
-            # 精筛后的集合内还有更多 → 有下一页；或者后端那边本身就截了
-            # （读满了 fetch_limit）→ 我们不知道后面还有没有合格的行，
-            # 如实说有（宁可多一页，不可说「只有这些」）。
-            has_more = len(kept) > start + limit or page.has_more
-            entries = sliced
-        else:
+        trace_match = ""
+        exhausted = False
+        capped = False
+
+        if not level_exact:
+            # 没有级别条件：什么都不用精筛，一页就是后端那一页。行为与
+            # 以前逐字相同（`offset` 原样交给后端）。
+            try:
+                page = await self._backend.search(query_obj)
+            except HistoryBackendUnavailable as exc:
+                return _unavailable(exc)
+            entries = list(page.entries)
             has_more = page.has_more
+            trace_match = page.trace_match
+        else:
+            # 级别条件的**精确**判定只能在读回来之后做：级别是 Culprit 的
+            # 分类器算出来的，LogsQL 侧只能做近似。
+            #
+            # ## 为什么要**分块**扫，而不是一次从 0 读满上限
+            #
+            # 精筛会改变每一行的位置，所以 `offset` 指的是「精筛后的第几
+            # 行」，不能直接交给后端。于是这条路的做法一直是「从 0 读到够
+            # 判页为止」—— 而那个「够」被 `MAX_HISTORY_LINES`（适配器的硬
+            # 上限，一次最多要 5000 行）截住了。
+            #
+            # 截住的后果是一个**自相矛盾的回答**：读者要第 6000 行起的一页，
+            # 我们只读了 5000 行 → 精筛后的集合里根本没有第 6000 行 → 这一
+            # 页是空的；而 `page.has_more` 是 True（后端那边确实还有）→
+            # `has_more=True` 配一页空行。界面据此显示「后面还有」，读者点
+            # 「下一页」，同一件事再来一遍 —— 永远翻不到底，也永远回不到头。
+            #
+            # 分块扫把「够」变成**可以累积**的：一页凑不满就再往后要一块
+            # （每块的窗口是紧接上一块之后的原始行），直到凑满或后端说没有
+            # 了。往返次数有上限（`_LEVEL_SCAN_MAX_CHUNKS`），撞上限时如实报
+            # `level_scan_capped` 并停止翻页 —— 不留下那个走不出去的循环。
+            want = page_offset + limit
+            kept: list = []
+            raw_offset = 0
+            chunks = 0
+            while len(kept) < want:
+                if chunks >= _LEVEL_SCAN_MAX_CHUNKS:
+                    capped = True
+                    break
+                chunks += 1
+                need = max(want - len(kept), 1)
+                fetch_limit = min(need * _LEVEL_OVERFETCH, MAX_HISTORY_LINES)
+                chunk_query = HistoryQuery(
+                    namespace=query_obj.namespace,
+                    pod=query_obj.pod,
+                    container=query_obj.container,
+                    since=query_obj.since,
+                    until=query_obj.until,
+                    keyword=query_obj.keyword,
+                    query=query_obj.query,
+                    level=query_obj.level,
+                    regex=query_obj.regex,
+                    case_sensitive=query_obj.case_sensitive,
+                    limit=fetch_limit,
+                    offset=raw_offset,
+                    sort=query_obj.sort,
+                )
+                try:
+                    chunk = await self._backend.search(chunk_query)
+                except HistoryBackendUnavailable as exc:
+                    return _unavailable(exc)
+                trace_match = chunk.trace_match
+                got = list(chunk.entries)
+                level_read += len(got)
+                for entry in got:
+                    severity = self._classifier.classify(entry.content)
+                    if all(_level_satisfied(t, severity) for t in level_terms):
+                        kept.append(entry)
+                    else:
+                        level_dropped += 1
+                # 没有更多了，或者这一块什么都没给（**防止原地打转**：后端
+                # 说还有、却给不出行时，再问一次只会拿到同一个空）。
+                if not chunk.has_more or not got:
+                    exhausted = True
+                    break
+                raw_offset += len(got)
+
+            sliced = kept[page_offset:page_offset + limit]
+            entries = sliced
+            # 撞了扫描上限就不说「后面还有」—— 我们翻不到那么深，说了只会
+            # 让读者点进一个永远空的下一页。扫描上限本身由
+            # `level_scan_capped` 报出去（界面据此说明停在哪）。
+            has_more = (not capped) and (len(kept) > want or not exhausted)
 
         items = []
         for entry in entries:
@@ -422,8 +473,9 @@ class HistoryUseCases:
             has_more=has_more,
             offset=page_offset,
             narrowed_from=narrowed_from,
-            trace_match=page.trace_match,
+            trace_match=trace_match,
             level_exact=level_exact,
+            level_scan_capped=capped,
             level_read=level_read,
             level_dropped=level_dropped,
             items=items,

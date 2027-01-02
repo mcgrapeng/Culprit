@@ -1563,6 +1563,7 @@ export default {
     hitsWindowFloor: '没给起始时间：分布统计最近 30 天（{from} 起）',
     hitsUnavailable: '读不到日志量分布',
     hitsTotal: '{total} 行（整个范围）',
+    levelScanCapped: '带级别条件的检索要一行行精确判定，扫描有上限 —— 这次没走完整个范围，结果停在这里，不是「没有更多了」。把时间窗收窄一些可以继续往后看。',
     download: '下载',
     // **「不可用」与「零条」是两件事。**
     //

@@ -235,6 +235,36 @@ def test_the_response_carries_has_more_and_trace_match(client, backend):
     assert out["trace_match"] == "field"
 
 
+def test_the_scan_capped_flag_reaches_the_response(client, backend):
+    """「扫描撞了上限」必须出现在**响应 JSON** 里 —— 界面据此说「结果停在这里」。
+
+    没有它，读者看到的只有 `has_more=false` + 空列表，那读起来就是「没有更多
+    日志」；而真相是「带级别条件的扫描有上限，我们没走完整个范围」。
+    """
+    from app.domain.entities.resources import LogEntry
+
+    backend._entries = [
+        LogEntry(timestamp="2026-12-12T10:00:00.000Z", content=f"INFO {i}",
+                 container="app", pod="p")
+        for i in range(30000)
+    ]
+    # 每行都不合 `level:err` —— 凑不满，只能扫到撞上限；`has_more=True`
+    # 让后端说「后面还有」（这个 fake 不按 limit 裁剪，所以只能说这一句
+    # 才让扫描继续下去）。
+    backend.has_more = True
+    r = client.get(
+        "/api/v1/logs/history",
+        params={"namespace": "prod", "level": "err", "limit": 500},
+    )
+    assert r.status_code == 200
+    out = r.json()
+    assert out["level_exact"] is True
+    assert out["level_scan_capped"] is True
+    # 撞上限时**不说**「后面还有」—— 否则界面给出一个永远空的下一页。
+    assert out["has_more"] is False
+    assert out["items"] == []
+
+
 def test_each_row_in_the_response_carries_its_pod(client, backend):
     """跨 Pod 检索：归属必须出现在**响应 JSON** 里，不只是领域对象上。"""
     from app.domain.entities.resources import LogEntry

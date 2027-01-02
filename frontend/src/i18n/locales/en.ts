@@ -1562,6 +1562,7 @@ export default {
     hitsWindowFloor: 'No start given: the histogram counts the last 30 days (from {from})',
     hitsUnavailable: 'Log volume unavailable',
     hitsTotal: '{total} lines (whole range)',
+    levelScanCapped: 'A level condition is decided line by line, and there is a cap on how far the scan goes — this run did not finish the range. The results stop here; that is not "there is no more". Narrow the time window to keep going.',
     download: 'Download',
     // **"Unavailable" and "zero rows" are different things.**
     //

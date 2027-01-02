@@ -2381,6 +2381,11 @@ export interface components {
              */
             level_dropped: number;
             /**
+             * Level Scan Capped
+             * @default false
+             */
+            level_scan_capped: boolean;
+            /**
              * Narrowed From
              * @default
              */
