@@ -19,6 +19,7 @@ import { foldRuns, normalize, insertDateSeparators } from '@/lib/logFold'
 import { virtualWindow } from '@/lib/logVirtual'
 import { createHeightModel } from '@/lib/logVirtualModel'
 import { computeSeverityStrip, severityRankOf } from '@/lib/logSeverityStrip'
+import { createSeverityStripInteraction } from '@/lib/logSeverityStripInteraction'
 import { chipClasses } from '@/lib/chip'
 import { useLogFilters } from '@/composables/useLogFilters'
 import { buildLogScope } from '@/lib/logScope'
@@ -836,153 +837,24 @@ const stripLine = computed(() => {
 })
 const stripTotalLines = computed(() => groups.value.length)
 
-function stripFraction(e: { clientY: number }, strip: HTMLElement): number {
-  const r = strip.getBoundingClientRect()
-  if (r.height <= 0) return 0
-  return Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))
-}
-
 /**
- * 把滚动位置放到「手指所在的位置」—— 点击时用。
- *
- * Always instant. A smooth scroll across thousands of pixels is both slow and
- * self-defeating here: onScroll captures an anchor every frame and the settle
- * snaps the reader back to it, so the animation never arrives. A minimap jump
- * is a teleport — the same reason dragging a scrollbar is.
- */
-function jumpFromStrip(e: PointerEvent): void {
-  const el = scrollEl.value
-  if (!el) return
-  const total = offsetsBuf[groups.value.length] ?? 0
-  if (total <= 0) return
-  const target = stripFraction(e, e.currentTarget as HTMLElement) * total - el.clientHeight / 2
-  scrollToPosition(
-    Math.max(0, Math.min(total - el.clientHeight, target)),
-    'correction',
-  )
-}
-
-/**
- * 拖拽的滞回阈值（像素）。
- *
- * 分布条 24px 宽，而它在 390px 的手机上紧贴屏幕右缘。`pointerdown` 之前不
- * 判位移的话，手指落在条上（或者只是滑过它时手指停了一帧）就把 10000 行的
- * 滚动位置瞬移到落点 —— 而读者的意图可能只是把拇指停在那里。
- *
- * 6px：手指的静止抖动远小于它，而有意拖拽的第一步就超过它。这不是延迟：
- * 越过阈值之后每一步仍然 1:1 跟手。
- */
-const STRIP_DRAG_THRESHOLD = 6
-
-/** 指针按下时的位置，以及是否已经越过阈值。 */
-let stripDownY: number | null = null
-let stripMoved = false
-/** 越过阈值那一刻的 scrollTop —— 增量拖拽的基准。 */
-let dragStartTop = 0
-/**
- * 当前拖拽的指针。整条链路（move / up）只认它 —— 第二根手指的 down 拦住了
- * 还不够，它的 move 照样会驱动拖拽（实测；P2-12 的测试抓到的正是这一处）。
- */
-let stripPointerId: number | null = null
-
-/**
- * 拖拽中。
- *
- * 以前是模块级 `let`，于是两件事会把它卡在 true：元素消失（`showStrip`
- * 翻转成 false —— 内容变短到不需要滚动）而标志位留着；系统手势抢走指针
- * 而没有 `pointerup`（iOS 三指滑动、下拉通知中心）。
- *
- * 现在是 ref（模板能看到），`lostpointercapture` 收尾，元素消失时清掉。
+ * 分布条的指针 / 键盘交互在 `lib/logSeverityStripInteraction.ts`：三条保护
+ * （滞回阈值、多指按 pointerId 认主、只认真正的 pointerup）在那里有文档、
+ * 也能单独测。这里只把几何接上去（读滚动容器）。
  */
 const stripDragging = ref(false)
 
-/**
- * 把滚动位置放到「手指相对按下点的位移」对应的位置。
- *
- * **增量，不是绝对位置。** 绝对位置（`stripFraction(clientY)`）在手指拖出条
- * 之外时就卡住了 —— 条只有 24px 宽，手指往上滑 100px 之后它不再有任何
- * 反应，而读者想的是「我还在往上推」。增量让拖出条外仍能继续推。
- */
-function dragFromStrip(e: PointerEvent): void {
-  const el = scrollEl.value
-  if (!el || stripDownY === null) return
-  const total = offsetsBuf[groups.value.length] ?? 0
-  if (total <= 0) return
-  const strip = e.currentTarget as HTMLElement
-  const r = strip.getBoundingClientRect()
-  if (r.height <= 0) return
-  // 条上 1px 对应内容里多少像素 —— 用拖拽起点的 scrollTop 推算，不读当前
-  // scrollTop（否则每一帧都在累加自己的位移）。
-  const pxPerStripPx = total / r.height
-  const target = dragStartTop + (e.clientY - stripDownY) * pxPerStripPx
-  scrollToPosition(
-    Math.max(0, Math.min(total - el.clientHeight, target)),
-    'correction',
-  )
-}
+const stripInteraction = createSeverityStripInteraction({
+  scrollTop: () => scrollEl.value?.scrollTop ?? 0,
+  viewportHeight: () => scrollEl.value?.clientHeight ?? 0,
+  totalHeight: () => offsetsBuf[groups.value.length] ?? 0,
+  scrollTo: (top) => scrollToPosition(top, 'correction'),
+}, (dragging) => { stripDragging.value = dragging })
 
-function onStripPointerDown(e: PointerEvent): void {
-  // 多指保护：拖拽中（或非主指针）再落指不重置基线 —— 分布条紧贴屏幕右缘，
-  // 390px 上另一根手指擦过它就会把滚动位置跳走（emil-design-eng 的
-  // multi-touch protection；01-P2-12）。
-  if (stripDragging.value || !e.isPrimary) return
-  stripDragging.value = true
-  stripPointerId = e.pointerId
-  stripDownY = e.clientY
-  stripMoved = false
-  dragStartTop = scrollEl.value?.scrollTop ?? 0
-  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-  // 不在这里跳：先看读者是要点一下还是拖（见 STRIP_DRAG_THRESHOLD）。
-}
-function onStripPointerMove(e: PointerEvent): void {
-  if (!stripDragging.value || stripDownY === null) return
-  // 第二根手指的移动不驱动拖拽（按 pointerId 认主，不是按 isPrimary ——
-  // 后者只出现在 down 事件上）。
-  if (stripPointerId !== null && e.pointerId !== stripPointerId) return
-  if (!stripMoved) {
-    if (Math.abs(e.clientY - stripDownY) < STRIP_DRAG_THRESHOLD) return
-    stripMoved = true
-    // 越过阈值的那一刻对齐到手指下 —— 之后才是增量拖拽。
-    jumpFromStrip(e)
-    stripDownY = e.clientY
-    dragStartTop = scrollEl.value?.scrollTop ?? 0
-    return
-  }
-  dragFromStrip(e)
-}
-function onStripPointerUp(e: PointerEvent): void {
-  // 只有真正的 `pointerup` 才算点击。`pointercancel` / `lostpointercapture`
-  // 是系统把指针抢走了（iOS 三指滑动、下拉通知中心）—— 那时读者没有「点一下」
-  // 这个意图，跳过去等于替他做了一次他没要的长距离瞬移。
-  const isRealUp = e.type === 'pointerup'
-  const wasDragging = stripDragging.value
-  const moved = stripMoved
-  // 第二根手指抬起不结束拖拽（主指针还按着）。
-  if (wasDragging && stripPointerId !== null && e.pointerId !== stripPointerId) return
-  stripDragging.value = false
-  stripPointerId = null
-  stripDownY = null
-  stripMoved = false
-  // 没越过阈值就松手 = 点击：跳到手指落点（点一下仍然立即到位）。
-  if (isRealUp && wasDragging && !moved) jumpFromStrip(e)
-}
-
-function onStripKey(e: KeyboardEvent): void {
-  const el = scrollEl.value
-  if (!el) return
-  const total = offsetsBuf[groups.value.length] ?? 0
-  const page = el.clientHeight
-  let next: number | null = null
-  if (e.key === 'ArrowDown') next = el.scrollTop + page * 0.25
-  else if (e.key === 'ArrowUp') next = el.scrollTop - page * 0.25
-  else if (e.key === 'PageDown') next = el.scrollTop + page
-  else if (e.key === 'PageUp') next = el.scrollTop - page
-  else if (e.key === 'Home') next = 0
-  else if (e.key === 'End') next = total
-  if (next === null) return
-  e.preventDefault()
-  scrollToPosition(Math.max(0, Math.min(total - page, next)), 'correction')
-}
+function onStripPointerDown(e: PointerEvent): void { stripInteraction.onPointerDown(e) }
+function onStripPointerMove(e: PointerEvent): void { stripInteraction.onPointerMove(e) }
+function onStripPointerUp(e: PointerEvent): void { stripInteraction.onPointerUp(e) }
+function onStripKey(e: KeyboardEvent): void { stripInteraction.onKey(e) }
 
 const renderedGroups = computed(() => {
   const { start, end } = virtualRange.value
@@ -1913,7 +1785,7 @@ function groupHasError(g: Group): boolean {
  * has to open it. Otherwise the command moves the reader to a row that
  * displays a count instead of the error they asked for.
  *
- * 跳转是 teleport，不是 smooth —— 和 `jumpFromStrip` 同一个理由。
+ * 跳转是 teleport，不是 smooth —— 和分布条的 `jumpTo` 同一个理由。
  *
  * `scroll-behavior: auto`（面板自己那条 CSS）意味着程序化滚动不是动画，但
  * `behavior: 'smooth'` 会被显式调用。问题在于 settle：`onScroll` 每帧捕获
@@ -2329,10 +2201,8 @@ function igniteLamp(): void {
 // TDZ（实测：`ReferenceError: Cannot access 'focusKey' before initialization`，
 // 35 个用例全红）。和本文件里 `jsonCache` / `SEV_*` 那两处是同一个坑。
 watch(showStrip, (v) => {
-  if (!v) {
-    stripDragging.value = false
-    stripPointerId = null
-  }
+  // 元素消失时清掉拖拽状态（否则标志位会永远卡在 true）。
+  if (!v) stripInteraction.clear()
 })
 
 watch(groups, (gs) => {
