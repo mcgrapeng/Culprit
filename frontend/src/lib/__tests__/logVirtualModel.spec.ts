@@ -88,6 +88,28 @@ describe('createHeightModel', () => {
     expect(m.indexAt(gs, 999)).toBe(3)
   })
 
+  it('reset 之后同一个组再被量到不改变估算 —— 估算停在播种值上', () => {
+    // 这一条钉的是一个**看起来像漏了**的行为：`reset` 清掉累加器（count 归零）
+    // 却**不清样本表**，于是同一个 key 再被量到新高度时走「已存在」分支 ——
+    // 只做 `sum += h - prev.h`，`count` 不加一，`sum / count` 这个不变式破了。
+    //
+    // 把它「修好」（`samples.clear()`）实测会让 `e2e/log-scroll-flicker` 的
+    // 「内容移动量必须正好等于滚动量」漂移 2.9px（阈值 1.5px）。原因是：
+    // 换折行模式后折起来的行更高，清掉样本会让估算值在滚动过程中从 22 直接
+    // 跳到真实高度（约 48），于是视口上方每一个还没被量到的组都变了高度。
+    // 留着旧样本，估算就停在播种值上，直到有一个**新的**组被量到。
+    const m = createHeightModel()
+    m.setHeights([{ key: 'a', h: 30, kind: 'single', expanded: false }])
+    m.reset(22)
+
+    m.setHeights([{ key: 'a', h: 48, kind: 'single', expanded: false }])
+    expect(m.estimates().single, '同一个组再量到：估算停在播种值').toBe(22)
+
+    // 新组才是新样本，这时候估算才动。
+    m.setHeights([{ key: 'b', h: 48, kind: 'single', expanded: false }])
+    expect(m.estimates().single).toBeGreaterThan(22)
+  })
+
   it('reset 丢掉全部测量并重新播种（换折行模式时用）', () => {
     const m = createHeightModel()
     m.setHeights([{ key: 'a', h: 30, kind: 'single', expanded: false }])

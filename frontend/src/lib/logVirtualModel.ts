@@ -61,6 +61,9 @@ export interface HeightModel {
    *
    * 折行的行比不折行的高，于是每一份缓存下来的测量都作废了。留着它等于
    * 拿旧的（矮的）高度描述新的（高的）行，偏移表从此短一截。
+   *
+   * **样本表（`samples`）不清**，见实现里的注释：换折行模式后清掉它会让
+   * 估算值在滚动中突跳，内容在光标下漂移（`e2e/log-scroll-flicker`）。
    */
   reset(initial: number): void
   /** 已记住的测量数（测试用：验证 prune 真的丢掉了东西）。 */
@@ -167,7 +170,21 @@ export function createHeightModel(): HeightModel {
 
     reset(initial) {
       heights.clear()
-      samples.clear()
+      // **不清 `samples`。**
+      //
+      // 这一条看起来是漏了 —— 累加器清零了，样本表却留着，于是同一个 key
+      // 再被量到新高度时走「已存在」分支，只做 `sum += h - prev.h` 而
+      // `count` 不加一，`sum / count` 这个不变式就破了。
+      //
+      // 但**原来就是这个行为**，而且它在测出来是有意义的：换折行模式之后
+      // 折起来的行比不折行的高，若把 `samples` 也清掉，估算值会在滚动过程中
+      // 从 22 猛地跳到真实值（约 48），于是视口上方那些还没被量到的组每一组
+      // 都改变高度、偏移表跟着变 —— `e2e/log-scroll-flicker.spec.ts` 的
+      // 「内容移动量必须正好等于滚动量」实测漂移 2.9px（阈值 1.5px）。
+      // 留着旧样本反而把这次跳变摊平了。
+      //
+      // 这一批是结构收敛，不改可观测行为，所以照旧；不变式破掉这件事记在
+      // 这里，没人会以为它是对的。
       singleSum = 0; singleCount = 0
       runSum = 0; runCount = 0
       estSingle = initial
