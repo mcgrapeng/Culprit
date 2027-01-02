@@ -18,6 +18,7 @@ import { cn, currentLocale, formatNumber } from '@/lib/utils'
 import { foldRuns, normalize, insertDateSeparators } from '@/lib/logFold'
 import { virtualWindow } from '@/lib/logVirtual'
 import { createHeightModel } from '@/lib/logVirtualModel'
+import { computeSeverityStrip, severityRankOf } from '@/lib/logSeverityStrip'
 import { chipClasses } from '@/lib/chip'
 import { useLogFilters } from '@/composables/useLogFilters'
 import { buildLogScope } from '@/lib/logScope'
@@ -780,7 +781,6 @@ function syncSpacers(): void {
 // 估算），所以这条能做到像素级准确：刻度位置就是那一组在内容里的偏移，点击
 // 跳转用同一个数字，不存在「图上在这、跳过去不在这」的错位。分桶只做视觉
 // 降噪，不改变定位精度。
-const STRIP_BUCKETS = 120
 const viewTop = ref(0)
 const viewHeight = ref(0)
 
@@ -791,47 +791,27 @@ function syncViewMetrics(): void {
   viewHeight.value = el.clientHeight
 }
 
-function sevRank(s: string): number {
-  const k = s.toLowerCase()
-  if (SEV_FATAL_KEYS.has(k)) return 4
-  if (SEV_ERROR_KEYS.has(k)) return 3
-  if (k === 'warn' || k === 'warning') return 2
-  return 0
-}
-
+/**
+ * 分布条的刻度 —— 计算在 `lib/logSeverityStrip.ts`：纯函数、单独可测。
+ *
+ * 这里只负责把「组 → 严重度等级」这一层接上去（它要知道 `Group` 的形状）。
+ */
 const severityStrip = computed(() => {
   offsetsVersion.value // 依赖：offsets 变了要重算
   focusKey.value       // 依赖：光标换了位置要重算
   const gs = groups.value
-  const n = gs.length
-  const total = offsetsBuf[n] ?? 0
-  if (n === 0 || total <= 0) return { total: 0, marks: [] as { top: number; kind: 'error' | 'warn' }[] }
-
-  const bucketPx = total / STRIP_BUCKETS
-  const ranks = new Int8Array(STRIP_BUCKETS)
-  for (let i = 0; i < n; i++) {
+  const focusIndex = focusKey.value ? gs.findIndex((g) => g.key === focusKey.value) : -1
+  return computeSeverityStrip({
+    groupCount: gs.length,
+    offsets: offsetsBuf,
     // 日期分隔条没有行 —— 它也不编码严重度。
-    const g = gs[i]!
-    if (g.kind === 'date') continue
-    const r = sevRank(g.lines[0].raw.severity)
-    if (r === 0) continue
-    const top = offsetsBuf[i]
-    const bottom = offsetsBuf[i + 1]
-    const b0 = Math.min(STRIP_BUCKETS - 1, Math.floor(top / bucketPx))
-    const b1 = Math.min(STRIP_BUCKETS - 1, Math.max(b0, Math.floor((bottom - 0.01) / bucketPx)))
-    for (let b = b0; b <= b1; b++) if (ranks[b] < r) ranks[b] = r
-  }
-
-  const marks: { top: number; kind: 'error' | 'warn' }[] = []
-  for (let b = 0; b < STRIP_BUCKETS; b++) {
-    if (ranks[b] === 0) continue
-    marks.push({ top: (b / STRIP_BUCKETS) * 100, kind: ranks[b] >= 3 ? 'error' : 'warn' })
-  }
-  // 「下一个」光标在条上的位置：那一行可能在屏幕外（跟随尾部时第一个 ERROR
-  // 在很上面），但条永远整条可见 —— 光标在哪一眼看得见。
-  const focusIdx = focusKey.value ? gs.findIndex((g) => g.key === focusKey.value) : -1
-  const cursorTop = focusIdx >= 0 && total > 0 ? (offsetsBuf[focusIdx] / total) * 100 : null
-  return { total, marks, cursorTop }
+    rankAt: (i) => {
+      const g = gs[i]!
+      if (g.kind === 'date') return 0
+      return severityRankOf(g.lines[0]?.raw.severity, SEV_FATAL_KEYS)
+    },
+    focusIndex,
+  })
 })
 
 /** Only worth showing when the content actually scrolls. */
