@@ -109,6 +109,23 @@ describe('HistorySearch — 级别筛选', () => {
       level: null,
     }))
   })
+
+  it('芯片上的数字说清是**这一页**的计数', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    // 筛选是在**整个范围**上做的（后端条件），而芯片上的数字数的是**这一
+    // 页**的行。读者必须知道这两个数字的范围不同 —— 否则「全部 500」会
+    // 被读成「整个范围就 500 行」。
+    expect(w.text()).toContain('芯片上的数字是这一页的计数')
+    const chips = w.findAll('[data-filter="severity"] button')
+    expect(chips.length).toBeGreaterThan(0)
+    for (const chip of chips) {
+      expect(chip.attributes('title'), '每枚级别芯片都要说清计数范围')
+        .toContain('这一页')
+    }
+  })
 })
 
 describe('HistorySearch — 未识别的行', () => {
@@ -265,6 +282,21 @@ describe('HistorySearch — JSON 字段芯片', () => {
     expect(logsApi.history).toHaveBeenCalledWith('prod', expect.objectContaining({
       query: 'result=fail',
     }))
+  })
+
+  it('字段值芯片上的行数说清是**这一页**的计数', async () => {
+    vi.mocked(logsApi.history).mockResolvedValue(rows())
+    const w = mountSearch()
+    await doSearch(w)
+
+    const chip = w.findAll('[data-field-chip]').find((b) => b.attributes('data-field-chip') === 'result')
+    await chip!.trigger('click')
+    await flushPromises()
+
+    // 「result=fail（3 行）」最容易被读成「筛出来有 3 行」—— 而那是**整
+    // 个范围**上的后端条件。所以这一行说清它数的是这一页。
+    const valueBtn = w.findAll('button').find((b) => b.text().startsWith('fail'))
+    expect(valueBtn!.attributes('title')).toContain('这一页')
   })
 
   it('时间戳与级别不进芯片 —— 它们已经在别的列里说过了', async () => {

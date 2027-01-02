@@ -857,11 +857,13 @@ function downloadLogs(): void {
       级别芯片 —— 与实时面板同一套下限语义（「≥ 档位」）。
 
       芯片上的数字是**这一页**的计数，不是整个范围 —— 后端不给总数，
-      而编一个数就是编一句关于集群的假事实。
+      而编一个数就是编一句关于集群的假事实。筛选本身是在整个范围上做的，
+      所以行末那句话把两者的范围说清楚（芯片的 title 里也有一份）。
     -->
     <div class="flex flex-wrap items-center gap-1" data-filter="severity">
       <FilterChip
         :pressed="minSeverity === 0 && !unknownOnly"
+        :title="t('history.levelChipTitle', { count: levelCounts.all })"
         @click="setSeverity(0)"
       >
         {{ t('history.filterAll') }}
@@ -872,6 +874,7 @@ function downloadLogs(): void {
         v-for="chip in severityChips"
         :key="chip.bucket"
         :pressed="minSeverity === chip.rank"
+        :title="t('history.levelChipTitle', { count: levelCounts[chip.bucket] })"
         @click="setSeverity(chip.rank)"
       >
         <span class="uppercase tracking-wider">{{ chip.bucket }}+</span>
@@ -884,11 +887,17 @@ function downloadLogs(): void {
       <FilterChip
         v-if="showUnknownChip"
         :pressed="unknownOnly"
+        :title="t('history.levelChipTitle', { count: counts.unknown })"
         @click="toggleUnknownOnly()"
       >
         <span>{{ t('log.severityUnknown') }}</span>
         <span class="tabular-nums">{{ counts.unknown }}</span>
       </FilterChip>
+      <!--
+        这一句放在**级别芯片行内**而不是筛选行末尾 —— 字段芯片上的数字是
+        「值的种类数」，放到行末会连它一起说错。
+      -->
+      <span class="text-xs text-muted-foreground/70 ml-1">{{ t('history.levelChipCountScope') }}</span>
     </div>
 
     <!--
