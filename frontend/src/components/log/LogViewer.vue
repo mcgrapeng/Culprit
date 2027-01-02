@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { cn, currentLocale, formatNumber } from '@/lib/utils'
 import { foldRuns, normalize, insertDateSeparators } from '@/lib/logFold'
 import { virtualWindow } from '@/lib/logVirtual'
+import { createHeightModel } from '@/lib/logVirtualModel'
 import { chipClasses } from '@/lib/chip'
 import { useLogFilters } from '@/composables/useLogFilters'
 import { buildLogScope } from '@/lib/logScope'
@@ -286,13 +287,7 @@ watch(wrapMode, (m) => {
   writeItem('local', STORAGE_KEYS.appLogWrap, m)
   // Wrapped rows are a different height than unwrapped ones; every cached
   // measurement is now wrong, so drop it and let the averages re-seed.
-  groupHeights.clear()
-  estSingleSum = 0
-  estSingleCount = 0
-  estRunSum = 0
-  estRunCount = 0
-  estSingle = lineHeight()
-  estRun = lineHeight()
+  heightModel.reset(lineHeight())
   nextTick(() => {
     rebuildOffsets()
     recomputeVirtualRange()
@@ -718,66 +713,30 @@ const FOLLOW_BREAK = 50
 const virtualRange = ref({ start: 0, end: 100 })
 const wrapEl = ref<HTMLElement | null>(null)
 
-// Measured height per group key.
-const groupHeights = new Map<string, number>()
-// Per-kind estimate for groups that have never been rendered. A running
-// average over the groups measured so far: a frozen average carries a
-// systematic bias into every unrendered group, and the bias accumulates
-// over thousands of groups until the scrollbar no longer describes the
-// content. A running average converges instead, and once it has converged
-// its per-update step is small enough to be invisible in the thumb.
-//
-// The sample is kept per group, so a group that is measured on every frame
-// contributes once rather than once per frame.
-let estSingleSum = 0
-let estSingleCount = 0
-let estRunSum = 0
-let estRunCount = 0
-let estSingle = 22
-let estRun = 22
-const estSamples = new Map<string, { h: number; run: boolean }>()
+// 高度模型（组高 / 按种类估算 / 前缀和偏移表）在 `lib/logVirtualModel.ts`：
+// 纯逻辑、没有 Vue 与 DOM，单独可测。这里只留 DOM 与响应式的那一层。
+const heightModel = createHeightModel()
 
-// Prefix sum of group heights. offsets[i] is the distance from the top of
-// the content to the top of group i; offsets[n] is the total height.
-//
-// A Float64Array OUTSIDE Vue's reactivity. Routing a ten-thousand entry
-// table through a computed made every scroll event allocate a reactive
-// array and re-render both spacers; the arithmetic itself is microseconds.
+// offsetsBuf 是 heightModel.offsets() 返回的那一个 Float64Array（同一份底层
+// 缓冲，rebuildOffsets 会把它换成新的一个 —— 所以这里也留一个引用）。
 let offsetsBuf = new Float64Array(1)
+
+// 前缀和在 Vue 的响应性**之外**（它是个 Float64Array）：把一张上万条的表
+// 塞进 ref 会让每个 scroll 事件都分配一个新数组并重渲染两块占位 —— 而算术
+// 本身是微秒级。所以用一个版本计数器，只让真正读它的人知道它动过。
 const offsetsVersion = ref(0)
 
 // The two spacers. Plain refs, written imperatively by syncSpacers().
 const padTop = ref(0)
 const padBottom = ref(0)
 
-/**
- * 日期分隔条的高度估算（px）。
- *
- * 分隔条是固定的一行（py-1 + 一行 12px 文字 + 1px 下边框 = 25px），而它
- * 的数量极少（一屏最多一条）—— 所以估算值差几个像素无关紧要，而实测值
- * 会把偏移表修正过来。
- */
-const DATE_GROUP_HEIGHT = 25
-
-function heightOf(g: Group): number {
-  if (g.kind === 'date') return groupHeights.get(g.key) ?? DATE_GROUP_HEIGHT
-  const h = groupHeights.get(g.key)
-  if (h !== undefined) return h
-  return g.kind === 'run' ? estRun : estSingle
+/** 单行组的估算高度 —— 跳转上边距与 `j`/`k` 的步长用它。 */
+function estSingle(): number {
+  return heightModel.estimates().single
 }
 
 function rebuildOffsets(): void {
-  const gs = groups.value
-  const n = gs.length
-  if (offsetsBuf.length < n + 1) {
-    offsetsBuf = new Float64Array(Math.max(n + 1, 64))
-  }
-  let acc = 0
-  offsetsBuf[0] = 0
-  for (let i = 0; i < n; i++) {
-    acc += heightOf(gs[i])
-    offsetsBuf[i + 1] = acc
-  }
+  offsetsBuf = heightModel.offsets(groups.value)
   // offsetsBuf is deliberately outside Vue's reactivity, so anything that
   // reads it (the severity strip) needs this to know it moved.
   offsetsVersion.value++
@@ -785,15 +744,7 @@ function rebuildOffsets(): void {
 
 /** Largest group index whose top edge is at or above `px`. */
 function indexAt(px: number): number {
-  const n = groups.value.length
-  let lo = 0
-  let hi = n
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (offsetsBuf[mid + 1] <= px) lo = mid + 1
-    else hi = mid
-  }
-  return lo
+  return heightModel.indexAt(groups.value, px)
 }
 
 function recomputeVirtualRange(): void {
@@ -1063,12 +1014,17 @@ const renderedGroups = computed(() => {
  *
  * Returns true when the model and the DOM had drifted apart, which means
  * the spacers and the window have to be recomputed.
+ *
+ * 折进估算与裁剪陈旧测量都在 `lib/logVirtualModel.ts` 的 `setHeights` /
+ * `prune` 里 —— 这一层只管读 DOM。
  */
 function measureRendered(): boolean {
   const wrap = wrapEl.value
   if (!wrap) return false
   const rendered = renderedGroups.value
-  let changed = false
+  const entries: Array<{
+    key: string; h: number; kind: Group['kind']; expanded: boolean
+  }> = []
   let i = 0
   for (const node of wrap.children) {
     const key = (node as HTMLElement).dataset.gkey
@@ -1077,75 +1033,11 @@ function measureRendered(): boolean {
     if (!g) continue
     const h = (node as HTMLElement).getBoundingClientRect().height
     if (h <= 0) continue
-    const prev = groupHeights.get(key)
-    if (prev === undefined || Math.abs(prev - h) > 0.25) {
-      groupHeights.set(key, h)
-      changed = true
-    }
-    // Only a collapsed group is a fair sample of its kind: an expanded one
-    // carries a row per folded line and would poison the estimate.
-    //
-    // **日期分隔条不采样** —— 它的高度与日志行无关（那是一行标签 + 一条
-    // 分隔线），混进单行平均会把所有未测量行的估算带偏几个像素。
-    if (g.kind !== 'date' && !g.expanded) sampleForEstimate(key, h, g.kind === 'run')
+    entries.push({ key, h, kind: g.kind, expanded: g.expanded })
   }
-  const prevSingle = estSingle
-  const prevRun = estRun
-  if (estSingleCount > 0) estSingle = estSingleSum / estSingleCount
-  if (estRunCount > 0) estRun = estRunSum / estRunCount
-  if (Math.abs(estSingle - prevSingle) > 0.005 || Math.abs(estRun - prevRun) > 0.005) {
-    changed = true
-  }
-  pruneMeasurements()
+  const changed = heightModel.setHeights(entries)
+  heightModel.prune(groups.value)
   return changed
-}
-
-/** Fold a group's height into the per-kind estimate, once per distinct height. */
-function sampleForEstimate(key: string, h: number, isRun: boolean): void {
-  const prev = estSamples.get(key)
-  if (prev === undefined) {
-    estSamples.set(key, { h, run: isRun })
-    if (isRun) {
-      estRunSum += h
-      estRunCount++
-    } else {
-      estSingleSum += h
-      estSingleCount++
-    }
-    return
-  }
-  if (Math.abs(prev.h - h) <= 0.25) return
-  estSamples.set(key, { h, run: isRun })
-  if (isRun) estRunSum += h - prev.h
-  else estSingleSum += h - prev.h
-}
-
-/**
- * Drop the measurements of groups that are no longer in the buffer.
- *
- * The keys are per line object, and the buffer turns over, so without this
- * the map would grow for the life of the tab. A group that leaves the
- * buffer also leaves the estimate: its height would otherwise keep pulling
- * the average towards whatever it used to be.
- */
-function pruneMeasurements(): void {
-  if (groupHeights.size <= groups.value.length * 2 + 512) return
-  const live = new Set<string>()
-  for (const g of groups.value) live.add(g.key)
-  for (const key of [...groupHeights.keys()]) {
-    if (live.has(key)) continue
-    groupHeights.delete(key)
-    const sample = estSamples.get(key)
-    if (sample === undefined) continue
-    estSamples.delete(key)
-    if (sample.run) {
-      estRunSum -= sample.h
-      estRunCount--
-    } else {
-      estSingleSum -= sample.h
-      estSingleCount--
-    }
-  }
 }
 
 interface Anchor {
@@ -2061,7 +1953,7 @@ function revealGroup(g: Group, idx: number, at?: number): void {
   // g / G / 点分布条 / 点「下一个」都走这里，所以这一处就够。
   haptic('jump')
   const lineIdx = at ?? g.lines.findIndex(isErrorLine)
-  const within = g.kind === 'run' && lineIdx > 0 ? lineIdx * estSingle : 0
+  const within = g.kind === 'run' && lineIdx > 0 ? lineIdx * estSingle() : 0
   /**
    * 跳转目标留在视口顶**下面一行**，不贴顶。
    *
@@ -2078,7 +1970,7 @@ function revealGroup(g: Group, idx: number, at?: number): void {
    * 所以展开那条路径上这个值只能在 nextTick 之后算 —— 提前算好的常量会落在
    * 一个已经不存在的偏移上。
    */
-  const targetFor = () => Math.max(0, (offsetsBuf[idx] ?? 0) + within - estSingle)
+  const targetFor = () => Math.max(0, (offsetsBuf[idx] ?? 0) + within - estSingle())
   if (g.kind === 'run' && !g.expanded) {
     const s = new Set(expanded.value)
     s.add(g.key)
@@ -2100,7 +1992,7 @@ function jumpLine(dir: 1 | -1) {
   if (!el) return
   // `scrollBy` 不走 scrollToPosition，所以自己标记（见 markReaderScroll）。
   markReaderScroll()
-  el.scrollBy({ top: dir * estSingle * 5, behavior: commandBehavior() })
+  el.scrollBy({ top: dir * estSingle() * 5, behavior: commandBehavior() })
 }
 function clearAll() {
   emit('clear')
