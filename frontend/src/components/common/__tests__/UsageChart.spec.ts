@@ -11,7 +11,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 
-import UsageChart, { USAGE_SCALES } from '@/components/common/UsageChart.vue'
+import UsageChart from '@/components/common/UsageChart.vue'
+import { USAGE_SCALES } from '@/lib/usageScales'
 import { getI18n } from '@/i18n'
 
 const i18n = getI18n()

@@ -40,6 +40,8 @@ import { useI18n } from 'vue-i18n'
 import uPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
 
+import { USAGE_SCALES } from '@/lib/usageScales'
+
 const { t } = useI18n()
 
 export interface UsageSeries {
@@ -131,22 +133,8 @@ function withAlpha(color: string, alpha: number): string {
 }
 
 /**
- * 轴与刻度的配置。
- *
- * **值轴显式从 0 起**（DESIGN.md 的 The Usage Is Not A Signal Rule）：
- * 从「最小值」起会把 0.5 核画得跟 5 核一样长，而读者要回答的问题是
- * 「它占了自己额度的多少」。显式写出来而不靠 uPlot 的默认值 ——
- * auto range 的行为会随版本变，而这条规则是界面契约的一部分。
- *
- * scale 的 key 按**系列序号**命名（不跟 label 走）：label 是给人看的文案
- * （会随语言变），scale key 是给代码用的。
+ * 轴与刻度的配置（值轴从 0 起的理由见 `lib/usageScales.ts`）。
  */
-export const USAGE_SCALES: uPlot.Scales = {
-  x: { time: false },
-  s0: { range: [0, null] },
-  s1: { range: [0, null] },
-}
-
 function buildOptions(): uPlot.Options {
   const muted = cssVar('--muted-foreground')
   const grid = cssVar('--border')
