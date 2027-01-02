@@ -1798,6 +1798,11 @@ export default {
     traceListTitle: 'Traces in this window',
     traceListHint: 'One row per request. Click a trace to see only its lines.',
     traceListEmpty: 'No trace-tagged lines in the current buffer.',
+    // Pattern clustering (same `LogPatterns` component and `aggregatedLogs.pattern*` copy)
+    patternListLabel: 'Log patterns',
+    patternListTitle: 'Patterns on this screen',
+    patternListHint: 'Folds the visible lines into a dozen templates, each with a count, an error count and a sample.',
+    patternListEmpty: 'Nothing in the current filter range can be clustered.',
     traceLines: '{count} lines',
     traceErrors: '{count} errors',
     searchLabel: 'Filter logs',
